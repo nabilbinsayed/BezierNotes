@@ -13,9 +13,33 @@
 //! so materialised bytes never reach disk.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 
 use crate::pdfobj::{self as po, Error, Result};
+
+/// Largest decoded xref or object stream accepted (real ones are far smaller).
+pub const MAX_INDEX_STREAM_BYTES: usize = 64 << 20;
+/// Largest decoded sidecar accepted (it carries embedded images).
+pub const MAX_SIDECAR_BYTES: usize = 1 << 30;
+
+/// A file-declared length or offset as `usize`; `None` when negative or too
+/// large to be meaningful for a buffer of `limit` bytes.
+pub(crate) fn file_usize(v: i64, limit: usize) -> Option<usize> {
+    usize::try_from(v).ok().filter(|n| *n <= limit)
+}
+
+/// Inflate `raw`, refusing to produce more than `limit` bytes.
+pub(crate) fn inflate_capped(raw: &[u8], limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(raw)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(Error::Io)?;
+    if out.len() > limit {
+        return Err(Error::Malformed("compressed stream expands beyond the size limit"));
+    }
+    Ok(out)
+}
 
 /// The merged trailer of the newest revision. Keys missing from the newest
 /// section are inherited from older ones (linearized files keep `/Root` in
@@ -129,11 +153,16 @@ impl ObjIndex {
             };
             let data = decode_stream_at(buf, stm_body, &bodies)?;
             let dict = po::dict_inner(buf, stm_body)?;
-            let n = po::dict_get(buf, dict, "/N").and_then(|r| po::as_int(buf, r)).unwrap_or(0) as usize;
+            let n = match po::dict_get(buf, dict, "/N").and_then(|r| po::as_int(buf, r)) {
+                Some(v) => file_usize(v, data.len())
+                    .ok_or(Error::Malformed("object stream header is out of range"))?,
+                None => 0,
+            };
             let first_off = po::dict_get(buf, dict, "/First")
                 .and_then(|r| po::as_int(buf, r))
-                .ok_or(Error::Malformed("object stream has no /First"))? as usize;
-            let header = ints(&data[..first_off.min(data.len())]);
+                .and_then(|v| file_usize(v, data.len()))
+                .ok_or(Error::Malformed("object stream header is out of range"))?;
+            let header = ints(&data[..first_off]);
             let pairs: Vec<(u32, usize)> =
                 header.as_chunks::<2>().0.iter().take(n).map(|c| (c[0] as u32, c[1] as usize)).collect();
             for (num, idx) in members {
@@ -141,10 +170,10 @@ impl ObjIndex {
                 if onum != num {
                     continue;
                 }
-                let start = first_off + rel;
+                let start = first_off.saturating_add(rel);
                 let end = pairs
                     .get(idx as usize + 1)
-                    .map(|(_, r)| first_off + r)
+                    .map(|(_, r)| first_off.saturating_add(*r))
                     .unwrap_or(data.len())
                     .min(data.len());
                 if start >= end {
@@ -347,15 +376,17 @@ fn decode_stream_at(d: &[u8], body: usize, bodies: &HashMap<u32, usize>) -> Resu
         ds += 1;
     }
     let len = po::dict_get(d, dict, "/Length").and_then(|r| {
-        po::as_int(d, r).map(|v| v as usize).or_else(|| {
-            let n = po::as_ref_num(d, r)?;
-            let b = *bodies.get(&n)?;
-            let e = po::skip_value(d, b);
-            po::as_int(d, (b, e)).map(|v| v as usize)
-        })
+        po::as_int(d, r)
+            .and_then(|v| file_usize(v, d.len()))
+            .or_else(|| {
+                let n = po::as_ref_num(d, r)?;
+                let b = *bodies.get(&n)?;
+                let e = po::skip_value(d, b);
+                po::as_int(d, (b, e)).and_then(|v| file_usize(v, d.len()))
+            })
     });
     let de = match len {
-        Some(l) if ds + l <= d.len() => ds + l,
+        Some(l) if ds.checked_add(l).is_some_and(|e| e <= d.len()) => ds + l,
         _ => po::find(d, b"endstream", ds).ok_or(Error::Malformed("unterminated stream"))?,
     };
     let raw = &d[ds..de];
@@ -368,11 +399,7 @@ fn decode_stream_at(d: &[u8], body: usize, bodies: &HashMap<u32, usize>) -> Resu
         return Err(Error::Malformed("unsupported stream filter for xref/object stream"));
     }
     let data = if flate {
-        let mut out = Vec::new();
-        let mut dec = flate2::write::ZlibDecoder::new(&mut out);
-        dec.write_all(raw).map_err(Error::Io)?;
-        dec.finish().map_err(Error::Io)?;
-        out
+        inflate_capped(raw, MAX_INDEX_STREAM_BYTES)?
     } else {
         raw.to_vec()
     };
@@ -382,10 +409,19 @@ fn decode_stream_at(d: &[u8], body: usize, bodies: &HashMap<u32, usize>) -> Resu
         Some(r) => {
             let inner = if d[r.0] == b'[' { po::skip_ws(d, r.0 + 1) } else { r.0 };
             match po::dict_inner(d, inner) {
-                Ok(pd) => (
-                    po::dict_get(d, pd, "/Predictor").and_then(|x| po::as_int(d, x)).unwrap_or(1),
-                    po::dict_get(d, pd, "/Columns").and_then(|x| po::as_int(d, x)).unwrap_or(1) as usize,
-                ),
+                Ok(pd) => {
+                    let pred = po::dict_get(d, pd, "/Predictor")
+                        .and_then(|x| po::as_int(d, x))
+                        .unwrap_or(1);
+                    let cols = match po::dict_get(d, pd, "/Columns") {
+                        Some(x) => po::as_int(d, x)
+                            .and_then(|v| file_usize(v, 4096))
+                            .filter(|&c| c >= 1)
+                            .ok_or(Error::Malformed("unsupported /Columns in stream predictor"))?,
+                        None => 1,
+                    };
+                    (pred, cols)
+                }
                 Err(_) => (1, 1),
             }
         }
@@ -432,4 +468,30 @@ fn unpredict_png(data: &[u8], columns: usize) -> Result<Vec<u8>> {
         prev = cur;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn deflate(data: &[u8]) -> Vec<u8> {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(data).unwrap();
+        z.finish().unwrap()
+    }
+
+    #[test]
+    fn a_stream_that_inflates_past_the_limit_is_rejected() {
+        let bomb = deflate(&vec![0u8; 100_000]);
+        assert!(matches!(inflate_capped(&bomb, 99_999), Err(Error::Malformed(_))));
+        assert_eq!(inflate_capped(&bomb, 100_000).unwrap().len(), 100_000);
+    }
+
+    #[test]
+    fn file_declared_sizes_are_checked_not_cast() {
+        assert_eq!(file_usize(-1, 10), None);
+        assert_eq!(file_usize(11, 10), None);
+        assert_eq!(file_usize(10, 10), Some(10));
+    }
 }

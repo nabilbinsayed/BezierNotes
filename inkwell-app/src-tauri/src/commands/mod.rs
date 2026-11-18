@@ -34,6 +34,17 @@ pub(super) fn refuse_if_ink_locked(state: &AppState) -> Result<(), String> {
     }
 }
 
+/// Sheet indexes arrive from the webview; the document grows to fit them, so
+/// refuse absurd ones before touching it.
+pub(super) const MAX_SHEET_INDEX: usize = 10_000;
+
+fn check_sheet(sheet: usize) -> Result<(), String> {
+    if sheet > MAX_SHEET_INDEX {
+        return Err(format!("Sheet index {sheet} is out of range"));
+    }
+    Ok(())
+}
+
 /// RAII guard for `AppState::active_tile_renders`: tracks how many visible tile
 /// requests are outstanding so idle prefetch can step aside.
 struct ActiveTileRenderGuard<'a>(&'a std::sync::atomic::AtomicUsize);

@@ -1462,3 +1462,26 @@ fn the_previous_generation_is_still_rebased_away_when_the_sidecar_is_too_new() {
         "writable_base strips unreadable prior generation; app-level ink_locked gate is essential"
     );
 }
+
+#[test]
+fn a_sidecar_whose_stroke_counts_do_not_match_its_layers_is_corrupt_not_misfiled() {
+    let mut doc = Document::for_pdf(2);
+    doc.push_stroke(0, synth(10, 200.0, 20, ToolKind::Pen));
+    doc.push_stroke(1, synth(11, 200.0, 20, ToolKind::Pen));
+    let encoded = inkwell_core::doc::encode_sidecar(&doc);
+
+    let jlen = u32::from_le_bytes([encoded[5], encoded[6], encoded[7], encoded[8]]) as usize;
+    let jend = 9 + jlen;
+    let json_str = std::str::from_utf8(&encoded[9..jend]).expect("utf-8 skeleton json");
+    let needle = "\"layer_stroke_counts\":[[1],[1]]";
+    assert!(json_str.contains(needle), "expected {needle} in skeleton");
+    let patched_json = json_str.replacen(needle, "\"layer_stroke_counts\":[[2]]", 1);
+
+    let mut mutated = Vec::with_capacity(encoded.len());
+    mutated.extend_from_slice(&encoded[..5]);
+    mutated.extend_from_slice(&(patched_json.len() as u32).to_le_bytes());
+    mutated.extend_from_slice(patched_json.as_bytes());
+    mutated.extend_from_slice(&encoded[jend..]);
+
+    assert!(inkwell_core::doc::decode_sidecar(&mutated).is_err());
+}

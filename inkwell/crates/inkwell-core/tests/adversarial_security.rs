@@ -274,3 +274,98 @@ fn test_dimension_bounds_fuzzing_matrix() {
         );
     }
 }
+
+// ===========================================================================
+// 5. Hostile PDF Parsing Bounds (Plan 102)
+// ===========================================================================
+
+/// A classic-xref PDF whose objects are `1 0 obj ... endobj`, `2 0 obj ...`, in
+/// order, with `/Root 1 0 R`.
+fn tiny_pdf(objects: &[&str]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, body).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for off in &offsets {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes(),
+    );
+    out
+}
+
+#[test]
+fn tiny_pdf_helper_builds_a_readable_file() {
+    let bytes = tiny_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources <<>> >>",
+    ]);
+    assert_eq!(inkwell_core::PdfFile::open(bytes).unwrap().page_count(), 1);
+}
+
+#[test]
+fn a_negative_xref_stream_length_is_an_error_not_a_panic() {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    bytes.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n");
+    let xref_off = bytes.len();
+    bytes.extend_from_slice(
+        b"2 0 obj\n<< /Type /XRef /Size 2 /W [1 2 1] /Root 1 0 R /Length -1 >>\nstream\nxx\nendstream\nendobj\n",
+    );
+    bytes.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+    assert!(inkwell_core::PdfFile::open(bytes).is_err());
+}
+
+#[test]
+fn a_negative_sidecar_stream_length_is_reported_as_corrupt() {
+    let bytes = tiny_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R /Inkw_Doc 4 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources <<>> >>",
+        "<< /Length -1 >>\nstream\nxx\nendstream",
+    ]);
+    assert!(matches!(
+        inkwell_core::pdf::read_sidecar(&bytes),
+        Ok(inkwell_core::SidecarStatus::Corrupt(_))
+    ));
+}
+
+#[test]
+fn a_huge_predictor_columns_value_is_an_error_not_an_allocation() {
+    for cols in ["4000000000", "-1"] {
+        let mut bytes = b"%PDF-1.7\n".to_vec();
+        bytes.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n");
+        let xref_off = bytes.len();
+        bytes.extend_from_slice(
+            format!(
+                "2 0 obj\n<< /Type /XRef /Size 2 /W [1 2 1] /Root 1 0 R /Length 2 /DecodeParms << /Predictor 12 /Columns {cols} >> >>\nstream\nxx\nendstream\nendobj\n"
+            )
+            .as_bytes(),
+        );
+        bytes.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+        assert!(
+            inkwell_core::PdfFile::open(bytes).is_err(),
+            "Columns {cols} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn a_page_tree_that_lists_a_node_twice_is_rejected_quickly() {
+    let bytes = tiny_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [2 0 R 2 0 R] /Count 2 >>",
+    ]);
+    let started = std::time::Instant::now();
+    assert!(inkwell_core::PdfFile::open(bytes).is_err());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "cyclic page tree rejection took too long: {:?}",
+        started.elapsed()
+    );
+}

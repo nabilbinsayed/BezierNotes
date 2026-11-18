@@ -120,13 +120,23 @@ impl PdfFile {
             .and_then(|r| po::as_ref_num(&self.view, r))
             .ok_or(Error::Malformed("catalog has no /Pages"))?;
         let mut out = Vec::new();
-        self.walk_pages(pages_ref, &mut out, 0)?;
+        let mut visited = std::collections::HashSet::new();
+        self.walk_pages(pages_ref, &mut out, &mut visited, 0)?;
         Ok(out)
     }
 
-    fn walk_pages(&self, node: u32, out: &mut Vec<u32>, depth: u32) -> Result<()> {
+    fn walk_pages(
+        &self,
+        node: u32,
+        out: &mut Vec<u32>,
+        visited: &mut std::collections::HashSet<u32>,
+        depth: u32,
+    ) -> Result<()> {
         if depth > 32 {
             return Err(Error::Malformed("page tree too deep / cyclic"));
+        }
+        if !visited.insert(node) {
+            return Err(Error::Malformed("page tree visits a node twice"));
         }
         let dict = self.obj_dict(node)?;
         let ty = po::dict_get(&self.view, dict, "/Type")
@@ -134,11 +144,14 @@ impl PdfFile {
             .unwrap_or_default();
         if ty == b"/Page" {
             out.push(node);
+            if out.len() > 1_000_000 {
+                return Err(Error::Malformed("too many pages"));
+            }
             return Ok(());
         }
         if let Some(kids) = po::dict_get(&self.view, dict, "/Kids") {
             for k in refs_in_array(&self.view, kids) {
-                self.walk_pages(k, out, depth + 1)?;
+                self.walk_pages(k, out, visited, depth + 1)?;
             }
         }
         Ok(())
@@ -1114,20 +1127,26 @@ impl PdfFile {
             // strict readers. The stream lists itself.
             let xnum = self.next_id;
             offsets.insert(xnum, xref_off);
+            let wide = offsets.values().any(|o| *o > u32::MAX as usize);
             let mut index = String::new();
-            let mut rows = Vec::with_capacity(offsets.len() * 7);
+            let mut rows = Vec::with_capacity(offsets.len() * if wide { 11 } else { 7 });
             for (num, off) in &offsets {
                 index.push_str(&format!("{num} 1 "));
                 rows.push(1u8);
-                rows.extend_from_slice(&(*off as u32).to_be_bytes());
+                if wide {
+                    rows.extend_from_slice(&(*off as u64).to_be_bytes());
+                } else {
+                    rows.extend_from_slice(&(*off as u32).to_be_bytes());
+                }
                 rows.extend_from_slice(&[0, 0]);
             }
             let mut z = ZlibEncoder::new(Vec::new(), Compression::best());
             z.write_all(&rows).expect("in-memory write");
             let packed = z.finish().expect("in-memory finish");
+            let w_entry = if wide { "[1 8 2]" } else { "[1 4 2]" };
             buf.extend_from_slice(
                 format!(
-                    "{xnum} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Index [{}] ",
+                    "{xnum} 0 obj\n<< /Type /XRef /Size {} /W {w_entry} /Index [{}] ",
                     xnum + 1,
                     index.trim_end()
                 )
@@ -1317,7 +1336,7 @@ fn read_stream_in(d: &[u8], index: &ObjIndex, num: u32) -> Result<Vec<u8>> {
     if d.get(ds) == Some(&b'\n') {
         ds += 1;
     }
-    let len = po::dict_get(d, dict, "/Length")
+    let len_raw = po::dict_get(d, dict, "/Length")
         .and_then(|r| {
             if let Some(n) = po::as_int(d, r) {
                 Some(n)
@@ -1328,8 +1347,13 @@ fn read_stream_in(d: &[u8], index: &ObjIndex, num: u32) -> Result<Vec<u8>> {
                 None
             }
         })
-        .ok_or(Error::Malformed("stream has no /Length"))? as usize;
-    let de = (ds + len).min(d.len());
+        .ok_or(Error::Malformed("stream has no /Length"))?;
+    let len = crate::xref::file_usize(len_raw, d.len())
+        .ok_or(Error::Malformed("stream /Length is negative or larger than the file"))?;
+    let de = ds.checked_add(len).map_or(d.len(), |e| e.min(d.len()));
+    if ds > de {
+        return Err(Error::Malformed("stream data starts past the end of the file"));
+    }
     let raw = &d[ds..de];
 
     let flate = po::dict_get(d, dict, "/Filter")
@@ -1338,11 +1362,7 @@ fn read_stream_in(d: &[u8], index: &ObjIndex, num: u32) -> Result<Vec<u8>> {
     if !flate {
         return Ok(raw.to_vec());
     }
-    let mut out = Vec::new();
-    let mut dec = flate2::write::ZlibDecoder::new(&mut out);
-    dec.write_all(raw).map_err(Error::Io)?;
-    dec.finish().map_err(Error::Io)?;
-    Ok(out)
+    crate::xref::inflate_capped(raw, crate::xref::MAX_SIDECAR_BYTES)
 }
 
 // ---------------------------------------------------------------------------

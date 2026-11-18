@@ -530,4 +530,28 @@ mod save_pipeline_tests {
         assert_eq!(replayed.len(), 2, "both earlier and newer set-aside records must survive");
         assert!(!journal.exists(), "live journal must be removed after merging into shelved");
     }
+
+    #[test]
+    fn a_payload_with_an_absurd_sheet_index_is_refused_before_anything_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _target, _journal) = session(dir.path());
+        state.doc.lock().unwrap().as_mut().unwrap().push_stroke(0, stroke(1));
+
+        let bad_image = FrontendImage {
+            id: "x".into(),
+            sheet: usize::MAX,
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            data_url: String::new(),
+        };
+        let res = apply_frontend_payload(&state, Some(vec![bad_image]), None, None, None, None);
+        assert!(res.is_err());
+        assert_eq!(
+            state.doc.lock().unwrap().as_ref().unwrap().stroke_count(),
+            1,
+            "refused payload must not clear existing strokes"
+        );
+    }
 }

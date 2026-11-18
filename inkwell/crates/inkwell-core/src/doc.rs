@@ -612,7 +612,7 @@ impl Document {
     }
 
     fn tick(&mut self, device: DeviceId) -> Clock {
-        self.clock += 1;
+        self.clock = self.clock.saturating_add(1);
         Clock { lamport: self.clock, device }
     }
 
@@ -871,7 +871,7 @@ fn decode_stroke_clocks(
         let cd = dev(codec::get_uvarint(buf, &mut pos).map_err(SidecarError::Codec)?)?;
         let cl = codec::get_uvarint(buf, &mut pos).map_err(SidecarError::Codec)?;
         let md = dev(codec::get_uvarint(buf, &mut pos).map_err(SidecarError::Codec)?)?;
-        let ml = cl as i64 + codec::get_varint(buf, &mut pos).map_err(SidecarError::Codec)?;
+        let ml = (cl as i64).saturating_add(codec::get_varint(buf, &mut pos).map_err(SidecarError::Codec)?);
         let oc = ObjClock {
             created: Clock { lamport: cl, device: cd },
             modified: Clock { lamport: ml.max(0) as u64, device: md },
@@ -978,7 +978,27 @@ pub fn decode_sidecar(buf: &[u8]) -> std::result::Result<Document, SidecarError>
 
     let counts: Vec<Vec<usize>> =
         serde_json::from_value(sk["layer_stroke_counts"].clone()).unwrap_or_default();
-    let total: usize = counts.iter().flatten().sum();
+    let total = counts
+        .iter()
+        .flatten()
+        .try_fold(0usize, |acc, &n| acc.checked_add(n))
+        .ok_or(SidecarError::StrokeCountMismatch {
+            expected: usize::MAX,
+            found: strokes.len(),
+        })?;
+    if !counts.is_empty() {
+        let shape_matches = counts.len() == doc.sheets.len()
+            && counts
+                .iter()
+                .zip(doc.sheets.iter())
+                .all(|(c, sh)| c.len() == sh.layers.len());
+        if !shape_matches {
+            return Err(SidecarError::StrokeCountMismatch {
+                expected: total,
+                found: strokes.len(),
+            });
+        }
+    }
     if total != strokes.len() {
         return Err(SidecarError::StrokeCountMismatch { expected: total, found: strokes.len() });
     }

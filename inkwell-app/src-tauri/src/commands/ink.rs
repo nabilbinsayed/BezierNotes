@@ -14,6 +14,7 @@ pub async fn commit_stroke(
     seq: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    check_sheet(sheet)?;
     let seq = journal_seq(state.inner(), seq);
     let mut doc_guard = state.doc.lock().unwrap();
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -141,7 +142,8 @@ pub async fn journal_shape_mutation(
     let entry = match op.as_str() {
         "upsert" | "add" => {
             let s = shape.ok_or("upsert needs a shape")?;
-            if s.sheet > 10_000 || s.points.len() < 2 || s.points.len() > 10_000 {
+            check_sheet(s.sheet)?;
+            if s.points.len() < 2 || s.points.len() > 10_000 {
                 return Err("invalid shape".to_string());
             }
             doc.upsert_shape(s.sheet, s.clone());
@@ -167,6 +169,11 @@ pub async fn journal_image_mutation(
     seq: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
+    if op == "add" || op == "upsert" {
+        if let Some(ref img) = image {
+            check_sheet(img.sheet)?;
+        }
+    }
     let seq = journal_seq(state.inner(), seq);
     if op == "add" || op == "upsert" {
         if let Some(ref img) = image {
@@ -218,6 +225,11 @@ pub async fn journal_text_mutation(
     seq: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
+    if op == "add" || op == "upsert" {
+        if let Some(ref t) = text {
+            check_sheet(t.sheet)?;
+        }
+    }
     let seq = journal_seq(state.inner(), seq);
     if op == "add" || op == "upsert" {
         if let Some(ref t) = text {
@@ -280,13 +292,29 @@ pub(super) fn apply_frontend_payload(
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
 ) -> Result<(), String> {
-    // If frontend provided the active stroke list, sync doc state completely
     if let Some(ref stroke_list) = strokes {
         for fs in stroke_list {
-            if fs.sheet > 10_000 {
-                return Err("stroke sheet index out of bounds".to_string());
-            }
+            check_sheet(fs.sheet)?;
         }
+    }
+    if let Some(ref img_list) = images {
+        for img in img_list {
+            check_sheet(img.sheet)?;
+        }
+    }
+    if let Some(ref text_list) = texts {
+        for t in text_list {
+            check_sheet(t.sheet)?;
+        }
+    }
+    if let Some(ref shape_list) = shapes {
+        for s in shape_list {
+            check_sheet(s.sheet)?;
+        }
+    }
+
+    // If frontend provided the active stroke list, sync doc state completely
+    if let Some(ref stroke_list) = strokes {
         let mut doc_guard = state.doc.lock().unwrap();
         if let Some(doc) = doc_guard.as_mut() {
             for sheet in &mut doc.sheets {
@@ -380,9 +408,6 @@ pub(super) fn apply_frontend_payload(
 
     // Parametric shapes (Plan 095): the frontend's list is authoritative.
     if let Some(shape_list) = shapes {
-        if shape_list.iter().any(|s| s.sheet > 10_000) {
-            return Err("shape sheet index out of bounds".to_string());
-        }
         let mut doc_guard = state.doc.lock().unwrap();
         if let Some(doc) = doc_guard.as_mut() {
             for sheet in &mut doc.sheets {
