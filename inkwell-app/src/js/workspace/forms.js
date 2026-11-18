@@ -27,7 +27,8 @@ let _form = { fields: [], hasScripts: false, xfa: false };
 let _values = {};     // name → current value
 let _rendered = {};   // name → value the page rendering shows
 let _enabled = true;
-const _els = [];      // { el, field, widget }
+const _els = [];      // left pane controls: { el, field, widget }
+const _rightEls = []; // right pane controls (split view only)
 
 export function formFields() {
   return _form.fields;
@@ -50,7 +51,20 @@ function layer() {
     const stage = $('stage');
     if (stage) stage.appendChild(el);
   }
+  paneClip(el, 'left');
+  paneClip(el, 'right');
   return el;
+}
+
+function paneClip(root, pane) {
+  let clip = root.querySelector(`.form-pane-clip[data-pane="${pane}"]`);
+  if (!clip) {
+    clip = document.createElement('div');
+    clip.className = 'form-pane-clip';
+    clip.dataset.pane = pane;
+    root.appendChild(clip);
+  }
+  return clip;
 }
 
 /** Load the open document's fields (after open, merge or reload). */
@@ -86,12 +100,38 @@ export async function loadForm() {
   return dto;
 }
 
+function sortedWidgets() {
+  const widgets = [];
+  for (const f of _form.fields) {
+    for (const w of f.widgets) widgets.push({ f, w });
+  }
+  widgets.sort((a, b) => (a.w.page - b.w.page) || (a.w.order - b.w.order));
+  return widgets;
+}
+
+function clearControlList(list) {
+  for (const { el } of list) el.remove();
+  list.length = 0;
+}
+
+function populateControlList(root, list, pane) {
+  clearControlList(list);
+  for (const { f, w } of sortedWidgets()) {
+    const el = makeControl(f, w);
+    el.classList.add('form-field');
+    el.dataset.field = f.name;
+    el.dataset.pane = pane;
+    root.appendChild(el);
+    list.push({ el, field: f, widget: w });
+  }
+}
+
 export function clearForm() {
   _form = { fields: [], hasScripts: false, xfa: false };
   _values = {};
   _rendered = {};
-  for (const { el } of _els) el.remove();
-  _els.length = 0;
+  clearControlList(_els);
+  clearControlList(_rightEls);
   updateChip();
 }
 
@@ -101,20 +141,8 @@ function isOn(field, value) {
 
 function build() {
   const root = layer();
-  for (const { el } of _els) el.remove();
-  _els.length = 0;
-  const widgets = [];
-  for (const f of _form.fields) {
-    for (const w of f.widgets) widgets.push({ f, w });
-  }
-  widgets.sort((a, b) => (a.w.page - b.w.page) || (a.w.order - b.w.order));
-  for (const { f, w } of widgets) {
-    const el = makeControl(f, w);
-    el.classList.add('form-field');
-    el.dataset.field = f.name;
-    root.appendChild(el);
-    _els.push({ el, field: f, widget: w });
-  }
+  populateControlList(paneClip(root, 'left'), _els, 'left');
+  clearControlList(_rightEls);
   refreshAll();
   positionFormOverlays();
 }
@@ -210,18 +238,22 @@ export function applyValue(name, value, reason = 'form_value') {
 }
 
 function refreshField(name, except = null) {
-  for (const it of _els) {
-    if (it.field.name === name && it.el !== except) refreshControl(it);
-  }
-  for (const it of _els) {
-    if (it.field.name === name) markPending(it);
+  for (const list of [_els, _rightEls]) {
+    for (const it of list) {
+      if (it.field.name === name && it.el !== except) refreshControl(it);
+    }
+    for (const it of list) {
+      if (it.field.name === name) markPending(it);
+    }
   }
 }
 
 function refreshAll() {
-  for (const it of _els) {
-    refreshControl(it);
-    markPending(it);
+  for (const list of [_els, _rightEls]) {
+    for (const it of list) {
+      refreshControl(it);
+      markPending(it);
+    }
   }
 }
 
@@ -252,16 +284,10 @@ export function noteSaved() {
   setTimeout(refreshAll, 400);
 }
 
-/** Follow pan and zoom (called from the viewport's change callback). */
-export function positionFormOverlays() {
-  const vp = getViewport();
-  const root = $('formLayer');
-  if (!root) return;
-  root.classList.toggle('hidden', !isFillMode() || !vp);
-  if (!isFillMode() || !vp) return;
-  const pane = 'left';
-  const z = vp.zoom;
-  for (const { el, field, widget } of _els) {
+function positionPaneOverlays(list, pane, vp, clipSplit) {
+  const z = (pane === 'right' && vp.splitMode) ? (vp.rightZoom || vp.zoom) : vp.zoom;
+  const bounds = clipSplit ? vp.getPaneBounds(pane) : null;
+  for (const { el, field, widget } of list) {
     const pl = vp.getPageLayout(widget.page);
     if (!pl) {
       el.style.display = 'none';
@@ -270,18 +296,23 @@ export function positionFormOverlays() {
     const [sx, sy] = vp.worldToScreen(pl.x + widget.x, pl.y + widget.y, pane);
     const w = widget.w * z;
     const h = widget.h * z;
+    if (bounds && (sx + w < bounds.x || sx > bounds.x + bounds.width)) {
+      el.style.display = 'none';
+      continue;
+    }
+    const relX = bounds ? (sx - bounds.x) : sx;
     el.style.display = '';
     if (field.kind === 'checkbox' || field.kind === 'radio') {
       // the visible box is the widget; the hit area grows to 44 px
       const hw = Math.max(MIN_TARGET, w);
       const hh = Math.max(MIN_TARGET, h);
-      el.style.left = `${sx - (hw - w) / 2}px`;
+      el.style.left = `${relX - (hw - w) / 2}px`;
       el.style.top = `${sy - (hh - h) / 2}px`;
       el.style.width = `${hw}px`;
       el.style.height = `${hh}px`;
       el.style.setProperty('--box', `${Math.max(6, Math.min(w, h))}px`);
     } else {
-      el.style.left = `${sx}px`;
+      el.style.left = `${relX}px`;
       el.style.top = `${sy}px`;
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
@@ -290,6 +321,45 @@ export function positionFormOverlays() {
       el.style.color = `rgb(${field.color.map(c => Math.round(c * 255)).join(',')})`;
       if (field.comb && field.max_len) el.style.letterSpacing = `${Math.max(0, (w / field.max_len) - size * z * 0.6)}px`;
     }
+  }
+}
+
+/** Follow pan and zoom (called from the viewport's change callback). */
+export function positionFormOverlays() {
+  const vp = getViewport();
+  const root = $('formLayer');
+  if (!root) return;
+  root.classList.toggle('hidden', !isFillMode() || !vp);
+  if (!isFillMode() || !vp) return;
+  const leftClip = paneClip(root, 'left');
+  const rightClip = paneClip(root, 'right');
+  if (vp.splitMode) {
+    const lb = vp.getPaneBounds('left');
+    leftClip.style.left = `${lb.x}px`;
+    leftClip.style.width = `${lb.width}px`;
+    leftClip.style.display = '';
+    const rb = vp.getPaneBounds('right');
+    rightClip.style.left = `${rb.x}px`;
+    rightClip.style.width = `${rb.width}px`;
+    rightClip.style.display = '';
+  } else {
+    leftClip.style.left = '0px';
+    leftClip.style.width = '100%';
+    leftClip.style.display = '';
+    rightClip.style.display = 'none';
+  }
+  positionPaneOverlays(_els, 'left', vp, !!vp.splitMode);
+  if (vp.splitMode) {
+    if (_rightEls.length === 0 && _form.fields.length > 0) {
+      populateControlList(rightClip, _rightEls, 'right');
+      for (const it of _rightEls) {
+        refreshControl(it);
+        markPending(it);
+      }
+    }
+    positionPaneOverlays(_rightEls, 'right', vp, true);
+  } else if (_rightEls.length > 0) {
+    clearControlList(_rightEls);
   }
 }
 

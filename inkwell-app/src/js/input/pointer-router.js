@@ -414,6 +414,11 @@ export function attachPointerHandlers(wetCanvas) {
         const pop = $('textSelectionPopover');
         if (pop) pop.classList.add('hidden');
       }
+      // A pure click unselects, but its anchor must survive: the next
+      // pointerdown reads its time and clickCount to detect a double/triple click.
+      if (anchor && anchor.clickCount === 1 && !state.textSelection) {
+        state.textSelectAnchor = anchor;
+      }
       compositor.redrawAll();
     }
     try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}

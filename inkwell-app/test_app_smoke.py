@@ -3388,6 +3388,53 @@ with sync_playwright() as pw:
       out.reopened = back.map(s => s.shape.kind).sort();
       const r2 = back.find(s => s.shape.kind === 'rect');
       out.reopenedStyle = !!r2 && Array.isArray(r2.shape.fill) && r2.shape.cornerRadius > 0 && r2.points[0].sk === 'rect';
+
+      // 7. Endpoint vertex handle drag on arrow + undo; colour pickers; convert-to-shape command.
+      const overlays = await import('./js/render/overlays.js');
+      const arrow = back.find(s => s.shape.kind === 'arrow');
+      window.state.selectedStrokes = [arrow];
+      popovers.updateLassoSelectionPopover();
+      const av1x0 = arrow.points[1].x, av1y0 = arrow.points[1].y;
+      const vp0 = vp.worldToScreen(pl.x + av1x0, pl.y + av1y0, 'left');
+      const vHandle = overlays.getSelectionHandleAt(vp0[0], vp0[1], window.state, vp, 'left');
+      out.vertexHandleHit = !!vHandle && vHandle.name === 'vertex' && vHandle.vertexIndex === 1;
+      const vp1 = at(pl.x + av1x0 + 30, pl.y + av1y0 + 15);
+      lasso.onLassoDown(ev(vp0[0], vp0[1], 1), [pl.x + av1x0, pl.y + av1y0], vp0, 'left', vp);
+      lasso.onLassoMove(ev(vp1.screen[0], vp1.screen[1], 1), vp1.world, vp1.screen, 'left', vp);
+      lasso.onLassoUp(ev(vp1.screen[0], vp1.screen[1], 0), vp);
+      await new Promise(r => setTimeout(r, 20));
+      out.vertexMoved = Math.abs(arrow.points[1].x - (av1x0 + 30)) < 1e-6 && Math.abs(arrow.points[1].y - (av1y0 + 15)) < 1e-6;
+      window.documentOps.performUndo();
+      out.vertexUndo = Math.abs(arrow.points[1].x - av1x0) < 1e-6 && Math.abs(arrow.points[1].y - av1y0) < 1e-6;
+
+      window.state.selectedStrokes = [r2];
+      popovers.updateLassoSelectionPopover();
+      const sCol = document.getElementById('inputShapeStrokeColor');
+      const fCol = document.getElementById('inputShapeFillColor');
+      sCol.value = '#ef4444'; sCol.dispatchEvent(new Event('change'));
+      fCol.value = '#10b981'; fCol.dispatchEvent(new Event('change'));
+      await new Promise(r => setTimeout(r, 20));
+      out.colorPickersApplied = r2.rgb[0] > 0.85 && Array.isArray(r2.shape.fill) && r2.shape.fill[1] > 0.6;
+
+      const fhPts = Array.from({ length: 12 }, (_, i) => ({ x: 40 + i * 10, y: 380, p: 0.5 }));
+      const fh = window.documentOps.addStroke({ id: 'fh_line', kind: 'pen', rgb: [0, 0, 0], base_width: 2, sheet: 0, points: fhPts }, { recordHistory: true });
+      window.state.selectedStrokes = [fh];
+      await window.commands.execute('edit.convertToShape');
+      await new Promise(r => setTimeout(r, 20));
+      const converted = window.state.strokes.find(s => !s.deleted && s.shape && s.id !== fh.id && s.shape.kind === 'line' && !back.includes(s));
+      out.convertedToShape = fh.deleted === true && !!converted;
+      window.documentOps.performUndo();
+      out.convertUndo = fh.deleted === false && converted && converted.deleted === true;
+
+      const hlPts = Array.from({ length: 12 }, (_, i) => ({ x: 40 + i * 10, y: 410, p: 0.5 }));
+      const hl = window.documentOps.addStroke({ id: 'hl_line', kind: 'highlighter', rgb: [0.98, 0.85, 0.25], base_width: 14, sheet: 0, points: hlPts }, { recordHistory: true });
+      window.state.selectedStrokes = [hl];
+      await window.commands.execute('edit.convertToShape');
+      await new Promise(r => setTimeout(r, 20));
+      const convertedHl = window.state.strokes.find(s => !s.deleted && s.shape && s.id !== hl.id && s.shape.kind === 'line' && !back.includes(s) && s !== converted);
+      out.convertedHlTranslucent = !!convertedHl && convertedHl.shape.opacity > 0.2 && convertedHl.shape.opacity < 0.6;
+      window.documentOps.performUndo();
+
       window.toolManager.setTool('pen');
       window.state.selectedStrokes = [];
       window.documentOps.setDocument({ pageInfos: window.state.pageInfos, strokes: [], images: [], textObjects: [], bookmarks: [] });
@@ -3411,6 +3458,10 @@ with sync_playwright() as pw:
     check("save sends shapes as ShapeObjects; reopening restores kind and style",
           s["savedShapes"] == ["arrow", "ellipse", "line", "rect"] and s["noShapeStrokes"]
           and s["reopened"] == ["arrow", "ellipse", "line", "rect"] and s["reopenedStyle"], f"res={s}")
+    check("vertex handles reshape endpoints with undo; color pickers and convert-to-shape work",
+          s["vertexHandleHit"] and s["vertexMoved"] and s["vertexUndo"]
+          and s["colorPickersApplied"] and s["convertedToShape"] and s["convertUndo"]
+          and s["convertedHlTranslucent"], f"res={s}")
 
     # -------------------------------------------------------------
     # T34: PDF form filling (Plan 096)
@@ -3480,12 +3531,38 @@ with sync_playwright() as pw:
       for (let i = 0; i < 30 && name.classList.contains('pending'); i++) await new Promise(r => setTimeout(r, 100));
       out.clearedAfterSave = !name.classList.contains('pending');
 
-      // controls follow zoom
+      // controls follow zoom and split view
       const vp = getViewport();
       const w0 = name.getBoundingClientRect().width;
       vp.setZoom ? vp.setZoom(vp.zoom * 1.5) : (vp.zoom *= 1.5);
       forms.positionFormOverlays();
       out.followsZoom = Math.abs(name.getBoundingClientRect().width - w0 * 1.5) < 2;
+
+      vp.toggleSplitMode();
+      forms.positionFormOverlays();
+      const rightName = document.querySelector('#formLayer .form-field[data-pane="right"][data-field="name"]');
+      const leftClip = document.querySelector('#formLayer .form-pane-clip[data-pane="left"]');
+      const rightClip = document.querySelector('#formLayer .form-pane-clip[data-pane="right"]');
+      const formLayerZ = Number(getComputedStyle(document.getElementById('formLayer')).zIndex || 0);
+      const dividerZ = Number(getComputedStyle(document.getElementById('splitDivider')).zIndex || 0);
+      out.splitRightShown = !!rightName;
+      out.splitClipped = !!leftClip && !!rightClip
+        && getComputedStyle(leftClip).overflow === 'hidden'
+        && getComputedStyle(rightClip).overflow === 'hidden'
+        && Math.abs(leftClip.getBoundingClientRect().width - vp.getPaneBounds('left').width) < 2
+        && Math.abs(rightClip.getBoundingClientRect().width - vp.getPaneBounds('right').width) < 2
+        && formLayerZ < dividerZ;
+      if (rightName) {
+        rightName.value = 'SplitEdit';
+        rightName.dispatchEvent(new Event('input'));
+        await new Promise(r => setTimeout(r, 10));
+        out.splitSynced = name.value === 'SplitEdit';
+      } else {
+        out.splitSynced = false;
+      }
+      vp.toggleSplitMode();
+      forms.positionFormOverlays();
+      out.splitCleaned = !document.querySelector('#formLayer .form-field[data-pane="right"]');
 
       forms.clearForm();
       document.querySelectorAll('.toast').forEach(t => t.remove());
@@ -3503,6 +3580,8 @@ with sync_playwright() as pw:
     check("form edits undo and redo, journalled each way", f["undo"] and f["redo"], f"res={f}")
     check("after a save the page rendering shows values (no covers); controls follow zoom",
           f["clearedAfterSave"] and f["followsZoom"], f"res={f}")
+    check("split view renders synced right-pane form overlays and cleans them up",
+          f["splitRightShown"] and f["splitClipped"] and f["splitSynced"] and f["splitCleaned"], f"res={f}")
 
     # -------------------------------------------------------------
     # T35: Infinite canvas pages (Plan 097)
@@ -3551,6 +3630,33 @@ with sync_playwright() as pw:
       out.insertBeforeCanvas = inserts.length === 1 && inserts[0].index === 2 && window.state.pageInfos[3].canvas === true;
       out.canvasOption = !!document.querySelector('#insertPaperSizeSelect option[value="canvas"]');
 
+      // adding a canvas page is undoable and redoable, and undo of middle canvas delete preserves index
+      const addedIndices = [];
+      stub.add_canvas_page = async (a) => {
+        addedIndices.push(a && a.index !== undefined ? a.index : null);
+        return { page_index: a && a.index !== undefined ? a.index : 0, width_pt: 595, height_pt: 842, template: 'dot', canvas: true };
+      };
+      stub.delete_page = async () => null;
+      window.documentOps.setDocument({ pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }, { page_index: 1, width_pt: 595, height_pt: 842 }],
+        strokes: [], images: [], textObjects: [], bookmarks: [] });
+      getViewport().updateDocumentLayout(window.state.pageInfos);
+      await window.commands.execute('page.addCanvas');
+      const lenWithCanvas = window.state.pageInfos.length;
+      window.documentOps.performUndo();
+      await new Promise(r => setTimeout(r, 80));
+      const lenAfterUndo = window.state.pageInfos.length;
+      window.documentOps.performRedo();
+      await new Promise(r => setTimeout(r, 80));
+      await window.commands.execute('page.addCanvas');
+      window.documentOps.deletePageAtIndex(2, { recordHistory: true });
+      await new Promise(r => setTimeout(r, 40));
+      addedIndices.length = 0;
+      window.documentOps.performUndo();
+      await new Promise(r => setTimeout(r, 80));
+      out.canvasUndoRedo = lenWithCanvas === 3 && lenAfterUndo === 2
+        && window.state.pageInfos.length === 4 && window.state.pageInfos[2].canvas === true
+        && addedIndices[0] === 2;
+
       stub.render_tile = realTile;
       stub.get_page_text_data = stub.get_page_text_data_orig;
       window.documentOps.setDocument({ pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }, { page_index: 1, width_pt: 595, height_pt: 842 }],
@@ -3565,6 +3671,7 @@ with sync_playwright() as pw:
     check("a canvas page asks for no PDF tiles or text", c["noCanvasTiles"] and c["noCanvasText"], f"res={c}")
     check("drawing near a canvas page's edge grows it", c["grew"], f"res={c}")
     check("a PDF page inserted at the end goes before the canvas pages", c["insertBeforeCanvas"], f"res={c}")
+    check("adding a canvas page can be undone and redone", c["canvasUndoRedo"], f"res={c}")
 
     # -------------------------------------------------------------
     # T36: First run, diagnostics, updates (Plan 098)
@@ -3600,7 +3707,7 @@ with sync_playwright() as pw:
       stub.install_update = async () => { installs.push(1); return null; };
       const upd = await import('./js/app/updates.js');
       await upd.checkForUpdates({ force: true });
-      const offer = Array.from(document.querySelectorAll('.toast')).find(t => /0\.3\.1 is available/.test(t.textContent));
+      const offer = Array.from(document.querySelectorAll('.toast')).find(t => /0\\.3\\.1 is available/.test(t.textContent));
       out.offered = !!offer && !!offer.querySelector('.toast-action');
       window.state.currentDocPath = '/tmp/x.pdf';
       window.state.isDirty = true;

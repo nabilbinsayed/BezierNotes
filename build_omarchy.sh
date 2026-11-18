@@ -75,9 +75,9 @@ cd "$SCRIPT_DIR/inkwell-app/src-tauri"
 cargo build --release
 echo -e "${GREEN}✓ Tauri release binary compiled successfully.${RESET}"
 
-# Also make sure debug target has updated libpdfium
-mkdir -p "$SCRIPT_DIR/inkwell-app/src-tauri/target/release"
-cp -u "$PDFIUM_BIN" "$SCRIPT_DIR/inkwell-app/src-tauri/target/release/libpdfium.so" 2>/dev/null || true
+# Also make sure release target has updated libpdfium
+mkdir -p "$SCRIPT_DIR/target/release"
+cp -u "$PDFIUM_BIN" "$SCRIPT_DIR/target/release/libpdfium.so" 2>/dev/null || true
 
 # 5. Install Desktop Entry and Icons
 echo -e "\n${BOLD}[5/6] Installing desktop launcher & icons...${RESET}"
@@ -121,10 +121,10 @@ fi
 echo -e "\n${BOLD}[6/6] Checking Hyprland window rules...${RESET}"
 HYPR_CONF="$HOME/.config/hypr/hyprland.lua"
 if [ -f "$HYPR_CONF" ]; then
-    if grep -q "dev\.inkwell\.app" "$HYPR_CONF" || grep -q "inkwell-app" "$HYPR_CONF" || grep -q "BezierNotes" "$HYPR_CONF"; then
+    if grep -q "dev\.inkwell\.app" "$HYPR_CONF" || grep -q "inkwell-app" "$HYPR_CONF" || grep -q "BezierNotes" "$HYPR_CONF" || grep -q "beziernotes" "$HYPR_CONF"; then
         echo -e "${GREEN}✓ Hyprland opacity rule is already present in $HYPR_CONF.${RESET}"
     else
-        echo -e "\n-- BezierNotes PDF-Native Ink Annotator\no.window(\"^(BezierNotes|Inkwell|inkwell-app|dev\\\\.inkwell\\\\.app)$\", { tag = \"-default-opacity\", opacity = \"1.0 1.0\" })" >> "$HYPR_CONF"
+        echo -e "\n-- BezierNotes PDF-Native Ink Annotator\no.window(\"^(BezierNotes|beziernotes|Inkwell|inkwell-app|dev\\\\.inkwell\\\\.app)$\", { tag = \"-default-opacity\", opacity = \"1.0 1.0\" })" >> "$HYPR_CONF"
         echo -e "${GREEN}✓ Added full-opacity window rule to $HYPR_CONF.${RESET}"
     fi
 else

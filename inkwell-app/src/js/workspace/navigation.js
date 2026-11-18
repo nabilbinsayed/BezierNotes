@@ -5,6 +5,7 @@
 
 import { state, emit } from '../core/state.js';
 import * as compositor from '../render/compositor.js';
+import * as forms from './forms.js';
 
 const _navHistory = [];
 let _navIndex = -1;
@@ -53,6 +54,7 @@ export function goToPage(pageIdx, pane = 'left', viewport = null, recordNav = tr
   if (viewport && viewport.splitMode) {
     emit('activePagesChanged', { left: state.leftSheet, right: state.rightSheet });
   }
+  forms.positionFormOverlays();
   compositor.scheduleRedrawTiles();
   compositor.redrawAll();
 }
@@ -112,6 +114,7 @@ export function fitPageInPanes(viewport, stageRect, piLeft = state.pageInfos[sta
   if (typeof window !== 'undefined' && typeof window.emitZoomChanged === 'function') {
     window.emitZoomChanged(viewport);
   }
+  forms.positionFormOverlays();
   compositor.scheduleRedrawTiles();
   compositor.redrawAll();
 }

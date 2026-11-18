@@ -7,7 +7,7 @@ Stress tests:
 5. Rapid tool switching fuzzing (100 rapid switches, mid-stroke tool switches, laser lifecycle, modal overlap).
 6. Console hygiene & zero unexpected error logs.
 """
-import math, pathlib, random, sys, time
+import math, pathlib, random, shutil, sys, time
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -21,16 +21,20 @@ def check(name, cond, note=""):
     print(f"  [{status}] {name}" + (f"   {note}" if note else ""), flush=True)
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(
-        headless=True,
-        args=[
+    chrome_bin = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("chrome")
+    launch_opts = {
+        "headless": True,
+        "args": [
             "--allow-file-access-from-files",
             "--force-device-scale-factor=1",
             "--no-sandbox",
             "--disable-gpu",
             "--disable-dev-shm-usage"
         ]
-    )
+    }
+    if chrome_bin:
+        launch_opts["executable_path"] = chrome_bin
+    b = pw.chromium.launch(**launch_opts)
     ctx = b.new_context(
         viewport={"width": 1360, "height": 860},
         permissions=["clipboard-read", "clipboard-write"]
@@ -42,9 +46,11 @@ with sync_playwright() as pw:
       render_tile: async (args) => {
         const rect = (args && args.rect) || [0, 0, 256, 256];
         const px = (args && args.px) || 256;
-        const rw = rect[2] - rect[0];
-        const rh = rect[3] - rect[1];
-        const scale = px / Math.max(rw, rh);
+        // Mirrors render_tile in src-tauri/src/commands/render.rs (512pt base span).
+        const rw = Math.max(1.0, rect[2] - rect[0]);
+        const rh = Math.max(1.0, rect[3] - rect[1]);
+        const baseSpan = (rw <= 512.0 && rh <= 512.0) ? 512.0 : Math.max(rw, rh);
+        const scale = px / baseSpan;
         const tileW = Math.round(rw * scale) || 1;
         const tileH = Math.round(rh * scale) || 1;
         return new Array(tileW * tileH * 4).fill(128);
@@ -212,15 +218,15 @@ with sync_playwright() as pw:
     check("releasing Space after repeat switches or reverts cleanly",
           pg.evaluate("window.state.activeTool !== 'pan' && !window.state.isSpacePressed"))
 
-    # 1.3 Spacebar hold >= 250ms with NO drag reverts to toolBefore (does not toggle)
+    # 1.3 Spacebar hold >= 350ms (Plan 060 tap threshold) with NO drag reverts to toolBefore
     pg.evaluate("window.toolManager.setTool('pen')")
     pg.evaluate("window.toolManager.setTool('rect')")
     pg.keyboard.down("Space")
-    pg.wait_for_timeout(320) # hold > 250ms
+    pg.wait_for_timeout(450) # hold > 350ms
     pg.keyboard.up("Space")
     pg.wait_for_timeout(50)
     tool_after_pure_hold = pg.evaluate("window.state.activeTool")
-    check("Space hold >=250ms with NO drag reverts to toolBefore (rect)",
+    check("Space hold >=350ms with NO drag reverts to toolBefore (rect)",
           tool_after_pure_hold == "rect", f"tool={tool_after_pure_hold}")
 
     # 1.4 Spacebar hold with small jitter (<2px drag) does not count as pan
@@ -480,7 +486,7 @@ with sync_playwright() as pw:
                         hitEl.classList.contains('nav-cluster-btn') ||
                         hitEl.classList.contains('tab-add-btn') ||
                         hitEl.closest('.header-cluster') ||
-                        hitEl.closest('.zoom-dock') ||
+                        hitEl.closest('.zoom-control-dock') ||
                         hitEl.closest('.top-header') ||
                         hitEl.closest('.nav-cluster')
                     ))

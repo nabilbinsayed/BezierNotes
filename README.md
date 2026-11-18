@@ -106,15 +106,28 @@ Pre-compiled standalone packages and installers are available directly on the **
 
 | Platform | Package / Format | Instructions |
 |---|---|---|
-| **Windows** | **Installer (`.exe` / `.msi`)** | Run `BezierNotes_<version>_x64-setup.exe` (or `.msi`) for desktop integration. |
+| **Windows** | **Installer (`.exe`)** | Run `BezierNotes_<version>_x64-setup.exe` for desktop integration. |
 | **Windows** | **Portable (`.zip`)** | Extract `inkwell-windows-x64-portable.zip` and run `Launch BezierNotes.bat`. Zero installation required. |
-| **Linux (Universal)** | **AppImage (`.AppImage`)** | Download `BezierNotes_<version>_amd64.AppImage`, run `chmod +x`, and launch. Compatible with Ubuntu, Fedora, Arch, openSUSE. |
-| **Linux (Ubuntu / Debian)** | **Debian Package (`.deb`)** | Install via `sudo dpkg -i inkwell_*.deb`. |
+| **Linux (Universal)** | **AppImage (`.AppImage`)** | Download `BezierNotes_<version>_amd64.AppImage`, run `chmod +x`, and launch. |
+| **Linux (Ubuntu / Debian)** | **Debian Package (`.deb`)** | Install via `sudo apt install ./BezierNotes_*.deb`. |
 | **Linux (Fedora / RHEL)** | **RPM Package (`.rpm`)** | Install via `sudo dnf install ./inkwell-*.rpm`. |
 | **Linux (Portable)** | **Tarball (`.tar.gz`)** | Extract `inkwell-linux-x64-portable.tar.gz` and execute `./Launch BezierNotes.sh`. |
 
 > [!TIP]
 > All pre-compiled releases include bundled PDFium dynamic libraries and cryptographic checksums (`SHA256SUMS.txt`).
+
+### Which file do I pick?
+
+- **Windows:** the `-setup.exe` installer. Use the portable `.zip` only if you can't install programs.
+- **Linux:** the AppImage works on most distributions with no install. Use the `.deb` on Ubuntu or Debian, the `.rpm` on Fedora, or the Arch package from the AUR.
+
+Nothing else is needed. You don't install .NET or any other runtime, and PDFium is included.
+
+### Updating
+
+- **From 0.3.0 on:** the app checks for updates once a day. When one is ready it shows a "Restart to install" prompt. It never restarts on its own, and it saves your open documents first.
+- **From 0.2.0 or earlier:** there is no updater yet, so install the new version once by downloading it from the Releases page and running it over the old one. Your settings, colours, saved signatures and shortcuts are kept.
+- **Help → Check for Updates** tells you whether updates are set up for your build.
 
 ---
 

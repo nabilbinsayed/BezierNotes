@@ -56,6 +56,14 @@ The architecture is partitioned into:
 | F30 | Dual-Mode Vector Eraser | Whole-stroke erase plus a partial eraser that splits strokes into exact vector fragments around the eraser disc, as one atomic undo step | M6 | Plan 084 |
 | F31 | Smart PDF Export | All / annotated-only / current / custom page ranges with editable or flattened (read-only) vector output, without mutating the live session | M6 | Plan 085 |
 | F32 | External Change Guard | On-disk stamp tracking plus a non-destructive "changed on disk" banner whose reload keeps unsaved annotations | M6 | Plan 086 |
+| F33 | Conformance & Xref-Stream Incremental Save | Native `/XRef` object-stream reader/writer with garbage collection on compacted rewrites and PDF conformance suite | M7 | Plans 087, 088 |
+| F34 | Unicode Vector Text Notes | Glyph-shaped vector appearance streams for Latin, Cyrillic, Bangla and emoji text annotations | M7 | Plan 089 |
+| F35 | Policy Autosave, Safe Close & Conflict Merge | FlushPolicy-driven autosave, Cancel-safe close dialog, Keep mine / Save a copy banner, Lamport CRDT sidecar v2 & union merge | M7 | Plans 090–092 |
+| F36 | Latency Harness & Gate | Measured ink latency harness (`perf/baseline.json`), HUD & pan-invariant wet stroke rasterisation | M7 | Plan 094 |
+| F37 | Parametric Vector Shapes | Native PDF Square/Circle/Line/Polygon/PolyLine annotations with endpoint handles, fill/stroke color pickers & convert-to-shape | M7 | Plan 095 |
+| F38 | AcroForm Field Filling | Interactive text, checkbox, radio & choice field overlays across single and split views, persisted to PDF | M7 | Plan 096 |
+| F39 | Infinite Canvas Sheets | Unbounded dotted/ruled canvas sheets with undo/redo, page-subset export & PDF materialisation on save | M7 | Plan 097 |
+| F40 | Release Engineering & Diagnostics | Cross-platform bundles, diagnostics log export, auto-updater plumbing & first-run cards | M7 | Plan 098 |
 
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
@@ -66,7 +74,7 @@ The architecture is partitioned into:
 | M4 | Review, Signing, Presentation & Smoothness | Annotation review, signature/stamp studio, presentation mode, lazy thumbnails, interaction polish (F19-F23) | M1-M3 | DONE |
 | M5 | Instant Document Loading | Profiled and removed PDF open-path stalls; first page + adjacent-page prefetch (F24) | M1-M4 | DONE |
 | M6 | Extreme Smoothness & Evolution | Non-blocking compositor with offscreen dry cache, incremental wet-stroke chunking, zero-copy tile/text pipeline, AABB hit-testing, hold-to-snap shapes, partial vector eraser, smart PDF export and an external-change guard (F25-F32) | M1-M5 | DONE |
-| M7 | Format Integrity, Multi-Device Merge & v1.0 | Wave 087–098 (see `plans/README.md`): conformance harness, native xref-stream saves with bounded growth, Unicode text notes, decomposition, spec autosave, CRDT sidecar and conflict-copy merge, latency gate, v1.0 release; then parametric shapes, AcroForms, infinite canvas | M1-M6 | IN PROGRESS (087–090, 093 done) |
+| M7 | Format Integrity, Multi-Device Merge & v1.0 | Wave 087–098 (see `plans/README.md`): conformance harness, native xref-stream saves with bounded growth, Unicode text notes, decomposition, spec autosave, CRDT sidecar and conflict-copy merge, latency gate, v1.0 release, parametric shapes, AcroForms, infinite canvas (F33-F40) | M1-M6 | DONE (087–098) |
 
 ## Interface Contracts
 ### `toolManager` ↔ `state`

@@ -92,3 +92,34 @@ export function fromBackendShape(o) {
 export function cloneShape(d) {
   return d ? JSON.parse(JSON.stringify(d)) : d;
 }
+
+/**
+ * Build a parametric shape stroke from recognized geometry (`{ kind, corners, points }`)
+ * and control/outline samples (`pts`). Reused by hold-to-snap and Convert to Shape.
+ */
+export function recognizedToShapeStroke({ id, sheet = 0, rgb = [0.08, 0.09, 0.14], width = 1.6, opacity = 1, pts, recognized }) {
+  if (!recognized || !Array.isArray(pts) || pts.length < 2) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  let kind, points;
+  if (recognized.kind === 'line') {
+    kind = 'line';
+    points = [[pts[0].x, pts[0].y], [pts[pts.length - 1].x, pts[pts.length - 1].y]];
+  } else if (recognized.kind === 'rect' || recognized.kind === 'ellipse') {
+    kind = recognized.kind;
+    points = [[cx, cy], [maxX, cy], [cx, maxY]];
+  } else if (recognized.kind === 'triangle' && Array.isArray(recognized.corners) && recognized.corners.length >= 3) {
+    kind = 'polygon';
+    points = recognized.corners.slice(0, 3).map(c => [c.x !== undefined ? c.x : c[0], c.y !== undefined ? c.y : c[1]]);
+  } else {
+    return null;
+  }
+  return makeShapeStroke({ id, kind, sheet, points, rgb, width, opacity });
+}

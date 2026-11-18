@@ -17,24 +17,50 @@ fn refuse_canvas(state: &AppState, index: usize, what: &str) -> Result<(), Strin
     Ok(())
 }
 
-/// Append an infinite canvas page (Plan 097). Its content is tiled into
-/// ordinary pages when the document is saved.
-#[tauri::command]
-pub async fn add_canvas_page(seq: Option<u64>, state: State<'_, AppState>) -> Result<PageInfo, String> {
-    let seq = journal_seq(state.inner(), seq);
+/// Append or insert an infinite canvas page (Plan 097 / Wave 0). Its content
+/// is tiled into ordinary pages when the document is saved.
+pub(crate) fn add_canvas_page_inner(
+    index: Option<usize>,
+    seq: u64,
+    state: &AppState,
+) -> Result<PageInfo, String> {
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let info = {
+    let (info, target, appended) = {
         let mut g = state.doc.lock().unwrap();
         let doc = g.as_mut().ok_or("No document open")?;
-        doc.sheets.push(inkwell_core::doc::Sheet::canvas());
-        let i = doc.sheets.len() - 1;
-        canvas_page_info(i, &doc.sheets[i])
+        let pdf_count = doc
+            .sheets
+            .iter()
+            .filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas)
+            .count();
+        let target = index.unwrap_or(doc.sheets.len());
+        if target < pdf_count || target > doc.sheets.len() {
+            return Err("Canvas pages must remain after bounded PDF pages.".to_string());
+        }
+        let appended = target == doc.sheets.len();
+        doc.sheets.insert(target, inkwell_core::doc::Sheet::canvas());
+        (canvas_page_info(target, &doc.sheets[target]), target, appended)
     };
     if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::CanvasAdded, seq));
+        let entry = if appended {
+            WalEntry::CanvasAdded
+        } else {
+            WalEntry::CanvasInserted { index: target }
+        };
+        let _ = tx.send(WalOp::Append(entry, seq));
     }
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(info)
+}
+
+#[tauri::command]
+pub async fn add_canvas_page(
+    index: Option<usize>,
+    seq: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<PageInfo, String> {
+    let seq = journal_seq(state.inner(), seq);
+    add_canvas_page_inner(index, seq, state.inner())
 }
 
 #[tauri::command]
@@ -517,4 +543,42 @@ pub async fn reorder_page(
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_canvas_page_inserts_at_requested_index_after_pdf_pages() {
+        let state = AppState::default();
+        let mut doc = inkwell_core::doc::Document::for_pdf(1);
+        let mut s2 = inkwell_core::doc::Sheet::canvas();
+        s2.template = Some("grid".to_string());
+        doc.sheets.push(s2);
+        *state.doc.lock().unwrap() = Some(doc);
+
+        let info = add_canvas_page_inner(Some(1), 1, &state).unwrap();
+        assert_eq!(info.page_index, 1);
+        assert!(info.canvas);
+
+        let g = state.doc.lock().unwrap();
+        let sheets = &g.as_ref().unwrap().sheets;
+        assert_eq!(sheets.len(), 3);
+        assert_eq!(sheets[0].kind, inkwell_core::SheetKind::BoundedPage { source_pdf_page: 0 });
+        assert_eq!(sheets[1].kind, inkwell_core::SheetKind::FreeCanvas);
+        assert_eq!(sheets[1].template.as_deref(), Some("dot"));
+        assert_eq!(sheets[2].kind, inkwell_core::SheetKind::FreeCanvas);
+        assert_eq!(sheets[2].template.as_deref(), Some("grid"));
+    }
+
+    #[test]
+    fn add_canvas_page_rejects_index_before_pdf_pages() {
+        let state = AppState::default();
+        let doc = inkwell_core::doc::Document::for_pdf(2);
+        *state.doc.lock().unwrap() = Some(doc);
+
+        let err = add_canvas_page_inner(Some(1), 1, &state).unwrap_err();
+        assert!(err.contains("after bounded PDF pages"));
+    }
 }

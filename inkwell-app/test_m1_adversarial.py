@@ -9,7 +9,7 @@ Exhaustively tests:
 7. Text Layer IPC Failure Graceful Degradation (get_page_text_data rejects with error)
 8. Exhaustive 9-Tool State Transition Matrix & History Tracking
 """
-import math, pathlib, sys, time
+import math, pathlib, shutil, sys, time
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -29,16 +29,20 @@ def record(name, condition, detail=""):
 
 def run_adversarial_suite():
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(
-            headless=True,
-            args=[
+        chrome_bin = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("chrome")
+        launch_opts = {
+            "headless": True,
+            "args": [
                 "--allow-file-access-from-files",
                 "--force-device-scale-factor=1",
                 "--no-sandbox",
                 "--disable-gpu",
                 "--disable-dev-shm-usage"
             ]
-        )
+        }
+        if chrome_bin:
+            launch_opts["executable_path"] = chrome_bin
+        browser = pw.chromium.launch(**launch_opts)
         ctx = browser.new_context(
             viewport={"width": 1400, "height": 900},
             permissions=["clipboard-read", "clipboard-write"]
@@ -161,9 +165,11 @@ def run_adversarial_suite():
           render_tile: async (args) => {
             const rect = (args && args.rect) || [0, 0, 256, 256];
             const px = (args && args.px) || 256;
-            const rw = rect[2] - rect[0];
-            const rh = rect[3] - rect[1];
-            const scale = px / Math.max(rw, rh);
+            // Mirrors render_tile in src-tauri/src/commands/render.rs (512pt base span).
+            const rw = Math.max(1.0, rect[2] - rect[0]);
+            const rh = Math.max(1.0, rect[3] - rect[1]);
+            const baseSpan = (rw <= 512.0 && rh <= 512.0) ? 512.0 : Math.max(rw, rh);
+            const scale = px / baseSpan;
             const tileW = Math.round(rw * scale) || 1;
             const tileH = Math.round(rh * scale) || 1;
             return new Array(tileW * tileH * 4).fill(255);
@@ -433,19 +439,26 @@ def run_adversarial_suite():
                oob_res and "Third line" in oob_res["text"],
                f"selected='{oob_res['text'] if oob_res else None}'")
 
-        # 3.5 Hit testing far outside page bounds
+        # 3.5 Hit testing far outside page bounds. Plan 073 (BUG-VP-10): by
+        # default a click far in the blank margin returns null instead of
+        # snapping to a line edge; with an unbounded maxDist it clamps.
         print("  -> Testing hit-test coordinates at extreme distances (-5000, 5000)...")
         far_hit = pg.evaluate("""
         import('./js/workspace/text-selection.js').then(async ts => {
           await ts.ensurePageTextData(0);
-          const leftHit = ts.findCharAndOffsetAtPageCoord(0, -5000, 50);
-          const rightHit = ts.findCharAndOffsetAtPageCoord(0, 5000, 50);
-          return { leftHit, rightHit };
+          return {
+            leftDefault: ts.findCharAndOffsetAtPageCoord(0, -5000, 50),
+            rightDefault: ts.findCharAndOffsetAtPageCoord(0, 5000, 50),
+            leftHit: ts.findCharAndOffsetAtPageCoord(0, -5000, 50, { maxDist: Infinity }),
+            rightHit: ts.findCharAndOffsetAtPageCoord(0, 5000, 50, { maxDist: Infinity }),
+          };
         })
         """)
-        record("Left out-of-bounds coordinate clamps to first char of closest line",
+        record("Far-margin coordinates return null with the default maxDist (no false snap)",
+               far_hit["leftDefault"] is None and far_hit["rightDefault"] is None)
+        record("Left out-of-bounds coordinate clamps to first char of closest line (unbounded maxDist)",
                far_hit["leftHit"] and far_hit["leftHit"]["isBefore"] is True)
-        record("Right out-of-bounds coordinate clamps to last char of closest line",
+        record("Right out-of-bounds coordinate clamps to last char of closest line (unbounded maxDist)",
                far_hit["rightHit"] and far_hit["rightHit"]["isAfter"] is True)
 
         # 3.6 Clipboard Copy Action on Selection

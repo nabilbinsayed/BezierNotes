@@ -184,9 +184,11 @@ export async function diagnosticInfo() {
   return await invokeTauri('diagnostic_info', {});
 }
 
-/** Append an infinite canvas page (Plan 097); returns its page info. */
-export async function addCanvasPage() {
-  return await invokeTauri('add_canvas_page', { seq: nextJournalSeq() });
+/** Append or insert an infinite canvas page (Plan 097 / Wave 0); returns its page info. */
+export async function addCanvasPage(index = null) {
+  const args = { seq: nextJournalSeq() };
+  if (index !== null && index !== undefined) args.index = index;
+  return await invokeTauri('add_canvas_page', args);
 }
 
 /** The open PDF's form fields (Plan 096). */

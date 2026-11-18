@@ -17,6 +17,7 @@ import * as textSelection from '../workspace/text-selection.js';
 import * as annotations from '../workspace/annotations.js';
 import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
+import * as popovers from '../ui/popovers.js';
 import * as drawers from '../ui/drawers.js';
 import * as contextMenu from '../ui/context-menu.js';
 import * as commandPalette from '../ui/command-palette.js';
@@ -186,6 +187,24 @@ export function registerCoreCommands() {
         compositor.redrawAll();
         toast.showToast('Cut to clipboard', 'info');
       }
+    },
+  });
+
+  reg.register({
+    id: 'edit.convertToShape',
+    title: 'Convert Selection to Parametric Shape',
+    category: 'Edit',
+    execute: () => {
+      const sel = state.selectedStrokes || [];
+      const created = documentOps.convertStrokesToShapes(sel);
+      if (!created.length) {
+        toast.showToast('No selected ink stroke matched a geometric shape', 'info');
+        return;
+      }
+      state.selectedStrokes = sel.filter(s => s && !s.deleted).concat(created);
+      popovers.updateLassoSelectionPopover();
+      compositor.redrawAll();
+      toast.showToast(`Converted ${created.length} stroke${created.length === 1 ? '' : 's'} to parametric shape`, 'success');
     },
   });
 

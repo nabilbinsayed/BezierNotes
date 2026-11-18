@@ -7,6 +7,7 @@
 import { state, emit } from './state.js';
 import * as history from './history.js';
 import { noteFont } from './note-font.js';
+import { recognizedToShapeStroke } from './shapes-model.js';
 
 let _mutationListener = null;
 
@@ -494,6 +495,38 @@ export function restyleShapes(shapes, change, { recordHistory = true } = {}) {
   return items.length;
 }
 
+/**
+ * Convert selected freehand ink strokes matching geometric shapes into
+ * parametric shapes as one undo step (Plan 095).
+ */
+export function convertStrokesToShapes(strokes, { recordHistory = true } = {}) {
+  const recognize = typeof window !== 'undefined' && window.Ink && window.Ink.recognizeFreehandShape;
+  if (typeof recognize !== 'function') return [];
+  const pairs = [];
+  for (const s of (strokes || [])) {
+    if (!s || s.deleted || s.shape || !Array.isArray(s.points) || s.points.length < 6) continue;
+    const w = s.base_width || s.baseWidth || 1.6;
+    const rec = recognize(s.points, w);
+    if (!rec) continue;
+    const shape = recognizedToShapeStroke({
+      sheet: s.sheet || 0,
+      rgb: s.rgb || [0.08, 0.09, 0.14],
+      width: w,
+      opacity: s.kind === 'highlighter' ? 0.42 : 1,
+      pts: rec.points,
+      recognized: rec,
+    });
+    s.deleted = true;
+    state.strokes.push(shape);
+    pairs.push({ before: s, after: shape });
+  }
+  if (!pairs.length) return [];
+  rebuildStrokesBySheet();
+  if (recordHistory) history.pushTransaction({ type: 'convert_to_shape', pairs });
+  notifyMutation('convert_to_shape', { pairs });
+  return pairs.map(p => p.after);
+}
+
 function snapshotAnnotations() {
   return {
     strokes: (state.strokes || []).slice(),
@@ -926,6 +959,14 @@ export function performUndo() {
     for (const it of tx.items) applyShapeStyle(it.stroke, it.before);
     history.pushRedo(tx);
     notifyMutation('undo_restyle_shapes', { strokes: tx.items.map(i => i.stroke) });
+  } else if (tx.type === 'convert_to_shape') {
+    for (const p of tx.pairs) {
+      p.after.deleted = true;
+      p.before.deleted = false;
+    }
+    rebuildStrokesBySheet();
+    history.pushRedo(tx);
+    notifyMutation('undo_convert_to_shape', { pairs: tx.pairs });
   } else if (tx.type === 'add_stroke' && tx.stroke) {
     tx.stroke.deleted = true;
     rebuildStrokesBySheet();
@@ -1071,6 +1112,14 @@ export function performRedo() {
     for (const it of tx.items) applyShapeStyle(it.stroke, it.after);
     history.pushUndoRaw(tx);
     notifyMutation('redo_restyle_shapes', { strokes: tx.items.map(i => i.stroke) });
+  } else if (tx.type === 'convert_to_shape') {
+    for (const p of tx.pairs) {
+      p.before.deleted = true;
+      p.after.deleted = false;
+    }
+    rebuildStrokesBySheet();
+    history.pushUndoRaw(tx);
+    notifyMutation('redo_convert_to_shape', { pairs: tx.pairs });
   } else if (tx.type === 'add_stroke' && tx.stroke) {
     tx.stroke.deleted = false;
     rebuildStrokesBySheet();

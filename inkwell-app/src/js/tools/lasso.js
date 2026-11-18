@@ -15,6 +15,7 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
   if (handle) {
     // Begin interactive transform (move, rotate, or resize handle)
     state.transformMode = handle.name;
+    state.transformVertexIndex = handle.name === 'vertex' ? handle.vertexIndex : null;
     state.transformStartPt = [ptWorld[0], ptWorld[1]];
     state.transformInitialBounds = overlays.getSelectionBounds(state, viewport);
     const ib = state.transformInitialBounds;
@@ -193,6 +194,7 @@ export function onLassoUp(e, viewport) {
     // Stationary click without drag: preserve selection if inside bounds, or select clicked object, or deselect
     if (mode === 'move' && Math.hypot(dx, dy) < 4) {
       state.transformMode = null;
+      state.transformVertexIndex = null;
       const startPt = state.transformStartPt;
       const initBounds = state.transformInitialBounds;
       state.transformStartPt = null;
@@ -244,7 +246,10 @@ export function onLassoUp(e, viewport) {
       for (const init of state.transformInitialStrokes) {
         const s = init.stroke || (state.strokes || []).find(st => String(st.id) === String(init.id));
         if (s) {
-          if (mode === 'move') {
+          if (mode === 'vertex') {
+            const idx = state.transformVertexIndex;
+            s.points = init.points.map((p, i) => i === idx ? { ...p, x: p.x + dx, y: p.y + dy } : { ...p });
+          } else if (mode === 'move') {
             s.points = init.points.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
           } else if (mode === 'rotate') {
             if (center) {
@@ -389,6 +394,7 @@ export function onLassoUp(e, viewport) {
     }, { recordHistory: true });
 
     state.transformMode = null;
+    state.transformVertexIndex = null;
     state.transformStartPt = null;
     state.transformInitialBounds = null;
     state.transformCenterPt = null;
@@ -601,7 +607,20 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
 
   const mode = state.transformMode;
 
-  if (mode === 'move') {
+  if (mode === 'vertex') {
+    const idx = state.transformVertexIndex;
+    const init = (state.transformInitialStrokes || [])[0];
+    const s = init?.stroke || (state.strokes || []).find(st => String(st.id) === String(init?.id));
+    if (s && init && Number.isInteger(idx) && idx >= 0 && idx < init.points.length) {
+      s.points = init.points.map((p, i) => i === idx ? { ...p, x: p.x + dx, y: p.y + dy } : { ...p });
+      s._cachedPath2D = null;
+    }
+    state.transformLastDx = dx;
+    state.transformLastDy = dy;
+    state.transformCurrentAngle = 0;
+    state.transformLastScaleX = 1.0;
+    state.transformLastScaleY = 1.0;
+  } else if (mode === 'move') {
     state.transformLastDx = dx;
     state.transformLastDy = dy;
     state.transformCurrentAngle = 0;
@@ -722,7 +741,9 @@ function renderWetTransform(pane, viewport) {
     wctx.translate(psx, psy);
     wctx.scale(z, z);
 
-    if (mode === 'move') {
+    if (mode === 'vertex') {
+      // Vertex coordinates on `s.points` already track pointer motion.
+    } else if (mode === 'move') {
       wctx.translate(dx, dy);
     } else {
       wctx.translate(cx, cy);
@@ -759,6 +780,10 @@ function renderWetTransform(pane, viewport) {
 
     const sheetStrokes = strokesBySheet.get(sheet) || [];
     for (const s of sheetStrokes) {
+      if (s.shape && window.Ink && typeof window.Ink.drawShape === 'function') {
+        window.Ink.drawShape(wctx, s);
+        continue;
+      }
       const isHighlighter = s.kind === 'highlighter';
       if (isHighlighter) {
         wctx.save();
@@ -779,8 +804,38 @@ function renderWetTransform(pane, viewport) {
     wctx.restore();
   }
 
-  // Draw selection bounding box and handles with affine transform
-  drawTransformedSelectionOverlay(wctx, viewport, activePane, ib, mode, dx, dy, currentAngle, currentScaleX, currentScaleY, originX, originY);
+  if (mode === 'vertex') {
+    const active = (state.selectedStrokes || []).find(s => s && !s.deleted);
+    let liveBounds = ib;
+    if (active && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+      const pl = viewport.getPageLayout(active.sheet || 0);
+      const sb = window.Ink.computeStrokeBbox(active.points, active.base_width);
+      if (pl && sb) {
+        liveBounds = { x0: pl.x + sb[0], y0: pl.y + sb[1], x1: pl.x + sb[2], y1: pl.y + sb[3], width: sb[2] - sb[0], height: sb[3] - sb[1] };
+      }
+    }
+    drawTransformedSelectionOverlay(wctx, viewport, activePane, liveBounds, 'move', 0, 0, 0, 1, 1, originX, originY);
+    const vertices = overlays.editableShapeVertices(state, viewport, activePane);
+    if (vertices.length) {
+      wctx.save();
+      wctx.setTransform(1, 0, 0, 1, 0, 0);
+      wctx.scale(state.dpr, state.dpr);
+      compositor.clipToPane(wctx, activePane);
+      wctx.fillStyle = '#ffffff';
+      wctx.strokeStyle = '#059669';
+      wctx.lineWidth = 2;
+      for (const v of vertices) {
+        wctx.beginPath();
+        wctx.arc(v.x, v.y, 5, 0, Math.PI * 2);
+        wctx.fill();
+        wctx.stroke();
+      }
+      wctx.restore();
+    }
+  } else {
+    // Draw selection bounding box and handles with affine transform
+    drawTransformedSelectionOverlay(wctx, viewport, activePane, ib, mode, dx, dy, currentAngle, currentScaleX, currentScaleY, originX, originY);
+  }
 }
 
 function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, currentAngle, scaleX, scaleY, originX, originY) {

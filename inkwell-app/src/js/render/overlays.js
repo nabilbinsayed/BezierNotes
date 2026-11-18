@@ -76,7 +76,32 @@ export function getSelectionBounds(state, viewport) {
   return { x0: minX, y0: minY, x1: maxX, y1: maxY, width: maxX - minX, height: maxY - minY };
 }
 
+const VERTEX_SHAPE_KINDS = ['line', 'arrow', 'polygon', 'polyline'];
+
+export function editableShapeVertices(state, viewport, pane = 'left') {
+  if (!state || !viewport) return [];
+  const hasOthers = (state.selectedImages && state.selectedImages.some(i => !i.deleted)) ||
+                    (state.selectedTextObjects && state.selectedTextObjects.some(t => !t.deleted));
+  const active = (state.selectedStrokes || []).filter(s => s && !s.deleted);
+  if (hasOthers || active.length !== 1) return [];
+  const s = active[0];
+  if (!s.shape || !VERTEX_SHAPE_KINDS.includes(s.shape.kind) || !Array.isArray(s.points)) return [];
+  const pl = viewport.getPageLayout(s.sheet || 0);
+  if (!pl) return [];
+  return s.points.map((pt, vertexIndex) => {
+    const [x, y] = viewport.worldToScreen(pl.x + pt.x, pl.y + pt.y, pane);
+    return { vertexIndex, x, y };
+  });
+}
+
 export function getSelectionHandleAt(screenX, screenY, state, viewport, pane = 'left') {
+  const vertices = editableShapeVertices(state, viewport, pane);
+  for (const v of vertices) {
+    if (Math.hypot(screenX - v.x, screenY - v.y) <= 12) {
+      return { name: 'vertex', vertexIndex: v.vertexIndex, x: v.x, y: v.y, cursor: 'crosshair' };
+    }
+  }
+
   const bounds = getSelectionBounds(state, viewport);
   if (!bounds) return null;
   const pad = 6;
@@ -233,6 +258,20 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left') {
       ctx.arc(hx, hy, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    }
+
+    // Per-vertex / endpoint handles for a single selected line/arrow/polygon/polyline (Plan 095)
+    const vertices = editableShapeVertices(state, viewport, pane);
+    if (vertices.length) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 2;
+      for (const v of vertices) {
+        ctx.beginPath();
+        ctx.arc(v.x, v.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
   }
 

@@ -95,3 +95,30 @@ The module-level `_viewport` is replaced by `app/viewport-ref.js` (`getViewport`
 - Repo-root artefacts (`uihi.pdf`, `args.gn`, `PDFiumConfig.cmake`, `pdfium.tgz`, the Bangla textbook) are untracked local files, so there was nothing to remove. `inkwell-capture.json` is tracked and used by M0 and Plan 094.
 
 **Verification.** Rust 118/118, strict conformance + render diff, app crate 15/15, clippy clean on both workspaces, module boundaries clean, smoke 154/154, the five focused suites pass.
+
+### Follow-up: triage of the eight failing scripts (2026-11-08)
+
+Each failing check was traced to either the app or the test. Four app bugs were fixed; the rest were stale tests and were updated to the current intended behaviour. All remaining scripts now pass and run in CI (Linux "Focused Regression Suites"; `test_image_copypaste` stays in the Windows job).
+
+**App bugs (fixed):**
+- **Selection popovers placed in the wrong space.** `#textSelectionPopover` / `#lassoSelectionPopover` are `position: fixed`, but `ui/popovers.js` positioned them with stage-local `worldToScreen()` coordinates, ignoring the stage's offset under the header and rail (48 px / 56 px). A popover placed below a selected line near the top of the page landed on top of the text and swallowed the next click or drag. The stage origin is now added.
+- **Popover entry animation overrode the placement.** The `popoverFadeIn` keyframes animated `transform: translate(-50%, -100%)`. For 150 ms a popover placed *below* the selection was drawn above it, over the text, so a fast third click hit a popover button. The keyframes now animate only `opacity` and `scale`.
+- **Mouse double/triple-click never selected a word/line.** Since `fcc07c1` (unselect on a pure click), pointer-up cleared the selection *and* `textSelectAnchor`, which the next pointer-down needs to detect a double/triple click. A pure click still unselects but keeps its anchor (`input/pointer-router.js`).
+- **Popover came back after "Search".** `#btnTextSearch` hid the popover, then opening the search drawer resized the stage and the viewport callback showed it again. Search now clears the text selection (search hits take over the highlighting).
+
+**Stale tests (updated):**
+- **Tile-buffer console error** (every script): the mocked `render_tile` sized tiles with `px / max(rw, rh)`. The real command (`commands/render.rs`) and `render/tiles.js` use the 512 pt base span. The mocks now use the same formula as `test_app_smoke.py`. This also cleared `test_m1_challenger_stress` 4.7, which failed only on `len(errors)`.
+- **`:focus-visible` (`test_m2_touch_a11y`)**: the rules exist (`styles.css` universal focus block, `2px solid #3b82f6`). The test only accepted the old purple `#7C3AED` and never checked that the rule targets the element. It now matches the rule's selector against the element and requires a visible outline, whatever the colour. AGENTS.md rule 6 holds.
+- **Space hold (`test_adversarial_m3` 1.3, `test_m1_challenger_stress` 1.14)**: Plan 060 raised the tap threshold from 250 to 350 ms, but the tests still held 300/320 ms. They now hold 450 ms.
+- **Spring key `e` (`test_m1_challenger_stress` 1.11)**: Plan 076 says a tap under 220 ms latches the tool, but the test released instantly. It now holds 260 ms before the restore check, and a new 1.11b checks that a tap latches.
+- **Far-margin clamping (`test_m1_adversarial` 3.5)**: Plan 073 (BUG-VP-10) made far-margin hits return `null` by default. The test now asserts `null` by default and clamping with `maxDist: Infinity`.
+- **±20 px touch target (`test_adversarial_m3`)**: the +20 px probe from `#btnZoomOut` hits the adjacent `#btnZoomMenu` in the same cluster. The test's allow-list was meant to accept that, but it looked for the old `.zoom-dock` class. It now uses `.zoom-control-dock`.
+- **Space-toggle checks in `test_m1_interactive` / `test_app_adversarial_stress` and the blur check in `test_m1_adversarial`**: once the console-error noise was gone, they passed on every sequential run. The earlier failures were timing flakes.
+
+**Deleted:** `test_m1_interactive.py`. All 24 of its checks (space toggle/pan, drag-select + popover + Ctrl+C + multi-line, context menu, radial menu, palette) are a subset of `test_app_smoke.py` T3–T7, which does the same things with real mouse input.
+
+**Kept, now in CI:** `test_adversarial_m3` 25/25, `test_app_adversarial_stress` 19/19, `test_image_copypaste` 18/18, `test_m1_adversarial` 38/38, `test_m1_challenger_stress` 37/37, `test_m1_iter2_challenger_deep` 34/34, `test_m2_touch_a11y` 39/39. Each was run three times, one after another, with the system Chromium.
+
+*Known flake:* `test_app_adversarial_stress` "negative drag selects text" came back empty once in 9 sequential runs (the result was `''`, not a single character, so the drag never started a selection). The check now prints the tool, space and anchor state, so a CI failure shows the cause.
+
+*Noticed, not changed:* a multi-line text selection joins lines without a separator (`'…DeltaEpsilon…'`) when the page's char list omits the newline. This depends on what PDFium emits for real pages, so check it there.

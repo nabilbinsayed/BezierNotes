@@ -50,9 +50,11 @@ with sync_playwright() as pw:
       render_tile: async (args) => {
         const rect = (args && args.rect) || [0, 0, 256, 256];
         const px = (args && args.px) || 256;
-        const rw = rect[2] - rect[0];
-        const rh = rect[3] - rect[1];
-        const scale = px / Math.max(rw, rh);
+        // Mirrors render_tile in src-tauri/src/commands/render.rs (512pt base span).
+        const rw = Math.max(1.0, rect[2] - rect[0]);
+        const rh = Math.max(1.0, rect[3] - rect[1]);
+        const baseSpan = (rw <= 512.0 && rh <= 512.0) ? 512.0 : Math.max(rw, rh);
+        const scale = px / baseSpan;
         const tileW = Math.round(rw * scale) || 1;
         const tileH = Math.round(rh * scale) || 1;
         return new Array(tileW * tileH * 4).fill(128);

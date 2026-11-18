@@ -10,6 +10,27 @@ import { getViewport } from '../app/viewport-ref.js';
 import * as documentOps from '../core/document.js';
 import * as compositor from '../render/compositor.js';
 
+// worldToScreen() returns stage-local coordinates, but the popovers are
+// position: fixed, so placement needs the stage's viewport offset.
+function stageOrigin() {
+  const stageEl = $('stage');
+  const r = compositor.getStageRect() || (stageEl ? stageEl.getBoundingClientRect() : null);
+  return r ? [r.left, r.top] : [0, 0];
+}
+
+function placePopover(pop, sx, syTop, syBottom, minPadX) {
+  const [ox, oy] = stageOrigin();
+  const clampedX = Math.max(minPadX, Math.min(window.innerWidth - minPadX, ox + sx));
+  pop.style.left = clampedX + 'px';
+  if (syTop > 110) {
+    pop.style.top = (oy + syTop - 10) + 'px';
+    pop.style.transform = 'translate(-50%, -100%)';
+  } else {
+    pop.style.top = (oy + syBottom + 10) + 'px';
+    pop.style.transform = 'translate(-50%, 0)';
+  }
+}
+
 export function updateTextSelectionPopover() {
   const pop = $('textSelectionPopover');
   if (!pop) return;
@@ -40,16 +61,7 @@ export function updateTextSelectionPopover() {
         return;
       }
 
-      const clampedX = Math.max(120, Math.min(window.innerWidth - 120, sx));
-      if (syTop > 110) {
-        pop.style.left = clampedX + 'px';
-        pop.style.top = (syTop - 10) + 'px';
-        pop.style.transform = 'translate(-50%, -100%)';
-      } else {
-        pop.style.left = clampedX + 'px';
-        pop.style.top = (syBottom + 10) + 'px';
-        pop.style.transform = 'translate(-50%, 0)';
-      }
+      placePopover(pop, sx, syTop, syBottom, 120);
     }
     pop.classList.remove('hidden');
   } else {
@@ -79,16 +91,7 @@ export function updateLassoSelectionPopover() {
       return;
     }
 
-    const clampedX = Math.max(160, Math.min(window.innerWidth - 160, sx));
-    if (syTop > 110) {
-      pop.style.left = clampedX + 'px';
-      pop.style.top = (syTop - 10) + 'px';
-      pop.style.transform = 'translate(-50%, -100%)';
-    } else {
-      pop.style.left = clampedX + 'px';
-      pop.style.top = (syBottom + 10) + 'px';
-      pop.style.transform = 'translate(-50%, 0)';
-    }
+    placePopover(pop, sx, syTop, syBottom, 160);
     updateShapeStyleControls();
     pop.classList.remove('hidden');
   } else {
@@ -118,6 +121,18 @@ function shapeControlState(shapes) {
   };
 }
 
+function rgbToHex(rgb) {
+  if (!Array.isArray(rgb) || rgb.length < 3) return '#141724';
+  return '#' + rgb.slice(0, 3).map(v => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0')).join('');
+}
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [+(((n >> 16) & 255) / 255).toFixed(4), +(((n >> 8) & 255) / 255).toFixed(4), +((n & 255) / 255).toFixed(4)];
+}
+
 function updateShapeStyleControls() {
   const group = $('lassoShapeStyle');
   if (!group) return;
@@ -130,6 +145,14 @@ function updateShapeStyleControls() {
     if (!b) continue;
     b.classList.toggle('hidden', !st[key].show);
     b.setAttribute('aria-pressed', st[key].on ? 'true' : 'false');
+  }
+  const strokeInp = $('inputShapeStrokeColor');
+  if (strokeInp) strokeInp.value = rgbToHex(shapes[0].rgb);
+  const fillInp = $('inputShapeFillColor');
+  if (fillInp) {
+    fillInp.classList.toggle('hidden', !st.fill.show);
+    const fillRgb = st.closed[0]?.shape.fill || shapes[0].rgb.map(c => +(c * 0.25 + 0.75).toFixed(3));
+    fillInp.value = rgbToHex(fillRgb);
   }
 }
 
@@ -181,6 +204,22 @@ export function initLassoSelectionPopover() {
   for (const [id, key] of [['btnShapeFill', 'fill'], ['btnShapeDash', 'dash'], ['btnShapeRound', 'round'], ['btnShapeArrow', 'arrow'], ['btnShapePenStyle', 'pen']]) {
     const b = $(id);
     if (b) b.addEventListener('click', () => toggleShapeStyle(key));
+  }
+  const strokeInp = $('inputShapeStrokeColor');
+  if (strokeInp) {
+    strokeInp.addEventListener('change', () => {
+      const rgb = hexToRgb(strokeInp.value);
+      if (rgb) restyle(selectedShapes(), style => { style.rgb = rgb; });
+    });
+  }
+  const fillInp = $('inputShapeFillColor');
+  if (fillInp) {
+    fillInp.addEventListener('change', () => {
+      const rgb = hexToRgb(fillInp.value);
+      if (!rgb) return;
+      const st = shapeControlState(selectedShapes());
+      restyle(st.closed, style => { style.shape.fill = rgb; });
+    });
   }
   $('btnLassoCopy') && $('btnLassoCopy').addEventListener('click', () => {
     commandsModule.commands.execute('edit.copy');

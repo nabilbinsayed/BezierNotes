@@ -59,6 +59,14 @@ export function showContextMenu(screenX, screenY, contextInfo = {}) {
       setItemEnabled('ctxMenuDelete', hasSelection);
       setItemEnabled('ctxMenuPaste', canPaste);
       setItemEnabled('ctxMenuSelectAll', true);
+      const convertible = typeof window !== 'undefined' && window.Ink &&
+        typeof window.Ink.recognizeFreehandShape === 'function' &&
+        (state.selectedStrokes || []).some(s => s && !s.deleted && !s.shape &&
+          Array.isArray(s.points) && s.points.length >= 6 &&
+          window.Ink.recognizeFreehandShape(s.points, s.base_width || 1.6));
+      const convItem = $('ctxMenuConvertToShape');
+      if (convItem) convItem.classList.toggle('hidden', !convertible);
+      setItemEnabled('ctxMenuConvertToShape', !!convertible);
     });
   });
 
@@ -104,5 +112,10 @@ export function initContextMenu() {
   $('ctxMenuDelete') && $('ctxMenuDelete').addEventListener('click', () => {
     hideContextMenu();
     commandsModule.commands.execute('edit.delete');
+  });
+
+  $('ctxMenuConvertToShape') && $('ctxMenuConvertToShape').addEventListener('click', () => {
+    hideContextMenu();
+    commandsModule.commands.execute('edit.convertToShape');
   });
 }

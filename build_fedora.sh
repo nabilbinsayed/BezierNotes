@@ -24,7 +24,7 @@ if ! groups "$USER" | grep -q "\binput\b"; then
 fi
 
 echo "==> [2/4] Fetching prebuilt Linux PDFium shared library..."
-PDFIUM_DIR="inkwell-app/src-tauri/target/release"
+PDFIUM_DIR="target/release"
 mkdir -p "$PDFIUM_DIR"
 if [ ! -f "$PDFIUM_DIR/libpdfium.so" ]; then
   TEMP_DL=$(mktemp -d)
@@ -35,10 +35,8 @@ if [ ! -f "$PDFIUM_DIR/libpdfium.so" ]; then
   rm -rf "$TEMP_DL"
 fi
 
-echo "==> [3/4] Building InkWell Core Engine..."
-cd inkwell
-cargo test
-cd ..
+echo "==> [3/4] Building BezierNotes Core Engine..."
+cargo test --workspace -- --test-threads=1
 
 echo "==> [4/4] Bundling Fedora Native Packages (.rpm & .AppImage)..."
 cd inkwell-app
@@ -47,7 +45,7 @@ npx @tauri-apps/cli build
 
 echo "=============================================================================="
 echo "Build Complete! Built Linux packages are located in:"
-echo "  - RPM Package:      inkwell-app/src-tauri/target/release/bundle/rpm/"
-echo "  - AppImage Bundle:  inkwell-app/src-tauri/target/release/bundle/appimage/"
-echo "  - Direct Binary:    inkwell-app/src-tauri/target/release/inkwell-app"
+echo "  - RPM Package:      target/release/bundle/rpm/"
+echo "  - AppImage Bundle:  target/release/bundle/appimage/"
+echo "  - Direct Binary:    target/release/beziernotes"
 echo "=============================================================================="

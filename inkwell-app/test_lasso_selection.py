@@ -14,6 +14,7 @@ Verifies:
 import sys
 import os
 import pathlib
+import shutil
 import time
 from playwright.sync_api import sync_playwright
 
@@ -34,15 +35,19 @@ def run_tests():
             print(f"  [FAIL] {desc}")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=[
+        chrome_bin = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("chrome")
+        launch_opts = {
+            "headless": True,
+            "args": [
                 "--allow-file-access-from-files",
                 "--no-sandbox",
                 "--disable-gpu",
                 "--disable-dev-shm-usage"
             ]
-        )
+        }
+        if chrome_bin:
+            launch_opts["executable_path"] = chrome_bin
+        browser = p.chromium.launch(**launch_opts)
         ctx = browser.new_context(viewport={"width": 1280, "height": 800})
         page = ctx.new_page()
 

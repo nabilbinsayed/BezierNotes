@@ -211,6 +211,36 @@ window.addEventListener('DOMContentLoaded', async () => {
         });
       }
       compositor.scheduleRedrawAll();
+    } else if (type === 'convert_to_shape' || type === 'redo_convert_to_shape') {
+      for (const p of (data.pairs || [])) {
+        if (p.before?.id) {
+          ipc.deleteStroke(p.before.id).catch(err => {
+            console.warn('[inkwell/main] convert_to_shape deleteStroke error:', err);
+          });
+        }
+        const a = p.after;
+        if (a) {
+          ipc.commitStroke(a.sheet ?? 0, a.kind || 'pen', a.rgb, a.base_width || 1.6, a.points, a.id).catch(err => {
+            console.warn('[inkwell/main] convert_to_shape commitStroke error:', err);
+          });
+        }
+      }
+      compositor.scheduleRedrawAll();
+    } else if (type === 'undo_convert_to_shape') {
+      for (const p of (data.pairs || [])) {
+        if (p.after?.id) {
+          ipc.deleteStroke(p.after.id).catch(err => {
+            console.warn('[inkwell/main] undo_convert_to_shape deleteStroke error:', err);
+          });
+        }
+        const b = p.before;
+        if (b) {
+          ipc.commitStroke(b.sheet ?? 0, b.kind || b.tool || 'pen', b.rgb, b.base_width || b.baseWidth || 1.6, b.points, b.id).catch(err => {
+            console.warn('[inkwell/main] undo_convert_to_shape commitStroke error:', err);
+          });
+        }
+      }
+      compositor.scheduleRedrawAll();
     }
 
     if (type && type.endsWith('replace_annotations')) {
@@ -340,7 +370,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     } else if (type === 'undo_delete_page' || type === 'redo_insert_page') {
       const pi = data.pageInfo || {};
       const pIdx = data.pageIndex !== undefined ? data.pageIndex : 0;
-      ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] insertBlankPage ipc error:', err));
+      if (pi.canvas) {
+        ipc.addCanvasPage(pIdx).catch(err => console.warn('[inkwell/main] addCanvasPage ipc error:', err));
+      } else {
+        ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] insertBlankPage ipc error:', err));
+      }
       if (data.strokes) {
         for (const s of data.strokes) {
           if (s) ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id).catch(e => {});

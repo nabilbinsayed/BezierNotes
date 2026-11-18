@@ -6,6 +6,7 @@ and ARIA modal attributes.
 """
 
 import pathlib
+import shutil
 import sys
 import time
 from playwright.sync_api import sync_playwright
@@ -32,16 +33,20 @@ def run_tests():
     print("\n=== Milestone 2 Touch Ergonomics & Accessibility (F13–F15) ===")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=[
+        chrome_bin = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("chrome")
+        launch_opts = {
+            "headless": True,
+            "args": [
                 "--allow-file-access-from-files",
                 "--force-device-scale-factor=1",
                 "--no-sandbox",
                 "--disable-gpu",
                 "--disable-dev-shm-usage"
             ]
-        )
+        }
+        if chrome_bin:
+            launch_opts["executable_path"] = chrome_bin
+        browser = p.chromium.launch(**launch_opts)
         context = browser.new_context(viewport={"width": 1360, "height": 860})
         page = context.new_page()
 
@@ -51,9 +56,11 @@ def run_tests():
           render_tile: async (args) => {
             const rect = (args && args.rect) || [0, 0, 256, 256];
             const px = (args && args.px) || 256;
-            const rw = rect[2] - rect[0];
-            const rh = rect[3] - rect[1];
-            const scale = px / Math.max(rw, rh);
+            // Mirrors render_tile in src-tauri/src/commands/render.rs (512pt base span).
+            const rw = Math.max(1.0, rect[2] - rect[0]);
+            const rh = Math.max(1.0, rect[3] - rect[1]);
+            const baseSpan = (rw <= 512.0 && rh <= 512.0) ? 512.0 : Math.max(rw, rh);
+            const scale = px / baseSpan;
             const tileW = Math.round(rw * scale) || 1;
             const tileH = Math.round(rh * scale) || 1;
             return new Array(tileW * tileH * 4).fill(128);
@@ -191,16 +198,25 @@ def run_tests():
                         try {{ return Array.from(sheet.cssRules); }} catch (e) {{ return []; }}
                     }});
                 
-                const hasFocusVisibleRule = rules.some(r => 
-                    r.selectorText && 
-                    r.selectorText.includes(':focus-visible') && 
-                    (r.style.outline.includes('7c3aed') || r.style.outline.includes('rgb(124, 58, 237)') || r.style.outlineColor.includes('124, 58, 237') || r.style.outlineColor.includes('7c3aed'))
+                // A :focus-visible rule must target this element and draw a
+                // visible outline. The ring colour follows the theme accent
+                // (styles.css universal focus block), so it is not pinned here.
+                const targetsEl = (selectorText) => selectorText.split(',').some(part => {{
+                    if (!part.includes(':focus-visible')) return false;
+                    const base = part.replace(/:focus-visible/g, '').trim() || '*';
+                    try {{ return el.matches(base); }} catch (e) {{ return false; }}
+                }});
+                const hasFocusVisibleRule = rules.some(r =>
+                    r.selectorText &&
+                    targetsEl(r.selectorText) &&
+                    r.style.outlineStyle && r.style.outlineStyle !== 'none' &&
+                    r.style.outlineWidth && parseFloat(r.style.outlineWidth) > 0
                 );
                 return hasFocusVisibleRule;
             }}""")
 
             if focus_applied:
-                log_pass(f"{desc} ({sel}) matches universal #7C3AED :focus-visible ring rule")
+                log_pass(f"{desc} ({sel}) matches a visible :focus-visible ring rule")
             else:
                 log_fail(f"{desc} ({sel}) missing :focus-visible ring rule")
 

@@ -19,7 +19,7 @@ const WET_CHUNK_POINTS = 32;
 // into this window or the wet preview would diverge from the committed stroke.
 const WET_TAIL_KEEP = 3;
 
-let _wetLayer = null; // { canvas, ctx, key, covered }
+let _wetLayer = null; // { canvas, ctx, scaleKey, psx, psy, covered, hasClipped }
 
 // ---- Hold-to-Snap (smart shape recognition) ------------------------------
 const HOLD_SNAP_MS = 380;
@@ -165,8 +165,9 @@ function handleSnappedMove(px, py, baseW, pane, viewport) {
  */
 export function resetWetChunkLayer() {
   if (_wetLayer) {
-    _wetLayer.key = null;
+    _wetLayer.scaleKey = null;
     _wetLayer.covered = 0;
+    _wetLayer.hasClipped = false;
   }
 }
 
@@ -182,7 +183,7 @@ function wetLayerFor(wctx) {
     canvas.height = h;
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return null;
-    layer = _wetLayer = { canvas, ctx, key: null, covered: 0 };
+    layer = _wetLayer = { canvas, ctx, scaleKey: null, psx: 0, psy: 0, covered: 0, hasClipped: false };
   }
   return layer;
 }
@@ -281,29 +282,14 @@ export function onPenUp(e, viewport) {
  */
 function snappedToShape(stroke, snapped) {
   if (!snapped || !stroke || !stroke.points || stroke.points.length < 2) return null;
-  const pts = stroke.points;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of pts) {
-    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-  }
-  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-  let kind, points;
-  if (snapped.kind === 'line') {
-    kind = 'line';
-    points = [[pts[0].x, pts[0].y], [pts[pts.length - 1].x, pts[pts.length - 1].y]];
-  } else if (snapped.kind === 'rect' || snapped.kind === 'ellipse') {
-    kind = snapped.kind;
-    points = [[cx, cy], [maxX, cy], [cx, maxY]];
-  } else if (snapped.kind === 'triangle' && Array.isArray(snapped.corners) && snapped.corners.length >= 3) {
-    kind = 'polygon';
-    points = snapped.corners.slice(0, 3).map(c => [c.x !== undefined ? c.x : c[0], c.y !== undefined ? c.y : c[1]]);
-  } else {
-    return null;
-  }
-  return shapesModel.makeShapeStroke({
-    id: stroke.id, kind, sheet: stroke.sheet || 0, points,
-    rgb: stroke.rgb, width: stroke.base_width || 1.6,
+  return shapesModel.recognizedToShapeStroke({
+    id: stroke.id,
+    sheet: stroke.sheet || 0,
+    rgb: stroke.rgb,
+    width: stroke.base_width || 1.6,
+    opacity: stroke.kind === 'highlighter' ? 0.42 : 1,
+    pts: stroke.points,
+    recognized: snapped,
   });
 }
 
@@ -496,10 +482,19 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
       const end = chunkedIndex + WET_CHUNK_POINTS;
       // One point of back-overlap keeps the tangent continuous across the seam.
       const chunkPts = rawPts.slice(Math.max(0, chunkedIndex - 1), end);
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (let i = 0; i < chunkPts.length; i++) {
+        const pt = chunkPts[i];
+        if (pt.x < minX) minX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      const pad = baseW * 1.5 + 2;
       try {
         const p2d = new Path2D();
         window.Ink.traceRibbonContour(p2d, chunkPts, baseW);
-        chunks.push(p2d);
+        chunks.push({ path: p2d, minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad });
       } catch (err) {
         console.warn('[inkwell/pen] wet chunk tessellation failed, falling back to full trace:', err);
         chunks.length = 0;
@@ -512,41 +507,71 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
 
     if (chunks.length) {
       const layer = wetLayerFor(wctx);
-      const layerKey = layer
-        ? `${pane}|${psx.toFixed(2)}|${psy.toFixed(2)}|${z.toFixed(4)}|${state.dpr}|${wctx.canvas.width}x${wctx.canvas.height}`
+      // Key by scale/geometry only so pure pan translation shifts the cached
+      // bitmap via drawImage instead of re-rasterizing every chunk per sample.
+      const scaleKey = layer
+        ? `${pane}|${z.toFixed(4)}|${state.dpr}|${wctx.canvas.width}x${wctx.canvas.height}`
         : null;
 
-      if (layer && layer.key !== layerKey) {
-        layer.ctx.setTransform(1, 0, 0, 1, 0, 0);
-        layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-        layer.key = layerKey;
-        layer.covered = 0;
-      }
-
       if (layer) {
+        const w = layer.canvas.width;
+        const h = layer.canvas.height;
+        const panned = layer.psx !== psx || layer.psy !== psy;
+        let needReset = layer.scaleKey !== scaleKey || (panned && layer.hasClipped);
+
+        if (!needReset && panned && layer.covered < chunks.length) {
+          for (let i = layer.covered; i < chunks.length; i++) {
+            const c = chunks[i];
+            if ((layer.psx + c.minX * z) * state.dpr < 0 ||
+                (layer.psy + c.minY * z) * state.dpr < 0 ||
+                (layer.psx + c.maxX * z) * state.dpr > w ||
+                (layer.psy + c.maxY * z) * state.dpr > h) {
+              needReset = true;
+              break;
+            }
+          }
+        }
+
+        if (needReset) {
+          layer.ctx.setTransform(1, 0, 0, 1, 0, 0);
+          layer.ctx.clearRect(0, 0, w, h);
+          layer.scaleKey = scaleKey;
+          layer.psx = psx;
+          layer.psy = psy;
+          layer.covered = 0;
+          layer.hasClipped = false;
+        }
+
         // Only the chunks frozen since the last frame are rasterized.
         if (layer.covered < chunks.length) {
           const lctx = layer.ctx;
           lctx.setTransform(1, 0, 0, 1, 0, 0);
           lctx.scale(state.dpr, state.dpr);
-          lctx.translate(psx, psy);
+          lctx.translate(layer.psx, layer.psy);
           lctx.scale(z, z);
           lctx.fillStyle = fillStyle;
           lctx.globalCompositeOperation = 'source-over';
           lctx.globalAlpha = 1.0;
           for (let i = layer.covered; i < chunks.length; i++) {
-            try { lctx.fill(chunks[i]); } catch (_) { /* keep the stroke live */ }
+            const c = chunks[i];
+            if ((layer.psx + c.minX * z) * state.dpr < 0 ||
+                (layer.psy + c.minY * z) * state.dpr < 0 ||
+                (layer.psx + c.maxX * z) * state.dpr > w ||
+                (layer.psy + c.maxY * z) * state.dpr > h) {
+              layer.hasClipped = true;
+            }
+            try { lctx.fill(c.path); } catch (_) { /* keep the stroke live */ }
           }
           layer.covered = chunks.length;
         }
-        // Single device-space blit → per-frame cost independent of stroke length.
+        // Single device-space blit shifted by pan delta -> per-frame cost independent of stroke length.
         wctx.save();
         wctx.setTransform(1, 0, 0, 1, 0, 0);
-        wctx.drawImage(layer.canvas, 0, 0);
+        wctx.drawImage(layer.canvas, (psx - layer.psx) * state.dpr, (psy - layer.psy) * state.dpr);
         wctx.restore();
       } else {
         for (const chunk of chunks) {
-          try { wctx.fill(chunk); } catch (_) { /* keep the stroke live */ }
+          try { wctx.fill(chunk.path); } catch (_) { /* keep the stroke live */ }
         }
       }
     }

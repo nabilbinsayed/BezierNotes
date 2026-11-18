@@ -206,6 +206,11 @@ fn replay_wal_journal(
                             doc.sheets.remove(index);
                         }
                     }
+                    WalEntry::CanvasInserted { index } => {
+                        let pdf_count = doc.sheets.iter().filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas).count();
+                        let insert_at = index.clamp(pdf_count, doc.sheets.len());
+                        doc.sheets.insert(insert_at, inkwell_core::doc::Sheet::canvas());
+                    }
                 }
             }
         }

@@ -2,28 +2,42 @@
 
 use super::*;
 
-/// Re-order/renumber a document's sheets for a page-subset export so that sheet
-/// `i` maps to page `i` of the freshly imported subset PDF.
+/// Re-order/renumber a document's sheets for a page-subset export so that each
+/// selected PDF-backed sheet maps to its freshly imported page while selected
+/// infinite canvas sheets remain `FreeCanvas` and materialise as tiles.
 fn remap_document_to_pages(document: &Document, pages: &[u32]) -> Document {
     let old_sheets = document.sheets.clone();
     let mut remapped = document.clone();
+    let mut next_pdf_idx = 0usize;
     remapped.sheets = pages
         .iter()
-        .enumerate()
-        .filter_map(|(new_index, old_index)| {
+        .filter_map(|old_index| {
             let mut sheet = old_sheets.get(*old_index as usize)?.clone();
-            sheet.kind = inkwell_core::doc::SheetKind::BoundedPage {
-                source_pdf_page: new_index,
-            };
+            if sheet.kind != inkwell_core::doc::SheetKind::FreeCanvas {
+                sheet.kind = inkwell_core::doc::SheetKind::BoundedPage {
+                    source_pdf_page: next_pdf_idx,
+                };
+                next_pdf_idx += 1;
+            }
             Some(sheet)
         })
         .collect();
     remapped
 }
 
+/// Returns true if a canvas sheet will emit at least one tile on save.
+fn canvas_sheet_has_content(sheet: &inkwell_core::doc::Sheet) -> bool {
+    sheet.strokes().next().is_some()
+        || sheet.images.iter().any(|img| {
+            !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_")
+        })
+        || !sheet.shapes.is_empty()
+        || sheet.text_objects.iter().any(|t| !t.text.trim().is_empty())
+}
+
 /// Build a new PDF containing only `pages` (0-based, in the given order) by
-/// importing them through PDFium. Used by custom-range export so the exported
-/// file never carries unselected pages.
+/// importing bounded PDF pages through PDFium. Canvas sheets have no backing
+/// PDF page and are materialised into tile pages by the writer afterwards.
 fn build_page_subset_bytes(
     pdfium: &Pdfium,
     source_bytes: &[u8],
@@ -50,6 +64,48 @@ fn build_page_subset_bytes(
         .map_err(|e| format!("Failed to import selected pages into the export: {e:?}"))?;
     dest.save_to_bytes()
         .map_err(|e| format!("Failed to serialise the exported page subset: {e:?}"))
+}
+
+fn build_subset_export_base(
+    pdfium: &Pdfium,
+    source_bytes: &[u8],
+    live_doc: &Document,
+    pages: &[u32],
+) -> Result<(Vec<u8>, Document), String> {
+    let pdf_pages: Vec<u32> = pages
+        .iter()
+        .filter_map(|p| {
+            let s = live_doc.sheets.get(*p as usize)?;
+            match s.kind {
+                inkwell_core::doc::SheetKind::BoundedPage { source_pdf_page } => Some(source_pdf_page as u32),
+                inkwell_core::doc::SheetKind::FreeCanvas => None,
+            }
+        })
+        .collect();
+    let remapped = remap_document_to_pages(live_doc, pages);
+    if !pdf_pages.is_empty() {
+        let bytes = build_page_subset_bytes(pdfium, source_bytes, &pdf_pages)?;
+        return Ok((bytes, remapped));
+    }
+    // Canvas-only subset: start from an empty PDF if tiles will be emitted, or
+    // one blank A4 page if every selected canvas sheet is empty so readers open cleanly.
+    let has_tiles = remapped
+        .sheets
+        .iter()
+        .any(|s| s.kind == inkwell_core::doc::SheetKind::FreeCanvas && canvas_sheet_has_content(s));
+    let mut dest = pdfium
+        .create_new_pdf()
+        .map_err(|e| format!("PDFium could not create the export document: {e:?}"))?;
+    if !has_tiles {
+        use pdfium_render::prelude::*;
+        dest.pages_mut()
+            .create_page_at_index(PdfPagePaperSize::a4(), 0)
+            .map_err(|e| format!("Failed to create blank page for empty canvas export: {e:?}"))?;
+    }
+    let bytes = dest
+        .save_to_bytes()
+        .map_err(|e| format!("Failed to serialise the exported canvas subset: {e:?}"))?;
+    Ok((bytes, remapped))
 }
 
 /// Export the live document without mutating the editing session.
@@ -128,10 +184,9 @@ pub async fn export_pdf_custom(
             let pdfium = pdfium_guard
                 .as_ref()
                 .ok_or("PDFium is unavailable, so a custom page range cannot be exported")?;
-            let bytes = build_page_subset_bytes(pdfium, original_bytes.as_slice(), &pages)?;
-            drop(pdfium_guard);
-
-            (bytes, Some(remap_document_to_pages(live_doc, &pages)))
+            let (bytes, remapped) =
+                build_subset_export_base(pdfium, original_bytes.as_slice(), live_doc, &pages)?;
+            (bytes, Some(remapped))
         }
         None => (original_bytes.as_slice().to_vec(), None),
     };
@@ -394,5 +449,66 @@ mod export_pipeline_tests {
         let subset = build_page_subset_bytes(&pdfium, &bytes, &[0]).expect("subset");
         assert!(subset.starts_with(b"%PDF"), "exported subset must be a real PDF header");
         assert!(PdfFile::open(subset).is_ok(), "inkwell writer must be able to re-open the subset");
+    }
+
+    #[test]
+    fn subset_export_can_include_canvas_sheet() {
+        let _guard = pdfium_test_guard();
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        );
+        let bytes = match std::fs::read(fixture) {
+            Ok(b) => b,
+            Err(_) => return,
+        };
+        let pdfium = match inkwell_pdf::init_pdfium() {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let mut doc = sample_doc(2);
+        doc.sheets.push(inkwell_core::doc::Sheet::canvas());
+        let brush = inkwell_core::Brush::default();
+        let mut s = inkwell_core::Stroke::new(0x9988_7766, inkwell_core::ToolKind::Pen, [0.1, 0.2, 0.8], brush);
+        s.samples.push(inkwell_core::Sample::new(40.0, 50.0, 0.6, 0.0));
+        s.samples.push(inkwell_core::Sample::new(140.0, 80.0, 0.7, 5.0));
+        doc.push_stroke(2, s);
+
+        // Export [page 0 + canvas sheet 2]
+        let (base, remapped) = build_subset_export_base(&pdfium, &bytes, &doc, &[0, 2]).expect("mixed subset");
+        assert_eq!(remapped.sheets.len(), 2);
+        assert_eq!(remapped.sheets[1].kind, inkwell_core::doc::SheetKind::FreeCanvas);
+        let mut pdf = PdfFile::open(base).expect("open mixed subset");
+        pdf.write_document(&remapped, inkwell_core::pdf::DEFAULT_GROUP).expect("write mixed subset");
+        let out = pdf.finish();
+        assert_eq!(count_bytes(&out, b"/Inkw_CanvasTile"), 1, "canvas tile must be materialised in subset export");
+
+        // Export canvas sheet [2] alone
+        let (cbase, cremapped) = build_subset_export_base(&pdfium, &bytes, &doc, &[2]).expect("canvas-only subset");
+        let mut cpdf = PdfFile::open(cbase).expect("open canvas-only subset");
+        cpdf.write_document(&cremapped, inkwell_core::pdf::DEFAULT_GROUP).expect("write canvas-only subset");
+        let cout = cpdf.finish();
+        assert_eq!(count_bytes(&cout, b"/Inkw_CanvasTile"), 1, "canvas-only subset export must contain the tile");
+    }
+
+    #[test]
+    fn canvas_sheet_has_content_ignores_template_bg_images() {
+        let mut sheet = inkwell_core::doc::Sheet::canvas();
+        assert!(!canvas_sheet_has_content(&sheet));
+        sheet.images.push(inkwell_core::doc::ImageObject {
+            id: "template_bg_2".to_string(),
+            sheet: 0,
+            x: 0.0,
+            y: 0.0,
+            width: 595.0,
+            height: 842.0,
+            data_url: "data:image/png;base64,AA==".to_string(),
+        });
+        assert!(
+            !canvas_sheet_has_content(&sheet),
+            "template background images must not count as user content"
+        );
+        sheet.images[0].id = "user_img_1".to_string();
+        assert!(canvas_sheet_has_content(&sheet));
     }
 }

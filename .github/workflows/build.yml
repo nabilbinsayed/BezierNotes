@@ -90,10 +90,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "bin"
-          New-Item -ItemType Directory -Force -Path "inkwell-app/src-tauri/target/release"
+          New-Item -ItemType Directory -Force -Path "target/release"
           curl.exe -fsSL -o pdfium.tgz https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz
           tar.exe -xzf pdfium.tgz
-          Copy-Item "bin/pdfium.dll" -Destination "inkwell-app/src-tauri/target/release/pdfium.dll" -Force
+          Copy-Item "bin/pdfium.dll" -Destination "target/release/pdfium.dll" -Force
           Remove-Item -Force "pdfium.tgz"
           New-Item -ItemType File -Force -Path "bin/libpdfium.so"
 
@@ -109,7 +109,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: inkwell-windows-ci
-          path: inkwell-app/src-tauri/target/release/bundle/nsis/*.exe
+          path: target/release/bundle/nsis/*.exe
 
   build-linux:
     name: Build Linux Packages (AppImage & DEB)
@@ -150,11 +150,11 @@ jobs:
       - name: Fetch Linux PDFium Shared Library
         run: |
           mkdir -p bin
-          mkdir -p inkwell-app/src-tauri/target/release
+          mkdir -p target/release
           wget -q https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-linux-x64.tgz
           tar -xzf pdfium-linux-x64.tgz
           cp lib/libpdfium.so bin/libpdfium.so
-          cp lib/libpdfium.so inkwell-app/src-tauri/target/release/libpdfium.so
+          cp lib/libpdfium.so target/release/libpdfium.so
           sudo cp lib/libpdfium.so /usr/local/lib/libpdfium.so
           sudo ldconfig || true
           touch bin/pdfium.dll
@@ -178,13 +178,16 @@ jobs:
         # VERSION drives every manifest; scripts/bump_version.sh syncs them.
         run: scripts/bump_version.sh --check
 
+      - name: Module Boundaries (Plan 093)
+        run: node tools/lint_boundaries.js
+
       - name: Linux Cargo Tests & Clippy
         env:
           # Plan 087: qpdf, Ghostscript and PDFium are required, not skipped.
           BEZIER_CONFORMANCE_STRICT: '1'
         run: |
-          cargo test -p inkwell-core -p inkwell-pdf -- --test-threads=1
-          cargo clippy -p inkwell-core -p inkwell-pdf --all-targets -- -D warnings
+          cargo test --workspace -- --test-threads=1
+          cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Crash Torture (kill -9 mid-save)
         # Full 200-kill run on main; a quicker 50 on pull requests.
@@ -195,8 +198,9 @@ jobs:
         run: python test_app_smoke.py
 
       - name: Focused Regression Suites (Plan 093 triage)
-        # The standalone scripts that pass reliably. The others are listed
-        # with their failing checks in plans/093 and are not run in CI.
+        # Every standalone test_*.py script besides the smoke suite
+        # (test_image_copypaste runs in the Windows job). Decisions per
+        # script are recorded in plans/093.
         working-directory: inkwell-app
         run: |
           python test_lasso_selection.py
@@ -204,6 +208,12 @@ jobs:
           python test_palette_dismissal.py
           python test_resize_no_black_hole.py
           python test_viewport_and_pressure.py
+          python test_adversarial_m3.py
+          python test_app_adversarial_stress.py
+          python test_m1_adversarial.py
+          python test_m1_challenger_stress.py
+          python test_m1_iter2_challenger_deep.py
+          python test_m2_touch_a11y.py
 
       - name: Ink Latency Gate (Plan 094)
         # Replays recorded and synthetic pen input through the real pointer
@@ -234,4 +244,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: inkwell-linux-ci
-          path: inkwell-app/src-tauri/target/release/bundle/
+          path: target/release/bundle/

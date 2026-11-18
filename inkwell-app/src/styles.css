@@ -4410,9 +4410,12 @@ body.welcome-active .top-header {
   display: none !important;
 }
 
+/* Animates opacity and the individual `scale` property only: the placement
+ * transform is set inline (above or below the selection) and must not be
+ * overridden while the popover fades in. */
 @keyframes popoverFadeIn {
-  from { opacity: 0; transform: translate(-50%, -90%) scale(0.95); }
-  to { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+  from { opacity: 0; scale: 0.95; }
+  to { opacity: 1; scale: 1; }
 }
 
 .sel-action-btn {
@@ -6062,8 +6065,20 @@ body.presentation-mode .stage {
 }
 
 .lasso-shape-style.hidden,
-.lasso-shape-style .sel-action-btn.hidden {
+.lasso-shape-style .sel-action-btn.hidden,
+.lasso-shape-style .shape-color-input.hidden,
+.ctx-menu-item.hidden {
   display: none;
+}
+
+.lasso-shape-style .shape-color-input {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
 }
 
 .lasso-shape-style .sel-action-btn[aria-pressed="true"] {
@@ -6075,13 +6090,21 @@ body.presentation-mode .stage {
 .form-layer {
   position: absolute;
   inset: 0;
-  z-index: 40;
+  z-index: 12;
   pointer-events: none;
   overflow: hidden;
 }
 
 .form-layer.hidden {
   display: none;
+}
+
+.form-pane-clip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .form-field {

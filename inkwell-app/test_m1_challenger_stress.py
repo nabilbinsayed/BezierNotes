@@ -2,7 +2,7 @@
 Challenger m1_2: Stress-tests tool state machine, clipboard copying,
 radial menu interactions, and command palette boundary conditions.
 """
-import math, pathlib, sys
+import math, pathlib, shutil, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -19,16 +19,20 @@ def check(name, cond, note=""):
         findings.append(f"{name}: {note}")
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(
-        headless=True,
-        args=[
+    chrome_bin = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("chrome")
+    launch_opts = {
+        "headless": True,
+        "args": [
             "--allow-file-access-from-files",
             "--force-device-scale-factor=1",
             "--no-sandbox",
             "--disable-gpu",
             "--disable-dev-shm-usage"
         ]
-    )
+    }
+    if chrome_bin:
+        launch_opts["executable_path"] = chrome_bin
+    b = pw.chromium.launch(**launch_opts)
     ctx = b.new_context(
         viewport={"width": 1360, "height": 860},
         permissions=["clipboard-read", "clipboard-write"]
@@ -40,9 +44,11 @@ with sync_playwright() as pw:
       render_tile: async (args) => {
         const rect = (args && args.rect) || [0, 0, 256, 256];
         const px = (args && args.px) || 256;
-        const rw = rect[2] - rect[0];
-        const rh = rect[3] - rect[1];
-        const scale = px / Math.max(rw, rh);
+        // Mirrors render_tile in src-tauri/src/commands/render.rs (512pt base span).
+        const rw = Math.max(1.0, rect[2] - rect[0]);
+        const rh = Math.max(1.0, rect[3] - rect[1]);
+        const baseSpan = (rw <= 512.0 && rh <= 512.0) ? 512.0 : Math.max(rw, rh);
+        const scale = px / baseSpan;
         const tileW = Math.round(rw * scale) || 1;
         const tileH = Math.round(rh * scale) || 1;
         return new Array(tileW * tileH * 4).fill(128);
@@ -223,9 +229,15 @@ with sync_playwright() as pw:
     pg.evaluate("window.toolManager.handleSpringKeyDown('e')")
     check("1.10 spring key 'e' down temporarily switches tool to eraser",
           pg.evaluate("window.state.activeTool === 'eraser' && window.state.prevTool === 'laser'"))
+    # Plan 076: a spring key reverts only when held >= 220ms; a brief tap latches.
+    pg.wait_for_timeout(260)
     pg.evaluate("window.toolManager.handleSpringKeyUp('e')")
-    check("1.11 spring key 'e' up restores tool to laser",
+    check("1.11 spring key 'e' held >=220ms then released restores tool to laser",
           pg.evaluate("window.state.activeTool === 'laser'"))
+    pg.evaluate("window.toolManager.handleSpringKeyDown('e')")
+    pg.evaluate("window.toolManager.handleSpringKeyUp('e')")
+    check("1.11b spring key 'e' tapped (<220ms) latches eraser",
+          pg.evaluate("window.state.activeTool === 'eraser'"))
 
     # Blur cancel test
     pg.evaluate("window.toolManager.setTool('rect')")
@@ -235,14 +247,14 @@ with sync_playwright() as pw:
     check("1.13 cancelSpringKeys (e.g. on window blur) restores previous tool cleanly",
           pg.evaluate("window.state.activeTool === 'rect' && !window.state.isSpacePressed"))
 
-    # Spacebar hold without panning (duration >= 250ms)
+    # Spacebar hold without panning. The tap threshold is 350ms (Plan 060).
     pg.evaluate("window.toolManager.setTool('pen')")
     pg.evaluate("window.toolManager.setTool('highlighter')")
     pg.keyboard.down("Space")
-    pg.wait_for_timeout(300)
+    pg.wait_for_timeout(450)
     pg.keyboard.up("Space")
     pg.wait_for_timeout(50)
-    check("1.14 spacebar hold (>=250ms) without panning reverts to toolBefore (highlighter), does NOT toggle",
+    check("1.14 spacebar hold (>=350ms) without panning reverts to toolBefore (highlighter), does NOT toggle",
           pg.evaluate("window.state.activeTool === 'highlighter' && window.state.lastActiveTool === 'pen'"))
 
     # -------------------------------------------------------------

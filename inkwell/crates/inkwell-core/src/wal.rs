@@ -42,6 +42,7 @@ const KIND_SHAPE_REMOVE: u8 = 13;
 const KIND_FIELD_VALUE: u8 = 14;
 const KIND_CANVAS_ADDED: u8 = 15;
 const KIND_CANVAS_REMOVED: u8 = 16;
+const KIND_CANVAS_INSERTED: u8 = 17;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WalEntry {
@@ -110,6 +111,10 @@ pub enum WalEntry {
     CanvasAdded,
     /// Plan 097: the canvas sheet at `index` removed.
     CanvasRemoved {
+        index: usize,
+    },
+    /// Wave 0: an infinite canvas sheet inserted at `index` (e.g. undo of canvas delete).
+    CanvasInserted {
         index: usize,
     },
 }
@@ -230,7 +235,8 @@ impl Wal {
             | WalEntry::ShapeRemoved { .. }
             | WalEntry::FieldValue { .. }
             | WalEntry::CanvasAdded
-            | WalEntry::CanvasRemoved { .. } => {
+            | WalEntry::CanvasRemoved { .. }
+            | WalEntry::CanvasInserted { .. } => {
                 let kind = match entry {
                     WalEntry::ImageAdded { .. } => KIND_IMAGE_ADD,
                     WalEntry::ImageRemoved { .. } => KIND_IMAGE_REMOVE,
@@ -241,6 +247,7 @@ impl Wal {
                     WalEntry::FieldValue { .. } => KIND_FIELD_VALUE,
                     WalEntry::CanvasAdded => KIND_CANVAS_ADDED,
                     WalEntry::CanvasRemoved { .. } => KIND_CANVAS_REMOVED,
+                    WalEntry::CanvasInserted { .. } => KIND_CANVAS_INSERTED,
                     _ => unreachable!(),
                 };
                 let json_bytes = serde_json::to_vec(entry).unwrap_or_default();
@@ -340,7 +347,8 @@ impl Wal {
                 | KIND_SHAPE_REMOVE
                 | KIND_FIELD_VALUE
                 | KIND_CANVAS_ADDED
-                | KIND_CANVAS_REMOVED => {
+                | KIND_CANVAS_REMOVED
+                | KIND_CANVAS_INSERTED => {
                     if let Ok(entry) = serde_json::from_slice::<WalEntry>(payload) {
                         out.push(entry);
                     }
@@ -540,4 +548,30 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = d.sync_all();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canvas_inserted_round_trips_through_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.wal");
+        let mut wal = Wal::open(&path).unwrap();
+        wal.append_seq(&WalEntry::CanvasAdded, 1).unwrap();
+        wal.append_seq(&WalEntry::CanvasRemoved { index: 1 }, 2).unwrap();
+        wal.append_seq(&WalEntry::CanvasInserted { index: 1 }, 3).unwrap();
+        drop(wal);
+
+        let entries = Wal::replay(&path).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                WalEntry::CanvasAdded,
+                WalEntry::CanvasRemoved { index: 1 },
+                WalEntry::CanvasInserted { index: 1 },
+            ]
+        );
+    }
 }

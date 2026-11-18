@@ -8,7 +8,7 @@ Empirically tests and stress-tests:
 5. All tool keyboard shortcuts, dock clicks, radial menu, and command palette interactions with textSelect.
 """
 
-import math, pathlib, sys
+import math, pathlib, shutil, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -25,16 +25,20 @@ def check(name, cond, note=""):
         findings.append(f"{name}: {note}")
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(
-        headless=True,
-        args=[
+    chrome_bin = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("chrome")
+    launch_opts = {
+        "headless": True,
+        "args": [
             "--allow-file-access-from-files",
             "--force-device-scale-factor=1",
             "--no-sandbox",
             "--disable-gpu",
             "--disable-dev-shm-usage"
         ]
-    )
+    }
+    if chrome_bin:
+        launch_opts["executable_path"] = chrome_bin
+    b = pw.chromium.launch(**launch_opts)
     ctx = b.new_context(
         viewport={"width": 1360, "height": 860},
         permissions=["clipboard-read", "clipboard-write"]
@@ -46,9 +50,11 @@ with sync_playwright() as pw:
       render_tile: async (args) => {
         const rect = (args && args.rect) || [0, 0, 256, 256];
         const px = (args && args.px) || 256;
-        const rw = rect[2] - rect[0];
-        const rh = rect[3] - rect[1];
-        const scale = px / Math.max(rw, rh);
+        // Mirrors render_tile in src-tauri/src/commands/render.rs (512pt base span).
+        const rw = Math.max(1.0, rect[2] - rect[0]);
+        const rh = Math.max(1.0, rect[3] - rect[1]);
+        const baseSpan = (rw <= 512.0 && rh <= 512.0) ? 512.0 : Math.max(rw, rh);
+        const scale = px / baseSpan;
         const tileW = Math.round(rw * scale) || 1;
         const tileH = Math.round(rh * scale) || 1;
         return new Array(tileW * tileH * 4).fill(128);

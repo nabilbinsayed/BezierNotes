@@ -11,6 +11,7 @@ import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 import * as textTool from '../tools/text.js';
 import * as navigation from '../workspace/navigation.js';
+import * as forms from '../workspace/forms.js';
 import * as textSelection from '../workspace/text-selection.js';
 import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
@@ -197,6 +198,7 @@ export function bindAllUIEvents() {
       getViewport().splitRatio = ratio;
       splitDivider.style.left = `${(ratio * 100).toFixed(2)}%`;
       updatePaneHighlights();
+      forms.positionFormOverlays();
       compositor.scheduleRedrawTiles();
       compositor.redrawAll();
     });
@@ -213,6 +215,7 @@ export function bindAllUIEvents() {
       getViewport().splitRatio = 0.5;
       splitDivider.style.left = '50%';
       updatePaneHighlights();
+      forms.positionFormOverlays();
       compositor.scheduleRedrawTiles();
       compositor.redrawAll();
     });
@@ -677,11 +680,14 @@ export function bindAllUIEvents() {
 
   $('btnTextSearch') && $('btnTextSearch').addEventListener('click', () => {
     const text = state.selectedTextString || (state.textSelection && state.textSelection.text);
+    // Clear the selection (search hits take over the highlighting): opening
+    // the drawer resizes the stage, and the viewport callback would otherwise
+    // re-show the popover this click dismissed.
+    textSelection.clearTextSelection();
+    compositor.redrawAll();
     if (text) {
       drawers.openSearchWithQuery(text.trim());
     }
-    const pop = $('textSelectionPopover');
-    if (pop) pop.classList.add('hidden');
   });
 
   $('btnHeaderFind') && $('btnHeaderFind').addEventListener('click', () => {
@@ -780,7 +786,8 @@ export async function addCanvasPage() {
     const info = await ipc.addCanvasPage();
     if (!info) return null;
     const index = (state.pageInfos || []).length;
-    documentOps.insertPageAtIndex(index, { ...info, page_index: index }, { recordHistory: false });
+    const pageInfo = { ...info, page_index: index };
+    documentOps.insertPageAtIndex(index, pageInfo, { recordHistory: true });
     if (getViewport()) getViewport().updateDocumentLayout(state.pageInfos);
     navigation.goToPage(index, 'left', getViewport());
     drawers.renderThumbnails();
