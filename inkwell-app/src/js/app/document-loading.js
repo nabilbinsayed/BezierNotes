@@ -151,15 +151,16 @@ export async function openFileTrigger() {
         const title = pathStr.split('\\').pop().split('/').pop();
         showOpenProgress('Preparing page layout…');
         handlePdfLoadResult(title, pathStr, r);
-        return;
       }
     } catch (e) {
-      if (e !== 'CANCELLED' && e !== 'No file selected') {
-        console.warn('[inkwell] openPdfDialog failed, falling back to input:', e);
+      const msg = friendlyError(e);
+      if (msg && e !== 'No file selected') {
+        toast.showToast('Could not open the PDF: ' + msg, 'error');
       }
     } finally {
       hideOpenProgress();
     }
+    return;
   }
   $('pdfFileInput') && $('pdfFileInput').click();
 }

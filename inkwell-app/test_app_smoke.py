@@ -3798,6 +3798,60 @@ with sync_playwright() as pw:
           f"res={lock_res}")
 
     # -------------------------------------------------------------
+    # T38: Late save & tile isolation across document switches (Plan 103)
+    # -------------------------------------------------------------
+    print("\n=== T38 Late Async Result Isolation ===", flush=True)
+    late_res = pg.evaluate("""(async () => {
+      const stub = window.__inkwell_stub;
+      const loading = await import('./js/app/document-loading.js');
+      const tiles = await import('./js/render/tiles.js');
+
+      const hadSave = 'save_pdf' in stub;
+      const origSave = stub.save_pdf;
+      let releaseSave = null;
+      stub.save_pdf = (a) => new Promise(res => { releaseSave = () => res(a.outPathStr); });
+      window.state.currentDocPath = '/tmp/docA.pdf';
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      const saveP = window.commands.execute('file.save');
+      await new Promise(r => setTimeout(r, 0));
+      loading.handlePdfLoadResult('docB.pdf', '/tmp/docB.pdf', {
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [],
+        loaded_images: [],
+        loaded_texts: [],
+        outline: [],
+        sidecar_state: 'absent',
+      });
+      releaseSave();
+      const saveRes = await saveP;
+      const saveToastShown = Array.from(document.querySelectorAll('.toast'))
+        .some(t => /Document saved successfully/.test(t.textContent || ''));
+      const pathAfterLateSave = window.state.currentDocPath;
+      if (hadSave) stub.save_pdf = origSave; else delete stub.save_pdf;
+
+      const hadTile = 'render_tile' in stub;
+      const origTile = stub.render_tile;
+      let releaseTile = null;
+      stub.render_tile = () => new Promise(res => { releaseTile = () => res(new Array(256 * 256 * 4).fill(255)); });
+      tiles.clearTileCache();
+      const tileP = tiles.fetchTile(0, [0, 0, 512, 512], 256);
+      tiles.clearTileCache();
+      releaseTile();
+      const tileRes = await tileP;
+      const tileNotCached = tileRes === null && tiles.getTileCacheSize() === 0 && !tiles.findCachedTileFallback(0, [0, 0, 512, 512]);
+      if (hadTile) stub.render_tile = origTile; else delete stub.render_tile;
+
+      window.state.isDirty = false;
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      return {
+        lateSaveIgnored: saveRes === false && pathAfterLateSave === '/tmp/docB.pdf' && !saveToastShown,
+        tileNotCached,
+      };
+    })()""")
+    check("late save result is ignored after document switch", late_res["lateSaveIgnored"], f"res={late_res}")
+    check("late tile result is discarded after cache clear", late_res["tileNotCached"], f"res={late_res}")
+
+    # -------------------------------------------------------------
     # T14: Console Hygiene
     # -------------------------------------------------------------
     print("\n=== T14 Console Hygiene ===", flush=True)

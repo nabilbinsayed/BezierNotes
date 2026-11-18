@@ -162,6 +162,9 @@ export const state = {
   // Incremented by every document mutation; a save leaves the document dirty
   // when it moved while the save was running.
   editSeq: 0,
+  // Incremented on every document switch (setDocument) so late async results
+  // from an earlier document cannot land in the new one.
+  docGeneration: 0,
   // The open file changed on disk and the user has not yet chosen Reload /
   // Keep mine / Save a copy: no autosave may overwrite it meanwhile.
   externalChangePending: false,

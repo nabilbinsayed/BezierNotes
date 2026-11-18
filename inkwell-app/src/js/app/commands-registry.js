@@ -71,6 +71,7 @@ export function registerCoreCommands() {
       // Edits made while this save runs keep the document dirty (and stay in
       // the journal: the backend trims only what this snapshot covers).
       const editSeqAtSnapshot = state.editSeq;
+      const docGenerationAtSnapshot = state.docGeneration;
       _savesInFlight += 1;
       try {
         state.isSaving = true;
@@ -78,6 +79,11 @@ export function registerCoreCommands() {
         const imagesToSave = prepareAllImagesForSave();
         const target = saveAsCopyName ? null : state.currentDocPath;
         const savedPath = await ipc.savePdf(target, state.strokes, imagesToSave, state.textObjects, { defaultName: saveAsCopyName });
+        if (state.docGeneration !== docGenerationAtSnapshot) {
+          // Another document was opened while this save ran: its result (path,
+          // dirty flag, toasts) says nothing about the document now on screen.
+          return false;
+        }
         if (savedPath) {
           state.currentDocPath = savedPath;
           state.currentDocTitle = savedPath.split(/[\\/]/).pop();
@@ -92,6 +98,9 @@ export function registerCoreCommands() {
         }
         return false;
       } catch (e) {
+        if (state.docGeneration !== docGenerationAtSnapshot) {
+          return false;
+        }
         toolbar.updateSaveStatusUI('dirty');
         const msg = friendlyError(e);
         if (msg && msg !== 'CANCELLED') {

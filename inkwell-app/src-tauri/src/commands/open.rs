@@ -589,6 +589,7 @@ pub async fn open_pdf(
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
 
+    let _switch_guard = begin_document_switch(state.inner())?;
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
@@ -786,6 +787,7 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
 
+    let _switch_guard = begin_document_switch(state.inner())?;
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());

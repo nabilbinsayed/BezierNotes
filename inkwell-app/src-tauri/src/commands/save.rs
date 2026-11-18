@@ -554,4 +554,25 @@ mod save_pipeline_tests {
             "refused payload must not clear existing strokes"
         );
     }
+
+    #[test]
+    fn a_save_queued_for_the_previous_document_writes_nothing_after_a_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, target, _journal) = session(dir.path());
+        let before_target = std::fs::read(&target).unwrap();
+
+        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        drop(begin_document_switch(&state).unwrap());
+
+        let other = dir.path().join("other.pdf");
+        let before_other = b"%PDF-1.4\n% doc B\n";
+        std::fs::write(&other, before_other).unwrap();
+        *state.pdf_path.lock().unwrap() = Some(other.clone());
+
+        save_blocking(&state, generation, None, (None, None, None, None, None), None)
+            .expect("superseded save is not an error");
+
+        assert_eq!(std::fs::read(&target).unwrap(), before_target);
+        assert_eq!(std::fs::read(&other).unwrap(), before_other);
+    }
 }

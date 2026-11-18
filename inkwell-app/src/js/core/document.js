@@ -411,6 +411,7 @@ export function commitTransform({ initialStrokes = [], initialImages = [], initi
 // ---- Document Setup & Page Management ----
 
 export function setDocument({ pageInfos = [], strokes = [], images = [], textObjects = [], outline = [], bookmarks = [] } = {}) {
+  state.docGeneration += 1;
   state.pageInfos = pageInfos;
   state.strokes = strokes;
   state.images = (images || []).map(img => {

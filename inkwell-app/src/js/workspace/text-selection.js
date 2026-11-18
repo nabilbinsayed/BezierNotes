@@ -18,9 +18,11 @@ export async function ensurePageTextData(sheet) {
 
   if (!state.pageTextLoading) state.pageTextLoading = {};
 
+  const generation = state.docGeneration;
   const loadPromise = (async () => {
     try {
       const data = await ipc.invokeTauri('get_page_text_data', { pageIndex: sheet });
+      if (generation !== state.docGeneration) return null;
       if (data) {
         if (!state.pageTextData) state.pageTextData = {};
         if (!state.pageTextSpans) state.pageTextSpans = {};
@@ -31,7 +33,7 @@ export async function ensurePageTextData(sheet) {
     } catch (err) {
       console.warn('[inkwell/text-selection] get_page_text_data failed for page', sheet, err);
     } finally {
-      if (state.pageTextLoading) {
+      if (generation === state.docGeneration && state.pageTextLoading && state.pageTextLoading[sheet] === loadPromise) {
         delete state.pageTextLoading[sheet];
       }
     }

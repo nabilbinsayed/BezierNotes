@@ -11,6 +11,7 @@ export const TILE_CACHE_MAX = 200;
 const tileCache = new Map();
 const tilesPending = new Map();
 let tileRenderError = null;
+let _cacheGeneration = 0;
 
 export function getTileCacheSize() {
   return tileCache.size;
@@ -35,6 +36,7 @@ export function evictTileCache() {
 }
 
 export function clearTileCache() {
+  _cacheGeneration += 1;
   for (const val of tileCache.values()) {
     if (val && val._bitmap && typeof val._bitmap.close === 'function') {
       val._bitmap.close();
@@ -94,10 +96,11 @@ export async function fetchTile(page, rect, px) {
   }
   if (tilesPending.has(key)) return tilesPending.get(key);
 
+  const generation = _cacheGeneration;
   const task = (async () => {
     try {
       const raw = await ipc.fetchTile(page, rect, px);
-      if (!raw) return null;
+      if (!raw || generation !== _cacheGeneration) return null;
 
       const rw = Math.max(1.0, rect[2] - rect[0]);
       const rh = Math.max(1.0, rect[3] - rect[1]);
@@ -142,16 +145,20 @@ export async function fetchTile(page, rect, px) {
           bitmap = off;
         }
       }
+      if (generation !== _cacheGeneration) {
+        if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+        return null;
+      }
       tileCache.set(key, bitmap);
       tileRenderError = null;
       return { key, data: bitmap };
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       console.error('[inkwell/tiles] fetchTile error:', msg);
-      tileRenderError = msg;
+      if (generation === _cacheGeneration) tileRenderError = msg;
       return null;
     } finally {
-      tilesPending.delete(key);
+      if (tilesPending.get(key) === task) tilesPending.delete(key);
     }
   })();
 

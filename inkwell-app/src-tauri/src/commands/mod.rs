@@ -45,6 +45,16 @@ fn check_sheet(sheet: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Entered before the open document is replaced. Waits for a save that is
+/// already writing, and makes every save requested for the previous document
+/// that has not started yet skip its write (their payload belongs to a
+/// document that is about to be gone).
+fn begin_document_switch(state: &AppState) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+    let guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    Ok(guard)
+}
+
 /// RAII guard for `AppState::active_tile_renders`: tracks how many visible tile
 /// requests are outstanding so idle prefetch can step aside.
 struct ActiveTileRenderGuard<'a>(&'a std::sync::atomic::AtomicUsize);
