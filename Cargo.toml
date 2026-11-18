@@ -11,6 +11,10 @@ version = "0.3.0"
 edition = "2021"
 license = "MIT"
 
+# Keep dependency codegen cheap: this machine has a tight commit-charge
+# ceiling, and opt-level=3 made rustc abort (BEX64 / 0xc0000409) on the
+# large crates (windows-rs, image, tauri-utils). Runtime hot paths live in
+# pdfium.dll, so dep opt-level barely affects app performance here.
 [profile.dev.package."*"]
 opt-level = 1
 debug = 0

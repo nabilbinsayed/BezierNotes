@@ -33,12 +33,10 @@ jobs:
           node-version: 22
 
       - name: Fetch Windows PDFium Binary for Integration Tests
-        shell: pwsh
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force -Path "bin"
-          curl.exe -fsSL -o pdfium.tgz https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz
-          tar.exe -xzf pdfium.tgz
-          Remove-Item -Force "pdfium.tgz"
+          mkdir -p bin
+          scripts/fetch_pdfium.sh win-x64 .
 
       - name: Install Python Test Dependencies
         run: |
@@ -48,11 +46,19 @@ jobs:
 
       - name: Cargo Tests
         working-directory: inkwell
-        run: cargo test --workspace -- --test-threads=1
+        run: cargo test --workspace --locked -- --test-threads=1
 
       - name: Cargo Clippy
         working-directory: inkwell
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: App Crate Tests & Clippy
+        run: |
+          cargo test -p inkwell-app --locked
+          cargo clippy -p inkwell-app --all-targets --locked -- -D warnings
+
+      - name: Module Boundaries
+        run: node tools/lint_boundaries.js
 
       - name: Desktop App Smoke Suite
         working-directory: inkwell-app
@@ -87,14 +93,15 @@ jobs:
           node-version: 22
 
       - name: Fetch Windows PDFium Binary
+        shell: bash
+        run: scripts/fetch_pdfium.sh win-x64 .
+
+      - name: Stage Windows PDFium Binary
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "bin"
           New-Item -ItemType Directory -Force -Path "target/release"
-          curl.exe -fsSL -o pdfium.tgz https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz
-          tar.exe -xzf pdfium.tgz
           Copy-Item "bin/pdfium.dll" -Destination "target/release/pdfium.dll" -Force
-          Remove-Item -Force "pdfium.tgz"
           New-Item -ItemType File -Force -Path "bin/libpdfium.so"
 
       - name: Build Windows App
@@ -151,14 +158,13 @@ jobs:
         run: |
           mkdir -p bin
           mkdir -p target/release
-          wget -q https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-linux-x64.tgz
-          tar -xzf pdfium-linux-x64.tgz
+          scripts/fetch_pdfium.sh linux-x64 .
           cp lib/libpdfium.so bin/libpdfium.so
           cp lib/libpdfium.so target/release/libpdfium.so
           sudo cp lib/libpdfium.so /usr/local/lib/libpdfium.so
           sudo ldconfig || true
           touch bin/pdfium.dll
-          rm -rf pdfium-linux-x64.tgz lib include args.gn
+          rm -rf lib include args.gn
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -186,8 +192,8 @@ jobs:
           # Plan 087: qpdf, Ghostscript and PDFium are required, not skipped.
           BEZIER_CONFORMANCE_STRICT: '1'
         run: |
-          cargo test --workspace -- --test-threads=1
-          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace --locked -- --test-threads=1
+          cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Crash Torture (kill -9 mid-save)
         # Full 200-kill run on main; a quicker 50 on pull requests.

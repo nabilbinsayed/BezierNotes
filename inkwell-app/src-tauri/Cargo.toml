@@ -20,15 +20,5 @@ inkwell-pdf = { path = "../../inkwell/crates/inkwell-pdf" }
 trash = "5"
 tauri-plugin-updater = "2"
 
-[profile.dev]
-opt-level = 1
-debug = 0
-strip = true
-
 [dev-dependencies]
 tempfile = "3"
-
-# Keep dependency codegen cheap: this machine has a tight commit-charge
-# ceiling, and opt-level=3 made rustc abort (BEX64 / 0xc0000409) on the
-# large crates (windows-rs, image, tauri-utils). Runtime hot paths live in
-# pdfium.dll, so dep opt-level barely affects app performance here.

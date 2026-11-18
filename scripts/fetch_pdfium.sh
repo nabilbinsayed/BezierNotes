@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 <linux-x64|win-x64> <dest-dir>" >&2
+  exit 2
+fi
+
+PLATFORM="$1"
+DEST_DIR="$2"
+
+case "$PLATFORM" in
+  linux-x64) LOCK_KEY="SHA256_linux_x64" ;;
+  win-x64)   LOCK_KEY="SHA256_win_x64" ;;
+  *)
+    echo "Unsupported platform: $PLATFORM (expected linux-x64 or win-x64)" >&2
+    exit 2
+    ;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+LOCK_FILE="${REPO_ROOT}/tools/pdfium.lock"
+
+if [[ ! -f "$LOCK_FILE" ]]; then
+  echo "Missing PDFium lockfile: $LOCK_FILE" >&2
+  exit 1
+fi
+
+TAG=""
+EXPECTED_SHA=""
+while IFS='=' read -r key val; do
+  key="${key%%$'\r'}"
+  val="${val%%$'\r'}"
+  case "$key" in
+    TAG) TAG="$val" ;;
+    "$LOCK_KEY") EXPECTED_SHA="$val" ;;
+  esac
+done < "$LOCK_FILE"
+
+if [[ -z "$TAG" || -z "$EXPECTED_SHA" ]]; then
+  echo "Missing TAG or $LOCK_KEY in $LOCK_FILE" >&2
+  exit 1
+fi
+
+TAG_ENC="${TAG//\//%2F}"
+URL="https://github.com/bblanchon/pdfium-binaries/releases/download/${TAG_ENC}/pdfium-${PLATFORM}.tgz"
+
+TMP_ARCHIVE="$(mktemp -t pdfium-XXXXXX.tgz)"
+cleanup() {
+  rm -f "$TMP_ARCHIVE"
+}
+trap cleanup EXIT
+
+echo "Fetching PDFium ${TAG} (${PLATFORM})..."
+curl -fsSL -o "$TMP_ARCHIVE" "$URL"
+
+echo "Verifying SHA-256 checksum..."
+if ! echo "${EXPECTED_SHA}  ${TMP_ARCHIVE}" | sha256sum -c -; then
+  echo "ERROR: PDFium checksum mismatch for ${PLATFORM} (${TAG})" >&2
+  exit 1
+fi
+
+mkdir -p "$DEST_DIR"
+tar -xzf "$TMP_ARCHIVE" -C "$DEST_DIR"

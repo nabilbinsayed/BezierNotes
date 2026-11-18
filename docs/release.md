@@ -62,6 +62,14 @@ If the cost is a blocker, SignPath's free programme for open-source projects is 
 
 Each release attaches a `PKGBUILD` for `beziernotes-bin`, generated from `packaging/aur/PKGBUILD.in` with the AppImage's checksum. Publish it to the AUR repository by hand (or add an AUR deploy key and automate it later).
 
+## Updating PDFium
+
+The bundled PDFium build is pinned by release tag and SHA-256 checksums in `tools/pdfium.lock` (fetched via `scripts/fetch_pdfium.sh`). When bumping PDFium:
+
+1. Update `TAG`, `SHA256_linux_x64`, and `SHA256_win_x64` in `tools/pdfium.lock` together.
+2. Fetch the updated binary and run `cd inkwell && BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff --locked -- --test-threads=1`.
+3. Inspect any changes in rendered output against existing baselines before committing.
+
 ## Release checklist
 
 1. Every row of `AGENTS.md` → Verification Commands passes, including:
