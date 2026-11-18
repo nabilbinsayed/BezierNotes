@@ -70,7 +70,10 @@ fn store_page_text(
     arc
 }
 
-fn init_wal_worker(wal: Wal) -> std::sync::mpsc::Sender<WalOp> {
+fn init_wal_worker(
+    wal: Wal,
+    alarm: Arc<crate::state::JournalAlarm>,
+) -> std::sync::mpsc::Sender<WalOp> {
     let (tx, rx) = std::sync::mpsc::channel::<WalOp>();
     std::thread::spawn(move || {
         let mut wal = wal;
@@ -79,12 +82,12 @@ fn init_wal_worker(wal: Wal) -> std::sync::mpsc::Sender<WalOp> {
             match op {
                 WalOp::Append(entry, seq) => {
                     if let Err(e) = wal.append_seq(&entry, seq) {
-                        eprintln!("[inkwell] Background WAL append error: {e}");
+                        alarm.raise(&format!("Background WAL append error: {e}"));
                     }
                 }
                 WalOp::Truncate(ack) => {
                     if let Err(e) = wal.truncate() {
-                        eprintln!("[inkwell] Background WAL truncate error: {e}");
+                        alarm.raise(&format!("Background WAL truncate error: {e}"));
                     }
                     if let Some(sender) = ack {
                         let _ = sender.send(());
@@ -92,7 +95,7 @@ fn init_wal_worker(wal: Wal) -> std::sync::mpsc::Sender<WalOp> {
                 }
                 WalOp::Discard(ack) => {
                     if let Err(e) = wal.truncate() {
-                        eprintln!("[inkwell] Background WAL discard truncate error: {e}");
+                        alarm.raise(&format!("Background WAL discard truncate error: {e}"));
                     }
                     if let Some(sender) = ack {
                         let _ = sender.send(());
@@ -101,7 +104,7 @@ fn init_wal_worker(wal: Wal) -> std::sync::mpsc::Sender<WalOp> {
                 }
                 WalOp::TruncateThrough(seq, ack) => {
                     if let Err(e) = wal.truncate_through(seq) {
-                        eprintln!("[inkwell] Background WAL trim error: {e}");
+                        alarm.raise(&format!("Background WAL trim error: {e}"));
                     }
                     if let Some(sender) = ack {
                         let _ = sender.send(());
@@ -119,8 +122,31 @@ fn init_wal_worker(wal: Wal) -> std::sync::mpsc::Sender<WalOp> {
             let path = wal.path().to_path_buf();
             drop(wal);
             let shelved = shelved_wal_path(&path);
-            if let Err(e) = std::fs::rename(&path, &shelved) {
-                eprintln!("[inkwell] Could not set the journal aside ({path:?} -> {shelved:?}): {e}");
+            if shelved.exists() {
+                match Wal::replay(&path) {
+                    Ok(entries) => match Wal::open(&shelved) {
+                        Ok(mut dest) => {
+                            let mut failed = false;
+                            for entry in &entries {
+                                if let Err(e) = dest.append(entry) {
+                                    alarm.raise(&format!("Could not merge set-aside journal ({shelved:?}): {e}"));
+                                    failed = true;
+                                    break;
+                                }
+                            }
+                            drop(dest);
+                            if !failed {
+                                if let Err(e) = std::fs::remove_file(&path) {
+                                    alarm.raise(&format!("Could not remove live journal after shelving ({path:?}): {e}"));
+                                }
+                            }
+                        }
+                        Err(e) => alarm.raise(&format!("Could not open set-aside journal ({shelved:?}): {e}")),
+                    },
+                    Err(e) => alarm.raise(&format!("Could not read live journal before shelving ({path:?}): {e}")),
+                }
+            } else if let Err(e) = std::fs::rename(&path, &shelved) {
+                alarm.raise(&format!("Could not set the journal aside ({path:?} -> {shelved:?}): {e}"));
             }
             if let Some(sender) = ack {
                 let _ = sender.send(());
@@ -128,6 +154,27 @@ fn init_wal_worker(wal: Wal) -> std::sync::mpsc::Sender<WalOp> {
         }
     });
     tx
+}
+
+/// Queue one journal record. Raises the journal alarm when there is no
+/// journal or its worker has gone away, instead of dropping the record
+/// silently.
+fn journal(state: &AppState, entry: WalEntry, seq: u64) {
+    let tx = match state.wal.lock() {
+        Ok(g) => g.clone(),
+        Err(e) => {
+            state.journal_alarm.raise(&format!("journal lock poisoned: {e}"));
+            return;
+        }
+    };
+    match tx {
+        Some(tx) => {
+            if tx.send(WalOp::Append(entry, seq)).is_err() {
+                state.journal_alarm.raise("the journal writer has stopped");
+            }
+        }
+        None => state.journal_alarm.raise("no crash journal is open for this document"),
+    }
 }
 
 /// The journal sequence number for an edit: the frontend numbers every
@@ -334,6 +381,9 @@ pub struct OpenPdfResult {
     /// Set when crash recovery stopped early on a journal error (Plan 100/101).
     #[serde(default)]
     pub recovery_warning: Option<String>,
+    /// Highest journal sequence number observed so far, to re-seed the frontend (Plan 101).
+    #[serde(default)]
+    pub journal_seq_base: u64,
 }
 
 #[derive(Debug, Deserialize)]

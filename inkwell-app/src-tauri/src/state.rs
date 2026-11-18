@@ -135,6 +135,48 @@ pub struct AppState {
     /// written to the document: a save would replace ink we never loaded.
     /// The string is the user-facing reason.
     pub ink_locked: Mutex<Option<String>>,
+    /// Signals journal open/append/trim/shelve failures to the frontend once
+    /// per incident (Plan 101).
+    pub journal_alarm: Arc<JournalAlarm>,
+}
+
+/// Raised when the crash journal cannot be opened or written. The first
+/// raise after a `clear` is sent to the frontend as a `journal-problem`
+/// event; every raise is logged.
+#[derive(Default)]
+pub struct JournalAlarm {
+    raised: std::sync::atomic::AtomicBool,
+    app: Mutex<Option<tauri::AppHandle>>,
+}
+
+impl JournalAlarm {
+    pub fn attach(&self, app: tauri::AppHandle) {
+        if let Ok(mut guard) = self.app.lock() {
+            *guard = Some(app);
+        }
+    }
+
+    pub fn raise(&self, why: &str) {
+        use std::sync::atomic::Ordering;
+        use tauri::Emitter;
+        eprintln!("[inkwell] Journal problem: {why}");
+        if !self.raised.swap(true, Ordering::AcqRel) {
+            if let Ok(guard) = self.app.lock() {
+                if let Some(app) = guard.as_ref() {
+                    let _ = app.emit("journal-problem", why.to_string());
+                }
+            }
+        }
+    }
+
+    pub fn clear(&self) {
+        self.raised.store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub fn is_raised(&self) -> bool {
+        self.raised.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 impl Default for AppState {
@@ -159,6 +201,7 @@ impl Default for AppState {
             journal_seq_hi: std::sync::atomic::AtomicU64::new(0),
             device: Mutex::new(crate::device::generate()),
             ink_locked: Mutex::new(None),
+            journal_alarm: Arc::new(JournalAlarm::default()),
         }
     }
 }

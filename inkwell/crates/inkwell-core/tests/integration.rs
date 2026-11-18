@@ -553,6 +553,108 @@ fn missing_wal_is_not_an_error() {
     assert_eq!(Wal::replay("/nonexistent/path/x.wal").unwrap().len(), 0);
 }
 
+#[test]
+fn a_torn_journal_tail_does_not_hide_records_appended_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("torn.wal");
+    {
+        let mut w = Wal::open(&p).unwrap();
+        for id in 1..=3u128 {
+            w.append(&WalEntry::Added { sheet: 0, stroke: synth(id, 300.0, 40, ToolKind::Pen) }).unwrap();
+        }
+    }
+    let full_len = std::fs::metadata(&p).unwrap().len();
+    let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+    f.set_len(full_len - 7).unwrap();
+    drop(f);
+
+    let mut w = Wal::open(&p).unwrap();
+    w.append(&WalEntry::Added { sheet: 0, stroke: synth(4, 300.0, 40, ToolKind::Pen) }).unwrap();
+    w.append(&WalEntry::Added { sheet: 0, stroke: synth(5, 300.0, 40, ToolKind::Pen) }).unwrap();
+    drop(w);
+
+    let entries = Wal::replay(&p).unwrap();
+    assert_eq!(entries.len(), 4);
+    let ids: Vec<u128> = entries
+        .iter()
+        .map(|e| match e {
+            WalEntry::Added { stroke, .. } => stroke.id,
+            other => panic!("unexpected entry: {other:?}"),
+        })
+        .collect();
+    assert_eq!(ids, vec![1, 2, 4, 5]);
+}
+
+#[test]
+fn opening_a_journal_with_a_torn_tail_shortens_the_file_to_the_last_good_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("shorten.wal");
+    {
+        let mut w = Wal::open(&p).unwrap();
+        w.append(&WalEntry::Added { sheet: 0, stroke: synth(1, 300.0, 40, ToolKind::Pen) }).unwrap();
+        w.append(&WalEntry::Added { sheet: 0, stroke: synth(2, 300.0, 40, ToolKind::Pen) }).unwrap();
+    }
+    let len2 = std::fs::metadata(&p).unwrap().len();
+    {
+        let mut w = Wal::open(&p).unwrap();
+        w.append(&WalEntry::Added { sheet: 0, stroke: synth(3, 300.0, 40, ToolKind::Pen) }).unwrap();
+    }
+    let full_len = std::fs::metadata(&p).unwrap().len();
+    assert!(full_len > len2);
+    let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+    f.set_len(full_len - 7).unwrap();
+    drop(f);
+
+    let w = Wal::open(&p).unwrap();
+    drop(w);
+    assert_eq!(std::fs::metadata(&p).unwrap().len(), len2);
+}
+
+#[test]
+fn trimming_still_works_after_a_torn_tail_was_repaired() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("trim_after_torn.wal");
+    {
+        let mut w = Wal::open(&p).unwrap();
+        for id in 1..=3u128 {
+            w.append(&WalEntry::Added { sheet: 0, stroke: synth(id, 300.0, 40, ToolKind::Pen) }).unwrap();
+        }
+    }
+    let full_len = std::fs::metadata(&p).unwrap().len();
+    let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+    f.set_len(full_len - 7).unwrap();
+    drop(f);
+
+    let mut w = Wal::open(&p).unwrap();
+    w.append_seq(&WalEntry::Added { sheet: 0, stroke: synth(4, 300.0, 40, ToolKind::Pen) }, 5).unwrap();
+    w.append_seq(&WalEntry::Added { sheet: 0, stroke: synth(5, 300.0, 40, ToolKind::Pen) }, 6).unwrap();
+    let kept = w.truncate_through(5).unwrap();
+    assert_eq!(kept, 1);
+
+    let entries = Wal::replay(&p).unwrap();
+    assert_eq!(entries.len(), 1);
+    match &entries[0] {
+        WalEntry::Added { stroke, .. } => assert_eq!(stroke.id, 5),
+        other => panic!("unexpected entry: {other:?}"),
+    }
+}
+
+#[test]
+fn an_intact_journal_is_not_modified_by_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("intact.wal");
+    {
+        let mut w = Wal::open(&p).unwrap();
+        w.append(&WalEntry::Added { sheet: 0, stroke: synth(1, 300.0, 40, ToolKind::Pen) }).unwrap();
+        w.append(&WalEntry::Added { sheet: 0, stroke: synth(2, 300.0, 40, ToolKind::Pen) }).unwrap();
+    }
+    let before = std::fs::read(&p).unwrap();
+    let w = Wal::open(&p).unwrap();
+    drop(w);
+    let after = std::fs::read(&p).unwrap();
+    assert_eq!(after, before);
+}
+
 
 // ===========================================================================
 // autosave policy

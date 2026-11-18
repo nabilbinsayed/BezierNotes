@@ -57,6 +57,13 @@ export function currentJournalSeq() {
   return journalSeq;
 }
 
+/** Seed the sequence counter from the backend after opening or webview reload (Plan 101). */
+export function seedJournalSeq(base) {
+  if (Number.isFinite(base) && base > journalSeq) {
+    journalSeq = base;
+  }
+}
+
 export async function openPdfDialog() {
   return await invokeTauri('open_pdf_dialog');
 }
@@ -342,9 +349,9 @@ export function journalImageMutation(op, imgObj) {
 }
 
 export function journalTextMutation(op, textObj) {
-  if (!textObj) return;
+  if (!textObj) return Promise.resolve(false);
   if (op === 'add' || op === 'upsert') {
-    invokeTauri('journal_text_mutation', {
+    return invokeTauri('journal_text_mutation', {
       seq: nextJournalSeq(),
       op: 'upsert',
       text: {
@@ -364,9 +371,10 @@ export function journalTextMutation(op, textObj) {
     }).catch(e => {
       console.warn('[inkwell/ipc] journal_text_mutation error:', e);
       warnDurability('Change journal unavailable — unsaved work at risk');
+      return false;
     });
   } else if (op === 'delete' || op === 'remove') {
-    invokeTauri('journal_text_mutation', {
+    return invokeTauri('journal_text_mutation', {
       seq: nextJournalSeq(),
       op: 'delete',
       text: null,
@@ -374,8 +382,10 @@ export function journalTextMutation(op, textObj) {
     }).catch(e => {
       console.warn('[inkwell/ipc] journal_text_mutation error:', e);
       warnDurability('Change journal unavailable — unsaved work at risk');
+      return false;
     });
   }
+  return Promise.resolve(false);
 }
 
 // ---- Page Operations ----

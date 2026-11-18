@@ -21,6 +21,7 @@ import { finishFirstRun } from '../ui/first-run.js';
 
 export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations = false } = {}) {
   if (!res) { hideOpenProgress(); return; }
+  ipc.seedJournalSeq(res.journal_seq_base || 0);
   hideOpenProgress();
   // Capture the live annotation lists BEFORE setDocument replaces them, so a
   // non-destructive reload can keep every unsaved stroke/image/note.
@@ -91,6 +92,9 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   const totalRecovered = (res.recovered_strokes || 0) + (res.recovered_images || 0) + (res.recovered_texts || 0);
   if (totalRecovered > 0) {
     toast.showToast(`Restored ${totalRecovered} items from crash recovery log`, 'info');
+  }
+  if (res.recovery_warning) {
+    toast.showToast('Crash recovery was incomplete: ' + res.recovery_warning, 'error');
   }
 
   // Changes set aside by "Don't Save" on the last quit (Plan 090): offered,

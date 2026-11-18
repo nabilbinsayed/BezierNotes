@@ -621,10 +621,13 @@ pub async fn open_pdf(
     }
     match Wal::open(&wp) {
         Ok(wal) => {
-            let tx = init_wal_worker(wal);
+            let tx = init_wal_worker(wal, state.journal_alarm.clone());
             *state.wal.lock().unwrap() = Some(tx);
+            state.journal_alarm.clear();
         }
-        Err(e) => { eprintln!("[inkwell] WAL init failed ({wp:?}): {e}"); }
+        Err(e) => {
+            state.journal_alarm.raise(&format!("The crash journal could not be opened ({wp:?}): {e}"));
+        }
     }
 
     eprintln!("[inkwell] Opened PDF: {:?} — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", path, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
@@ -643,6 +646,7 @@ pub async fn open_pdf(
         sidecar_state: sidecar_state.to_string(),
         sidecar_detail: locked_reason,
         recovery_warning: replayed.stopped,
+        journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
     })
 }
 
@@ -813,10 +817,13 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     }
     match Wal::open(&wp) {
         Ok(wal) => {
-            let tx = init_wal_worker(wal);
+            let tx = init_wal_worker(wal, state.journal_alarm.clone());
             *state.wal.lock().unwrap() = Some(tx);
+            state.journal_alarm.clear();
         }
-        Err(e) => { eprintln!("[inkwell] WAL init failed ({wp:?}): {e}"); }
+        Err(e) => {
+            state.journal_alarm.raise(&format!("The crash journal could not be opened ({wp:?}): {e}"));
+        }
     }
 
     eprintln!("[inkwell] Opened PDF bytes: {:?} — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", name, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
@@ -835,6 +842,7 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
         sidecar_state: sidecar_state.to_string(),
         sidecar_detail: locked_reason,
         recovery_warning: replayed.stopped,
+        journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
     })
 }
 

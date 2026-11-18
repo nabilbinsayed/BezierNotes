@@ -112,9 +112,7 @@ pub async fn set_form_value(name: String, value: String, seq: Option<u64>, state
         let doc = g.as_mut().ok_or("No document open")?;
         doc.form_values.insert(name.clone(), value.clone());
     }
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::FieldValue { name, value }, seq));
-    }
+    journal(state.inner(), WalEntry::FieldValue { name, value }, seq);
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }

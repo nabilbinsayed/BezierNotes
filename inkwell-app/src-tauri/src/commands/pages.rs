@@ -222,14 +222,12 @@ pub(crate) fn add_canvas_page_inner(
         doc.sheets.insert(target, inkwell_core::doc::Sheet::canvas());
         (canvas_page_info(target, &doc.sheets[target]), target, appended)
     };
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let entry = if appended {
-            WalEntry::CanvasAdded
-        } else {
-            WalEntry::CanvasInserted { index: target }
-        };
-        let _ = tx.send(WalOp::Append(entry, seq));
-    }
+    let entry = if appended {
+        WalEntry::CanvasAdded
+    } else {
+        WalEntry::CanvasInserted { index: target }
+    };
+    journal(state, entry, seq);
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(info)
 }
@@ -294,13 +292,11 @@ pub async fn insert_blank_page(
         dims.clear();
     }
 
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::PageInserted {
-            index,
-            width_pt,
-            height_pt,
-        }, seq));
-    }
+    journal(state.inner(), WalEntry::PageInserted {
+        index,
+        width_pt,
+        height_pt,
+    }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
 
@@ -336,9 +332,8 @@ pub async fn delete_page(
         // A canvas page has no PDF page behind it: drop the sheet only.
         if doc.sheets[index].kind == inkwell_core::SheetKind::FreeCanvas {
             doc.sheets.remove(index);
-            if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-                let _ = tx.send(WalOp::Append(WalEntry::CanvasRemoved { index }, seq));
-            }
+            drop(doc_guard);
+            journal(state.inner(), WalEntry::CanvasRemoved { index }, seq);
             state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
             return Ok(true);
         }
@@ -371,9 +366,7 @@ pub async fn delete_page(
         dims.clear();
     }
 
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::PageDeleted { index }, seq));
-    }
+    journal(state.inner(), WalEntry::PageDeleted { index }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
@@ -440,37 +433,35 @@ pub async fn duplicate_page(
         dims.clear();
     }
 
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::PageDuplicated { index }, seq));
-        for stroke in cloned_strokes {
-            let _ = tx.send(WalOp::Append(WalEntry::Added { sheet: target_idx, stroke }, seq));
-        }
-        for img in cloned_images {
-            let _ = tx.send(WalOp::Append(WalEntry::ImageAdded {
-                sheet: target_idx,
-                id: img.id,
-                x: img.x,
-                y: img.y,
-                width: img.width,
-                height: img.height,
-                data_url: img.data_url,
-            }, seq));
-        }
-        for txt in cloned_texts {
-            let _ = tx.send(WalOp::Append(WalEntry::TextUpsert {
-                sheet: target_idx,
-                id: txt.id,
-                x: txt.x,
-                y: txt.y,
-                text: txt.text,
-                font_size: txt.font_size,
-                color: txt.color,
-                bold: txt.bold,
-                italic: txt.italic,
-                width: txt.width,
-                height: txt.height,
-            }, seq));
-        }
+    journal(state.inner(), WalEntry::PageDuplicated { index }, seq);
+    for stroke in cloned_strokes {
+        journal(state.inner(), WalEntry::Added { sheet: target_idx, stroke }, seq);
+    }
+    for img in cloned_images {
+        journal(state.inner(), WalEntry::ImageAdded {
+            sheet: target_idx,
+            id: img.id,
+            x: img.x,
+            y: img.y,
+            width: img.width,
+            height: img.height,
+            data_url: img.data_url,
+        }, seq);
+    }
+    for txt in cloned_texts {
+        journal(state.inner(), WalEntry::TextUpsert {
+            sheet: target_idx,
+            id: txt.id,
+            x: txt.x,
+            y: txt.y,
+            text: txt.text,
+            font_size: txt.font_size,
+            color: txt.color,
+            bold: txt.bold,
+            italic: txt.italic,
+            width: txt.width,
+            height: txt.height,
+        }, seq);
     }
 
     Ok(PageInfo {
@@ -591,9 +582,7 @@ pub async fn rotate_page(
         dims.clear();
     }
 
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::PageRotated { index, clockwise }, seq));
-    }
+    journal(state.inner(), WalEntry::PageRotated { index, clockwise }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
 
@@ -660,9 +649,7 @@ pub async fn reorder_page(
         dims.clear();
     }
 
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::PageReordered { from_index, to_index }, seq));
-    }
+    journal(state.inner(), WalEntry::PageReordered { from_index, to_index }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)

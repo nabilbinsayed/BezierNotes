@@ -215,11 +215,14 @@ fn save_blocking(
         let wp = wal_path_for(&target_path);
         match Wal::open(&wp) {
             Ok(wal) => {
-                let tx = init_wal_worker(wal);
+                let tx = init_wal_worker(wal, state.journal_alarm.clone());
                 *state.wal.lock().unwrap() = Some(tx);
+                state.journal_alarm.clear();
             }
             Err(e) => {
-                eprintln!("[inkwell] WAL init failed for Save As ({wp:?}): {e}");
+                state.journal_alarm.raise(&format!(
+                    "The crash journal could not be opened for Save As ({wp:?}): {e}"
+                ));
             }
         }
     }
@@ -304,7 +307,7 @@ mod save_pipeline_tests {
         *state.pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
         *state.pdf_path.lock().unwrap() = Some(target.clone());
         let journal = dir.join("journal.bin");
-        *state.wal.lock().unwrap() = Some(init_wal_worker(Wal::open(&journal).unwrap()));
+        *state.wal.lock().unwrap() = Some(init_wal_worker(Wal::open(&journal).unwrap(), state.journal_alarm.clone()));
         (state, target, journal)
     }
 
@@ -475,5 +478,56 @@ mod save_pipeline_tests {
         assert_eq!(ca, second.clock_of(&ObjectId::Stroke(a.id)), "untouched stroke keeps its clocks");
         assert!(cb.modified.lamport > second.clock && cb.created == second.clock_of(&ObjectId::Stroke(b.id)).created);
         assert_eq!(third.clock, second.clock + 1, "exactly one stamp");
+    }
+
+    #[test]
+    fn journalling_with_no_journal_open_raises_the_alarm() {
+        let state = AppState::default();
+        assert!(!state.journal_alarm.is_raised());
+        journal(&state, WalEntry::Removed(1), 1);
+        assert!(state.journal_alarm.is_raised());
+    }
+
+    #[test]
+    fn journalling_after_the_writer_stopped_raises_the_alarm() {
+        let state = AppState::default();
+        let (tx, rx) = std::sync::mpsc::channel::<WalOp>();
+        drop(rx);
+        *state.wal.lock().unwrap() = Some(tx);
+        journal(&state, WalEntry::Removed(1), 1);
+        assert!(state.journal_alarm.is_raised());
+    }
+
+    #[test]
+    fn a_healthy_journal_does_not_raise_the_alarm() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _target, _journal) = session(dir.path());
+        journal(&state, WalEntry::Removed(1), 1);
+        assert!(!state.journal_alarm.is_raised());
+    }
+
+    #[test]
+    fn declining_a_restore_does_not_destroy_earlier_set_aside_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("journal.bin");
+        let shelved = shelved_wal_path(&journal);
+        {
+            let mut w = Wal::open(&shelved).unwrap();
+            w.append(&WalEntry::Added { sheet: 0, stroke: stroke(10) }).unwrap();
+        }
+        {
+            let mut w = Wal::open(&journal).unwrap();
+            w.append(&WalEntry::Added { sheet: 0, stroke: stroke(11) }).unwrap();
+        }
+        let alarm = Arc::new(crate::state::JournalAlarm::default());
+        let tx = init_wal_worker(Wal::open(&journal).unwrap(), alarm.clone());
+        let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(WalOp::Shelve(Some(ack_tx))).unwrap();
+        ack_rx.recv_timeout(std::time::Duration::from_secs(2)).expect("shelve ack");
+
+        assert!(!alarm.is_raised(), "merging into existing shelved journal must succeed");
+        let replayed = Wal::replay(&shelved).unwrap();
+        assert_eq!(replayed.len(), 2, "both earlier and newer set-aside records must survive");
+        assert!(!journal.exists(), "live journal must be removed after merging into shelved");
     }
 }

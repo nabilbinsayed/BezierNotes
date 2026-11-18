@@ -61,9 +61,7 @@ pub async fn commit_stroke(
     doc.push_stroke(sheet, stroke.clone());
 
     // Offload WAL append to background worker thread channel.
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::Added { sheet, stroke }, seq));
-    }
+    journal(state.inner(), WalEntry::Added { sheet, stroke }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(client_id.unwrap_or_else(|| stroke_id.to_string()))
@@ -113,18 +111,14 @@ pub async fn delete_stroke(stroke_id_str: String, seq: Option<u64>,
     let id = parse_stroke_id(&stroke_id_str);
     let removed = doc.remove_stroke(id);
     if removed {
-        if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-            let _ = tx.send(WalOp::Append(WalEntry::Removed(id), seq));
-        }
+        journal(state.inner(), WalEntry::Removed(id), seq);
         state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(true);
     }
     // The frontend keeps shapes in its stroke list (Plan 095): a delete of
     // one arrives here too.
     if doc.remove_shape(&stroke_id_str) {
-        if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-            let _ = tx.send(WalOp::Append(WalEntry::ShapeRemoved { id: stroke_id_str }, seq));
-        }
+        journal(state.inner(), WalEntry::ShapeRemoved { id: stroke_id_str }, seq);
         state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(true);
     }
@@ -160,9 +154,7 @@ pub async fn journal_shape_mutation(
         }
         other => return Err(format!("unknown shape op {other:?}")),
     };
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(entry, seq));
-    }
+    journal(state.inner(), entry, seq);
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
@@ -176,23 +168,21 @@ pub async fn journal_image_mutation(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let seq = journal_seq(state.inner(), seq);
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        if op == "add" || op == "upsert" {
-            if let Some(ref img) = image {
-                let _ = tx.send(WalOp::Append(WalEntry::ImageAdded {
-                    sheet: img.sheet,
-                    id: img.id.clone(),
-                    x: img.x,
-                    y: img.y,
-                    width: img.width,
-                    height: img.height,
-                    data_url: img.data_url.clone(),
-                }, seq));
-            }
-        } else if op == "remove" || op == "delete" {
-            if let Some(ref id) = image_id {
-                let _ = tx.send(WalOp::Append(WalEntry::ImageRemoved { id: id.clone() }, seq));
-            }
+    if op == "add" || op == "upsert" {
+        if let Some(ref img) = image {
+            journal(state.inner(), WalEntry::ImageAdded {
+                sheet: img.sheet,
+                id: img.id.clone(),
+                x: img.x,
+                y: img.y,
+                width: img.width,
+                height: img.height,
+                data_url: img.data_url.clone(),
+            }, seq);
+        }
+    } else if op == "remove" || op == "delete" {
+        if let Some(ref id) = image_id {
+            journal(state.inner(), WalEntry::ImageRemoved { id: id.clone() }, seq);
         }
     }
     if let Ok(mut doc_guard) = state.doc.lock() {
@@ -229,27 +219,25 @@ pub async fn journal_text_mutation(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let seq = journal_seq(state.inner(), seq);
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        if op == "add" || op == "upsert" {
-            if let Some(ref t) = text {
-                let _ = tx.send(WalOp::Append(WalEntry::TextUpsert {
-                    sheet: t.sheet,
-                    id: t.id.clone(),
-                    x: t.x,
-                    y: t.y,
-                    text: t.text.clone(),
-                    font_size: t.font_size,
-                    color: t.color.clone(),
-                    bold: t.bold,
-                    italic: t.italic,
-                    width: t.width,
-                    height: t.height,
-                }, seq));
-            }
-        } else if op == "remove" || op == "delete" {
-            if let Some(ref id) = text_id {
-                let _ = tx.send(WalOp::Append(WalEntry::TextRemoved { id: id.clone() }, seq));
-            }
+    if op == "add" || op == "upsert" {
+        if let Some(ref t) = text {
+            journal(state.inner(), WalEntry::TextUpsert {
+                sheet: t.sheet,
+                id: t.id.clone(),
+                x: t.x,
+                y: t.y,
+                text: t.text.clone(),
+                font_size: t.font_size,
+                color: t.color.clone(),
+                bold: t.bold,
+                italic: t.italic,
+                width: t.width,
+                height: t.height,
+            }, seq);
+        }
+    } else if op == "remove" || op == "delete" {
+        if let Some(ref id) = text_id {
+            journal(state.inner(), WalEntry::TextRemoved { id: id.clone() }, seq);
         }
     }
     if let Ok(mut doc_guard) = state.doc.lock() {
@@ -423,10 +411,8 @@ pub async fn erase_strokes_near(
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let removed = doc.erase_strokes_near(sheet, px, py, radius);
     if !removed.is_empty() {
-        if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-            for &id in &removed {
-                let _ = tx.send(WalOp::Append(WalEntry::Removed(id), seq));
-            }
+        for &id in &removed {
+            journal(state.inner(), WalEntry::Removed(id), seq);
         }
         state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     }
@@ -448,10 +434,8 @@ pub async fn erase_strokes_in_rect(
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let removed = doc.erase_strokes_in_rect(sheet, x0, y0, x1, y1);
     if !removed.is_empty() {
-        if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-            for &id in &removed {
-                let _ = tx.send(WalOp::Append(WalEntry::Removed(id), seq));
-            }
+        for &id in &removed {
+            journal(state.inner(), WalEntry::Removed(id), seq);
         }
         state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     }

@@ -134,6 +134,8 @@ pub struct Wal {
     /// leftovers, replayed into the document at open) get 0, i.e. "covered by
     /// any save". See `truncate_through`.
     seqs: Vec<u64>,
+    /// Byte length up through the last intact, synced record.
+    good_len: u64,
 }
 
 /// Byte spans of the intact records in a journal buffer, in order. A torn or
@@ -176,13 +178,28 @@ impl Wal {
     /// the document path is the right home, so the Drive folder stays clean.
     pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let existing = match std::fs::read(&path) {
-            Ok(buf) => record_spans(&buf).len(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        let (existing, good_end) = match std::fs::read(&path) {
+            Ok(buf) => {
+                let spans = record_spans(&buf);
+                let end = spans.last().map_or(0, |s| s.1);
+                if end < buf.len() {
+                    let f = OpenOptions::new().write(true).open(&path)?;
+                    f.set_len(end as u64)?;
+                    f.sync_all()?;
+                }
+                (spans.len(), end as u64)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (0, 0),
             Err(e) => return Err(e),
         };
         let file = OpenOptions::new().create(true).read(true).append(true).open(&path)?;
-        Ok(Self { path, file, records: existing as u64, seqs: vec![0; existing] })
+        Ok(Self {
+            path,
+            file,
+            records: existing as u64,
+            seqs: vec![0; existing],
+            good_len: good_end,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -258,7 +275,8 @@ impl Wal {
                     WalEntry::PageDuplicated { .. } => KIND_PAGE_DUPLICATE,
                     _ => unreachable!(),
                 };
-                let json_bytes = serde_json::to_vec(entry).unwrap_or_default();
+                let json_bytes = serde_json::to_vec(entry)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
                 (kind, json_bytes)
             }
         };
@@ -268,9 +286,16 @@ impl Wal {
         rec.extend_from_slice(&payload);
         rec.extend_from_slice(&checksum(&payload).to_le_bytes());
 
-        self.file.write_all(&rec)?;
         // Durability is the entire point of this file. Do not remove.
-        self.file.sync_data()?;
+        if let Err(e) = self.file.write_all(&rec).and_then(|_| self.file.sync_data()) {
+            // Best effort: never leave half a record in front of later appends.
+            if let Ok(f) = OpenOptions::new().write(true).open(&self.path) {
+                let _ = f.set_len(self.good_len);
+                let _ = f.sync_all();
+            }
+            return Err(e);
+        }
+        self.good_len += rec.len() as u64;
         self.records += 1;
         self.seqs.push(seq);
         Ok(())
@@ -378,6 +403,7 @@ impl Wal {
         self.file = OpenOptions::new().create(true).read(true).append(true).open(&self.path)?;
         self.records = 0;
         self.seqs.clear();
+        self.good_len = 0;
         Ok(())
     }
 
@@ -408,7 +434,8 @@ impl Wal {
         for &i in &keep {
             out.extend_from_slice(&buf[spans[i].0..spans[i].1]);
         }
-        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name_cow = self.path.file_name().map(|n| n.to_string_lossy());
+        let name = name_cow.as_deref().unwrap_or("");
         let tmp = self.path.with_file_name(format!("{name}.rewrite"));
         {
             let mut f = File::create(&tmp)?;
@@ -419,6 +446,7 @@ impl Wal {
         self.file = OpenOptions::new().create(true).read(true).append(true).open(&self.path)?;
         self.seqs = keep.iter().map(|&i| self.seqs[i]).collect();
         self.records = self.seqs.len() as u64;
+        self.good_len = out.len() as u64;
         Ok(keep.len())
     }
 }

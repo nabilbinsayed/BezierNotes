@@ -59,6 +59,7 @@ fn main() {
             use tauri::Manager;
             updates::init(app.handle());
             let state = app.state::<AppState>();
+            state.journal_alarm.attach(app.handle().clone());
             match app.path().app_config_dir().map_err(|e| e.to_string()).and_then(|dir| device::load_or_create(&dir)) {
                 Ok(me) => *state.device.lock().unwrap() = me,
                 // Keeps the per-launch identity from AppState::default: files

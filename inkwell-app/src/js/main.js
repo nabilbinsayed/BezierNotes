@@ -3,7 +3,7 @@
  * Pure lifecycle orchestrator: connects UI controls, commands, viewport & tools.
  * ========================================================================== */
 
-import { state, $, on, emit } from './core/state.js';
+import { state, $, on, emit, warnDurability } from './core/state.js';
 import * as commandsModule from './core/commands.js';
 import * as documentOps from './core/document.js';
 import * as ipc from './core/ipc.js';
@@ -44,6 +44,16 @@ import { getViewport, setViewport } from './app/viewport-ref.js';
 import { initAutosave } from './app/autosave.js';
 
 let _viewport = null;
+
+// Journalling is fire-and-forget for latency, never fire-and-ignore.
+function journaled(promise, what) {
+  if (promise && typeof promise.catch === 'function') {
+    promise.catch(err => {
+      console.warn(`[inkwell/main] ${what} journal error:`, err);
+      warnDurability('Change journal unavailable — unsaved work at risk');
+    });
+  }
+}
 
 window.addEventListener('DOMContentLoaded', async () => {
   const tilesCanvas = $('tiles');
@@ -206,38 +216,37 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (type && type.endsWith('restyle_shapes')) {
       // Plan 095: journal each restyled shape (commitStroke routes shapes).
       for (const s of (data.strokes || [])) {
-        ipc.commitStroke(s.sheet ?? 0, s.kind || 'pen', s.rgb, s.base_width, s.points, s.id).catch(err => {
-          console.warn('[inkwell/main] shape restyle journal error:', err);
-        });
+        journaled(
+          ipc.commitStroke(s.sheet ?? 0, s.kind || 'pen', s.rgb, s.base_width, s.points, s.id),
+          type,
+        );
       }
       compositor.scheduleRedrawAll();
     } else if (type === 'convert_to_shape' || type === 'redo_convert_to_shape') {
       for (const p of (data.pairs || [])) {
         if (p.before?.id) {
-          ipc.deleteStroke(p.before.id).catch(err => {
-            console.warn('[inkwell/main] convert_to_shape deleteStroke error:', err);
-          });
+          journaled(ipc.deleteStroke(p.before.id), type);
         }
         const a = p.after;
         if (a) {
-          ipc.commitStroke(a.sheet ?? 0, a.kind || 'pen', a.rgb, a.base_width || 1.6, a.points, a.id).catch(err => {
-            console.warn('[inkwell/main] convert_to_shape commitStroke error:', err);
-          });
+          journaled(
+            ipc.commitStroke(a.sheet ?? 0, a.kind || 'pen', a.rgb, a.base_width || 1.6, a.points, a.id),
+            type,
+          );
         }
       }
       compositor.scheduleRedrawAll();
     } else if (type === 'undo_convert_to_shape') {
       for (const p of (data.pairs || [])) {
         if (p.after?.id) {
-          ipc.deleteStroke(p.after.id).catch(err => {
-            console.warn('[inkwell/main] undo_convert_to_shape deleteStroke error:', err);
-          });
+          journaled(ipc.deleteStroke(p.after.id), type);
         }
         const b = p.before;
         if (b) {
-          ipc.commitStroke(b.sheet ?? 0, b.kind || b.tool || 'pen', b.rgb, b.base_width || b.baseWidth || 1.6, b.points, b.id).catch(err => {
-            console.warn('[inkwell/main] undo_convert_to_shape commitStroke error:', err);
-          });
+          journaled(
+            ipc.commitStroke(b.sheet ?? 0, b.kind || b.tool || 'pen', b.rgb, b.base_width || b.baseWidth || 1.6, b.points, b.id),
+            type,
+          );
         }
       }
       compositor.scheduleRedrawAll();
@@ -251,90 +260,87 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     if (type === 'undo_add_stroke') {
       if (data.stroke && data.stroke.id) {
-        ipc.deleteStroke(data.stroke.id).catch(err => {
-          console.warn('[inkwell/main] undo_add_stroke deleteStroke error:', err);
-        });
+        journaled(ipc.deleteStroke(data.stroke.id), type);
       }
     } else if (type === 'undo_erase_strokes') {
       if (Array.isArray(data.strokes)) {
         for (const s of data.strokes) {
           if (s) {
-            ipc.commitStroke(s.sheet, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id).catch(err => {
-              console.warn('[inkwell/main] undo_erase_strokes commitStroke error:', err);
-            });
+            journaled(
+              ipc.commitStroke(s.sheet, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id),
+              type,
+            );
           }
         }
       }
       // Fragments created by a partial erase must be withdrawn from the journal.
       for (const f of (data.addedStrokes || [])) {
         if (f && f.id) {
-          ipc.deleteStroke(f.id).catch(err => {
-            console.warn('[inkwell/main] undo_erase_strokes deleteStroke (fragment) error:', err);
-          });
+          journaled(ipc.deleteStroke(f.id), `${type} (fragment)`);
         }
       }
     } else if (type === 'redo_add_stroke') {
       if (data.stroke) {
         const s = data.stroke;
-        ipc.commitStroke(s.sheet, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id).catch(err => {
-          console.warn('[inkwell/main] redo_add_stroke commitStroke error:', err);
-        });
+        journaled(
+          ipc.commitStroke(s.sheet, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id),
+          type,
+        );
       }
     } else if (type === 'redo_erase_strokes') {
       if (Array.isArray(data.strokes)) {
         for (const s of data.strokes) {
           if (s && s.id) {
-            ipc.deleteStroke(s.id).catch(err => {
-              console.warn('[inkwell/main] redo_erase_strokes deleteStroke error:', err);
-            });
+            journaled(ipc.deleteStroke(s.id), type);
           }
         }
       }
       // Re-apply the split fragments that the original erase produced.
       for (const f of (data.addedStrokes || [])) {
         if (f) {
-          ipc.commitStroke(f.sheet ?? 0, f.kind || 'pen', f.rgb, f.base_width || f.baseWidth || 1.6, f.points, f.id).catch(err => {
-            console.warn('[inkwell/main] redo_erase_strokes commitStroke (fragment) error:', err);
-          });
+          journaled(
+            ipc.commitStroke(f.sheet ?? 0, f.kind || 'pen', f.rgb, f.base_width || f.baseWidth || 1.6, f.points, f.id),
+            `${type} (fragment)`,
+          );
         }
       }
     } else if (type === 'undo_add_image' || type === 'redo_delete_image') {
-      if (data.image) ipc.journalImageMutation('delete', data.image);
+      if (data.image) journaled(ipc.journalImageMutation('delete', data.image), type);
     } else if (type === 'undo_delete_image' || type === 'redo_add_image') {
-      if (data.image) ipc.journalImageMutation('upsert', data.image);
+      if (data.image) journaled(ipc.journalImageMutation('upsert', data.image), type);
     } else if (type === 'undo_add_text_object' || type === 'redo_delete_text_object') {
-      if (data.textObj) ipc.journalTextMutation('delete', data.textObj);
+      if (data.textObj) journaled(ipc.journalTextMutation('delete', data.textObj), type);
     } else if (type === 'undo_delete_text_object' || type === 'redo_add_text_object') {
-      if (data.textObj) ipc.journalTextMutation('upsert', data.textObj);
+      if (data.textObj) journaled(ipc.journalTextMutation('upsert', data.textObj), type);
     } else if (type === 'add_objects' || type === 'undo_delete_objects' || type === 'redo_add_objects') {
       for (const s of (data.strokes || [])) {
-        if (s) ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id);
+        if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
       }
       for (const img of (data.images || [])) {
-        if (img) ipc.journalImageMutation('upsert', img);
+        if (img) journaled(ipc.journalImageMutation('upsert', img), type);
       }
       for (const t of (data.textObjects || [])) {
-        if (t) ipc.journalTextMutation('upsert', t);
+        if (t) journaled(ipc.journalTextMutation('upsert', t), type);
       }
     } else if (type === 'delete_objects' || type === 'redo_delete_objects' || type === 'undo_add_objects') {
       for (const s of (data.strokes || [])) {
-        if (s && s.id) ipc.deleteStroke(s.id);
+        if (s && s.id) journaled(ipc.deleteStroke(s.id), type);
       }
       for (const img of (data.images || [])) {
-        if (img) ipc.journalImageMutation('delete', img);
+        if (img) journaled(ipc.journalImageMutation('delete', img), type);
       }
       for (const t of (data.textObjects || [])) {
-        if (t) ipc.journalTextMutation('delete', t);
+        if (t) journaled(ipc.journalTextMutation('delete', t), type);
       }
     } else if (type === 'transform_objects') {
       for (const s of (data.strokes || [])) {
-        if (s) ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id);
+        if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
       }
       for (const img of (data.images || [])) {
-        if (img) ipc.journalImageMutation('upsert', img);
+        if (img) journaled(ipc.journalImageMutation('upsert', img), type);
       }
       for (const t of (data.textObjects || [])) {
-        if (t) ipc.journalTextMutation('upsert', t);
+        if (t) journaled(ipc.journalTextMutation('upsert', t), type);
       }
     } else if (type === 'undo_transform_objects' || type === 'redo_transform_objects') {
       const isUndo = type === 'undo_transform_objects';
@@ -343,13 +349,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       const textList = isUndo ? data.initialTextObjects : data.finalTextObjects;
 
       for (const s of (strokeList || [])) {
-        if (s) ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id);
+        if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
       }
       for (const img of (imageList || [])) {
-        if (img) ipc.journalImageMutation('upsert', img);
+        if (img) journaled(ipc.journalImageMutation('upsert', img), type);
       }
       for (const t of (textList || [])) {
-        if (t) ipc.journalTextMutation('upsert', t);
+        if (t) journaled(ipc.journalTextMutation('upsert', t), type);
       }
     } else if (type === 'undo_insert_page' || type === 'redo_delete_page') {
       const pIdx = data.pageIndex !== undefined ? data.pageIndex : data.targetIndex;
@@ -377,17 +383,17 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
       if (data.strokes) {
         for (const s of data.strokes) {
-          if (s) ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id).catch(e => {});
+          if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
         }
       }
       if (data.images) {
         for (const img of data.images) {
-          if (img) ipc.journalImageMutation('upsert', img);
+          if (img) journaled(ipc.journalImageMutation('upsert', img), type);
         }
       }
       if (data.textObjects) {
         for (const t of data.textObjects) {
-          if (t) ipc.journalTextMutation('upsert', t);
+          if (t) journaled(ipc.journalTextMutation('upsert', t), type);
         }
       }
       if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
@@ -400,17 +406,17 @@ window.addEventListener('DOMContentLoaded', async () => {
       ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] redo duplicate insertBlankPage ipc error:', err));
       if (data.clonedStrokes) {
         for (const s of data.clonedStrokes) {
-          if (s) ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id).catch(e => {});
+          if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
         }
       }
       if (data.clonedImages) {
         for (const img of data.clonedImages) {
-          if (img) ipc.journalImageMutation('upsert', img);
+          if (img) journaled(ipc.journalImageMutation('upsert', img), type);
         }
       }
       if (data.clonedTexts) {
         for (const t of data.clonedTexts) {
-          if (t) ipc.journalTextMutation('upsert', t);
+          if (t) journaled(ipc.journalTextMutation('upsert', t), type);
         }
       }
       if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
@@ -453,6 +459,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       const backup = String(event?.payload || '');
       const name = backup.split(/[\\/]/).pop() || 'a backup copy';
       toast.showToast(`This PDF was damaged and has been repaired on save. The original is kept as ${name}`, 'warning');
+    });
+
+    window.__TAURI__.event.listen('journal-problem', (event) => {
+      console.warn('[inkwell/main] journal problem:', event?.payload);
+      toast.showToast('Crash protection is not working right now. Saving your document…', 'error');
+      // The PDF itself is the only durable copy left: write it now.
+      if (state.currentDocPath) commandsModule.commands.execute('file.save', { silent: true, reason: 'journal-problem' });
     });
   }
 
