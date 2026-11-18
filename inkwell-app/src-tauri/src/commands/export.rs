@@ -272,14 +272,6 @@ mod export_pipeline_tests {
         hay.windows(needle.len()).filter(|w| *w == needle).count()
     }
 
-    /// PDFium is a process-global singleton, so tests that initialise it are
-    /// serialised here and stay correct under `cargo test`'s default parallelism.
-    static PDFIUM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn pdfium_test_guard() -> std::sync::MutexGuard<'static, ()> {
-        PDFIUM_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn sample_doc(sheets: usize) -> Document {
         let mut doc = Document::default();
         for i in 0..sheets {

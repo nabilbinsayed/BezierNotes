@@ -486,6 +486,7 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
     w.append(&WalEntry::PageDeleted { index: 3 }).unwrap();
     w.append(&WalEntry::PageReordered { from_index: 0, to_index: 2 }).unwrap();
     w.append(&WalEntry::PageRotated { index: 1, clockwise: true }).unwrap();
+    w.append(&WalEntry::PageDuplicated { index: 2 }).unwrap();
     w.append(&WalEntry::ImageAdded {
         sheet: 0,
         id: "img_test_1".to_string(),
@@ -512,7 +513,7 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
     w.append(&WalEntry::TextRemoved { id: "txt_test_1".to_string() }).unwrap();
 
     let replayed = Wal::replay(&p).unwrap();
-    assert_eq!(replayed.len(), 10);
+    assert_eq!(replayed.len(), 11);
     match &replayed[0] {
         WalEntry::Added { sheet, stroke: s } => {
             assert_eq!(*sheet, 2);
@@ -526,7 +527,8 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
     assert_eq!(replayed[3], WalEntry::PageDeleted { index: 3 });
     assert_eq!(replayed[4], WalEntry::PageReordered { from_index: 0, to_index: 2 });
     assert_eq!(replayed[5], WalEntry::PageRotated { index: 1, clockwise: true });
-    match &replayed[6] {
+    assert_eq!(replayed[6], WalEntry::PageDuplicated { index: 2 });
+    match &replayed[7] {
         WalEntry::ImageAdded { id, sheet, x, .. } => {
             assert_eq!(id, "img_test_1");
             assert_eq!(*sheet, 0);
@@ -534,8 +536,8 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
         }
         other => panic!("expected ImageAdded, got {other:?}"),
     }
-    assert_eq!(replayed[7], WalEntry::ImageRemoved { id: "img_test_1".to_string() });
-    match &replayed[8] {
+    assert_eq!(replayed[8], WalEntry::ImageRemoved { id: "img_test_1".to_string() });
+    match &replayed[9] {
         WalEntry::TextUpsert { id, text, bold, .. } => {
             assert_eq!(id, "txt_test_1");
             assert_eq!(text, "Sample handwritten note");
@@ -543,7 +545,7 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
         }
         other => panic!("expected TextUpsert, got {other:?}"),
     }
-    assert_eq!(replayed[9], WalEntry::TextRemoved { id: "txt_test_1".to_string() });
+    assert_eq!(replayed[10], WalEntry::TextRemoved { id: "txt_test_1".to_string() });
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Page structure: insert, delete, duplicate, rotate and reorder.
 
 use super::*;
+use inkwell_pdf::Pdfium;
 
 /// Sheets backed by PDF pages. Canvas sheets (Plan 097) always come after
 /// them, so PDF page operations stay within `0..pdf_sheets`.
@@ -17,6 +18,182 @@ fn refuse_canvas(state: &AppState, index: usize, what: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// The PDF with a blank page of `w` x `h` points inserted at `index`.
+pub(super) fn pdf_insert_blank_page(
+    pdfium: &Pdfium,
+    bytes: &[u8],
+    index: usize,
+    width_pt: f64,
+    height_pt: f64,
+) -> Result<Vec<u8>, String> {
+    use pdfium_render::prelude::*;
+    let mut pdf_doc = pdfium
+        .load_pdf_from_byte_slice(bytes, None)
+        .map_err(|e| format!("PDFium failed to load PDF for page insertion: {e:?}"))?;
+    let w = PdfPoints::new(width_pt as f32);
+    let h = PdfPoints::new(height_pt as f32);
+    let target_idx = (index as i32).min(pdf_doc.pages().len());
+    pdf_doc
+        .pages_mut()
+        .create_page_at_index(PdfPagePaperSize::Custom(w, h), target_idx)
+        .map_err(|e| format!("PDFium create_page_at_index failed: {e:?}"))?;
+    pdf_doc
+        .save_to_bytes()
+        .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
+}
+
+/// The PDF without page `index`.
+pub(super) fn pdf_delete_page(
+    pdfium: &Pdfium,
+    bytes: &[u8],
+    index: usize,
+) -> Result<Vec<u8>, String> {
+    let src_doc = pdfium
+        .load_pdf_from_byte_slice(bytes, None)
+        .map_err(|e| format!("PDFium failed to load PDF for page deletion: {e:?}"))?;
+    let total_pages = src_doc.pages().len();
+    if total_pages <= 1 || index >= total_pages as usize {
+        return Err(format!(
+            "Cannot delete page {index} (page out of bounds or only remaining page)"
+        ));
+    }
+    let mut dest_doc = pdfium
+        .create_new_pdf()
+        .map_err(|e| format!("PDFium create_new_pdf failed: {e:?}"))?;
+
+    if index > 0 {
+        dest_doc
+            .pages_mut()
+            .copy_page_range_from_document(&src_doc, 0..=(index as i32 - 1), 0)
+            .map_err(|e| format!("PDFium copy before failed: {e:?}"))?;
+    }
+    if (index as i32 + 1) < total_pages {
+        let dest_len = dest_doc.pages().len();
+        dest_doc
+            .pages_mut()
+            .copy_page_range_from_document(&src_doc, (index as i32 + 1)..=(total_pages - 1), dest_len)
+            .map_err(|e| format!("PDFium copy after failed: {e:?}"))?;
+    }
+
+    dest_doc
+        .save_to_bytes()
+        .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
+}
+
+/// The PDF with a copy of page `index` inserted right after it, and that page's size.
+pub(super) fn pdf_duplicate_page(
+    pdfium: &Pdfium,
+    bytes: &[u8],
+    index: usize,
+) -> Result<(Vec<u8>, f64, f64), String> {
+    let src_doc = pdfium
+        .load_pdf_from_byte_slice(bytes, None)
+        .map_err(|e| format!("PDFium failed to load src PDF for duplicate: {e:?}"))?;
+    let total_pages = src_doc.pages().len() as usize;
+    if index >= total_pages {
+        return Err(format!("Page index {index} out of bounds for PDF"));
+    }
+    let src_page = src_doc
+        .pages()
+        .get(index as i32)
+        .map_err(|e| format!("PDFium failed to load page {index} for duplicate: {e:?}"))?;
+    let out_w = src_page.width().value as f64;
+    let out_h = src_page.height().value as f64;
+    let target_idx = (index + 1) as i32;
+
+    let mut dest_doc = pdfium
+        .load_pdf_from_byte_slice(bytes, None)
+        .map_err(|e| format!("PDFium failed to load dest PDF for duplicate: {e:?}"))?;
+    dest_doc
+        .pages_mut()
+        .copy_page_from_document(&src_doc, index as i32, target_idx)
+        .map_err(|e| format!("PDFium copy_page_from_document failed: {e:?}"))?;
+
+    let new_bytes = dest_doc
+        .save_to_bytes()
+        .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
+    Ok((new_bytes, out_w, out_h))
+}
+
+/// The PDF with page `index` turned 90 degrees, and the page's size BEFORE turning.
+pub(super) fn pdf_rotate_page(
+    pdfium: &Pdfium,
+    bytes: &[u8],
+    index: usize,
+    clockwise: bool,
+) -> Result<(Vec<u8>, f64, f64), String> {
+    let mut pdf_doc = pdfium
+        .load_pdf_from_byte_slice(bytes, None)
+        .map_err(|e| format!("PDFium failed to load PDF for rotation: {e:?}"))?;
+    let total_pages = pdf_doc.pages().len() as usize;
+    if index >= total_pages {
+        return Err(format!("Page index {index} out of bounds for PDF rotation"));
+    }
+    let (orig_w, orig_h) = {
+        let mut page = pdf_doc
+            .pages_mut()
+            .get(index as i32)
+            .map_err(|e| format!("PDFium page lookup failed for rotation: {e:?}"))?;
+        let orig_w = page.width().value as f64;
+        let orig_h = page.height().value as f64;
+        use pdfium_render::prelude::PdfPageRenderRotation;
+        let current = page
+            .rotation()
+            .map_err(|e| format!("PDFium page rotation lookup failed: {e:?}"))?;
+        let next = match (current, clockwise) {
+            (PdfPageRenderRotation::None, true) => PdfPageRenderRotation::Degrees90,
+            (PdfPageRenderRotation::Degrees90, true) => PdfPageRenderRotation::Degrees180,
+            (PdfPageRenderRotation::Degrees180, true) => PdfPageRenderRotation::Degrees270,
+            (PdfPageRenderRotation::Degrees270, true) => PdfPageRenderRotation::None,
+            (PdfPageRenderRotation::None, false) => PdfPageRenderRotation::Degrees270,
+            (PdfPageRenderRotation::Degrees90, false) => PdfPageRenderRotation::None,
+            (PdfPageRenderRotation::Degrees180, false) => PdfPageRenderRotation::Degrees90,
+            (PdfPageRenderRotation::Degrees270, false) => PdfPageRenderRotation::Degrees180,
+        };
+        page.set_rotation(next);
+        (orig_w, orig_h)
+    };
+    let new_bytes = pdf_doc
+        .save_to_bytes()
+        .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
+    Ok((new_bytes, orig_w, orig_h))
+}
+
+/// The PDF with page `from` moved to position `to`.
+pub(super) fn pdf_reorder_page(
+    pdfium: &Pdfium,
+    bytes: &[u8],
+    from_index: usize,
+    to_index: usize,
+) -> Result<Vec<u8>, String> {
+    let src_doc = pdfium
+        .load_pdf_from_byte_slice(bytes, None)
+        .map_err(|e| format!("PDFium failed to load src PDF for reorder: {e:?}"))?;
+    let total_pages = src_doc.pages().len() as usize;
+    if from_index >= total_pages || to_index >= total_pages {
+        return Err("Page indices out of bounds for PDF".to_string());
+    }
+    let mut page_indices: Vec<i32> = (0..total_pages as i32).collect();
+    let moved = page_indices.remove(from_index);
+    page_indices.insert(to_index, moved);
+
+    let mut dest_doc = pdfium
+        .create_new_pdf()
+        .map_err(|e| format!("PDFium create_new_pdf failed: {e:?}"))?;
+
+    for &idx in &page_indices {
+        let dest_len = dest_doc.pages().len();
+        dest_doc
+            .pages_mut()
+            .copy_page_from_document(&src_doc, idx, dest_len)
+            .map_err(|e| format!("PDFium copy failed during reorder: {e:?}"))?;
+    }
+
+    dest_doc
+        .save_to_bytes()
+        .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
+}
+
 /// Append or insert an infinite canvas page (Plan 097 / Wave 0). Its content
 /// is tiled into ordinary pages when the document is saved.
 pub(crate) fn add_canvas_page_inner(
@@ -26,6 +203,9 @@ pub(crate) fn add_canvas_page_inner(
 ) -> Result<PageInfo, String> {
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
     refuse_if_ink_locked(state)?;
+    // A save requested before this edit carries a payload for the old page
+    // layout. Bump the generation so it skips its write (Plan 100).
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let (info, target, appended) = {
         let mut g = state.doc.lock().unwrap();
         let doc = g.as_mut().ok_or("No document open")?;
@@ -80,6 +260,9 @@ pub async fn insert_blank_page(
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
     refuse_if_ink_locked(state.inner())?;
+    // A save requested before this edit carries a payload for the old page
+    // layout. Bump the generation so it skips its write (Plan 100).
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     if !width_pt.is_finite() || !height_pt.is_finite() || width_pt < 72.0 || height_pt < 72.0 || width_pt > 14400.0 || height_pt > 14400.0 {
         return Err(format!("Invalid page dimensions: {width_pt} x {height_pt} pt (must be between 72 and 14400)"));
     }
@@ -88,20 +271,10 @@ pub async fn insert_blank_page(
     let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
         let pdfium_guard = state.pdfium.lock().unwrap();
-        let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available for page insertion")?;
-        use pdfium_render::prelude::*;
-        let mut pdf_doc = pdfium.load_pdf_from_byte_slice(&bytes, None)
-            .map_err(|e| format!("PDFium failed to load PDF for page insertion: {e:?}"))?;
-        let w = PdfPoints::new(width_pt as f32);
-        let h = PdfPoints::new(height_pt as f32);
-        let target_idx = (index as i32).min(pdf_doc.pages().len());
-        pdf_doc.pages_mut().create_page_at_index(
-            PdfPagePaperSize::Custom(w, h),
-            target_idx,
-        ).map_err(|e| format!("PDFium create_page_at_index failed: {e:?}"))?;
-        let new_bytes = pdf_doc.save_to_bytes()
-            .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
-        Some(new_bytes)
+        let pdfium = pdfium_guard
+            .as_ref()
+            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
+        Some(pdf_insert_blank_page(pdfium, &bytes, index, width_pt, height_pt)?)
     } else {
         None
     };
@@ -151,6 +324,9 @@ pub async fn delete_page(
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
     refuse_if_ink_locked(state.inner())?;
+    // A save requested before this edit carries a payload for the old page
+    // layout. Bump the generation so it skips its write (Plan 100).
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     {
         let mut doc_guard = state.doc.lock().unwrap();
         let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -171,35 +347,10 @@ pub async fn delete_page(
     let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
         let pdfium_guard = state.pdfium.lock().unwrap();
-        if let Some(pdfium) = pdfium_guard.as_ref() {
-            let src_doc = pdfium.load_pdf_from_byte_slice(&bytes, None)
-                .map_err(|e| format!("PDFium failed to load PDF for page deletion: {e:?}"))?;
-            let total_pages = src_doc.pages().len();
-            let mut dest_doc = pdfium.create_new_pdf()
-                .map_err(|e| format!("PDFium create_new_pdf failed: {e:?}"))?;
-
-            if index > 0 {
-                dest_doc.pages_mut().copy_page_range_from_document(
-                    &src_doc,
-                    0..=(index as i32 - 1),
-                    0,
-                ).map_err(|e| format!("PDFium copy before failed: {e:?}"))?;
-            }
-            if (index as i32 + 1) < total_pages {
-                let dest_len = dest_doc.pages().len();
-                dest_doc.pages_mut().copy_page_range_from_document(
-                    &src_doc,
-                    (index as i32 + 1)..=(total_pages - 1),
-                    dest_len,
-                ).map_err(|e| format!("PDFium copy after failed: {e:?}"))?;
-            }
-
-            let new_bytes = dest_doc.save_to_bytes()
-                .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
-            Some(new_bytes)
-        } else {
-            None
-        }
+        let pdfium = pdfium_guard
+            .as_ref()
+            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
+        Some(pdf_delete_page(pdfium, &bytes, index)?)
     } else {
         None
     };
@@ -240,6 +391,9 @@ pub async fn duplicate_page(
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
     refuse_if_ink_locked(state.inner())?;
+    // A save requested before this edit carries a payload for the old page
+    // layout. Bump the generation so it skips its write (Plan 100).
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let target_idx = index + 1;
     {
         let doc_guard = state.doc.lock().unwrap();
@@ -255,27 +409,13 @@ pub async fn duplicate_page(
     let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
         let pdfium_guard = state.pdfium.lock().unwrap();
-        if let Some(pdfium) = pdfium_guard.as_ref() {
-            let src_doc = pdfium.load_pdf_from_byte_slice(&bytes, None)
-                .map_err(|e| format!("PDFium failed to load src PDF for duplicate: {e:?}"))?;
-            if let Ok(src_page) = src_doc.pages().get(index as i32) {
-                out_w = src_page.width().value as f64;
-                out_h = src_page.height().value as f64;
-            }
-            let mut dest_doc = pdfium.load_pdf_from_byte_slice(&bytes, None)
-                .map_err(|e| format!("PDFium failed to load dest PDF for duplicate: {e:?}"))?;
-            dest_doc.pages_mut().copy_page_from_document(
-                &src_doc,
-                index as i32,
-                target_idx as i32,
-            ).map_err(|e| format!("PDFium copy_page_from_document failed: {e:?}"))?;
-
-            let new_bytes = dest_doc.save_to_bytes()
-                .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
-            Some(new_bytes)
-        } else {
-            None
-        }
+        let pdfium = pdfium_guard
+            .as_ref()
+            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
+        let (new_bytes, w, h) = pdf_duplicate_page(pdfium, &bytes, index)?;
+        out_w = w;
+        out_h = h;
+        Some(new_bytes)
     } else {
         None
     };
@@ -301,11 +441,7 @@ pub async fn duplicate_page(
     }
 
     if let Some(tx) = state.wal.lock().unwrap().as_ref() {
-        let _ = tx.send(WalOp::Append(WalEntry::PageInserted {
-            index: target_idx,
-            width_pt: out_w,
-            height_pt: out_h,
-        }, seq));
+        let _ = tx.send(WalOp::Append(WalEntry::PageDuplicated { index }, seq));
         for stroke in cloned_strokes {
             let _ = tx.send(WalOp::Append(WalEntry::Added { sheet: target_idx, stroke }, seq));
         }
@@ -359,29 +495,29 @@ pub async fn rotate_page(
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
     refuse_if_ink_locked(state.inner())?;
+    // A save requested before this edit carries a payload for the old page
+    // layout. Bump the generation so it skips its write (Plan 100).
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
     let mut orig_w = 595.0;
     let mut orig_h = 842.0;
 
-    if let Some(bytes) = orig_bytes_opt {
+    let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
         let pdfium_guard = state.pdfium.lock().unwrap();
-        if let Some(pdfium) = pdfium_guard.as_ref() {
-            let mut pdf_doc = pdfium.load_pdf_from_byte_slice(&bytes, None)
-                .map_err(|e| format!("PDFium failed to load PDF for rotation: {e:?}"))?;
-            if let Ok(mut page) = pdf_doc.pages_mut().get(index as i32) {
-                orig_w = page.width().value as f64;
-                orig_h = page.height().value as f64;
-                if clockwise {
-                    let _ = page.rotate_clockwise_degrees(90.0);
-                } else {
-                    let _ = page.rotate_counter_clockwise_degrees(90.0);
-                }
-            }
-            let new_bytes = pdf_doc.save_to_bytes()
-                .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
-            *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
-            *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
-        }
+        let pdfium = pdfium_guard
+            .as_ref()
+            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
+        let (new_bytes, w, h) = pdf_rotate_page(pdfium, &bytes, index, clockwise)?;
+        orig_w = w;
+        orig_h = h;
+        Some(new_bytes)
+    } else {
+        None
+    };
+
+    if let Some(new_bytes) = maybe_new_bytes {
+        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
+        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
     }
 
     let out_w = orig_h;
@@ -483,6 +619,9 @@ pub async fn reorder_page(
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
     refuse_if_ink_locked(state.inner())?;
+    // A save requested before this edit carries a payload for the old page
+    // layout. Bump the generation so it skips its write (Plan 100).
+    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     if from_index == to_index {
         return Ok(true);
     }
@@ -497,32 +636,10 @@ pub async fn reorder_page(
     let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
         let pdfium_guard = state.pdfium.lock().unwrap();
-        if let Some(pdfium) = pdfium_guard.as_ref() {
-            let src_doc = pdfium.load_pdf_from_byte_slice(&bytes, None)
-                .map_err(|e| format!("PDFium failed to load src PDF for reorder: {e:?}"))?;
-            let total_pages = src_doc.pages().len() as usize;
-            if from_index >= total_pages || to_index >= total_pages {
-                return Err("Page indices out of bounds for PDF".to_string());
-            }
-            let mut page_indices: Vec<i32> = (0..total_pages as i32).collect();
-            let moved = page_indices.remove(from_index);
-            page_indices.insert(to_index, moved);
-
-            let mut dest_doc = pdfium.create_new_pdf()
-                .map_err(|e| format!("PDFium create_new_pdf failed: {e:?}"))?;
-
-            for &idx in &page_indices {
-                let dest_len = dest_doc.pages().len();
-                dest_doc.pages_mut().copy_page_from_document(&src_doc, idx, dest_len)
-                    .map_err(|e| format!("PDFium copy failed during reorder: {e:?}"))?;
-            }
-
-            let new_bytes = dest_doc.save_to_bytes()
-                .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))?;
-            Some(new_bytes)
-        } else {
-            None
-        }
+        let pdfium = pdfium_guard
+            .as_ref()
+            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
+        Some(pdf_reorder_page(pdfium, &bytes, from_index, to_index)?)
     } else {
         None
     };
@@ -586,5 +703,18 @@ mod tests {
 
         let err = add_canvas_page_inner(Some(1), 1, &state).unwrap_err();
         assert!(err.contains("after bounded PDF pages"));
+    }
+
+    #[test]
+    fn rotating_a_missing_page_is_an_error_not_a_silent_no_op() {
+        let _guard = pdfium_test_guard();
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        );
+        let bytes = std::fs::read(fixture).expect("multi-page fixture");
+        let pdfium = inkwell_pdf::init_pdfium().expect("PDFium must be available");
+        let res = pdf_rotate_page(&pdfium, &bytes, 9999, true);
+        assert!(res.is_err(), "rotating an out-of-range page must fail");
     }
 }

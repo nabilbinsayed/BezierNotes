@@ -93,200 +93,350 @@ pub async fn open_pdf_dialog(window: tauri::Window, state: State<'_, AppState>) 
     }
 }
 
-fn replay_wal_journal(
-    path: &Path,
+#[derive(Default)]
+pub(super) struct Replayed {
+    pub strokes: usize,
+    pub images: usize,
+    pub texts: usize,
+    pub wal_images: Vec<FrontendImage>,
+    pub wal_texts: Vec<FrontendText>,
+    /// The PDF after the journalled page operations, when there were any.
+    pub bytes: Option<Vec<u8>>,
+    /// Set when replay had to stop early; everything before it was applied.
+    pub stopped: Option<String>,
+}
+
+pub(super) fn replay_entries(
+    state: &AppState,
+    entries: Vec<WalEntry>,
+    file_bytes: &[u8],
     doc: &mut Document,
     page_infos: &mut Vec<PageInfo>,
-) -> (usize, usize, usize, Vec<FrontendImage>, Vec<FrontendText>) {
-    let wp = wal_path_for(path);
-    let mut recovered_strokes = 0usize;
-    let mut recovered_images = 0usize;
-    let mut recovered_texts = 0usize;
+) -> Replayed {
+    let mut replayed = Replayed::default();
     let mut images_map: std::collections::HashMap<String, FrontendImage> = std::collections::HashMap::new();
     let mut texts_map: std::collections::HashMap<String, FrontendText> = std::collections::HashMap::new();
+    let mut current: Option<Vec<u8>> = None;
 
-    if let Ok(entries) = Wal::replay(&wp) {
-        if !entries.is_empty() {
-            eprintln!("[inkwell] Replaying {} WAL entries for {:?}", entries.len(), path);
-            for entry in entries {
-                match entry {
-                    WalEntry::Added { sheet, stroke } => {
-                        // Idempotent: a record a save already covered (kept
-                        // because it arrived mid-save) replaces, never duplicates.
-                        doc.remove_stroke(stroke.id);
-                        doc.push_stroke(sheet, stroke);
-                        recovered_strokes += 1;
-                    }
-                    WalEntry::Removed(id) => {
-                        doc.remove_stroke(id);
-                    }
-                    WalEntry::PageInserted { index, width_pt, height_pt } => {
-                        doc.insert_sheet(index);
-                        let clamped = index.min(page_infos.len());
-                        page_infos.insert(clamped, PageInfo {
-                            page_index: clamped,
-                            width_pt,
-                            height_pt,
-                            template: None,
-                            canvas: false,
-                        });
+    for entry in entries {
+        match entry {
+            WalEntry::Added { sheet, stroke } => {
+                // Idempotent: a record a save already covered (kept
+                // because it arrived mid-save) replaces, never duplicates.
+                doc.remove_stroke(stroke.id);
+                doc.push_stroke(sheet, stroke);
+                replayed.strokes += 1;
+            }
+            WalEntry::Removed(id) => {
+                doc.remove_stroke(id);
+            }
+            WalEntry::PageInserted { index, width_pt, height_pt } => {
+                let working = current.as_deref().unwrap_or(file_bytes);
+                if !working.is_empty() {
+                    let new_bytes = {
+                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let Some(pdfium) = pdfium_guard.as_ref() else {
+                            replayed.stopped = Some(
+                                "Crash recovery stopped at PageInserted: PDFium is unavailable."
+                                    .to_string(),
+                            );
+                            break;
+                        };
+                        match super::pages::pdf_insert_blank_page(pdfium, working, index, width_pt, height_pt) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                replayed.stopped = Some(format!(
+                                    "Crash recovery stopped at PageInserted ({index}): {e}"
+                                ));
+                                break;
+                            }
+                        }
+                    };
+                    current = Some(new_bytes);
+                }
+                doc.insert_sheet(index);
+                let clamped = index.min(page_infos.len());
+                page_infos.insert(clamped, PageInfo {
+                    page_index: clamped,
+                    width_pt,
+                    height_pt,
+                    template: None,
+                    canvas: false,
+                });
+                for (i, p) in page_infos.iter_mut().enumerate() {
+                    p.page_index = i;
+                }
+            }
+            WalEntry::PageDeleted { index } => {
+                let working = current.as_deref().unwrap_or(file_bytes);
+                if !working.is_empty() {
+                    let new_bytes = {
+                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let Some(pdfium) = pdfium_guard.as_ref() else {
+                            replayed.stopped = Some(
+                                "Crash recovery stopped at PageDeleted: PDFium is unavailable."
+                                    .to_string(),
+                            );
+                            break;
+                        };
+                        match super::pages::pdf_delete_page(pdfium, working, index) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                replayed.stopped = Some(format!(
+                                    "Crash recovery stopped at PageDeleted ({index}): {e}"
+                                ));
+                                break;
+                            }
+                        }
+                    };
+                    current = Some(new_bytes);
+                }
+                if index < doc.sheets.len() && doc.sheets.len() > 1 {
+                    doc.sheets.remove(index);
+                    if index < page_infos.len() {
+                        page_infos.remove(index);
                         for (i, p) in page_infos.iter_mut().enumerate() {
                             p.page_index = i;
                         }
                     }
-                    WalEntry::PageDeleted { index } => {
-                        if index < doc.sheets.len() && doc.sheets.len() > 1 {
-                            doc.sheets.remove(index);
-                            if index < page_infos.len() {
-                                page_infos.remove(index);
-                                for (i, p) in page_infos.iter_mut().enumerate() {
-                                    p.page_index = i;
-                                }
-                            }
-                        }
-                    }
-                    WalEntry::PageReordered { from_index, to_index } => {
-                        if from_index < doc.sheets.len() && to_index < doc.sheets.len() && from_index != to_index {
-                            let sheet = doc.sheets.remove(from_index);
-                            doc.sheets.insert(to_index, sheet);
-                            if from_index < page_infos.len() && to_index < page_infos.len() {
-                                let p = page_infos.remove(from_index);
-                                page_infos.insert(to_index, p);
-                                for (i, p) in page_infos.iter_mut().enumerate() {
-                                    p.page_index = i;
-                                }
-                            }
-                        }
-                    }
-                    WalEntry::PageRotated { index, clockwise } => {
-                        let (orig_w, orig_h) = if let Some(pi) = page_infos.get_mut(index) {
-                            let w = pi.width_pt;
-                            let h = pi.height_pt;
-                            std::mem::swap(&mut pi.width_pt, &mut pi.height_pt);
-                            (w, h)
-                        } else {
-                            (595.0, 842.0)
+                }
+            }
+            WalEntry::PageDuplicated { index } => {
+                let working = current.as_deref().unwrap_or(file_bytes);
+                let mut dup_dims = None;
+                if !working.is_empty() {
+                    let (new_bytes, w, h) = {
+                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let Some(pdfium) = pdfium_guard.as_ref() else {
+                            replayed.stopped = Some(
+                                "Crash recovery stopped at PageDuplicated: PDFium is unavailable."
+                                    .to_string(),
+                            );
+                            break;
                         };
-                        if let Some(sheet) = doc.sheets.get_mut(index) {
-                            for l in &mut sheet.layers {
-                                for s in &mut l.strokes {
-                                    for sample in &mut s.samples {
-                                        if clockwise {
-                                            let old_x = sample.x;
-                                            let old_y = sample.y;
-                                            sample.x = orig_h - old_y;
-                                            sample.y = old_x;
-                                        } else {
-                                            let old_x = sample.x;
-                                            let old_y = sample.y;
-                                            sample.x = old_y;
-                                            sample.y = orig_w - old_x;
-                                        }
-                                    }
-                                }
-                            }
-                            for img in &mut sheet.images {
-                                let old_x = img.x;
-                                let old_y = img.y;
-                                let old_w = img.width;
-                                let old_h = img.height;
-                                if clockwise {
-                                    img.x = orig_h - old_y - old_h;
-                                    img.y = old_x;
-                                    img.width = old_h;
-                                    img.height = old_w;
-                                } else {
-                                    img.x = old_y;
-                                    img.y = orig_w - old_x - old_w;
-                                    img.width = old_h;
-                                    img.height = old_w;
-                                }
-                            }
-                            for txt in &mut sheet.text_objects {
-                                let old_x = txt.x;
-                                let old_y = txt.y;
-                                let old_w = txt.width;
-                                let old_h = txt.height;
-                                if clockwise {
-                                    txt.x = orig_h - old_y - old_h;
-                                    txt.y = old_x;
-                                    txt.width = old_h;
-                                    txt.height = old_w;
-                                } else {
-                                    txt.x = old_y;
-                                    txt.y = orig_w - old_x - old_w;
-                                    txt.width = old_h;
-                                    txt.height = old_w;
-                                }
+                        match super::pages::pdf_duplicate_page(pdfium, working, index) {
+                            Ok(res) => res,
+                            Err(e) => {
+                                replayed.stopped = Some(format!(
+                                    "Crash recovery stopped at PageDuplicated ({index}): {e}"
+                                ));
+                                break;
                             }
                         }
-                    }
-                    WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url } => {
-                        doc.push_image(sheet, inkwell_core::doc::ImageObject {
-                            id: id.clone(),
-                            sheet,
-                            x,
-                            y,
-                            width,
-                            height,
-                            data_url: data_url.clone(),
-                        });
-                        images_map.insert(id.clone(), FrontendImage { id, sheet, x, y, width, height, data_url });
-                        recovered_images += 1;
-                    }
-                    WalEntry::ImageRemoved { id } => {
-                        doc.remove_image(&id);
-                        images_map.remove(&id);
-                    }
-                    WalEntry::TextUpsert { sheet, id, x, y, text, font_size, color, bold, italic, width, height } => {
-                        doc.upsert_text(sheet, inkwell_core::doc::TextObject {
-                            id: id.clone(),
-                            sheet,
-                            x,
-                            y,
-                            text: text.clone(),
-                            font_size,
-                            color: color.clone(),
-                            bold,
-                            italic,
-                            width,
-                            height,
-                        });
-                        texts_map.insert(id.clone(), FrontendText { id, sheet, x, y, text, font_size, color, bold, italic, width, height });
-                        recovered_texts += 1;
-                    }
-                    WalEntry::TextRemoved { id } => {
-                        doc.remove_text(&id);
-                        texts_map.remove(&id);
-                    }
-                    WalEntry::ShapeUpsert { shape } => {
-                        doc.upsert_shape(shape.sheet, shape);
-                    }
-                    WalEntry::ShapeRemoved { id } => {
-                        doc.remove_shape(&id);
-                    }
-                    WalEntry::FieldValue { name, value } => {
-                        doc.form_values.insert(name, value);
-                    }
-                    WalEntry::CanvasAdded => {
-                        doc.sheets.push(inkwell_core::doc::Sheet::canvas());
-                    }
-                    WalEntry::CanvasRemoved { index } => {
-                        if doc.sheets.get(index).is_some_and(|s| s.kind == inkwell_core::SheetKind::FreeCanvas) {
-                            doc.sheets.remove(index);
+                    };
+                    current = Some(new_bytes);
+                    dup_dims = Some((w, h));
+                }
+                let target = index + 1;
+                doc.insert_sheet(target);
+                let clamped = target.min(page_infos.len());
+                let src_info = page_infos.get(index).cloned();
+                let (w, h) = dup_dims.unwrap_or_else(|| {
+                    src_info
+                        .as_ref()
+                        .map(|p| (p.width_pt, p.height_pt))
+                        .unwrap_or((595.0, 842.0))
+                });
+                page_infos.insert(clamped, PageInfo {
+                    page_index: clamped,
+                    width_pt: w,
+                    height_pt: h,
+                    template: src_info.and_then(|p| p.template),
+                    canvas: false,
+                });
+                for (i, p) in page_infos.iter_mut().enumerate() {
+                    p.page_index = i;
+                }
+            }
+            WalEntry::PageReordered { from_index, to_index } => {
+                let working = current.as_deref().unwrap_or(file_bytes);
+                if !working.is_empty() {
+                    let new_bytes = {
+                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let Some(pdfium) = pdfium_guard.as_ref() else {
+                            replayed.stopped = Some(
+                                "Crash recovery stopped at PageReordered: PDFium is unavailable."
+                                    .to_string(),
+                            );
+                            break;
+                        };
+                        match super::pages::pdf_reorder_page(pdfium, working, from_index, to_index) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                replayed.stopped = Some(format!(
+                                    "Crash recovery stopped at PageReordered ({from_index} -> {to_index}): {e}"
+                                ));
+                                break;
+                            }
                         }
-                    }
-                    WalEntry::CanvasInserted { index } => {
-                        let pdf_count = doc.sheets.iter().filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas).count();
-                        let insert_at = index.clamp(pdf_count, doc.sheets.len());
-                        doc.sheets.insert(insert_at, inkwell_core::doc::Sheet::canvas());
+                    };
+                    current = Some(new_bytes);
+                }
+                if from_index < doc.sheets.len() && to_index < doc.sheets.len() && from_index != to_index {
+                    let sheet = doc.sheets.remove(from_index);
+                    doc.sheets.insert(to_index, sheet);
+                    if from_index < page_infos.len() && to_index < page_infos.len() {
+                        let p = page_infos.remove(from_index);
+                        page_infos.insert(to_index, p);
+                        for (i, p) in page_infos.iter_mut().enumerate() {
+                            p.page_index = i;
+                        }
                     }
                 }
+            }
+            WalEntry::PageRotated { index, clockwise } => {
+                let working = current.as_deref().unwrap_or(file_bytes);
+                let rotated_dims = if !working.is_empty() {
+                    let (new_bytes, orig_w, orig_h) = {
+                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let Some(pdfium) = pdfium_guard.as_ref() else {
+                            replayed.stopped = Some(
+                                "Crash recovery stopped at PageRotated: PDFium is unavailable."
+                                    .to_string(),
+                            );
+                            break;
+                        };
+                        match super::pages::pdf_rotate_page(pdfium, working, index, clockwise) {
+                            Ok(res) => res,
+                            Err(e) => {
+                                replayed.stopped = Some(format!(
+                                    "Crash recovery stopped at PageRotated ({index}): {e}"
+                                ));
+                                break;
+                            }
+                        }
+                    };
+                    current = Some(new_bytes);
+                    Some((orig_w, orig_h))
+                } else {
+                    None
+                };
+
+                let (orig_w, orig_h) = if let Some(pi) = page_infos.get_mut(index) {
+                    let fallback = (pi.width_pt, pi.height_pt);
+                    std::mem::swap(&mut pi.width_pt, &mut pi.height_pt);
+                    rotated_dims.unwrap_or(fallback)
+                } else {
+                    rotated_dims.unwrap_or((595.0, 842.0))
+                };
+                if let Some(sheet) = doc.sheets.get_mut(index) {
+                    for l in &mut sheet.layers {
+                        for s in &mut l.strokes {
+                            for sample in &mut s.samples {
+                                if clockwise {
+                                    let old_x = sample.x;
+                                    let old_y = sample.y;
+                                    sample.x = orig_h - old_y;
+                                    sample.y = old_x;
+                                } else {
+                                    let old_x = sample.x;
+                                    let old_y = sample.y;
+                                    sample.x = old_y;
+                                    sample.y = orig_w - old_x;
+                                }
+                            }
+                        }
+                    }
+                    for img in &mut sheet.images {
+                        let old_x = img.x;
+                        let old_y = img.y;
+                        let old_w = img.width;
+                        let old_h = img.height;
+                        if clockwise {
+                            img.x = orig_h - old_y - old_h;
+                            img.y = old_x;
+                            img.width = old_h;
+                            img.height = old_w;
+                        } else {
+                            img.x = old_y;
+                            img.y = orig_w - old_x - old_w;
+                            img.width = old_h;
+                            img.height = old_w;
+                        }
+                    }
+                    for txt in &mut sheet.text_objects {
+                        let old_x = txt.x;
+                        let old_y = txt.y;
+                        let old_w = txt.width;
+                        let old_h = txt.height;
+                        if clockwise {
+                            txt.x = orig_h - old_y - old_h;
+                            txt.y = old_x;
+                            txt.width = old_h;
+                            txt.height = old_w;
+                        } else {
+                            txt.x = old_y;
+                            txt.y = orig_w - old_x - old_w;
+                            txt.width = old_h;
+                            txt.height = old_w;
+                        }
+                    }
+                }
+            }
+            WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url } => {
+                doc.push_image(sheet, inkwell_core::doc::ImageObject {
+                    id: id.clone(),
+                    sheet,
+                    x,
+                    y,
+                    width,
+                    height,
+                    data_url: data_url.clone(),
+                });
+                images_map.insert(id.clone(), FrontendImage { id, sheet, x, y, width, height, data_url });
+                replayed.images += 1;
+            }
+            WalEntry::ImageRemoved { id } => {
+                doc.remove_image(&id);
+                images_map.remove(&id);
+            }
+            WalEntry::TextUpsert { sheet, id, x, y, text, font_size, color, bold, italic, width, height } => {
+                doc.upsert_text(sheet, inkwell_core::doc::TextObject {
+                    id: id.clone(),
+                    sheet,
+                    x,
+                    y,
+                    text: text.clone(),
+                    font_size,
+                    color: color.clone(),
+                    bold,
+                    italic,
+                    width,
+                    height,
+                });
+                texts_map.insert(id.clone(), FrontendText { id, sheet, x, y, text, font_size, color, bold, italic, width, height });
+                replayed.texts += 1;
+            }
+            WalEntry::TextRemoved { id } => {
+                doc.remove_text(&id);
+                texts_map.remove(&id);
+            }
+            WalEntry::ShapeUpsert { shape } => {
+                doc.upsert_shape(shape.sheet, shape);
+            }
+            WalEntry::ShapeRemoved { id } => {
+                doc.remove_shape(&id);
+            }
+            WalEntry::FieldValue { name, value } => {
+                doc.form_values.insert(name, value);
+            }
+            WalEntry::CanvasAdded => {
+                doc.sheets.push(inkwell_core::doc::Sheet::canvas());
+            }
+            WalEntry::CanvasRemoved { index } => {
+                if doc.sheets.get(index).is_some_and(|s| s.kind == inkwell_core::SheetKind::FreeCanvas) {
+                    doc.sheets.remove(index);
+                }
+            }
+            WalEntry::CanvasInserted { index } => {
+                let pdf_count = doc.sheets.iter().filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas).count();
+                let insert_at = index.clamp(pdf_count, doc.sheets.len());
+                doc.sheets.insert(insert_at, inkwell_core::doc::Sheet::canvas());
             }
         }
     }
 
-    let wal_images: Vec<FrontendImage> = doc.sheets.iter().enumerate().flat_map(|(s_idx, s)| {
+    replayed.wal_images = doc.sheets.iter().enumerate().flat_map(|(s_idx, s)| {
         s.images.iter().filter(|im| images_map.contains_key(&im.id)).map(move |img| FrontendImage {
             id: img.id.clone(),
             sheet: s_idx,
@@ -298,7 +448,7 @@ fn replay_wal_journal(
         })
     }).collect();
 
-    let wal_texts: Vec<FrontendText> = doc.sheets.iter().enumerate().flat_map(|(s_idx, s)| {
+    replayed.wal_texts = doc.sheets.iter().enumerate().flat_map(|(s_idx, s)| {
         s.text_objects.iter().filter(|tx| texts_map.contains_key(&tx.id)).map(move |txt| FrontendText {
             id: txt.id.clone(),
             sheet: s_idx,
@@ -314,13 +464,30 @@ fn replay_wal_journal(
         })
     }).collect();
 
-    (
-        recovered_strokes,
-        recovered_images,
-        recovered_texts,
-        wal_images,
-        wal_texts,
-    )
+    replayed.bytes = current;
+    replayed
+}
+
+fn replay_wal_journal(
+    state: &AppState,
+    path: &Path,
+    file_bytes: &[u8],
+    doc: &mut Document,
+    page_infos: &mut Vec<PageInfo>,
+) -> Replayed {
+    let wp = wal_path_for(path);
+    match Wal::replay(&wp) {
+        Ok(entries) => {
+            if !entries.is_empty() {
+                eprintln!("[inkwell] Replaying {} WAL entries for {:?}", entries.len(), path);
+            }
+            replay_entries(state, entries, file_bytes, doc, page_infos)
+        }
+        Err(e) => Replayed {
+            stopped: Some(format!("The crash-recovery journal could not be read: {e}")),
+            ..Default::default()
+        },
+    }
 }
 
 #[tauri::command]
@@ -388,22 +555,27 @@ pub async fn open_pdf(
     }
 
     // Replay WAL entries if journal exists from a previous crash (never replay onto a locked session)
-    let (recovered_strokes, recovered_images, recovered_texts, wal_images, wal_texts) =
-        if locked_reason.is_none() {
-            replay_wal_journal(&path, &mut doc, &mut page_infos)
-        } else {
-            (0, 0, 0, Vec::new(), Vec::new())
-        };
+    let replayed = if locked_reason.is_none() {
+        replay_wal_journal(&state, &path, &arc_bytes, &mut doc, &mut page_infos)
+    } else {
+        Replayed::default()
+    };
+    if let Some(ref msg) = replayed.stopped {
+        eprintln!("[inkwell] Crash recovery stopped early: {msg}");
+    }
+    let recovered_strokes = replayed.strokes;
+    let recovered_images = replayed.images;
+    let recovered_texts = replayed.texts;
 
     let mut loaded_images = extract_frontend_images(&doc);
     let mut loaded_texts = extract_frontend_texts(&doc);
 
-    for w_img in wal_images {
+    for w_img in replayed.wal_images {
         if !loaded_images.iter().any(|im| im.id == w_img.id) {
             loaded_images.push(w_img);
         }
     }
-    for w_txt in wal_texts {
+    for w_txt in replayed.wal_texts {
         if let Some(pos) = loaded_texts.iter().position(|t| t.id == w_txt.id) {
             loaded_texts[pos] = w_txt;
         } else {
@@ -420,12 +592,18 @@ pub async fn open_pdf(
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
-    *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
-    *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
-        arc_bytes.clone()
+    if let Some(new_bytes) = replayed.bytes {
+        let final_arc = Arc::new(new_bytes);
+        *state.pdf_bytes.lock().unwrap() = Some(final_arc.clone());
+        *state.original_pdf_bytes.lock().unwrap() = Some(final_arc);
     } else {
-        rebased_original(arc_bytes)
-    });
+        *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
+        *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
+            arc_bytes.clone()
+        } else {
+            rebased_original(arc_bytes)
+        });
+    }
     state.clear_page_caches();
     state.record_disk_stamp(&path);
 
@@ -464,6 +642,7 @@ pub async fn open_pdf(
         shelved_journal_entries,
         sidecar_state: sidecar_state.to_string(),
         sidecar_detail: locked_reason,
+        recovery_warning: replayed.stopped,
     })
 }
 
@@ -569,22 +748,27 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
         }
     }
 
-    let (recovered_strokes, recovered_images, recovered_texts, wal_images, wal_texts) =
-        if locked_reason.is_none() {
-            replay_wal_journal(&path, &mut doc, &mut page_infos)
-        } else {
-            (0, 0, 0, Vec::new(), Vec::new())
-        };
+    let replayed = if locked_reason.is_none() {
+        replay_wal_journal(&state, &path, &arc_bytes, &mut doc, &mut page_infos)
+    } else {
+        Replayed::default()
+    };
+    if let Some(ref msg) = replayed.stopped {
+        eprintln!("[inkwell] Crash recovery stopped early: {msg}");
+    }
+    let recovered_strokes = replayed.strokes;
+    let recovered_images = replayed.images;
+    let recovered_texts = replayed.texts;
 
     let mut loaded_images = extract_frontend_images(&doc);
     let mut loaded_texts = extract_frontend_texts(&doc);
 
-    for w_img in wal_images {
+    for w_img in replayed.wal_images {
         if !loaded_images.iter().any(|im| im.id == w_img.id) {
             loaded_images.push(w_img);
         }
     }
-    for w_txt in wal_texts {
+    for w_txt in replayed.wal_texts {
         if let Some(pos) = loaded_texts.iter().position(|t| t.id == w_txt.id) {
             loaded_texts[pos] = w_txt;
         } else {
@@ -601,12 +785,18 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
-    *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
-    *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
-        arc_bytes.clone()
+    if let Some(new_bytes) = replayed.bytes {
+        let final_arc = Arc::new(new_bytes);
+        *state.pdf_bytes.lock().unwrap() = Some(final_arc.clone());
+        *state.original_pdf_bytes.lock().unwrap() = Some(final_arc);
     } else {
-        rebased_original(arc_bytes)
-    });
+        *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
+        *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
+            arc_bytes.clone()
+        } else {
+            rebased_original(arc_bytes)
+        });
+    }
     state.clear_page_caches();
     state.record_disk_stamp(&path);
 
@@ -644,6 +834,7 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
         shelved_journal_entries: 0,
         sidecar_state: sidecar_state.to_string(),
         sidecar_detail: locked_reason,
+        recovery_warning: replayed.stopped,
     })
 }
 
@@ -714,5 +905,247 @@ mod sidecar_gate_tests {
         assert_eq!(loaded.sidecar_state, "ok");
         assert!(loaded.locked.is_none());
         assert_eq!(loaded.doc.stroke_count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod page_replay_tests {
+    use super::*;
+    use inkwell_core::ink::{IdGen, StrokeBuilder};
+
+    fn multi_fixture() -> Vec<u8> {
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        ))
+        .expect("multi-page fixture")
+    }
+
+    fn setup(bytes: &[u8]) -> (AppState, Document, Vec<PageInfo>) {
+        let state = AppState::default();
+        let pdfium = inkwell_pdf::init_pdfium().expect("PDFium must be available");
+        let n_pages = {
+            let d = pdfium.load_pdf_from_byte_slice(bytes, None).unwrap();
+            d.pages().len() as usize
+        };
+        let page_infos = {
+            let d = pdfium.load_pdf_from_byte_slice(bytes, None).unwrap();
+            (0..n_pages)
+                .map(|i| {
+                    let r = d.pages().page_size(i as i32).unwrap();
+                    PageInfo {
+                        page_index: i,
+                        width_pt: r.width().value as f64,
+                        height_pt: r.height().value as f64,
+                        template: None,
+                        canvas: false,
+                    }
+                })
+                .collect()
+        };
+        *state.pdfium.lock().unwrap() = Some(pdfium);
+        (state, Document::for_pdf(n_pages), page_infos)
+    }
+
+    fn stroke_on(id: u128) -> Stroke {
+        let mut b = StrokeBuilder::new(id, ToolKind::Pen, [0.0, 0.0, 0.0], Brush::default(), false);
+        b.push(40.0, 50.0, 0.5, 0.0);
+        b.push(90.0, 80.0, 0.5, 10.0);
+        b.finish(0.0)
+    }
+
+    #[test]
+    fn a_journalled_page_insert_is_applied_to_the_pdf_on_replay() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let (state, mut doc, mut infos) = setup(&bytes);
+        let orig_n = infos.len();
+
+        let replayed = replay_entries(
+            &state,
+            vec![WalEntry::PageInserted {
+                index: 1,
+                width_pt: 300.0,
+                height_pt: 400.0,
+            }],
+            &bytes,
+            &mut doc,
+            &mut infos,
+        );
+        assert!(replayed.stopped.is_none());
+        let new_bytes = replayed.bytes.expect("replayed PDF bytes");
+        assert_eq!(doc.sheets.len(), orig_n + 1);
+        assert_eq!(infos.len(), orig_n + 1);
+
+        let pdfium_guard = state.pdfium.lock().unwrap();
+        let d = pdfium_guard.as_ref().unwrap().load_pdf_from_byte_slice(&new_bytes, None).unwrap();
+        assert_eq!(d.pages().len() as usize, orig_n + 1);
+        let sz = d.pages().page_size(1).unwrap();
+        assert!((sz.width().value as f64 - 300.0).abs() < 0.5);
+        assert!((sz.height().value as f64 - 400.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_journalled_page_delete_is_applied_to_the_pdf_on_replay() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        // Make page 1 a distinct 300x400 so we can tell it shifted to page 0 after deleting page 0.
+        let distinct = {
+            let pdfium = inkwell_pdf::init_pdfium().expect("PDFium");
+            super::super::pages::pdf_insert_blank_page(&pdfium, &bytes, 1, 300.0, 400.0).unwrap()
+        };
+        let (state, mut doc, mut infos) = setup(&distinct);
+        let orig_n = infos.len();
+
+        let replayed = replay_entries(
+            &state,
+            vec![WalEntry::PageDeleted { index: 0 }],
+            &distinct,
+            &mut doc,
+            &mut infos,
+        );
+        assert!(replayed.stopped.is_none());
+        let new_bytes = replayed.bytes.expect("replayed bytes");
+        let pdfium_guard = state.pdfium.lock().unwrap();
+        let d = pdfium_guard.as_ref().unwrap().load_pdf_from_byte_slice(&new_bytes, None).unwrap();
+        assert_eq!(d.pages().len() as usize, orig_n - 1);
+        let sz0 = d.pages().page_size(0).unwrap();
+        assert!((sz0.width().value as f64 - 300.0).abs() < 0.5);
+        assert!((sz0.height().value as f64 - 400.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_journalled_reorder_is_applied_to_the_pdf_on_replay() {
+        let _guard = pdfium_test_guard();
+        let base = multi_fixture();
+        let distinct = {
+            let pdfium = inkwell_pdf::init_pdfium().expect("PDFium");
+            super::super::pages::pdf_insert_blank_page(&pdfium, &base, 0, 300.0, 400.0).unwrap()
+        };
+        let (state, mut doc, mut infos) = setup(&distinct);
+
+        let replayed = replay_entries(
+            &state,
+            vec![WalEntry::PageReordered {
+                from_index: 0,
+                to_index: 2,
+            }],
+            &distinct,
+            &mut doc,
+            &mut infos,
+        );
+        assert!(replayed.stopped.is_none());
+        let new_bytes = replayed.bytes.expect("replayed bytes");
+        let pdfium_guard = state.pdfium.lock().unwrap();
+        let d = pdfium_guard.as_ref().unwrap().load_pdf_from_byte_slice(&new_bytes, None).unwrap();
+        let sz2 = d.pages().page_size(2).unwrap();
+        assert!((sz2.width().value as f64 - 300.0).abs() < 0.5);
+        assert!((sz2.height().value as f64 - 400.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_journalled_duplicate_copies_the_page_not_a_blank() {
+        let _guard = pdfium_test_guard();
+        let base = multi_fixture();
+        // Make page 0 a distinctive 300x400 so we verify duplicate copies page 0's dimensions.
+        let distinct = {
+            let pdfium = inkwell_pdf::init_pdfium().expect("PDFium");
+            super::super::pages::pdf_insert_blank_page(&pdfium, &base, 0, 300.0, 400.0).unwrap()
+        };
+        let (state, mut doc, mut infos) = setup(&distinct);
+        let orig_n = infos.len();
+        let mut ids = IdGen::seeded(100);
+        let s = stroke_on(ids.next_id());
+
+        let replayed = replay_entries(
+            &state,
+            vec![
+                WalEntry::PageDuplicated { index: 0 },
+                WalEntry::Added { sheet: 1, stroke: s.clone() },
+            ],
+            &distinct,
+            &mut doc,
+            &mut infos,
+        );
+        assert!(replayed.stopped.is_none());
+        let new_bytes = replayed.bytes.expect("replayed bytes");
+        assert_eq!(doc.sheets.len(), orig_n + 1);
+        assert_eq!(doc.sheets[1].stroke_count(), 1);
+        assert_eq!(doc.sheets[1].strokes().next().unwrap().id, s.id);
+
+        let pdfium_guard = state.pdfium.lock().unwrap();
+        let d = pdfium_guard.as_ref().unwrap().load_pdf_from_byte_slice(&new_bytes, None).unwrap();
+        assert_eq!(d.pages().len() as usize, orig_n + 1);
+        let sz1 = d.pages().page_size(1).unwrap();
+        assert!((sz1.width().value as f64 - 300.0).abs() < 0.5);
+        assert!((sz1.height().value as f64 - 400.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_journalled_rotation_swaps_the_page_size_in_the_pdf() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let (state, mut doc, mut infos) = setup(&bytes);
+        let orig_w = infos[0].width_pt;
+        let orig_h = infos[0].height_pt;
+        assert!((orig_w - orig_h).abs() > 1.0, "fixture page 0 must be non-square");
+
+        let replayed = replay_entries(
+            &state,
+            vec![WalEntry::PageRotated {
+                index: 0,
+                clockwise: true,
+            }],
+            &bytes,
+            &mut doc,
+            &mut infos,
+        );
+        assert!(replayed.stopped.is_none());
+        let new_bytes = replayed.bytes.expect("replayed bytes");
+        assert!((infos[0].width_pt - orig_h).abs() < 0.5);
+        assert!((infos[0].height_pt - orig_w).abs() < 0.5);
+
+        let pdfium_guard = state.pdfium.lock().unwrap();
+        let d = pdfium_guard.as_ref().unwrap().load_pdf_from_byte_slice(&new_bytes, None).unwrap();
+        let sz0 = d.pages().page_size(0).unwrap();
+        assert!((sz0.width().value as f64 - orig_h).abs() < 0.5);
+        assert!((sz0.height().value as f64 - orig_w).abs() < 0.5);
+    }
+
+    #[test]
+    fn replay_stops_at_a_page_operation_it_cannot_apply() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let state = AppState::default();
+        // Deliberately leave state.pdfium as None.
+        let orig_n = 2usize;
+        let mut doc = Document::for_pdf(orig_n);
+        let mut infos = vec![
+            PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false },
+            PageInfo { page_index: 1, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false },
+        ];
+        let mut ids = IdGen::seeded(101);
+        let s0 = stroke_on(ids.next_id());
+        let s1 = stroke_on(ids.next_id());
+
+        let replayed = replay_entries(
+            &state,
+            vec![
+                WalEntry::Added { sheet: 0, stroke: s0 },
+                WalEntry::PageInserted {
+                    index: 1,
+                    width_pt: 300.0,
+                    height_pt: 400.0,
+                },
+                WalEntry::Added { sheet: 1, stroke: s1 },
+            ],
+            &bytes,
+            &mut doc,
+            &mut infos,
+        );
+        assert!(replayed.stopped.is_some());
+        assert_eq!(replayed.strokes, 1);
+        assert!(replayed.bytes.is_none());
+        assert_eq!(doc.sheets.len(), orig_n);
     }
 }

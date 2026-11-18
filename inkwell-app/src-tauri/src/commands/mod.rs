@@ -331,6 +331,9 @@ pub struct OpenPdfResult {
     /// The user-facing reason when the session is locked.
     #[serde(default)]
     pub sidecar_detail: Option<String>,
+    /// Set when crash recovery stopped early on a journal error (Plan 100/101).
+    #[serde(default)]
+    pub recovery_warning: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -456,4 +459,14 @@ fn extract_pdf_meta(
         .map(|i| PageInfo { page_index: i, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false })
         .collect();
     (page_infos, Vec::new())
+}
+
+#[cfg(test)]
+/// PDFium is a process-global singleton, so tests that initialise it are
+/// serialised here and stay correct under `cargo test`'s default parallelism.
+static PDFIUM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(super) fn pdfium_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    PDFIUM_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }

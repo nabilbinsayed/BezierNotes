@@ -43,6 +43,7 @@ const KIND_FIELD_VALUE: u8 = 14;
 const KIND_CANVAS_ADDED: u8 = 15;
 const KIND_CANVAS_REMOVED: u8 = 16;
 const KIND_CANVAS_INSERTED: u8 = 17;
+const KIND_PAGE_DUPLICATE: u8 = 18;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WalEntry {
@@ -115,6 +116,11 @@ pub enum WalEntry {
     },
     /// Wave 0: an infinite canvas sheet inserted at `index` (e.g. undo of canvas delete).
     CanvasInserted {
+        index: usize,
+    },
+    /// Plan 100: the page at `index` copied to `index + 1` (its ink follows as
+    /// ordinary `Added` / `ImageAdded` / `TextUpsert` records).
+    PageDuplicated {
         index: usize,
     },
 }
@@ -236,7 +242,8 @@ impl Wal {
             | WalEntry::FieldValue { .. }
             | WalEntry::CanvasAdded
             | WalEntry::CanvasRemoved { .. }
-            | WalEntry::CanvasInserted { .. } => {
+            | WalEntry::CanvasInserted { .. }
+            | WalEntry::PageDuplicated { .. } => {
                 let kind = match entry {
                     WalEntry::ImageAdded { .. } => KIND_IMAGE_ADD,
                     WalEntry::ImageRemoved { .. } => KIND_IMAGE_REMOVE,
@@ -248,6 +255,7 @@ impl Wal {
                     WalEntry::CanvasAdded => KIND_CANVAS_ADDED,
                     WalEntry::CanvasRemoved { .. } => KIND_CANVAS_REMOVED,
                     WalEntry::CanvasInserted { .. } => KIND_CANVAS_INSERTED,
+                    WalEntry::PageDuplicated { .. } => KIND_PAGE_DUPLICATE,
                     _ => unreachable!(),
                 };
                 let json_bytes = serde_json::to_vec(entry).unwrap_or_default();
@@ -348,7 +356,8 @@ impl Wal {
                 | KIND_FIELD_VALUE
                 | KIND_CANVAS_ADDED
                 | KIND_CANVAS_REMOVED
-                | KIND_CANVAS_INSERTED => {
+                | KIND_CANVAS_INSERTED
+                | KIND_PAGE_DUPLICATE => {
                     if let Ok(entry) = serde_json::from_slice::<WalEntry>(payload) {
                         out.push(entry);
                     }
