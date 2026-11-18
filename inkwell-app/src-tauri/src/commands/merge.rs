@@ -325,6 +325,7 @@ pub async fn apply_merge(
 ) -> Result<MergeApplied, String> {
     let other = resolve_other(&state, other_path.clone())?;
     let _guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state.inner())?;
     let applied = apply_merge_locked(&state, &other, (images, strokes, texts, bookmarks, shapes), take_ours, take_theirs)?;
     if other_path.is_none() {
         // The merge now includes what changed on disk: the next save may

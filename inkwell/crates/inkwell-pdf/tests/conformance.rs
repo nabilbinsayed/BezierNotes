@@ -165,6 +165,7 @@ fn sidecar_doc(bytes: &[u8]) -> Result<Document, String> {
         SidecarStatus::Absent => Err("sidecar absent".into()),
         SidecarStatus::Corrupt(e) => Err(format!("sidecar corrupt: {e}")),
         SidecarStatus::Stale(_) => Err("sidecar stale".into()),
+        SidecarStatus::TooNew(v) => Err(format!("sidecar too new (v{v})")),
     }
 }
 

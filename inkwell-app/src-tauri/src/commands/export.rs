@@ -148,6 +148,7 @@ pub async fn export_pdf_custom(
         }
     }
 
+    refuse_if_ink_locked(state.inner())?;
     apply_frontend_payload(state.inner(), images, strokes, texts, bookmarks, shapes)?;
 
     let doc_guard = state.doc.lock().unwrap();

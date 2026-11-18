@@ -154,6 +154,8 @@ export const state = {
 
   // Persistence & Save State (History stacks moved to history.js)
   isDirty: false,
+  inkLocked: false,
+  inkLockedReason: '',
   isSaving: false,
   // Policy-driven autosave (Plan 090, app/autosave.js); set at startup.
   autosaveEnabled: true,

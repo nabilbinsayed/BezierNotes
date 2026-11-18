@@ -26,6 +26,14 @@ pub mod forms;
 use ink::apply_frontend_payload;
 use save::{open_writable_base, rebased_original};
 
+/// Refuse a write while the session is locked (see `AppState::ink_locked`).
+pub(super) fn refuse_if_ink_locked(state: &AppState) -> Result<(), String> {
+    match state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.as_ref() {
+        Some(reason) => Err(reason.clone()),
+        None => Ok(()),
+    }
+}
+
 /// RAII guard for `AppState::active_tile_renders`: tracks how many visible tile
 /// requests are outstanding so idle prefetch can step aside.
 struct ActiveTileRenderGuard<'a>(&'a std::sync::atomic::AtomicUsize);
@@ -317,6 +325,12 @@ pub struct OpenPdfResult {
     /// Records in a journal set aside by "Don't Save" on quit (Plan 090).
     #[serde(default)]
     pub shelved_journal_entries: usize,
+    /// "ok" | "absent" | "stale" | "unreadable" | "newer" (Plan 099).
+    #[serde(default)]
+    pub sidecar_state: String,
+    /// The user-facing reason when the session is locked.
+    #[serde(default)]
+    pub sidecar_detail: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

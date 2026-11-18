@@ -130,6 +130,7 @@ fn save_blocking(
 ) -> Result<SaveOutcome, String> {
     use std::sync::atomic::Ordering;
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state)?;
 
     let target_path = match target_override {
         Some(p) => p,
@@ -342,6 +343,18 @@ mod save_pipeline_tests {
         state.save_generation.store(5, std::sync::atomic::Ordering::Release);
         save_blocking(&state, 4, None, (None, None, None, None, None), Some(0)).expect("superseded save is not an error");
         assert_eq!(std::fs::read(&target).unwrap(), before, "an older snapshot must not reach disk");
+    }
+
+    #[test]
+    fn a_locked_session_refuses_to_save_and_leaves_the_file_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, target, _journal) = session(dir.path());
+        let before = std::fs::read(&target).unwrap();
+        *state.ink_locked.lock().unwrap() = Some("locked".into());
+        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        let res = save_blocking(&state, generation, None, (None, None, None, None, None), Some(0));
+        assert!(res.is_err(), "locked session must refuse to save");
+        assert_eq!(std::fs::read(&target).unwrap(), before, "refused save must not alter the file");
     }
 
     /// Plan 095: shapes in the save payload become native annotations and

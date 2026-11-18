@@ -60,6 +60,7 @@ fn page_bitmap_for_scale(
         return Ok(cached_data);
     }
 
+    let ink_locked = state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let cached_inside = {
         let mut cache_guard = state.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
@@ -84,17 +85,20 @@ fn page_bitmap_for_scale(
     // Filter out InkWell-authored annotations in-memory so they are not baked into
     // the background bitmap tile (avoiding ghosting and preserving full interactive erasing/selection).
     // Third-party annotations (from Okular, Acrobat, Drawboard, etc.) are preserved and rendered.
-    let annot_count = page_obj.annotations().len();
-    for i in (0..annot_count).rev() {
-        let is_inkwell = if let Ok(annot) = page_obj.annotations().get(i) {
-            annot.creator().as_deref() == Some("Inkwell")
-        } else {
-            false
-        };
-        if is_inkwell {
-            let annots = page_obj.annotations_mut();
-            if let Ok(annot) = annots.get(i) {
-                let _ = annots.delete_annotation(annot);
+    // When the session is locked (newer/unreadable sidecar), keep them rendered so ink stays visible.
+    if !ink_locked {
+        let annot_count = page_obj.annotations().len();
+        for i in (0..annot_count).rev() {
+            let is_inkwell = if let Ok(annot) = page_obj.annotations().get(i) {
+                annot.creator().as_deref() == Some("Inkwell")
+            } else {
+                false
+            };
+            if is_inkwell {
+                let annots = page_obj.annotations_mut();
+                if let Ok(annot) = annots.get(i) {
+                    let _ = annots.delete_annotation(annot);
+                }
             }
         }
     }

@@ -130,6 +130,11 @@ pub struct AppState {
     /// This installation, for the clocks a save stamps (Plan 091). Loaded
     /// from the config dir at startup; a per-launch one until then.
     pub device: Mutex<inkwell_core::clock::DeviceIdentity>,
+    /// Set when the open file carries BezierNotes ink this build could not
+    /// read (newer format, or a damaged sidecar). While set, nothing may be
+    /// written to the document: a save would replace ink we never loaded.
+    /// The string is the user-facing reason.
+    pub ink_locked: Mutex<Option<String>>,
 }
 
 impl Default for AppState {
@@ -153,6 +158,7 @@ impl Default for AppState {
             save_lock: Mutex::new(()),
             journal_seq_hi: std::sync::atomic::AtomicU64::new(0),
             device: Mutex::new(crate::device::generate()),
+            ink_locked: Mutex::new(None),
         }
     }
 }

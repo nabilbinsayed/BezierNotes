@@ -3755,6 +3755,49 @@ with sync_playwright() as pw:
           "Noto Sans Bengali" in font_res["editorFont"], f"editor={font_res['editorFont']}")
 
     # -------------------------------------------------------------
+    # T37: Locked sidecar read-only mode (Plan 099)
+    # -------------------------------------------------------------
+    print("\n=== T37 Locked Sidecar Read-Only Mode ===", flush=True)
+    lock_res = pg.evaluate("""(async () => {
+      const loading = await import('./js/app/document-loading.js');
+      const autosave = await import('./js/app/autosave.js');
+      loading.handlePdfLoadResult('newer.pdf', '/tmp/newer.pdf', {
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [],
+        loaded_images: [],
+        loaded_texts: [],
+        outline: [],
+        sidecar_state: 'newer',
+        sidecar_detail: 'locked for test',
+      });
+      await new Promise(r => setTimeout(r, 20));
+      const lockedAfterOpen = window.state.inkLocked === true;
+      const toolAfterOpen = window.state.activeTool;
+      window.toolManager.setTool('pen');
+      const toolAfterPenTry = window.state.activeTool;
+      window.state.isDirty = true;
+      const autosaveAllowed = autosave.canAutosave();
+
+      // Restore clean unlocked state
+      loading.handlePdfLoadResult('clean.pdf', '/tmp/clean.pdf', {
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [],
+        loaded_images: [],
+        loaded_texts: [],
+        outline: [],
+        sidecar_state: 'absent',
+      });
+      window.state.isDirty = false;
+      window.toolManager.setTool('pen');
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      return { lockedAfterOpen, toolAfterOpen, toolAfterPenTry, autosaveAllowed };
+    })()""")
+    check("newer or unreadable sidecar locks editing tool changes and autosave",
+          lock_res["lockedAfterOpen"] and lock_res["toolAfterOpen"] == "pan"
+          and lock_res["toolAfterPenTry"] == "pan" and not lock_res["autosaveAllowed"],
+          f"res={lock_res}")
+
+    # -------------------------------------------------------------
     # T14: Console Hygiene
     # -------------------------------------------------------------
     print("\n=== T14 Console Hygiene ===", flush=True)

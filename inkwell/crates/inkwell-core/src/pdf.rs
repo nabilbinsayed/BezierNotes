@@ -1067,10 +1067,11 @@ impl PdfFile {
         body.extend_from_slice(
             format!(
                 "/Inkw_Doc {ef} 0 R\n\
-                 /Inkw_Ver 1\n\
+                 /Inkw_Ver {}\n\
                  /Inkw_Hash <{}>\n\
                  /Inkw_Base {}\n\
                  /Inkw_BaseHash <{}>\n>>",
+                crate::FORMAT_VERSION,
                 hex(hash),
                 self.base_len,
                 hex(base_hash)
@@ -1243,6 +1244,10 @@ pub enum SidecarStatus {
     /// Present and parsed, but the visual layer has since been changed by
     /// another application, so the two layers disagree.
     Stale(Document),
+    /// Written by a newer BezierNotes than this build understands (the
+    /// catalog's `/Inkw_Ver`, or the sidecar container version). The ink is
+    /// intact; this build must not write to the file.
+    TooNew(u32),
 }
 
 pub fn read_sidecar(bytes: &[u8]) -> Result<SidecarStatus> {
@@ -1259,6 +1264,12 @@ pub fn read_sidecar(bytes: &[u8]) -> Result<SidecarStatus> {
     let root = index.trailer.root.ok_or(Error::NoRoot)?;
     let (bs, _) = index.find(d, root).ok_or(Error::MissingObject(root))?;
     let cat = po::dict_inner(d, bs)?;
+
+    if let Some(v) = po::dict_get(d, cat, "/Inkw_Ver").and_then(|r| po::as_int(d, r)) {
+        if v > crate::FORMAT_VERSION as i64 {
+            return Ok(SidecarStatus::TooNew(v.min(u32::MAX as i64) as u32));
+        }
+    }
 
     let ef = match po::dict_get(d, cat, "/Inkw_Doc").and_then(|r| po::as_ref_num(d, r)) {
         Some(n) => n,
@@ -1281,6 +1292,7 @@ pub fn read_sidecar(bytes: &[u8]) -> Result<SidecarStatus> {
                 Ok(SidecarStatus::Ok(doc))
             }
         }
+        Err(doc::SidecarError::UnsupportedVersion(v)) => Ok(SidecarStatus::TooNew(v as u32)),
         Err(e) => Ok(SidecarStatus::Corrupt(e.to_string())),
     }
 }

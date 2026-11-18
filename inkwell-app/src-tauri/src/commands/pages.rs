@@ -25,6 +25,7 @@ pub(crate) fn add_canvas_page_inner(
     state: &AppState,
 ) -> Result<PageInfo, String> {
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state)?;
     let (info, target, appended) = {
         let mut g = state.doc.lock().unwrap();
         let doc = g.as_mut().ok_or("No document open")?;
@@ -78,6 +79,7 @@ pub async fn insert_blank_page(
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state.inner())?;
     if !width_pt.is_finite() || !height_pt.is_finite() || width_pt < 72.0 || height_pt < 72.0 || width_pt > 14400.0 || height_pt > 14400.0 {
         return Err(format!("Invalid page dimensions: {width_pt} x {height_pt} pt (must be between 72 and 14400)"));
     }
@@ -148,6 +150,7 @@ pub async fn delete_page(
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state.inner())?;
     {
         let mut doc_guard = state.doc.lock().unwrap();
         let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -236,6 +239,7 @@ pub async fn duplicate_page(
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state.inner())?;
     let target_idx = index + 1;
     {
         let doc_guard = state.doc.lock().unwrap();
@@ -354,6 +358,7 @@ pub async fn rotate_page(
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state.inner())?;
     let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
     let mut orig_w = 595.0;
     let mut orig_h = 842.0;
@@ -477,6 +482,7 @@ pub async fn reorder_page(
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(state.inner())?;
     if from_index == to_index {
         return Ok(true);
     }

@@ -2,6 +2,76 @@
 
 use super::*;
 
+/// The session document for freshly read bytes, plus how the sidecar read
+/// went. `locked` carries the user-facing reason when the ink could not be
+/// loaded and the file must therefore not be written.
+pub(super) struct LoadedDoc {
+    pub doc: Document,
+    pub sidecar_state: &'static str,
+    pub locked: Option<String>,
+}
+
+pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
+    let pad_sheets = |mut d: Document| -> Document {
+        // pad PDF-backed sheets, keeping canvas sheets last
+        let mut pdf_sheets = d
+            .sheets
+            .iter()
+            .filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas)
+            .count();
+        while pdf_sheets < n_pages {
+            d.sheets.insert(pdf_sheets, inkwell_core::doc::Sheet::bounded(pdf_sheets));
+            pdf_sheets += 1;
+        }
+        d
+    };
+
+    match inkwell_core::pdf::read_sidecar(bytes) {
+        Ok(SidecarStatus::Ok(d)) => LoadedDoc {
+            doc: pad_sheets(d),
+            sidecar_state: "ok",
+            locked: None,
+        },
+        Ok(SidecarStatus::Stale(d)) => LoadedDoc {
+            doc: pad_sheets(d),
+            sidecar_state: "stale",
+            locked: None,
+        },
+        Ok(SidecarStatus::Absent) => LoadedDoc {
+            doc: Document::for_pdf(n_pages),
+            sidecar_state: "absent",
+            locked: None,
+        },
+        Ok(SidecarStatus::TooNew(v)) => LoadedDoc {
+            doc: Document::for_pdf(n_pages),
+            sidecar_state: "newer",
+            locked: Some(format!(
+                "This file was saved by a newer BezierNotes (format {v}). \
+                 It is open read-only so that none of its ink is lost. \
+                 Update BezierNotes to edit it."
+            )),
+        },
+        Ok(SidecarStatus::Corrupt(e)) => LoadedDoc {
+            doc: Document::for_pdf(n_pages),
+            sidecar_state: "unreadable",
+            locked: Some(format!(
+                "The BezierNotes ink data in this file could not be read ({e}). \
+                 It is open read-only so that nothing is overwritten. \
+                 Your ink is still in the file."
+            )),
+        },
+        Err(e) => LoadedDoc {
+            doc: Document::for_pdf(n_pages),
+            sidecar_state: "unreadable",
+            locked: Some(format!(
+                "The BezierNotes ink data in this file could not be read ({e}). \
+                 It is open read-only so that nothing is overwritten. \
+                 Your ink is still in the file."
+            )),
+        },
+    }
+}
+
 #[tauri::command]
 pub async fn open_pdf_dialog(window: tauri::Window, state: State<'_, AppState>) -> Result<(String, OpenPdfResult), String> {
     let file_option = tauri::async_runtime::spawn_blocking(move || {
@@ -288,20 +358,15 @@ pub async fn open_pdf(
     drop_canvas_tiles(&arc_bytes, &mut page_infos);
     let n_pages = page_infos.len();
 
-    let mut doc = match inkwell_core::pdf::read_sidecar(&arc_bytes) {
-        Ok(SidecarStatus::Ok(d)) | Ok(SidecarStatus::Stale(d)) => {
-            eprintln!("[inkwell] Loaded sidecar with {} strokes from {:?}", d.stroke_count(), path);
-            let mut d = d;
-            // pad PDF-backed sheets, keeping canvas sheets last
-            let mut pdf_sheets = d.sheets.iter().filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas).count();
-            while pdf_sheets < n_pages {
-                d.sheets.insert(pdf_sheets, inkwell_core::doc::Sheet::bounded(pdf_sheets));
-                pdf_sheets += 1;
-            }
-            d
-        }
-        _ => Document::for_pdf(n_pages),
-    };
+    let loaded = load_session_document(&arc_bytes, n_pages);
+    let mut doc = loaded.doc;
+    let sidecar_state = loaded.sidecar_state;
+    let locked_reason = loaded.locked;
+    if locked_reason.is_none() {
+        eprintln!("[inkwell] Sidecar state={} ({} strokes) from {:?}", sidecar_state, doc.stroke_count(), path);
+    } else {
+        eprintln!("[inkwell] Sidecar locked (state={}) for {:?}", sidecar_state, path);
+    }
     // Before the journal replays: page ids are identity, not an edit.
     if doc.sheets.iter().any(|s| s.page_id == 0) {
         doc.assign_base_page_ids(&inkwell_core::pdf::base_fingerprint(&arc_bytes));
@@ -322,9 +387,13 @@ pub async fn open_pdf(
         }
     }
 
-    // Replay WAL entries if journal exists from a previous crash
+    // Replay WAL entries if journal exists from a previous crash (never replay onto a locked session)
     let (recovered_strokes, recovered_images, recovered_texts, wal_images, wal_texts) =
-        replay_wal_journal(&path, &mut doc, &mut page_infos);
+        if locked_reason.is_none() {
+            replay_wal_journal(&path, &mut doc, &mut page_infos)
+        } else {
+            (0, 0, 0, Vec::new(), Vec::new())
+        };
 
     let mut loaded_images = extract_frontend_images(&doc);
     let mut loaded_texts = extract_frontend_texts(&doc);
@@ -348,10 +417,15 @@ pub async fn open_pdf(
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
 
+    *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
     *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
-    *state.original_pdf_bytes.lock().unwrap() = Some(rebased_original(arc_bytes));
+    *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
+        arc_bytes.clone()
+    } else {
+        rebased_original(arc_bytes)
+    });
     state.clear_page_caches();
     state.record_disk_stamp(&path);
 
@@ -388,6 +462,8 @@ pub async fn open_pdf(
         outline,
         bookmarks: doc_bookmarks,
         shelved_journal_entries,
+        sidecar_state: sidecar_state.to_string(),
+        sidecar_detail: locked_reason,
     })
 }
 
@@ -464,20 +540,15 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     drop_canvas_tiles(&arc_bytes, &mut page_infos);
     let n_pages = page_infos.len();
 
-    let mut doc = match inkwell_core::pdf::read_sidecar(&arc_bytes) {
-        Ok(SidecarStatus::Ok(d)) | Ok(SidecarStatus::Stale(d)) => {
-            eprintln!("[inkwell] Loaded sidecar with {} strokes from bytes ({})", d.stroke_count(), name);
-            let mut d = d;
-            // pad PDF-backed sheets, keeping canvas sheets last
-            let mut pdf_sheets = d.sheets.iter().filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas).count();
-            while pdf_sheets < n_pages {
-                d.sheets.insert(pdf_sheets, inkwell_core::doc::Sheet::bounded(pdf_sheets));
-                pdf_sheets += 1;
-            }
-            d
-        }
-        _ => Document::for_pdf(n_pages),
-    };
+    let loaded = load_session_document(&arc_bytes, n_pages);
+    let mut doc = loaded.doc;
+    let sidecar_state = loaded.sidecar_state;
+    let locked_reason = loaded.locked;
+    if locked_reason.is_none() {
+        eprintln!("[inkwell] Sidecar state={} ({} strokes) from bytes ({})", sidecar_state, doc.stroke_count(), name);
+    } else {
+        eprintln!("[inkwell] Sidecar locked (state={}) from bytes ({})", sidecar_state, name);
+    }
     // Before the journal replays: page ids are identity, not an edit.
     if doc.sheets.iter().any(|s| s.page_id == 0) {
         doc.assign_base_page_ids(&inkwell_core::pdf::base_fingerprint(&arc_bytes));
@@ -499,7 +570,11 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     }
 
     let (recovered_strokes, recovered_images, recovered_texts, wal_images, wal_texts) =
-        replay_wal_journal(&path, &mut doc, &mut page_infos);
+        if locked_reason.is_none() {
+            replay_wal_journal(&path, &mut doc, &mut page_infos)
+        } else {
+            (0, 0, 0, Vec::new(), Vec::new())
+        };
 
     let mut loaded_images = extract_frontend_images(&doc);
     let mut loaded_texts = extract_frontend_texts(&doc);
@@ -523,10 +598,15 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
 
+    *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
     *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
-    *state.original_pdf_bytes.lock().unwrap() = Some(rebased_original(arc_bytes));
+    *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
+        arc_bytes.clone()
+    } else {
+        rebased_original(arc_bytes)
+    });
     state.clear_page_caches();
     state.record_disk_stamp(&path);
 
@@ -562,6 +642,8 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
         outline,
         bookmarks: doc_bookmarks,
         shelved_journal_entries: 0,
+        sidecar_state: sidecar_state.to_string(),
+        sidecar_detail: locked_reason,
     })
 }
 
@@ -581,4 +663,56 @@ fn restore_shelved_journal(doc_path: &Path, shelved: &Path) -> Result<(), String
     std::fs::remove_file(shelved).map_err(|e| format!("Restored, but could not remove {shelved:?}: {e}"))?;
     eprintln!("[inkwell] Restored {} set-aside journal records for {doc_path:?}", entries.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod sidecar_gate_tests {
+    use super::*;
+    use inkwell_core::ink::{IdGen, StrokeBuilder};
+
+    fn fixture() -> Vec<u8> {
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../inkwell/fixtures/lecture.pdf")).expect("fixture")
+    }
+
+    fn annotated_bytes() -> Vec<u8> {
+        let mut doc = Document::for_pdf(1);
+        let mut ids = IdGen::seeded(99);
+        let mut b = StrokeBuilder::new(ids.next_id(), ToolKind::Pen, [0.0, 0.0, 0.0], Brush::default(), false);
+        for k in 0..10 {
+            b.push(80.0 + k as f64 * 5.0, 100.0, 0.5, k as f64);
+        }
+        doc.push_stroke(0, b.finish(0.0));
+        let mut pdf = PdfFile::open(fixture()).unwrap();
+        pdf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
+        pdf.finish()
+    }
+
+    #[test]
+    fn a_newer_format_file_opens_locked_with_an_empty_document() {
+        let mut patched = annotated_bytes();
+        let needle = b"/Inkw_Ver 1\n";
+        let pos = inkwell_core::pdfobj::find(&patched, needle, 0).expect("needle");
+        assert!(inkwell_core::pdfobj::find(&patched, needle, pos + 1).is_none(), "single needle expected");
+        patched[pos..pos + needle.len()].copy_from_slice(b"/Inkw_Ver 9\n");
+
+        let loaded = load_session_document(&patched, 1);
+        assert_eq!(loaded.sidecar_state, "newer");
+        assert!(loaded.locked.is_some());
+        assert_eq!(loaded.doc.stroke_count(), 0);
+    }
+
+    #[test]
+    fn a_plain_pdf_opens_unlocked() {
+        let loaded = load_session_document(&fixture(), 1);
+        assert_eq!(loaded.sidecar_state, "absent");
+        assert!(loaded.locked.is_none());
+    }
+
+    #[test]
+    fn a_normal_annotated_file_opens_unlocked_with_its_ink() {
+        let loaded = load_session_document(&annotated_bytes(), 1);
+        assert_eq!(loaded.sidecar_state, "ok");
+        assert!(loaded.locked.is_none());
+        assert_eq!(loaded.doc.stroke_count(), 1);
+    }
 }

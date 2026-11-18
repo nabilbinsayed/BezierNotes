@@ -75,6 +75,10 @@ fn check(target: &Path) -> ExitCode {
             println!("CORRUPT {e}");
             return ExitCode::FAILURE;
         }
+        Ok(SidecarStatus::TooNew(v)) => {
+            println!("TOO_NEW {v}");
+            return ExitCode::FAILURE;
+        }
         Err(e) => {
             println!("SIDECAR-ERR {e}");
             return ExitCode::FAILURE;

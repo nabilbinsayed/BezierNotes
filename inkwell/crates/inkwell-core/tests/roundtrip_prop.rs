@@ -168,6 +168,7 @@ proptest! {
                 SidecarStatus::Absent => "absent".to_string(),
                 SidecarStatus::Corrupt(e) => format!("corrupt: {e}"),
                 SidecarStatus::Stale(_) => "stale".to_string(),
+                SidecarStatus::TooNew(v) => format!("too_new: {v}"),
                 SidecarStatus::Ok(_) => unreachable!(),
             }),
         }

@@ -414,6 +414,11 @@ pub fn document_for_merge(bytes: &[u8], page_count: usize) -> Result<Document, M
         SidecarStatus::Corrupt(e) => {
             return Err(MergeError::Unreadable(format!("its BezierNotes data is damaged ({e})")));
         }
+        SidecarStatus::TooNew(v) => {
+            return Err(MergeError::Unreadable(format!(
+                "it was saved by a newer BezierNotes (format {v}); update BezierNotes before merging"
+            )));
+        }
     };
     while doc.sheets.len() < page_count {
         doc.sheets.push(Sheet::bounded(doc.sheets.len()));

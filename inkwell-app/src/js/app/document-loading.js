@@ -16,6 +16,7 @@ import { getViewport } from '../app/viewport-ref.js';
 import { checkForConflictCopies } from '../ui/merge.js';
 import * as shapesModel from '../core/shapes-model.js';
 import * as forms from '../workspace/forms.js';
+import * as toolManager from '../tools/tool-manager.js';
 import { finishFirstRun } from '../ui/first-run.js';
 
 export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations = false } = {}) {
@@ -52,6 +53,16 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     textObjects: liveTexts || loadedTexts,
     bookmarks: liveBookmarks || bookmarks,
   });
+
+  const sidecarState = res.sidecar_state || 'ok';
+  state.inkLocked = sidecarState === 'newer' || sidecarState === 'unreadable';
+  state.inkLockedReason = state.inkLocked ? (res.sidecar_detail || 'This file is open read-only.') : '';
+  if (state.inkLocked) {
+    toolManager.setTool('pan', { isUserSwitch: false });
+    toast.showToast(state.inkLockedReason, 'error');
+  } else if (sidecarState === 'stale') {
+    toast.showToast('This PDF was changed by another app since BezierNotes last saved it. Your ink was restored from BezierNotes data.', 'info');
+  }
 
   if (preserveAnnotations) {
     // Kept annotations are by definition not yet on disk.

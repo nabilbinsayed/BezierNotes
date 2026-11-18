@@ -1246,6 +1246,7 @@ fn status_name(s: &SidecarStatus) -> String {
         SidecarStatus::Absent => "Absent".into(),
         SidecarStatus::Corrupt(e) => format!("Corrupt({e})"),
         SidecarStatus::Stale(_) => "Stale".into(),
+        SidecarStatus::TooNew(v) => format!("TooNew({v})"),
     }
 }
 
@@ -1323,4 +1324,37 @@ fn reopened_journal_counts_leftover_records_as_covered() {
     // The leftover was replayed into the document at open, so any save covers it.
     assert_eq!(w.truncate_through(0).unwrap(), 1);
     assert!(matches!(Wal::replay(&p).unwrap()[..], [WalEntry::Removed(9)]));
+}
+
+fn annotated_with_newer_version() -> Vec<u8> {
+    let mut doc = Document::for_pdf(1);
+    doc.push_stroke(0, synth(100, 200.0, 8, ToolKind::Pen));
+    let mut f = PdfFile::open(fixture()).unwrap();
+    f.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let mut bytes = f.finish();
+
+    let needle = b"/Inkw_Ver 1\n";
+    let replacement = b"/Inkw_Ver 9\n";
+    assert_eq!(count(&bytes, needle), 1, "expected exactly one /Inkw_Ver 1\\n marker");
+    let pos = inkwell_core::pdfobj::find(&bytes, needle, 0).expect("needle position");
+    bytes[pos..pos + needle.len()].copy_from_slice(replacement);
+    bytes
+}
+
+#[test]
+fn a_file_from_a_newer_format_version_is_reported_too_new_not_empty() {
+    let patched = annotated_with_newer_version();
+    match pdf::read_sidecar(&patched).unwrap() {
+        SidecarStatus::TooNew(v) => assert_eq!(v, 9),
+        other => panic!("Expected SidecarStatus::TooNew(9), got {}", status_name(&other)),
+    }
+}
+
+#[test]
+fn the_previous_generation_is_still_rebased_away_when_the_sidecar_is_too_new() {
+    let patched = annotated_with_newer_version();
+    assert!(
+        inkwell_core::pdf::writable_base(&patched).len() < patched.len(),
+        "writable_base strips unreadable prior generation; app-level ink_locked gate is essential"
+    );
 }

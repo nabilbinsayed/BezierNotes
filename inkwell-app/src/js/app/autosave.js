@@ -69,6 +69,7 @@ function modalOpen() {
 export function canAutosave(now = Date.now()) {
   return !!(
     state.autosaveEnabled &&
+    !state.inkLocked &&
     state.currentDocPath &&
     state.isDirty &&
     !state.isSaving &&

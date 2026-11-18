@@ -169,6 +169,11 @@ export function setTool(toolName, { isUserSwitch = true } = {}) {
   if (!toolName) return;
   const canonical = TOOL_NAMES.find(t => t.toLowerCase() === String(toolName).toLowerCase()) || String(toolName).toLowerCase();
   const tool = canonical;
+
+  if (state.inkLocked && tool !== 'pan' && tool !== 'textSelect' && tool !== 'laser') {
+    emit('toast', { message: state.inkLockedReason || 'This file is open read-only.', type: 'error' });
+    return;
+  }
   
   if (isUserSwitch && tool !== 'pan' && state.activeTool && state.activeTool !== 'pan' && state.activeTool !== tool) {
     state.lastActiveTool = state.activeTool;
