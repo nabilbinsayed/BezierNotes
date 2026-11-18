@@ -562,19 +562,41 @@ pub fn sweep_orphan_temps(target: &Path, min_age: std::time::Duration) -> usize 
 /// target. Never write in place -- a half-written PDF in a synced folder is how
 /// people lose a semester of notes.
 pub fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // Replace the file a link points at, never the link itself.
+    let resolved;
+    let target = match std::fs::symlink_metadata(target) {
+        Ok(m) if m.file_type().is_symlink() => {
+            resolved = std::fs::canonicalize(target)?;
+            resolved.as_path()
+        }
+        _ => target,
+    };
+    let name = target
+        .file_name()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "target has no file name"))?;
     let dir = target.parent().unwrap_or_else(|| Path::new("."));
     let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let tmp = dir.join(format!(
         ".{}.inkwell-tmp-{}-{}",
-        target.file_name().unwrap().to_string_lossy(),
+        name.to_string_lossy(),
         pid,
         nonce
     ));
-    {
+    let write_res = (|| -> std::io::Result<()> {
         let mut f = File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        #[cfg(unix)]
+        if let Ok(meta) = std::fs::metadata(target) {
+            std::fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        // Preserve the original write/sync/permission error if cleanup also fails.
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     if let Err(e) = std::fs::rename(&tmp, target) {
         let _ = std::fs::remove_file(&tmp);

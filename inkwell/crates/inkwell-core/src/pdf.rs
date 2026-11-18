@@ -1183,12 +1183,17 @@ fn update_trailer_id(orig: Option<&[u8]>) -> Vec<u8> {
     let id2 = hex(&h1);
 
     if let Some(id_bytes) = orig {
-        let s = String::from_utf8_lossy(id_bytes);
-        let trimmed = s.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let inner = trimmed[1..trimmed.len() - 1].trim();
-            if let Some(first_tok) = inner.split_whitespace().next() {
-                return format!("[ {} <{}> ]", first_tok, id2).into_bytes();
+        // First element of the original array, whatever the spacing: the PDF
+        // keeps its permanent id, we replace the changing one.
+        let open = po::skip_ws(id_bytes, 0);
+        if id_bytes.get(open) == Some(&b'[') {
+            let start = po::skip_ws(id_bytes, open + 1);
+            let end = po::skip_value(id_bytes, start);
+            if end > start && end <= id_bytes.len() && id_bytes[start] != b']' {
+                let mut out = b"[ ".to_vec();
+                out.extend_from_slice(&id_bytes[start..end]);
+                out.extend_from_slice(format!(" <{id2}> ]").as_bytes());
+                return out;
             }
         }
         id_bytes.to_vec()

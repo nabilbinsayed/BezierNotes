@@ -131,9 +131,7 @@ pub async fn export_pdf_custom(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let path = PathBuf::from(&out_path_str);
-    if out_path_str.contains("..") || path.components().any(|c| c == std::path::Component::ParentDir) {
-        return Err("Path traversal components (..) are not permitted in the export path".to_string());
-    }
+    refuse_parent_dir(&path, "the export path")?;
     let is_pdf = path
         .extension()
         .and_then(|ext| ext.to_str())

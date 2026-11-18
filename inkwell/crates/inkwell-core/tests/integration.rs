@@ -707,6 +707,54 @@ fn atomic_write_leaves_no_temp_files_and_replaces_content() {
     assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn atomic_write_keeps_the_permissions_of_the_file_it_replaces() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("private.pdf");
+    std::fs::write(&target, b"old").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    wal::atomic_write(&target, b"new").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "permissions must remain 0600");
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_write_through_a_symlink_updates_the_real_file_and_keeps_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let real_dir = dir.path().join("real");
+    std::fs::create_dir_all(&real_dir).unwrap();
+    let real_file = real_dir.join("notes.pdf");
+    std::fs::write(&real_file, b"old").unwrap();
+    let link = dir.path().join("notes.pdf");
+    std::os::unix::fs::symlink(&real_file, &link).unwrap();
+
+    wal::atomic_write(&link, b"new").unwrap();
+    assert!(
+        std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(),
+        "symlink must not be replaced by a regular file"
+    );
+    assert_eq!(std::fs::read(&real_file).unwrap(), b"new");
+    for d in [dir.path(), real_dir.as_path()] {
+        let leftovers: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("inkwell-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files may remain in {d:?}: {leftovers:?}");
+    }
+}
+
+#[test]
+fn atomic_write_to_a_path_without_a_file_name_is_an_error_not_a_panic() {
+    assert!(wal::atomic_write(std::path::Path::new("/"), b"x").is_err());
+    assert!(wal::atomic_write(std::path::Path::new(".."), b"x").is_err());
+}
+
 #[test]
 fn pdf_size_remains_compact_for_dense_strokes() {
     let base = fixture();
@@ -1484,4 +1532,46 @@ fn a_sidecar_whose_stroke_counts_do_not_match_its_layers_is_corrupt_not_misfiled
     mutated.extend_from_slice(&encoded[jend..]);
 
     assert!(inkwell_core::doc::decode_sidecar(&mutated).is_err());
+}
+
+#[test]
+fn an_id_array_without_spaces_stays_a_two_element_array_after_saving() {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let objs = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources <<>> >>\nendobj\n",
+    ];
+    let mut offsets = Vec::new();
+    for obj in objs {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(obj.as_bytes());
+    }
+    let xref_off = bytes.len();
+    bytes.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for off in offsets {
+        bytes.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size 4 /Root 1 0 R /ID[<0102030405060708090a0b0c0d0e0f10><1112131415161718191a1b1c1d1e1f20>] >>\nstartxref\n{xref_off}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+
+    let mut f = PdfFile::open(bytes).unwrap();
+    f.write_document(&Document::for_pdf(1), pdf::DEFAULT_GROUP).unwrap();
+    let saved = f.finish();
+    let tail_text = String::from_utf8_lossy(&saved);
+    let after_id = tail_text.rsplit("/ID ").next().expect("trailer /ID");
+    let up_to_bracket = after_id.split(']').next().expect("closing ]");
+    assert!(
+        up_to_bracket.starts_with("[ <0102030405060708090a0b0c0d0e0f10> <"),
+        "expected space-separated permanent ID, got {up_to_bracket:?}"
+    );
+    assert_eq!(
+        up_to_bracket.bytes().filter(|&b| b == b'<').count(),
+        2,
+        "ISO 32000 /ID array must have exactly two elements, got {up_to_bracket:?}"
+    );
 }

@@ -103,9 +103,7 @@ type SavePayload = (
 
 fn validate_save_path(p: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(p);
-    if p.contains("..") || path.components().any(|c| c == std::path::Component::ParentDir) {
-        return Err("Path traversal components (..) are not permitted in save path".to_string());
-    }
+    refuse_parent_dir(&path, "save path")?;
     let is_pdf = path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.eq_ignore_ascii_case("pdf"))
@@ -574,5 +572,18 @@ mod save_pipeline_tests {
 
         assert_eq!(std::fs::read(&target).unwrap(), before_target);
         assert_eq!(std::fs::read(&other).unwrap(), before_other);
+    }
+
+    #[test]
+    fn a_file_name_containing_two_dots_can_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Notes v1..2.pdf");
+        assert!(validate_save_path(target.to_str().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn a_parent_directory_component_is_still_refused() {
+        assert!(validate_save_path("subdir/../../secret.pdf").is_err());
+        assert!(refuse_parent_dir(Path::new("a/../b.pdf"), "open path").is_err());
     }
 }

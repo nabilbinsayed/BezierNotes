@@ -498,9 +498,7 @@ pub async fn open_pdf(
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
     let path = PathBuf::from(&path_str);
-    if path_str.contains("..") || path.components().any(|c| c == std::path::Component::ParentDir) {
-        return Err("Path traversal components (..) are not permitted in open path".to_string());
-    }
+    refuse_parent_dir(&path, "open path")?;
     if !path.exists() || !path.is_file() {
         return Err(format!("File does not exist: {path:?}"));
     }

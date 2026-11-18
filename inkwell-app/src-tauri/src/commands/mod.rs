@@ -55,6 +55,15 @@ fn begin_document_switch(state: &AppState) -> Result<std::sync::MutexGuard<'_, (
     Ok(guard)
 }
 
+/// Refuse a path that climbs out of a directory. Only real `..` path
+/// components count: a file called `Notes v1..2.pdf` is an ordinary name.
+fn refuse_parent_dir(path: &Path, what: &str) -> Result<(), String> {
+    if path.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err(format!("Path traversal components (..) are not permitted in {what}"));
+    }
+    Ok(())
+}
+
 /// RAII guard for `AppState::active_tile_renders`: tracks how many visible tile
 /// requests are outstanding so idle prefetch can step aside.
 struct ActiveTileRenderGuard<'a>(&'a std::sync::atomic::AtomicUsize);

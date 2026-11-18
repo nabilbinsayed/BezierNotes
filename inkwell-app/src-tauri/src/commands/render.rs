@@ -87,10 +87,15 @@ fn page_bitmap_for_scale(
     // Third-party annotations (from Okular, Acrobat, Drawboard, etc.) are preserved and rendered.
     // When the session is locked (newer/unreadable sidecar), keep them rendered so ink stays visible.
     if !ink_locked {
+        /// Authors (`/T`) the writer gives its own annotations: ink, images and text
+        /// notes are "Inkwell", shapes are "BezierNotes" (inkwell-core `pdf.rs`).
+        /// All of them are drawn live by the frontend, so they must not also be
+        /// baked into the page background.
+        const OWN_ANNOTATION_AUTHORS: [&str; 2] = ["Inkwell", "BezierNotes"];
         let annot_count = page_obj.annotations().len();
         for i in (0..annot_count).rev() {
             let is_inkwell = if let Ok(annot) = page_obj.annotations().get(i) {
-                annot.creator().as_deref() == Some("Inkwell")
+                annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c))
             } else {
                 false
             };
@@ -286,5 +291,39 @@ mod tile_pipeline_tests {
         let mut px = vec![10u8, 20, 30, 255, 7];
         normalize_page_rgba_in_place(&mut px);
         assert_eq!(px, vec![10u8, 20, 30, 255, 7]);
+    }
+
+    #[test]
+    fn a_saved_shape_is_not_baked_into_the_page_background() {
+        let _guard = pdfium_test_guard();
+        let fixture = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/lecture.pdf"
+        ))
+        .expect("fixture");
+
+        let mut f = PdfFile::open(fixture.clone()).unwrap();
+        let mut doc = Document::for_pdf(1);
+        let mut shape = inkwell_core::shape::fixtures().into_iter().next().expect("shape fixture");
+        shape.sheet = 0;
+        doc.upsert_shape(0, shape);
+        f.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
+        let annotated = f.finish();
+
+        let state = AppState::default();
+        *state.pdfium.lock().unwrap() = Some(inkwell_pdf::init_pdfium().expect("PDFium must be available"));
+        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(fixture));
+        let (clean_px, w1, h1) = page_bitmap_for_scale(&state, 0, 1.0).expect("clean page render");
+
+        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
+        state.clear_page_caches();
+        let (annot_px, w2, h2) = page_bitmap_for_scale(&state, 0, 1.0).expect("annotated page render");
+
+        assert_eq!((w1, h1), (w2, h2));
+        assert_eq!(
+            *clean_px,
+            *annot_px,
+            "saved shape must be filtered from background bitmap so it does not ghost"
+        );
     }
 }

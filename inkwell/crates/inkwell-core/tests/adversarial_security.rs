@@ -159,7 +159,7 @@ fn test_pdfobj_skip_value_fuzzing_and_clamp() {
 fn validate_save_path(p: &str) -> Result<PathBuf, String> {
     let normalized = p.replace('\\', "/");
     let path = PathBuf::from(&normalized);
-    if p.contains("..") || path.components().any(|c| c == Component::ParentDir) {
+    if path.components().any(|c| c == Component::ParentDir) {
         return Err("Path traversal components (..) are not permitted in save path".to_string());
     }
     let is_pdf = path
