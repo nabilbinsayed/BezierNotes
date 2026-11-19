@@ -570,6 +570,7 @@ mod export_pipeline_tests {
             kind: "pen".to_string(),
             rgb: [0.1, 0.2, 0.3],
             base_width: 2.0,
+            gamma: None,
             sheet: 0,
             deleted: false,
             points: vec![

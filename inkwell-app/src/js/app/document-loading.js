@@ -3,7 +3,8 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
-import { state, $, on } from '../core/state.js';
+import { state, $, escapeHtml, on } from '../core/state.js';
+import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
 import * as navigation from '../workspace/navigation.js';
@@ -19,7 +20,378 @@ import * as forms from '../workspace/forms.js';
 import * as toolManager from '../tools/tool-manager.js';
 import { finishFirstRun } from '../ui/first-run.js';
 
-export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations = false } = {}) {
+export const RECENT_FILES_KEY = 'inkwell.recentFiles';
+export const DOC_VIEW_STATE_KEY = 'inkwell.docViewState';
+export const REOPEN_LAST_KEY = 'inkwell.reopenLast';
+const MAX_RECENT_FILES = 10;
+
+export function loadRecentFiles() {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(item => item && typeof item.path === 'string' && item.path.length > 0)
+      : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveRecentFiles(list) {
+  state.recentFiles = list;
+  try {
+    localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
+export function recordRecentFile(pathStr, title = null) {
+  if (!pathStr || typeof pathStr !== 'string') return;
+  const cleanName = title || pathStr.split(/[\\/]/).pop() || 'Document.pdf';
+  const next = [
+    { path: pathStr, title: cleanName, lastOpened: Date.now() },
+    ...loadRecentFiles().filter(entry => entry.path !== pathStr),
+  ].slice(0, MAX_RECENT_FILES);
+  saveRecentFiles(next);
+  renderRecentFiles();
+}
+
+export function removeRecentFile(pathStr) {
+  const next = loadRecentFiles().filter(entry => entry.path !== pathStr);
+  saveRecentFiles(next);
+  renderRecentFiles();
+}
+
+export function clearRecentFiles() {
+  saveRecentFiles([]);
+  renderRecentFiles();
+}
+
+function formatRecentAge(ts) {
+  if (!ts) return '';
+  const diffS = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffS < 60) return 'Just now';
+  if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`;
+  if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+export function renderRecentFiles() {
+  const container = $('recentFilesContainer');
+  const listEl = $('recentFilesList');
+  if (!container || !listEl) return;
+  const items = loadRecentFiles();
+  state.recentFiles = items;
+  if (!items.length) {
+    container.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+  container.classList.remove('hidden');
+  listEl.innerHTML = items.map(item => `
+    <div class="recent-file-item" role="button" tabindex="0" data-path="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}">
+      <div class="recent-file-info">
+        <span class="recent-file-name">${escapeHtml(item.title || item.path.split(/[\\/]/).pop() || 'Document.pdf')}</span>
+        <span class="recent-file-path">${escapeHtml(item.path)}</span>
+      </div>
+      <span class="recent-file-time">${escapeHtml(formatRecentAge(item.lastOpened))}</span>
+    </div>
+  `).join('');
+
+  if (!listEl._inkwellRecentsBound) {
+    listEl._inkwellRecentsBound = true;
+    const activateItem = async (el) => {
+      const p = el.getAttribute('data-path');
+      if (!p) return;
+      await openPdfWithPasswordFlow(p);
+    };
+    listEl.addEventListener('click', e => {
+      const item = e.target.closest('.recent-file-item');
+      if (item) activateItem(item);
+    });
+    listEl.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const item = e.target.closest('.recent-file-item');
+      if (item) {
+        e.preventDefault();
+        activateItem(item);
+      }
+    });
+  }
+}
+
+export function saveCurrentDocViewState() {
+  const key = state.currentDocPath;
+  if (!key || state.isWelcomeMode || !state.pageInfos || !state.pageInfos.length) return;
+  const vp = getViewport();
+  try {
+    const raw = localStorage.getItem(DOC_VIEW_STATE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[key] = {
+      page: state.leftSheet || 0,
+      zoom: vp ? Number(vp.zoom.toFixed(4)) : 1.0,
+      rightPage: state.rightSheet || 0,
+      splitMode: !!(vp && vp.splitMode),
+      updatedAt: Date.now(),
+    };
+    // Keep up to the 50 most recent per-doc view records
+    const entries = Object.entries(map).sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0)).slice(0, 50);
+    localStorage.setItem(DOC_VIEW_STATE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch (_) {}
+}
+
+export function loadDocViewState(pathStr) {
+  if (!pathStr) return null;
+  try {
+    const raw = localStorage.getItem(DOC_VIEW_STATE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    return map[pathStr] || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+let _confirmDiscardPromise = null;
+export function confirmDiscardIfDirty(actionLabel = 'continue') {
+  const hasDoc = !state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length);
+  if (!hasDoc || !state.isDirty) return Promise.resolve(true);
+  const modal = $('confirmCloseModal');
+  if (!modal) return Promise.resolve(true);
+  if (_confirmDiscardPromise) return _confirmDiscardPromise;
+
+  const docName = state.currentDocTitle || (state.currentDocPath ? state.currentDocPath.split(/[\\/]/).pop() : 'this document');
+  const msgEl = $('confirmCloseMsg');
+  if (msgEl) {
+    msgEl.textContent = `Do you want to save your changes to "${docName}" before you ${actionLabel}?`;
+  }
+
+  _confirmDiscardPromise = new Promise(resolve => {
+    const btnSave = $('btnConfirmCloseSave');
+    const btnDiscard = $('btnConfirmCloseDiscard');
+    const btnCancel = $('btnConfirmCloseCancel');
+
+    const cleanup = () => {
+      modal.classList.add('hidden');
+      btnSave && btnSave.removeEventListener('click', onSave);
+      btnDiscard && btnDiscard.removeEventListener('click', onDiscard);
+      btnCancel && btnCancel.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      window.removeEventListener('keydown', onKey);
+      _confirmDiscardPromise = null;
+    };
+
+    const onSave = async () => {
+      cleanup();
+      const saved = await commandsModule.commands.execute('file.save');
+      resolve(!!saved);
+    };
+    const onDiscard = () => {
+      cleanup();
+      state.isDirty = false;
+      toolbar.updateSaveStatusUI('saved');
+      resolve(true);
+    };
+    const onCancel = () => {
+      cleanup();
+      resolve(false);
+    };
+    const onBackdrop = e => {
+      if (e.target === modal) onCancel();
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+
+    btnSave && btnSave.addEventListener('click', onSave);
+    btnDiscard && btnDiscard.addEventListener('click', onDiscard);
+    btnCancel && btnCancel.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    window.addEventListener('keydown', onKey);
+    modal.classList.remove('hidden');
+  });
+  return _confirmDiscardPromise;
+}
+
+export function promptPdfPassword(displayName, isRetry = false) {
+  const modal = $('passwordModal');
+  const form = $('passwordForm');
+  const input = $('passwordInput');
+  const docEl = $('passwordModalDocName');
+  const errEl = $('passwordErrorMsg');
+  const btnCancel = $('btnCancelPassword');
+  const btnClose = $('btnClosePasswordModal');
+  if (!modal || !form || !input) return Promise.resolve(null);
+
+  if (docEl) docEl.textContent = displayName ? `Enter password for "${displayName}"` : 'Enter password to unlock this PDF';
+  if (errEl) errEl.classList.toggle('hidden', !isRetry);
+  input.value = '';
+  modal.classList.remove('hidden');
+  requestAnimationFrame(() => { input.focus(); });
+
+  return new Promise(resolve => {
+    const cleanup = () => {
+      modal.classList.add('hidden');
+      form.removeEventListener('submit', onSubmit);
+      btnCancel && btnCancel.removeEventListener('click', onCancel);
+      btnClose && btnClose.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      window.removeEventListener('keydown', onKey);
+    };
+    const onSubmit = e => {
+      e.preventDefault();
+      const val = input.value;
+      cleanup();
+      resolve(val);
+    };
+    const onCancel = () => {
+      cleanup();
+      resolve(null);
+    };
+    const onBackdrop = e => {
+      if (e.target === modal) onCancel();
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+
+    form.addEventListener('submit', onSubmit);
+    btnCancel && btnCancel.addEventListener('click', onCancel);
+    btnClose && btnClose.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    window.addEventListener('keydown', onKey);
+  });
+}
+
+function isPasswordError(err) {
+  const s = typeof err === 'string' ? err : ((err && err.message) || '');
+  if (s === 'WRONG_PASSWORD') return 'wrong';
+  if (s === 'PASSWORD_REQUIRED' || s.startsWith('PASSWORD_REQUIRED:')) return 'required';
+  return null;
+}
+
+export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreShelved = false, skipDirtyCheck = false } = {}) {
+  if (!pathStr) return false;
+  if (!skipDirtyCheck) {
+    const okToProceed = await confirmDiscardIfDirty('open another document');
+    if (!okToProceed) return false;
+  }
+  saveCurrentDocViewState();
+  const displayName = title || pathStr.split('\\').pop().split('/').pop() || 'Document.pdf';
+  let password = null;
+  let retry = false;
+
+  while (true) {
+    showOpenProgress('Reading document…');
+    try {
+      const res = await ipc.openPdf(pathStr, { restoreShelved, password });
+      hideOpenProgress();
+      if (res) {
+        handlePdfLoadResult(displayName, pathStr, res);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      hideOpenProgress();
+      const pwKind = isPasswordError(e);
+      if (pwKind) {
+        const entered = await promptPdfPassword(displayName, retry || pwKind === 'wrong');
+        if (entered === null) return false;
+        password = entered;
+        retry = true;
+        continue;
+      }
+      const msg = friendlyError(e);
+      if (msg && /does not exist/i.test(String(e))) {
+        removeRecentFile(pathStr);
+        toast.showToast(`File not found and removed from recents: ${displayName}`, 'error');
+      } else if (msg) {
+        toast.showToast('Could not open the PDF: ' + msg, 'error');
+      }
+      return false;
+    }
+  }
+}
+
+export async function openPdfBytesWithFlow(name, bytes) {
+  if (!bytes || !bytes.length) return false;
+  const okToProceed = await confirmDiscardIfDirty('open another document');
+  if (!okToProceed) return false;
+  saveCurrentDocViewState();
+
+  let password = null;
+  let retry = false;
+  while (true) {
+    showOpenProgress('Loading dropped PDF…');
+    try {
+      const res = await ipc.openPdfBytes(name, bytes, password);
+      hideOpenProgress();
+      if (res) {
+        handlePdfLoadResult(name, null, res);
+        toast.showToast(`Opened ${name}`, 'success');
+        return true;
+      }
+      return false;
+    } catch (e) {
+      hideOpenProgress();
+      const pwKind = isPasswordError(e);
+      if (pwKind) {
+        const entered = await promptPdfPassword(name, retry || pwKind === 'wrong');
+        if (entered === null) return false;
+        password = entered;
+        retry = true;
+        continue;
+      }
+      const msg = friendlyError(e);
+      if (msg) toast.showToast('Could not open PDF: ' + msg, 'error');
+      return false;
+    }
+  }
+}
+
+export async function closeActiveDocument() {
+  const okToClose = await confirmDiscardIfDirty('close it');
+  if (!okToClose) return false;
+  saveCurrentDocViewState();
+  try {
+    await ipc.closeDocument();
+  } catch (err) {
+    console.warn('[inkwell/doc] closeDocument error:', err);
+  }
+  state.currentDocPath = null;
+  state.currentDocTitle = null;
+  state.outline = [];
+  state.bookmarks = [];
+  state.inkLocked = false;
+  state.inkLockedReason = '';
+  state.isDirty = false;
+  state.externalChangePending = false;
+  state.isWelcomeMode = true;
+  documentOps.setDocument({
+    pageInfos: [],
+    strokes: [],
+    images: [],
+    textObjects: [],
+    outline: [],
+    bookmarks: [],
+  });
+  forms.clearForm();
+  hideConflictBanner();
+  $('externalChangeBanner') && $('externalChangeBanner').classList.add('hidden');
+  drawers.closeDrawer();
+  renderRecentFiles();
+  $('welcomeDropzone') && $('welcomeDropzone').classList.remove('hidden');
+  toolbar.updateSaveStatusUI('saved');
+  toolbar.syncDocumentChrome();
+  return true;
+}
+
+export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations = false, restoreSavedView = true } = {}) {
   if (!res) { hideOpenProgress(); return; }
   ipc.seedJournalSeq(res.journal_seq_base || 0);
   hideOpenProgress();
@@ -46,6 +418,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   state.bookmarks = bookmarks;
   state.currentDocPath = pathStr;
   state.currentDocTitle = title;
+  state.isWelcomeMode = false;
 
   if (!preserveAnnotations) {
     state.externalChangePending = false;
@@ -64,7 +437,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   });
 
   const sidecarState = res.sidecar_state || 'ok';
-  state.inkLocked = sidecarState === 'newer' || sidecarState === 'unreadable';
+  state.inkLocked = sidecarState === 'newer' || sidecarState === 'unreadable' || sidecarState === 'locked_encrypted';
   state.inkLockedReason = state.inkLocked ? (res.sidecar_detail || 'This file is open read-only.') : '';
   if (state.inkLocked) {
     toolManager.setTool('pan', { isUserSwitch: false });
@@ -86,8 +459,24 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   }
 
   $('welcomeDropzone') && $('welcomeDropzone').classList.add('hidden');
-  navigation.goToPage(0, 'left', getViewport(), false);
+  let startPage = 0;
+  const savedView = (!preserveAnnotations && restoreSavedView && pathStr) ? loadDocViewState(pathStr) : null;
+  if (savedView && typeof savedView.page === 'number' && savedView.page >= 0 && savedView.page < pageInfos.length) {
+    startPage = savedView.page;
+  }
+  navigation.goToPage(startPage, 'left', getViewport(), false);
+  if (savedView && typeof savedView.zoom === 'number' && savedView.zoom >= 0.15 && savedView.zoom <= 10.0 && getViewport()) {
+    const vp = getViewport();
+    const layout = vp.getPageLayout(startPage);
+    if (layout) {
+      vp.setZoom(savedView.zoom, null, 'left');
+      vp.centerDocument(layout.width, layout.height, 'left', true);
+      vp.scrollToPage(startPage, 'left');
+    }
+  }
   scrollbar.updateDocScrollbar(getViewport());
+  if (pathStr) recordRecentFile(pathStr, title);
+  toolbar.syncDocumentChrome();
   drawers.renderOutline();
   drawers.resetSearchUI();
   drawers.renderBookmarks();
@@ -150,6 +539,8 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
 // ---- External file modification guard (cloud sync / other editors) ----
 
 export async function openFileTrigger() {
+  const okToProceed = await confirmDiscardIfDirty('open another document');
+  if (!okToProceed) return;
   const invoke = ipc.getInvoke();
   if (invoke) {
     showOpenProgress('Reading document…');
@@ -159,10 +550,18 @@ export async function openFileTrigger() {
         const pathStr = res[0];
         const r = res[1] || {};
         const title = pathStr.split('\\').pop().split('/').pop();
+        saveCurrentDocViewState();
         showOpenProgress('Preparing page layout…');
         handlePdfLoadResult(title, pathStr, r);
       }
     } catch (e) {
+      hideOpenProgress();
+      const errStr = typeof e === 'string' ? e : ((e && e.message) || '');
+      if (errStr.startsWith('PASSWORD_REQUIRED:')) {
+        const pathStr = errStr.slice('PASSWORD_REQUIRED:'.length);
+        await openPdfWithPasswordFlow(pathStr, null, { skipDirtyCheck: true });
+        return;
+      }
       const msg = friendlyError(e);
       if (msg && e !== 'No file selected') {
         toast.showToast('Could not open the PDF: ' + msg, 'error');
@@ -198,6 +597,9 @@ export function hideOpenProgress() {
 }
 
 export async function createNewWhiteboard() {
+  const okToProceed = await confirmDiscardIfDirty('start a new whiteboard');
+  if (!okToProceed) return;
+  saveCurrentDocViewState();
   try {
     const res = await ipc.newWhiteboard();
     if (res) {

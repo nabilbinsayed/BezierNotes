@@ -86,8 +86,11 @@ pub async fn open_pdf_dialog(window: tauri::Window, state: State<'_, AppState>) 
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        let result = open_pdf(path_str.clone(), None, state).await?;
-        Ok((path_str, result))
+        match open_pdf(path_str.clone(), None, None, state).await {
+            Ok(result) => Ok((path_str, result)),
+            Err(e) if e == "PASSWORD_REQUIRED" => Err(format!("PASSWORD_REQUIRED:{path_str}")),
+            Err(e) => Err(e),
+        }
     } else {
         Err("CANCELLED".to_string())
     }
@@ -497,6 +500,7 @@ fn replay_wal_journal(
 pub async fn open_pdf(
     path_str: String,
     restore_shelved: Option<bool>,
+    password: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
@@ -506,30 +510,44 @@ pub async fn open_pdf(
         return Err(format!("File does not exist: {path:?}"));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read PDF file: {e}"))?;
+    let arc_bytes = Arc::new(bytes);
+    let (mut page_infos, outline, is_encrypted) =
+        extract_pdf_meta_checked(&arc_bytes, password.as_deref(), &state)?;
+
     // Temps from saves that were killed mid-write sit in the (synced) folder.
     inkwell_core::wal::sweep_orphan_temps(&path, std::time::Duration::from_secs(60));
 
     // A journal set aside by "Don't Save" is offered back, never replayed
     // silently; on "Restore" the frontend reopens with restore_shelved.
     let shelved = shelved_wal_path(&wal_path_for(&path));
-    let shelved_journal_entries = if restore_shelved.unwrap_or(false) {
+    let shelved_journal_entries = if is_encrypted {
+        0
+    } else if restore_shelved.unwrap_or(false) {
         restore_shelved_journal(&path, &shelved)?;
         0
     } else {
         Wal::replay(&shelved).map(|e| e.len()).unwrap_or(0)
     };
 
-    let arc_bytes = Arc::new(bytes);
-    let (mut page_infos, outline) = extract_pdf_meta(&arc_bytes, &state);
     // Canvas tile pages (Plan 097) are regenerated on save, not pages of the
     // document: drop them before matching sheets to pages.
-    drop_canvas_tiles(&arc_bytes, &mut page_infos);
+    if !is_encrypted {
+        drop_canvas_tiles(&arc_bytes, &mut page_infos);
+    }
     let n_pages = page_infos.len();
 
     let loaded = load_session_document(&arc_bytes, n_pages);
     let mut doc = loaded.doc;
-    let sidecar_state = loaded.sidecar_state;
-    let locked_reason = loaded.locked;
+    let locked_reason = loaded.locked.or_else(|| {
+        is_encrypted.then(|| {
+            "Encrypted PDF opened in read-only mode (saving annotations to encrypted PDFs is not yet supported).".to_string()
+        })
+    });
+    let sidecar_state = if is_encrypted && loaded.sidecar_state == "absent" {
+        "locked_encrypted"
+    } else {
+        loaded.sidecar_state
+    };
     if locked_reason.is_none() {
         eprintln!("[inkwell] Sidecar state={} ({} strokes) from {:?}", sidecar_state, doc.stroke_count(), path);
     } else {
@@ -594,6 +612,7 @@ pub async fn open_pdf(
     let _switch_guard = begin_document_switch(state.inner())?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
+    *state.pdf_password.lock().unwrap() = password;
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
@@ -701,21 +720,31 @@ pub async fn create_blank_document(
         }
     };
 
-    open_pdf_bytes_inner(doc_title, pdf_bytes, true, state.inner())
+    open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, state.inner())
 }
 
 #[tauri::command]
-pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppState>) -> Result<OpenPdfResult, String> {
-    open_pdf_bytes_inner(name, bytes, false, state.inner())
+pub async fn open_pdf_bytes(
+    name: String,
+    bytes: Vec<u8>,
+    password: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<OpenPdfResult, String> {
+    open_pdf_bytes_inner(name, bytes, false, password, state.inner())
 }
 
 pub(super) fn open_pdf_bytes_inner(
     name: String,
     bytes: Vec<u8>,
     unique_wal: bool,
+    password: Option<String>,
     state: &AppState,
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
+    let arc_bytes = Arc::new(bytes);
+    let (mut page_infos, outline, is_encrypted) =
+        extract_pdf_meta_checked(&arc_bytes, password.as_deref(), state)?;
+
     let clean_name = Path::new(&name)
         .file_name()
         .and_then(|n| n.to_str())
@@ -741,22 +770,30 @@ pub(super) fn open_pdf_bytes_inner(
         // Derive a stable temp-file name from the content so different PDFs that
         // happen to share a file name get distinct WAL journals (and re-opening the
         // same dropped file still recovers its crash journal).
-        let h = hash_bytes_fnv1a(&bytes[..bytes.len().min(8192)]);
+        let h = hash_bytes_fnv1a(&arc_bytes[..arc_bytes.len().min(8192)]);
         std::env::temp_dir().join(format!("inkwell-{:016x}-{}", h, clean_name))
     };
-    let _ = std::fs::write(&path, &bytes);
+    let _ = std::fs::write(&path, arc_bytes.as_slice());
 
-    let arc_bytes = Arc::new(bytes);
-    let (mut page_infos, outline) = extract_pdf_meta(&arc_bytes, state);
     // Canvas tile pages (Plan 097) are regenerated on save, not pages of the
     // document: drop them before matching sheets to pages.
-    drop_canvas_tiles(&arc_bytes, &mut page_infos);
+    if !is_encrypted {
+        drop_canvas_tiles(&arc_bytes, &mut page_infos);
+    }
     let n_pages = page_infos.len();
 
     let loaded = load_session_document(&arc_bytes, n_pages);
     let mut doc = loaded.doc;
-    let sidecar_state = loaded.sidecar_state;
-    let locked_reason = loaded.locked;
+    let locked_reason = loaded.locked.or_else(|| {
+        is_encrypted.then(|| {
+            "Encrypted PDF opened in read-only mode (saving annotations to encrypted PDFs is not yet supported).".to_string()
+        })
+    });
+    let sidecar_state = if is_encrypted && loaded.sidecar_state == "absent" {
+        "locked_encrypted"
+    } else {
+        loaded.sidecar_state
+    };
     if locked_reason.is_none() {
         eprintln!("[inkwell] Sidecar state={} ({} strokes) from bytes ({})", sidecar_state, doc.stroke_count(), name);
     } else {
@@ -820,6 +857,7 @@ pub(super) fn open_pdf_bytes_inner(
     let _switch_guard = begin_document_switch(state)?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
+    *state.pdf_password.lock().unwrap() = password;
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
@@ -875,6 +913,26 @@ pub(super) fn open_pdf_bytes_inner(
         recovery_warning: replayed.stopped,
         journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
     })
+}
+
+/// Close the currently open document and release its WAL handle and cached bytes.
+#[tauri::command]
+pub async fn close_document(state: State<'_, AppState>) -> Result<(), String> {
+    let _switch_guard = begin_document_switch(state.inner())?;
+    state.close_wal_and_wait(std::time::Duration::from_millis(500));
+    state.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+    *state.ink_locked.lock().unwrap() = None;
+    *state.pdf_password.lock().unwrap() = None;
+    *state.doc.lock().unwrap() = None;
+    *state.pdf_path.lock().unwrap() = None;
+    *state.pdf_bytes.lock().unwrap() = None;
+    *state.original_pdf_bytes.lock().unwrap() = None;
+    state.clear_page_caches();
+    state.clear_disk_stamp();
+    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+        dim_guard.clear();
+    }
+    Ok(())
 }
 
 /// Move a set-aside journal's records into the live journal for `doc_path`,
@@ -1194,7 +1252,7 @@ mod page_replay_tests {
         let blank_bytes = multi_fixture();
         let state = AppState::default();
 
-        open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes.clone(), true, &state)
+        open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes.clone(), true, None, &state)
             .expect("first whiteboard");
         let path1 = state.pdf_path.lock().unwrap().clone().expect("path1");
         state.close_wal_and_wait(std::time::Duration::from_secs(2));
@@ -1206,7 +1264,7 @@ mod page_replay_tests {
                 .expect("append stroke to wal1");
         }
 
-        let res2 = open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes, true, &state)
+        let res2 = open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes, true, None, &state)
             .expect("second whiteboard");
         let path2 = state.pdf_path.lock().unwrap().clone().expect("path2");
         state.close_wal_and_wait(std::time::Duration::from_secs(2));
@@ -1230,7 +1288,7 @@ mod page_replay_tests {
         let state = AppState::default();
         state.is_dirty.store(true, std::sync::atomic::Ordering::Release);
 
-        let res = open_pdf_bytes_inner("clean.pdf".into(), bytes, true, &state)
+        let res = open_pdf_bytes_inner("clean.pdf".into(), bytes, true, None, &state)
             .expect("open clean doc");
         let path = state.pdf_path.lock().unwrap().clone().expect("path");
         state.close_wal_and_wait(std::time::Duration::from_secs(2));
@@ -1243,5 +1301,36 @@ mod page_replay_tests {
             !state.is_dirty.load(std::sync::atomic::Ordering::Acquire),
             "opening a clean document must clear any stale dirty flag"
         );
+    }
+
+    #[test]
+    fn closing_session_clears_doc_password_and_bytes() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let state = AppState::default();
+        open_pdf_bytes_inner("session.pdf".into(), bytes, true, Some("secret".into()), &state)
+            .expect("open session");
+        let path = state.pdf_path.lock().unwrap().clone().expect("path");
+        let wp = wal_path_for(&path);
+        assert!(state.doc.lock().unwrap().is_some());
+        assert_eq!(state.pdf_password.lock().unwrap().as_deref(), Some("secret"));
+
+        // Exercise core cleanup path used by close_document
+        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        state.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+        *state.ink_locked.lock().unwrap() = None;
+        *state.pdf_password.lock().unwrap() = None;
+        *state.doc.lock().unwrap() = None;
+        *state.pdf_path.lock().unwrap() = None;
+        *state.pdf_bytes.lock().unwrap() = None;
+        *state.original_pdf_bytes.lock().unwrap() = None;
+        state.clear_page_caches();
+        state.clear_disk_stamp();
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&wp);
+        assert!(state.doc.lock().unwrap().is_none());
+        assert!(state.pdf_password.lock().unwrap().is_none());
+        assert!(state.pdf_bytes.lock().unwrap().is_none());
     }
 }

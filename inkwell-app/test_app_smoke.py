@@ -4424,6 +4424,225 @@ with sync_playwright() as pw:
           w3_res["lassoPreservesShape"], f"res={w3_res}")
 
     # -------------------------------------------------------------
+    # T43: Wave 4A Daily-Driver Chrome, Recents, Gamma, Password & Lasso Shift
+    # -------------------------------------------------------------
+    print("\n=== T43 Wave 4A UX, Title/Recents/Close, Gamma, Password & Lasso Shift ===", flush=True)
+    w4a_res = pg.evaluate("""(async () => {
+      const { state } = await import('./js/core/state.js');
+      const { commands } = await import('./js/core/commands.js');
+      const docOps = await import('./js/core/document.js');
+      const docLoad = await import('./js/app/document-loading.js');
+      const toolbar = await import('./js/ui/toolbar.js');
+      const toolManager = await import('./js/tools/tool-manager.js');
+      const penTool = await import('./js/tools/pen.js');
+      const lassoTool = await import('./js/tools/lasso.js');
+      const { getViewport } = await import('./js/app/viewport-ref.js');
+      const vp = getViewport();
+
+      // 1. Header Undo / Redo + Quick Color Presets
+      const btnHeaderUndo = document.getElementById('btnHeaderUndo');
+      const btnHeaderRedo = document.getElementById('btnHeaderRedo');
+      toolManager.setTool('pen');
+      toolbar.updateToolbarUI();
+      const sPre = {
+        id: 'w4a_undo_1', sheet: 0, kind: 'pen', rgb: [0.08, 0.09, 0.14], base_width: 2.0,
+        points: [{ x: 30, y: 30, p: 0.5, w: 2.0 }, { x: 80, y: 30, p: 0.5, w: 2.0 }], deleted: false,
+      };
+      docOps.addStroke(sPre, { recordHistory: true });
+      toolbar.updateSaveStatusUI('dirty');
+      const dirtyTitle = document.title;
+      const pillTitleDirty = document.querySelector('#tabList .active-doc-pill-title')?.textContent || '';
+      const headerUndoEnabled = !!(btnHeaderUndo && !btnHeaderUndo.disabled);
+      btnHeaderUndo && btnHeaderUndo.click();
+      const afterHeaderUndoDeleted = !!sPre.deleted;
+      const headerRedoEnabled = !!(btnHeaderRedo && !btnHeaderRedo.disabled);
+      btnHeaderRedo && btnHeaderRedo.click();
+      const afterHeaderRedoRestored = !sPre.deleted;
+
+      const chip1 = document.querySelector('#quickColorPresets .quick-color-chip[data-slot="1"]');
+      const chipHex = chip1?.getAttribute('data-color');
+      chip1 && chip1.click();
+      const quickColorApplied = !!(chipHex && toolbar.rgbToHex(state.color).toLowerCase() === chipHex.toLowerCase());
+
+      // Clean up test stroke without polluting undo
+      btnHeaderUndo && btnHeaderUndo.click();
+      state.isDirty = false;
+      toolbar.updateSaveStatusUI('saved');
+
+      // 2. Pressure Gamma Curve (Plan 106 F7)
+      const gammaSlider = document.getElementById('pressureGammaSlider');
+      const btnResetGamma = document.getElementById('btnResetPressureGamma');
+      const drawSampleWithGamma = (gVal) => {
+        if (!gammaSlider) return 0;
+        gammaSlider.value = String(gVal);
+        gammaSlider.dispatchEvent(new Event('input', { bubbles: true }));
+        const pl = vp.getPageLayout(0);
+        const w1 = [pl.x + 120, pl.y + 120];
+        const w2 = [pl.x + 180, pl.y + 120];
+        toolManager.setTool('pen');
+        penTool.onPenDown({ pressure: 0.3, pointerType: 'pen', button: 0, buttons: 1 }, w1, 'left', vp);
+        penTool.onPenMove({ pressure: 0.3, pointerType: 'pen', button: 0, buttons: 1 }, w2, 'left', vp);
+        const wSample = state.cur && state.cur.points.length ? state.cur.points[state.cur.points.length - 1].w : 0;
+        penTool.onPenUp({ pressure: 0.3, pointerType: 'pen', button: 0, buttons: 0 }, vp);
+        return wSample;
+      };
+      const wSoft = drawSampleWithGamma(0.50);
+      const wFirm = drawSampleWithGamma(2.00);
+      btnResetGamma && btnResetGamma.click();
+      const gammaResetOk = Math.abs(state.pressureGamma - 1.0) < 0.01;
+
+      // 3. Lasso Shift Modifiers: axis-locked move & proportional corner scaling
+      const overlays = await import('./js/render/overlays.js');
+      const lassoSample = {
+        id: 'w4a_lasso_1', sheet: 0, kind: 'pen', rgb: [0.1, 0.1, 0.1], base_width: 2.0,
+        points: [{ x: 100, y: 200, p: 0.6, w: 2.0 }, { x: 200, y: 260, p: 0.6, w: 2.0 }],
+        bbox: [98, 198, 202, 262], deleted: false,
+      };
+      docOps.addStroke(lassoSample, { recordHistory: true });
+      toolManager.setTool('lasso');
+      state.selectedStrokes = [lassoSample];
+      state.selectedImages = [];
+      state.selectedTextObjects = [];
+      const b0 = overlays.getSelectionBounds(state, vp);
+      const wCenter = [(b0.x0 + b0.x1) / 2, (b0.y0 + b0.y1) / 2];
+      const sCenter = vp.worldToScreen(wCenter[0], wCenter[1], 'left');
+      const wCenterEnd = [wCenter[0] + 60, wCenter[1] + 20];
+      const sCenterEnd = vp.worldToScreen(wCenterEnd[0], wCenterEnd[1], 'left');
+      lassoTool.onLassoDown({ button: 0, buttons: 1 }, wCenter, sCenter, 'left', vp);
+      lassoTool.onLassoMove({ shiftKey: true, button: 0, buttons: 1 }, wCenterEnd, sCenterEnd, 'left', vp);
+      const shiftMoveAxisLocked = Math.abs(state.transformLastDx - 60) < 1e-3 && state.transformLastDy === 0;
+      lassoTool.onLassoUp({ button: 0, buttons: 0 }, vp);
+
+      const b1 = overlays.getSelectionBounds(state, vp);
+      const wSe = [b1.x1, b1.y1];
+      const sSe = vp.worldToScreen(wSe[0], wSe[1], 'left');
+      const wSeEnd = [wSe[0] + 50, wSe[1] + 10];
+      const sSeEnd = vp.worldToScreen(wSeEnd[0], wSeEnd[1], 'left');
+      lassoTool.onLassoDown({ button: 0, buttons: 1 }, wSe, sSe, 'left', vp);
+      lassoTool.onLassoMove({ shiftKey: true, button: 0, buttons: 1 }, wSeEnd, sSeEnd, 'left', vp);
+      const shiftScaleProportional = Math.abs(state.transformLastScaleX - state.transformLastScaleY) < 1e-6 && state.transformLastScaleX > 1.05;
+      lassoTool.onLassoUp({ button: 0, buttons: 0 }, vp);
+      state.selectedStrokes = [];
+
+      // 4. Recent Files, #cRestoreSession persistence, Password Prompt & Focus Trap, Unsaved Close Guard
+      const cRestore = document.getElementById('cRestoreSession');
+      if (cRestore) {
+        cRestore.checked = true;
+        cRestore.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const restorePrefSaved = localStorage.getItem('inkwell.reopenLast') === '1';
+      if (cRestore) {
+        cRestore.checked = false;
+        cRestore.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      const origInvoke = window.__TAURI__.core.invoke;
+      let passwordPromptFocused = false;
+      let unlockedOk = false;
+      try {
+        window.__TAURI__.core.invoke = async (cmd, args) => {
+          if (cmd === 'open_pdf') {
+            if (!args.password) throw 'PASSWORD_REQUIRED';
+            if (args.password !== 'open-sesame') throw 'WRONG_PASSWORD';
+            return {
+              page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+              loaded_strokes: [], loaded_images: [], loaded_texts: [], loaded_shapes: [], outline: [],
+              sidecar_state: 'locked_encrypted', sidecar_detail: 'Encrypted PDF (read-only)',
+            };
+          }
+          return await origInvoke(cmd, args);
+        };
+        const pFlow = docLoad.openPdfWithPasswordFlow('/tmp/secret_deck.pdf', 'secret_deck.pdf', { skipDirtyCheck: true });
+        await new Promise(r => setTimeout(r, 40));
+        const pwModal = document.getElementById('passwordModal');
+        const pwInput = document.getElementById('passwordInput');
+        passwordPromptFocused = !!(pwModal && !pwModal.classList.contains('hidden') && document.activeElement === pwInput);
+        if (pwInput) {
+          pwInput.value = 'open-sesame';
+          document.getElementById('passwordForm').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }
+        unlockedOk = await pFlow;
+      } finally {
+        window.__TAURI__.core.invoke = origInvoke;
+      }
+
+      const lockedEncryptedFlag = state.inkLocked === true;
+      docLoad.renderRecentFiles();
+      const recentPaths = Array.from(document.querySelectorAll('#recentFilesList .recent-file-item')).map(el => el.getAttribute('data-path'));
+      document.getElementById('btnClearRecents')?.click();
+      const recentCountAfterClear = document.querySelectorAll('#recentFilesList .recent-file-item').length;
+
+      // Confirm Close unsaved guard check (B2)
+      state.isDirty = true;
+      const closeCancelP = commands.execute('file.close');
+      await new Promise(r => setTimeout(r, 20));
+      const confirmModalOpen = !document.getElementById('confirmCloseModal')?.classList.contains('hidden');
+      document.getElementById('btnConfirmCloseCancel')?.click();
+      const closeCancelled = (await closeCancelP) === false && !state.isWelcomeMode;
+
+      const closeDiscardP = commands.execute('file.close');
+      await new Promise(r => setTimeout(r, 20));
+      document.getElementById('btnConfirmCloseDiscard')?.click();
+      const closeDiscardedToWelcome = (await closeDiscardP) === true && state.isWelcomeMode && !document.getElementById('welcomeDropzone')?.classList.contains('hidden');
+
+      // Leave clean open session for T14
+      await docLoad.createNewWhiteboard();
+      state.inkLocked = false;
+      state.inkLockedReason = '';
+      state.isDirty = false;
+      toolbar.updateSaveStatusUI('saved');
+      localStorage.removeItem('inkwell.recentFiles');
+      localStorage.removeItem('inkwell.docViewState');
+      localStorage.removeItem('inkwell.pressureGamma');
+      localStorage.removeItem('inkwell.reopenLast');
+
+      return {
+        dirtyTitle,
+        pillTitleDirty,
+        headerUndoEnabled,
+        afterHeaderUndoDeleted,
+        headerRedoEnabled,
+        afterHeaderRedoRestored,
+        quickColorApplied,
+        gammaDiff: wSoft > wFirm,
+        wSoft,
+        wFirm,
+        gammaResetOk,
+        shiftMoveAxisLocked,
+        shiftScaleProportional,
+        restorePrefSaved,
+        passwordPromptFocused,
+        unlockedOk,
+        lockedEncryptedFlag,
+        recentFirstPath: recentPaths[0] || null,
+        recentCountAfterOpen: recentPaths.length,
+        recentCountAfterClear,
+        confirmModalOpen,
+        closeCancelled,
+        closeDiscardedToWelcome,
+      };
+    })()""")
+    check("header undo/redo buttons track history and toggle strokes",
+          w4a_res["headerUndoEnabled"] and w4a_res["afterHeaderUndoDeleted"] and w4a_res["headerRedoEnabled"] and w4a_res["afterHeaderRedoRestored"],
+          f"res={w4a_res}")
+    check("window title and active-doc pill reflect dirty state and quick color presets work",
+          w4a_res["dirtyTitle"].startswith("* ") and w4a_res["pillTitleDirty"].startswith("* ") and w4a_res["quickColorApplied"],
+          f"res={w4a_res}")
+    check("pressure gamma curve alters stroke width and resets cleanly (Plan 106 F7)",
+          w4a_res["gammaDiff"] and w4a_res["gammaResetOk"], f"res={w4a_res}")
+    check("lasso Shift+drag locks move axis and scales corner handle proportionally",
+          w4a_res["shiftMoveAxisLocked"] and w4a_res["shiftScaleProportional"], f"res={w4a_res}")
+    check("password modal focuses input, unlocks encrypted PDF read-only, and records/clears recents",
+          w4a_res["passwordPromptFocused"] and w4a_res["unlockedOk"] and w4a_res["lockedEncryptedFlag"]
+          and w4a_res["recentFirstPath"] == "/tmp/secret_deck.pdf"
+          and 1 <= w4a_res["recentCountAfterOpen"] <= 10
+          and w4a_res["recentCountAfterClear"] == 0 and w4a_res["restorePrefSaved"],
+          f"res={w4a_res}")
+    check("unsaved close guard cancels or discards to welcome dropzone safely",
+          w4a_res["confirmModalOpen"] and w4a_res["closeCancelled"] and w4a_res["closeDiscardedToWelcome"],
+          f"res={w4a_res}")
+
+    # -------------------------------------------------------------
     # T14: Console Hygiene
     # -------------------------------------------------------------
     print("\n=== T14 Console Hygiene ===", flush=True)

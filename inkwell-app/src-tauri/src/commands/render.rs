@@ -101,8 +101,7 @@ fn page_bitmap_for_scale(
     })?;
 
     let started = Instant::now();
-    let mut doc = pdfium
-        .load_pdf_from_byte_slice(&arc_bytes, None)
+    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, state)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut page_obj = doc.pages_mut().get(page as i32).map_err(|e| format!("PDFium page error: {e:?}"))?;
@@ -184,8 +183,7 @@ fn render_subrect_at_scale(
          PDF tiles cannot be rendered.".to_string()
     })?;
 
-    let mut doc = pdfium
-        .load_pdf_from_byte_slice(&arc_bytes, None)
+    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, state)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
     let mut page_obj = doc
         .pages_mut()

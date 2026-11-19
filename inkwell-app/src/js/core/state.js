@@ -73,6 +73,14 @@ export const state = {
   penWidth: 1.6,
   highlighterWidth: 16.0,
   baseWidth: 1.6,
+  pressureGamma: (() => {
+    try {
+      const v = parseFloat(localStorage.getItem('inkwell.pressureGamma'));
+      return Number.isFinite(v) ? Math.max(0.4, Math.min(2.4, v)) : 1.0;
+    } catch (_) {
+      return 1.0;
+    }
+  })(),
 
   // Document Objects (Authoritative Data Model)
   strokes: [],           // [{id, kind, rgb, base_width, points[], deleted, sheet}, ...]

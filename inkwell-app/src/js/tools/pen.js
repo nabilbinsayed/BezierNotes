@@ -194,11 +194,13 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   const activeSheet = pageCoord.sheet;
 
   const baseW = state.baseWidth || (isHighlighter ? 16.0 : 1.6);
+  const strokeGamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
   if (window.Ink && typeof window.Ink.Stroke === 'function') {
     state.cur = new window.Ink.Stroke({
       kind: isHighlighter ? 'highlighter' : 'pen',
       rgb: state.color,
       baseWidth: baseW,
+      gamma: strokeGamma,
     });
   } else {
     state.cur = {
@@ -206,10 +208,13 @@ export function onPenDown(e, ptWorld, pane, viewport) {
       kind: isHighlighter ? 'highlighter' : 'pen',
       rgb: state.color,
       base_width: baseW,
+      gamma: strokeGamma,
       points: [],
+      deleted: false,
     };
   }
   state.cur.base_width = baseW;
+  state.cur.gamma = strokeGamma;
   state.cur.sheet = activeSheet;
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
@@ -265,7 +270,7 @@ export function onPenUp(e, viewport) {
     documentOps.addStroke(stroke, { recordHistory: true });
 
     // Asynchronous WAL journal commit
-    ipc.commitStroke(stroke.sheet, stroke.kind, stroke.rgb, stroke.base_width, stroke.points, stroke.id)
+    ipc.commitStroke(stroke.sheet, stroke.kind, stroke.rgb, stroke.base_width, stroke.points, stroke.id, stroke.gamma)
       .then(serverId => { if (serverId) stroke.id = String(serverId); })
       .catch(err => {
         console.warn('[inkwell/pen] commitStroke WAL error:', err);
@@ -354,7 +359,8 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
 
   const isHighlighter = state.cur.kind === 'highlighter';
   const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 1.6;
-  const c = Math.pow(Math.max(0, Math.min(1, p)), 1.0);
+  const gamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
+  const c = Math.pow(Math.max(0, Math.min(1, p)), gamma);
   const w = isHighlighter ? baseW : baseW * (0.22 + 0.78 * c);
   const pt = { x: px, y: py, p, w, t };
   if (!state.cur.points) state.cur.points = [];

@@ -58,6 +58,23 @@ fn main() {
         .setup(|app| {
             use tauri::Manager;
             updates::init(app.handle());
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(path) = commands::window_state_path(app.handle()) {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        if let Ok(geom) = serde_json::from_slice::<state::WindowGeometry>(&bytes) {
+                            if geom.width >= 480 && geom.height >= 360 {
+                                let _ = window.set_size(tauri::PhysicalSize::new(geom.width, geom.height));
+                                if let (Some(x), Some(y)) = (geom.x, geom.y) {
+                                    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+                                }
+                                if geom.maximized {
+                                    let _ = window.maximize();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let state = app.state::<AppState>();
             state.journal_alarm.attach(app.handle().clone());
             match app.path().app_config_dir().map_err(|e| e.to_string()).and_then(|dir| device::load_or_create(&dir)) {
@@ -94,51 +111,107 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                use std::sync::atomic::Ordering;
-                use tauri::Manager;
-                let app_state = window.state::<AppState>();
-                let is_dirty = app_state.is_dirty.load(Ordering::Relaxed);
-                if is_dirty {
-                    use tauri::Emitter;
-                    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
-                    api.prevent_close();
-                    if app_state.close_prompt_open.swap(true, Ordering::AcqRel) {
-                        return;
-                    }
-                    let window_clone = window.clone();
-                    // Native, so quitting still works if the page's JS is broken.
-                    // Cancel / Esc / closing the dialog = keep working (Plan 090).
-                    window.app_handle().dialog()
-                        .message("Save your changes before quitting?\n\nIf you don't save, your changes are set aside and offered back the next time you open this file.")
-                        .title("Save Changes?")
-                        .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
-                        .buttons(MessageDialogButtons::YesNoCancelCustom(
-                            "Save".into(),
-                            "Don't Save".into(),
-                            "Cancel".into(),
-                        ))
-                        .show_with_result(move |choice| match choice {
-                            MessageDialogResult::Yes => {
-                                window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
-                                let _ = window_clone.emit("app-save-and-close", ());
-                            }
-                            MessageDialogResult::Custom(label) if label == "Save" => {
-                                window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
-                                let _ = window_clone.emit("app-save-and-close", ());
-                            }
-                            MessageDialogResult::No => quit_without_saving(&window_clone),
-                            MessageDialogResult::Custom(label) if label == "Don't Save" => {
-                                quit_without_saving(&window_clone)
-                            }
-                            _ => {
-                                window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
-                            }
+            use tauri::{Emitter, Manager};
+            match event {
+                tauri::WindowEvent::Resized(size) => {
+                    let app_state = window.state::<AppState>();
+                    let maximized = window.is_maximized().unwrap_or(false);
+                    if let Ok(mut guard) = app_state.window_geometry.lock() {
+                        let prev = guard.unwrap_or(state::WindowGeometry {
+                            width: size.width,
+                            height: size.height,
+                            x: None,
+                            y: None,
+                            maximized,
                         });
-                } else {
-                    app_state.close_wal_and_wait(std::time::Duration::from_millis(500));
-                    window.app_handle().exit(0);
+                        if !maximized && size.width >= 480 && size.height >= 360 {
+                            *guard = Some(state::WindowGeometry {
+                                width: size.width,
+                                height: size.height,
+                                x: prev.x,
+                                y: prev.y,
+                                maximized: false,
+                            });
+                        } else {
+                            *guard = Some(state::WindowGeometry { maximized, ..prev });
+                        }
+                    };
                 }
+                tauri::WindowEvent::Moved(pos) => {
+                    let maximized = window.is_maximized().unwrap_or(false);
+                    if !maximized {
+                        let app_state = window.state::<AppState>();
+                        if let Ok(mut guard) = app_state.window_geometry.lock() {
+                            if let Some(prev) = *guard {
+                                *guard = Some(state::WindowGeometry {
+                                    x: Some(pos.x),
+                                    y: Some(pos.y),
+                                    ..prev
+                                });
+                            }
+                        };
+                    }
+                }
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    let pdf_paths: Vec<String> = paths
+                        .iter()
+                        .filter(|p| {
+                            p.extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                        })
+                        .map(|p| p.to_string_lossy().to_string())
+                        .collect();
+                    if !pdf_paths.is_empty() {
+                        let _ = window.emit("inkwell://file-drop", pdf_paths);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    use std::sync::atomic::Ordering;
+                    let app_state = window.state::<AppState>();
+                    let is_dirty = app_state.is_dirty.load(Ordering::Relaxed);
+                    if is_dirty {
+                        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
+                        api.prevent_close();
+                        if app_state.close_prompt_open.swap(true, Ordering::AcqRel) {
+                            return;
+                        }
+                        let window_clone = window.clone();
+                        // Native, so quitting still works if the page's JS is broken.
+                        // Cancel / Esc / closing the dialog = keep working (Plan 090).
+                        window.app_handle().dialog()
+                            .message("Save your changes before quitting?\n\nIf you don't save, your changes are set aside and offered back the next time you open this file.")
+                            .title("Save Changes?")
+                            .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                            .buttons(MessageDialogButtons::YesNoCancelCustom(
+                                "Save".into(),
+                                "Don't Save".into(),
+                                "Cancel".into(),
+                            ))
+                            .show_with_result(move |choice| match choice {
+                                MessageDialogResult::Yes => {
+                                    window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
+                                    let _ = window_clone.emit("app-save-and-close", ());
+                                }
+                                MessageDialogResult::Custom(label) if label == "Save" => {
+                                    window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
+                                    let _ = window_clone.emit("app-save-and-close", ());
+                                }
+                                MessageDialogResult::No => quit_without_saving(&window_clone),
+                                MessageDialogResult::Custom(label) if label == "Don't Save" => {
+                                    quit_without_saving(&window_clone)
+                                }
+                                _ => {
+                                    window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
+                                }
+                            });
+                    } else {
+                        commands::persist_window_geometry(window.app_handle(), app_state.inner());
+                        app_state.close_wal_and_wait(std::time::Duration::from_millis(500));
+                        window.app_handle().exit(0);
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -146,6 +219,7 @@ fn main() {
             commands::open::open_pdf_dialog,
             commands::open::open_pdf_bytes,
             commands::open::create_blank_document,
+            commands::open::close_document,
             commands::render::render_tile,
             commands::render::prefetch_page,
             commands::ink::commit_stroke,
@@ -192,6 +266,8 @@ fn main() {
             commands::window::minimize_window,
             commands::window::toggle_maximize_window,
             commands::window::close_window,
+            commands::window::set_window_title,
+            commands::window::reveal_in_file_manager,
             commands::window::check_pdfium_status,
             commands::window::autosave_tick,
         ])
@@ -206,6 +282,7 @@ fn main() {
 fn quit_without_saving(window: &tauri::Window) {
     use tauri::Manager;
     let state = window.state::<AppState>();
+    commands::persist_window_geometry(window.app_handle(), state.inner());
     if let Ok(mut g) = state.wal.lock() {
         if let Some(tx) = g.take() {
             let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);

@@ -3,7 +3,8 @@
  * Binds floating dock, tool switches, color pickers, width sliders, modals & zoom.
  * ========================================================================== */
 
-import { state, $, emit, on } from '../core/state.js';
+import { state, $, escapeHtml, emit, on } from '../core/state.js';
+import * as ipc from '../core/ipc.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as commandsModule from '../core/commands.js';
 import * as history from '../core/history.js';
@@ -120,29 +121,84 @@ export function updateToolbarUI() {
   updateSaveStatusUI(state.isSaving ? 'saving' : (state.isDirty ? 'dirty' : 'saved'));
 }
 
+const QUICK_COLOR_PRESETS = {
+  pen: ['#141724', '#2563eb', '#dc2626'],
+  highlighter: ['#fde047', '#86efac', '#f9a8d4'],
+};
+
+export function syncQuickColorPresets() {
+  const wrap = $('quickColorPresets');
+  if (!wrap) return;
+  const palette = state.activeTool === 'highlighter'
+    ? QUICK_COLOR_PRESETS.highlighter
+    : QUICK_COLOR_PRESETS.pen;
+  const activeHex = rgbToHex(state.color || [0.08, 0.09, 0.14]).toLowerCase();
+  wrap.querySelectorAll('.quick-color-chip').forEach((btn, idx) => {
+    const hex = palette[idx % palette.length];
+    btn.setAttribute('data-color', hex);
+    btn.title = state.activeTool === 'highlighter' ? `Highlighter ${hex}` : `Ink ${hex}`;
+    const dot = btn.querySelector('.quick-color-dot');
+    if (dot) dot.style.background = hex;
+    btn.classList.toggle('active', hex.toLowerCase() === activeHex);
+  });
+}
+
+export function syncDocumentChrome() {
+  const hasDoc = !state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length);
+  const rawName = state.currentDocTitle
+    || (state.currentDocPath ? state.currentDocPath.split(/[\\/]/).pop() : null)
+    || 'Untitled.pdf';
+  const dirtyMark = (hasDoc && state.isDirty) ? '* ' : '';
+  const windowTitle = hasDoc ? `${dirtyMark}${rawName} — BezierNotes` : 'BezierNotes — PDF Annotator';
+  ipc.setWindowTitle(windowTitle);
+
+  const tabList = $('tabList');
+  if (tabList) {
+    if (!hasDoc) {
+      tabList.innerHTML = '';
+    } else {
+      const fullTitle = state.currentDocPath || rawName;
+      tabList.innerHTML = `
+        <div class="active-doc-pill" title="${escapeHtml(fullTitle)}">
+          <span class="active-doc-pill-title">${escapeHtml(dirtyMark + rawName)}</span>
+          <button type="button" id="btnActiveTabClose" class="active-doc-pill-close" title="Close Document (Ctrl+W)" aria-label="Close document">✕</button>
+        </div>
+      `;
+      const closeBtn = $('btnActiveTabClose');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          commandsModule.commands.execute('file.close');
+        });
+      }
+    }
+  }
+}
+
 export function updateSaveStatusUI(status) {
   const badge = $('docStatusBadge');
   const text = $('docStatusText');
-  if (!badge || !text) return;
-
-  badge.classList.remove('dirty', 'saving');
-  if (status === 'saving') {
-    badge.classList.add('saving');
-    text.textContent = 'Saving...';
-  } else if (status === 'dirty') {
-    badge.classList.add('dirty');
-    text.textContent = 'Unsaved';
-    badge.title = state.autosaveEnabled
-      ? 'Changes are journalled; autosave writes the PDF after 20 s idle or when you switch away'
-      : 'Autosave is off; press Ctrl+S to save';
-  } else {
-    text.textContent = 'Vector Ready';
-    if (state.lastSavedAt) {
-      const at = new Date(state.lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const why = { idle: 'idle', focus: 'switched away', interval: '3-minute save', manual: 'saved by you' }[state.lastSaveReason] || '';
-      badge.title = `Saved ${at}${why ? ' · ' + why : ''}`;
+  if (badge && text) {
+    badge.classList.remove('dirty', 'saving');
+    if (status === 'saving') {
+      badge.classList.add('saving');
+      text.textContent = 'Saving...';
+    } else if (status === 'dirty') {
+      badge.classList.add('dirty');
+      text.textContent = 'Unsaved';
+      badge.title = state.autosaveEnabled
+        ? 'Changes are journalled; autosave writes the PDF after 20 s idle or when you switch away'
+        : 'Autosave is off; press Ctrl+S to save';
+    } else {
+      text.textContent = 'Vector Ready';
+      if (state.lastSavedAt) {
+        const at = new Date(state.lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const why = { idle: 'idle', focus: 'switched away', interval: '3-minute save', manual: 'saved by you' }[state.lastSaveReason] || '';
+        badge.title = `Saved ${at}${why ? ' · ' + why : ''}`;
+      }
     }
   }
+  syncDocumentChrome();
 }
 
 export function updateUndoRedoUI() {
@@ -271,6 +327,28 @@ function bindDockButtons() {
 
   $('btnDockAddPreset') && $('btnDockAddPreset').addEventListener('click', () => togglePropPopover());
   $('btnDockStylusOptions') && $('btnDockStylusOptions').addEventListener('click', () => openSettingsModal());
+
+  const quickPresets = $('quickColorPresets');
+  if (quickPresets) {
+    quickPresets.addEventListener('click', e => {
+      const chip = e.target.closest('.quick-color-chip');
+      if (!chip) return;
+      const colorStr = chip.getAttribute('data-color');
+      const rgb = colorStr ? hexToRgb(colorStr) : null;
+      if (!rgb) return;
+      const paintTools = ['pen', 'highlighter', 'rect', 'ellipse', 'line', 'ruler', 'text'];
+      if (!paintTools.includes(state.activeTool)) {
+        toolManager.setTool('pen');
+      }
+      toolManager.setColor(rgb);
+      updateToolbarUI();
+    });
+    syncQuickColorPresets();
+  }
+
+  $('btnNewTab') && $('btnNewTab').addEventListener('click', () => {
+    commandsModule.commands.execute('file.newWhiteboard');
+  });
 
   // Legacy buttons if present
   $('btnPen') && $('btnPen').addEventListener('click', () => { toolManager.setTool('pen'); updateToolbarUI(); });
@@ -792,8 +870,9 @@ export function syncColorUI(rgb) {
     colorPicker.value = hex;
   }
 
-  // 2. Sync curated and custom color swatches
-  document.querySelectorAll('.color-swatches-grid .swatch, .swatch-custom[data-color], .dock-preset-chip, .settings-color-swatch').forEach(s => {
+  // 2. Sync curated, quick preset, and custom color swatches
+  syncQuickColorPresets();
+  document.querySelectorAll('.color-swatches-grid .swatch, .swatch-custom[data-color], .dock-preset-chip, .settings-color-swatch, .quick-color-chip[data-color]').forEach(s => {
     const sColor = s.getAttribute('data-color');
     const isMatch = sColor && sColor.toLowerCase() === hex.toLowerCase();
     s.classList.toggle('active', !!isMatch);

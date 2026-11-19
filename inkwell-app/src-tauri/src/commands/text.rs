@@ -141,8 +141,7 @@ fn search_pdf_blocking(
 
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
-    let doc = pdfium
-        .load_pdf_from_byte_slice(&bytes, None)
+    let doc = load_pdfium_doc(pdfium, &bytes, state)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut results = Vec::new();
@@ -211,8 +210,7 @@ pub async fn get_page_text_spans(
     let pdfium_guard = state.pdfium.lock().unwrap();
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
-    let doc = pdfium
-        .load_pdf_from_byte_slice(&bytes, None)
+    let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32);
@@ -244,8 +242,7 @@ pub async fn get_page_text_data(
     let pdfium_guard = state.pdfium.lock().unwrap();
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
-    let doc = pdfium
-        .load_pdf_from_byte_slice(&bytes, None)
+    let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32);
@@ -264,8 +261,7 @@ pub async fn get_pdf_outline(state: State<'_, AppState>) -> Result<Vec<inkwell_p
     let pdfium_guard = state.pdfium.lock().unwrap();
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
-    let doc = pdfium
-        .load_pdf_from_byte_slice(&bytes, None)
+    let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     Ok(inkwell_pdf::extract_outline(&doc))

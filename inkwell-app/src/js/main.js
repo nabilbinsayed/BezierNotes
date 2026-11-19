@@ -31,7 +31,15 @@ import * as signature from './ui/signature.js';
 import * as presentation from './ui/presentation.js';
 import { preloadNoteFonts } from './core/note-font.js';
 import { registerCoreCommands } from './app/commands-registry.js';
-import { createNewWhiteboard, friendlyError, handlePdfLoadResult, hideOpenProgress, showOpenProgress } from './app/document-loading.js';
+import {
+  REOPEN_LAST_KEY,
+  createNewWhiteboard,
+  friendlyError,
+  hideOpenProgress,
+  loadRecentFiles,
+  openPdfWithPasswordFlow,
+  renderRecentFiles,
+} from './app/document-loading.js';
 import { bindAllUIEvents, growCanvasForBounds } from './app/ui-bindings.js';
 import { attachKeyboardShortcuts } from './input/keyboard.js';
 import { attachPointerHandlers } from './input/pointer-router.js';
@@ -581,24 +589,46 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
   }, true);
 
-  // Check for initial file passed via CLI argument
+  renderRecentFiles();
+  toolbar.syncDocumentChrome();
+
+  // Plan 106 F3: Native Tauri drag-and-drop opens PDFs by real disk path
+  // (preserving Save Target, WAL journaling, and Conflict Copy guards).
+  if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
+    window.__TAURI__.event.listen('inkwell://file-drop', evt => {
+      const paths = evt && evt.payload;
+      if (Array.isArray(paths) && paths.length > 0 && typeof paths[0] === 'string') {
+        openPdfWithPasswordFlow(paths[0]);
+      }
+    }).catch(err => console.warn('[inkwell] file-drop listener error:', err));
+  }
+
+  // Check for initial file passed via CLI argument or #cRestoreSession setting
   (async () => {
     try {
       const initFile = await ipc.invokeTauri('get_initial_file');
       if (initFile) {
         console.log('[inkwell] Opening initial file from CLI:', initFile);
-        showOpenProgress('Reading document…');
-        const r = await ipc.openPdf(initFile);
-        const title = initFile.split('\\').pop().split('/').pop();
-        showOpenProgress('Preparing page layout…');
-        handlePdfLoadResult(title, initFile, r);
-        hideOpenProgress();
-        return;
+        const opened = await openPdfWithPasswordFlow(initFile, null, { skipDirtyCheck: true });
+        if (opened) return;
       }
     } catch (e) {
       hideOpenProgress();
       console.warn('[inkwell] Failed to check initial file:', e);
     }
+
+    try {
+      if (localStorage.getItem(REOPEN_LAST_KEY) === '1') {
+        const recents = loadRecentFiles();
+        if (recents.length > 0 && recents[0].path) {
+          const reopened = await openPdfWithPasswordFlow(recents[0].path, recents[0].title, { skipDirtyCheck: true });
+          if (reopened) return;
+        }
+      }
+    } catch (e) {
+      console.warn('[inkwell] Reopen last document failed:', e);
+    }
+
     // Auto-initialize a blank note on startup if no document is loaded
     if (!state.currentDocPath && (!state.pageInfos || state.pageInfos.length === 0)) {
       createNewWhiteboard();

@@ -18,7 +18,18 @@ import * as toolbar from '../ui/toolbar.js';
 import * as drawers from '../ui/drawers.js';
 import * as commandPalette from '../ui/command-palette.js';
 import * as presentation from '../ui/presentation.js';
-import { createNewWhiteboard, friendlyError, handlePdfLoadResult, hideOpenProgress, openFileTrigger, showOpenProgress } from '../app/document-loading.js';
+import {
+  clearRecentFiles,
+  createNewWhiteboard,
+  friendlyError,
+  handlePdfLoadResult,
+  hideOpenProgress,
+  openFileTrigger,
+  openPdfBytesWithFlow,
+  openPdfWithPasswordFlow,
+  saveCurrentDocViewState,
+  showOpenProgress,
+} from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { exportWithSelectedOptions, refreshExportModal, syncExportCustomInputVisibility } from '../ui/export-modal.js';
 import { checkForExternalChanges, keepMineExternal, mergeExternal, reloadExternalPdf, saveCopyExternal } from '../ui/external-change.js';
@@ -111,6 +122,22 @@ export function bindAllUIEvents() {
   $('btnWinMax') && $('btnWinMax').addEventListener('click', () => ipc.toggleMaximizeWindow().catch(() => {}));
   $('btnWinClose') && $('btnWinClose').addEventListener('click', () => ipc.closeWindow().catch(() => {}));
 
+  async function openPickedOrDroppedPdf(file, failLabel) {
+    try {
+      const filePath = file.path || file.webkitRelativePath;
+      if (filePath) {
+        await openPdfWithPasswordFlow(filePath, file.name);
+        return;
+      }
+      const buf = await file.arrayBuffer();
+      await openPdfBytesWithFlow(file.name, Array.from(new Uint8Array(buf)));
+    } catch (err) {
+      hideOpenProgress();
+      const msg = friendlyError(err);
+      if (msg) toast.showToast(`${failLabel}: ${msg}`, 'error');
+    }
+  }
+
   // File Input handler
   const fileInput = $('pdfFileInput');
   if (fileInput) {
@@ -118,24 +145,9 @@ export function bindAllUIEvents() {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       try {
-        const filePath = file.path || file.webkitRelativePath;
-        if (filePath) {
-          showOpenProgress('Reading document…');
-          const r = await ipc.openPdf(filePath);
-          showOpenProgress('Preparing page layout…');
-          handlePdfLoadResult(file.name, filePath, r);
-          return;
-        }
-        const buf = await file.arrayBuffer();
-        const bytes = Array.from(new Uint8Array(buf));
-        showOpenProgress('Reading document…');
-        const r2 = await ipc.openPdfBytes(file.name, bytes);
-        showOpenProgress('Preparing page layout…');
-        handlePdfLoadResult(file.name, null, r2);
-      } catch (err) {
-        hideOpenProgress();
-        const msg = friendlyError(err);
-        if (msg) toast.showToast('Failed to open PDF: ' + msg, 'error');
+        await openPickedOrDroppedPdf(file, 'Failed to open PDF');
+      } finally {
+        fileInput.value = '';
       }
     });
   }
@@ -359,6 +371,80 @@ export function bindAllUIEvents() {
       try {
         localStorage.setItem('inkwell.smartShapeHold', smartShapeToggle.checked ? '1' : '0');
       } catch (_) {}
+    });
+  }
+
+  // Pressure Response Curve (Plan 106 F7)
+  const gammaSlider = $('pressureGammaSlider');
+  const gammaValLabel = $('pressureGammaVal');
+  const gammaCanvas = $('pressureCurvePreview');
+  const renderGammaUI = (gamma) => {
+    const g = Math.max(0.4, Math.min(2.4, Number(gamma) || 1.0));
+    if (gammaSlider) gammaSlider.value = g.toFixed(2);
+    if (gammaValLabel) {
+      const tag = Math.abs(g - 1.0) < 0.03 ? 'Linear' : (g < 1.0 ? 'Soft Lift' : 'Firm Control');
+      gammaValLabel.textContent = `${g.toFixed(2)}× (${tag})`;
+    }
+    if (gammaCanvas && typeof gammaCanvas.getContext === 'function') {
+      const ctx = gammaCanvas.getContext('2d');
+      if (ctx) {
+        const w = gammaCanvas.width;
+        const h = gammaCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(4, h - 4);
+        ctx.lineTo(w - 4, 4);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        const steps = 24;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const out = Math.pow(t, g);
+          const x = 4 + t * (w - 8);
+          const y = (h - 4) - out * (h - 8);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+  };
+  if (gammaSlider) {
+    renderGammaUI(state.pressureGamma);
+    gammaSlider.addEventListener('input', () => {
+      const g = Math.max(0.4, Math.min(2.4, parseFloat(gammaSlider.value) || 1.0));
+      state.pressureGamma = g;
+      renderGammaUI(g);
+      try { localStorage.setItem('inkwell.pressureGamma', String(g)); } catch (_) {}
+    });
+  }
+  const btnResetGamma = $('btnResetPressureGamma');
+  if (btnResetGamma) {
+    btnResetGamma.addEventListener('click', () => {
+      state.pressureGamma = 1.0;
+      renderGammaUI(1.0);
+      try { localStorage.setItem('inkwell.pressureGamma', '1.0'); } catch (_) {}
+    });
+  }
+
+  // Reopen last document at startup (#cRestoreSession) & Recent files clear
+  const restoreToggle = $('cRestoreSession');
+  if (restoreToggle) {
+    try { restoreToggle.checked = localStorage.getItem('inkwell.reopenLast') === '1'; } catch (_) {}
+    restoreToggle.addEventListener('change', () => {
+      try { localStorage.setItem('inkwell.reopenLast', restoreToggle.checked ? '1' : '0'); } catch (_) {}
+    });
+  }
+  const btnClearRecents = $('btnClearRecents');
+  if (btnClearRecents) {
+    btnClearRecents.addEventListener('click', () => {
+      clearRecentFiles();
+      toast.showToast('Cleared recent documents list', 'info');
     });
   }
 
@@ -595,6 +681,9 @@ export function bindAllUIEvents() {
   });
   $('btnDocInfoClearInk') && $('btnDocInfoClearInk').addEventListener('click', clearInk);
   $('btnDocInfoExport') && $('btnDocInfoExport').addEventListener('click', () => commandsModule.commands.execute('file.save'));
+  $('btnDocInfoSaveAs') && $('btnDocInfoSaveAs').addEventListener('click', () => commandsModule.commands.execute('file.saveAs'));
+  $('btnDocInfoClose') && $('btnDocInfoClose').addEventListener('click', () => commandsModule.commands.execute('file.close'));
+  $('btnDocInfoReveal') && $('btnDocInfoReveal').addEventListener('click', () => commandsModule.commands.execute('file.reveal'));
   $('btnDocInfoInsertPage') && $('btnDocInfoInsertPage').addEventListener('click', () => openInsertPageModal());
   $('btnDocInfoNewWhiteboard') && $('btnDocInfoNewWhiteboard').addEventListener('click', () => createNewWhiteboard());
 
@@ -731,25 +820,7 @@ export function bindAllUIEvents() {
     if (!file) return;
 
     if (file.name.toLowerCase().endsWith('.pdf')) {
-      try {
-        const filePath = file.path;
-        if (filePath) {
-          showOpenProgress('Reading document…');
-          const r = await ipc.openPdf(filePath);
-          showOpenProgress('Preparing page layout…');
-          handlePdfLoadResult(file.name, filePath, r);
-          return;
-        }
-        const buf = await file.arrayBuffer();
-        showOpenProgress('Reading document…');
-        const r2 = await ipc.openPdfBytes(file.name, Array.from(new Uint8Array(buf)));
-        showOpenProgress('Preparing page layout…');
-        handlePdfLoadResult(file.name, null, r2);
-      } catch (err) {
-        hideOpenProgress();
-        const msg = friendlyError(err);
-        if (msg) toast.showToast('Failed to open dropped PDF: ' + msg, 'error');
-      }
+      await openPickedOrDroppedPdf(file, 'Failed to open dropped PDF');
       return;
     }
 
@@ -777,6 +848,19 @@ export function bindAllUIEvents() {
       }
     }
   });
+
+  // Per-document view state persistence (debounced)
+  let _viewSaveTimer = null;
+  const scheduleViewStateSave = () => {
+    if (_viewSaveTimer) clearTimeout(_viewSaveTimer);
+    _viewSaveTimer = setTimeout(() => {
+      _viewSaveTimer = null;
+      saveCurrentDocViewState();
+    }, 250);
+  };
+  on('pageChanged', scheduleViewStateSave);
+  on('zoomChanged', scheduleViewStateSave);
+  window.addEventListener('beforeunload', () => saveCurrentDocViewState());
 
   // Modal focus trapping and backdrop dismissal
   initModalFocusTrap();

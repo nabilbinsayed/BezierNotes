@@ -13,9 +13,53 @@ pub async fn start_stylus_stream(
 
 #[tauri::command]
 pub async fn force_close_window(app_handle: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    persist_window_geometry(&app_handle, state.inner());
     state.close_wal_and_wait(std::time::Duration::from_millis(500));
     app_handle.exit(0);
     Ok(())
+}
+
+#[tauri::command]
+pub fn set_window_title(title: String, window: tauri::Window) -> Result<(), String> {
+    window.set_title(&title).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
+    let path = PathBuf::from(&path_str);
+    refuse_parent_dir(&path, "reveal path")?;
+    if !path.exists() {
+        return Err(format!("File does not exist: {path:?}"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if path.is_dir() { path.as_path() } else { path.parent().unwrap_or(path.as_path()) };
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
+        Ok(())
+    }
 }
 
 #[tauri::command]

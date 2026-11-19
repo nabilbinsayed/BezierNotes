@@ -100,6 +100,35 @@ fn store_page_text(
     arc
 }
 
+pub(super) fn load_pdfium_doc<'a>(
+    pdfium: &'a Pdfium,
+    bytes: &'a [u8],
+    state: &AppState,
+) -> Result<PdfDocument<'a>, PdfiumError> {
+    let pwd = state.pdf_password.lock().ok().and_then(|g| g.clone());
+    pdfium.load_pdf_from_byte_slice(bytes, pwd.as_deref())
+}
+
+pub(crate) fn window_state_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path().app_config_dir().ok().map(|d| d.join("window-state.json"))
+}
+
+pub(crate) fn persist_window_geometry(app: &tauri::AppHandle, state: &AppState) {
+    let Some(geom) = state.window_geometry.lock().ok().and_then(|g| *g) else {
+        return;
+    };
+    let Some(path) = window_state_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec(&geom) {
+        let _ = atomic_write(&path, &json);
+    }
+}
+
 fn init_wal_worker(
     wal: Wal,
     alarm: Arc<crate::state::JournalAlarm>,
@@ -361,6 +390,8 @@ pub struct FrontendStroke {
     pub kind: String,
     pub rgb: [f64; 3],
     pub base_width: f64,
+    #[serde(default)]
+    pub gamma: Option<f64>,
     pub points: Vec<FrontendSample>,
     pub sheet: usize,
     pub deleted: bool,
@@ -453,6 +484,7 @@ fn extract_frontend_strokes(doc: &Document) -> Vec<FrontendStroke> {
                 kind: kind_str.to_string(),
                 rgb: stroke.rgb,
                 base_width: stroke.brush.base_width,
+                gamma: Some(stroke.brush.gamma),
                 points,
                 sheet: sheet_idx,
                 deleted: false,
@@ -505,15 +537,20 @@ fn extract_frontend_texts(doc: &Document) -> Vec<FrontendText> {
     out
 }
 
-/// Extract page count, dimensions, and table of contents from PDF bytes using PDFium.
-/// Falls back to the shallow `PdfFile` reader if PDFium is unavailable.
-fn extract_pdf_meta(
+/// Extract page count, dimensions, table of contents, and encryption flag from
+/// PDF bytes using PDFium (supporting optional password). Falls back to `PdfFile`.
+pub(super) fn extract_pdf_meta_checked(
     bytes: &[u8],
+    password: Option<&str>,
     state: &AppState,
-) -> (Vec<PageInfo>, Vec<inkwell_pdf::TocItem>) {
+) -> Result<(Vec<PageInfo>, Vec<inkwell_pdf::TocItem>, bool), String> {
+    let is_core_encrypted = matches!(
+        PdfFile::open(bytes.to_vec()),
+        Err(inkwell_core::pdfobj::Error::Encrypted)
+    );
     let pdfium_guard = state.pdfium.lock().unwrap();
     if let Some(pdfium) = pdfium_guard.as_ref() {
-        match pdfium.load_pdf_from_byte_slice(bytes, None) {
+        match pdfium.load_pdf_from_byte_slice(bytes, password) {
             Ok(doc) => {
                 let n = doc.pages().len() as usize;
                 // FPDF_GetPageSizeByIndexF reads the page box without loading or
@@ -530,17 +567,27 @@ fn extract_pdf_meta(
                     })
                     .collect();
                 let outline = inkwell_pdf::extract_outline(&doc);
-                return (page_infos, outline);
+                return Ok((page_infos, outline, is_core_encrypted || password.is_some()));
+            }
+            Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
+                return Err(if password.is_some() {
+                    "WRONG_PASSWORD".to_string()
+                } else {
+                    "PASSWORD_REQUIRED".to_string()
+                });
             }
             Err(e) => {
                 eprintln!("[inkwell] PDFium failed to load PDF for metadata: {e:?}");
             }
         }
     } else {
+        if is_core_encrypted {
+            return Err("PASSWORD_REQUIRED".to_string());
+        }
         eprintln!("[inkwell] PDFium not available — falling back to shallow reader for page info.");
     }
 
-    // Fallback: use the shallow PdfFile reader (only works for classic-xref PDFs)
+    // Fallback: use the shallow PdfFile reader (only works for unencrypted classic-xref PDFs)
     if let Ok(file) = PdfFile::open(bytes.to_vec()) {
         let n = file.page_count();
         let page_infos = (0..n)
@@ -549,9 +596,13 @@ fn extract_pdf_meta(
                 PageInfo { page_index: i, width_pt: w, height_pt: h, template: None, canvas: false }
             })
             .collect();
-        return (page_infos, Vec::new());
+        return Ok((page_infos, Vec::new(), false));
     }
-    (vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false }], Vec::new())
+    Ok((
+        vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false }],
+        Vec::new(),
+        is_core_encrypted,
+    ))
 }
 
 #[cfg(test)]

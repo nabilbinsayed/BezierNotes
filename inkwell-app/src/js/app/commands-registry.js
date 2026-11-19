@@ -23,7 +23,13 @@ import * as contextMenu from '../ui/context-menu.js';
 import * as commandPalette from '../ui/command-palette.js';
 import * as signature from '../ui/signature.js';
 import * as presentation from '../ui/presentation.js';
-import { createNewWhiteboard, friendlyError, openFileTrigger } from '../app/document-loading.js';
+import {
+  closeActiveDocument,
+  createNewWhiteboard,
+  friendlyError,
+  openFileTrigger,
+  recordRecentFile,
+} from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { exportPdfWithDialog, prepareAllImagesForSave } from '../ui/export-modal.js';
 import { openInsertPageModal } from '../ui/insert-page-modal.js';
@@ -55,6 +61,52 @@ export function registerCoreCommands() {
     execute: () => createNewWhiteboard(),
   });
 
+  async function saveDocumentTarget({ targetPath = null, defaultName = null, silent = false, reason = 'manual', clearExternalBanner = false } = {}) {
+    if (clearExternalBanner && state.externalChangePending) {
+      state.externalChangePending = false;
+      hideExternalChangeBanner();
+    }
+    const editSeqAtSnapshot = state.editSeq;
+    const docGenerationAtSnapshot = state.docGeneration;
+    _savesInFlight += 1;
+    try {
+      state.isSaving = true;
+      toolbar.updateSaveStatusUI('saving');
+      const imagesToSave = prepareAllImagesForSave();
+      const savedPath = await ipc.savePdf(targetPath, state.strokes, imagesToSave, state.textObjects, { defaultName });
+      if (state.docGeneration !== docGenerationAtSnapshot) {
+        return false;
+      }
+      if (savedPath) {
+        state.currentDocPath = savedPath;
+        state.currentDocTitle = savedPath.split(/[\\/]/).pop();
+        state.isDirty = state.editSeq !== editSeqAtSnapshot;
+        state.lastSavedAt = Date.now();
+        state.lastSaveReason = reason;
+        noteFlushed(reason);
+        recordRecentFile(savedPath, state.currentDocTitle);
+        emit('documentSaved', { path: savedPath, reason });
+        toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+        if (!silent) toast.showToast('Document saved successfully', 'success');
+        return true;
+      }
+      return false;
+    } catch (e) {
+      if (state.docGeneration !== docGenerationAtSnapshot) {
+        return false;
+      }
+      toolbar.updateSaveStatusUI('dirty');
+      const msg = friendlyError(e);
+      if (msg && msg !== 'CANCELLED') {
+        toast.showToast((silent ? 'Autosave failed: ' : 'Save failed: ') + msg, 'error');
+      }
+      return false;
+    } finally {
+      _savesInFlight -= 1;
+      state.isSaving = _savesInFlight > 0;
+    }
+  }
+
   reg.register({
     id: 'file.save',
     title: 'Save Document',
@@ -62,55 +114,65 @@ export function registerCoreCommands() {
     shortcut: 'Ctrl+S',
     // opts.silent: autosave (no toast, never resolves the change-on-disk banner).
     // opts.saveAsCopyName: Save As with this name prefilled (banner "Save a copy").
-    execute: async ({ silent = false, reason = 'manual', saveAsCopyName = null } = {}) => {
-      // A manual save is the user choosing their version over a changed file.
-      if (!silent && !saveAsCopyName && state.externalChangePending) {
-        state.externalChangePending = false;
-        hideExternalChangeBanner();
+    execute: ({ silent = false, reason = 'manual', saveAsCopyName = null } = {}) =>
+      saveDocumentTarget({
+        targetPath: saveAsCopyName ? null : state.currentDocPath,
+        defaultName: saveAsCopyName,
+        silent,
+        reason,
+        clearExternalBanner: !silent && !saveAsCopyName,
+      }),
+  });
+
+  reg.register({
+    id: 'file.saveAs',
+    title: 'Save Document As...',
+    category: 'File',
+    execute: () => saveDocumentTarget({
+      targetPath: null,
+      defaultName: state.currentDocTitle || 'Untitled.pdf',
+      silent: false,
+      reason: 'manual',
+      clearExternalBanner: true,
+    }),
+  });
+
+  reg.register({
+    id: 'file.close',
+    title: 'Close Document',
+    category: 'File',
+    shortcut: 'Ctrl+W',
+    execute: () => closeActiveDocument(),
+  });
+
+  reg.register({
+    id: 'file.reveal',
+    title: 'Reveal in File Manager',
+    category: 'File',
+    execute: async () => {
+      if (!state.currentDocPath) {
+        toast.showToast('Save this document first to reveal it in the file manager.', 'info');
+        return;
       }
-      // Edits made while this save runs keep the document dirty (and stay in
-      // the journal: the backend trims only what this snapshot covers).
-      const editSeqAtSnapshot = state.editSeq;
-      const docGenerationAtSnapshot = state.docGeneration;
-      _savesInFlight += 1;
       try {
-        state.isSaving = true;
-        toolbar.updateSaveStatusUI('saving');
-        const imagesToSave = prepareAllImagesForSave();
-        const target = saveAsCopyName ? null : state.currentDocPath;
-        const savedPath = await ipc.savePdf(target, state.strokes, imagesToSave, state.textObjects, { defaultName: saveAsCopyName });
-        if (state.docGeneration !== docGenerationAtSnapshot) {
-          // Another document was opened while this save ran: its result (path,
-          // dirty flag, toasts) says nothing about the document now on screen.
-          return false;
-        }
-        if (savedPath) {
-          state.currentDocPath = savedPath;
-          state.currentDocTitle = savedPath.split(/[\\/]/).pop();
-          state.isDirty = state.editSeq !== editSeqAtSnapshot;
-          state.lastSavedAt = Date.now();
-          state.lastSaveReason = reason;
-          noteFlushed(reason);
-          emit('documentSaved', { path: savedPath, reason });
-          toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
-          if (!silent) toast.showToast('Document saved successfully', 'success');
-          return true;
-        }
-        return false;
+        await ipc.revealInFileManager(state.currentDocPath);
       } catch (e) {
-        if (state.docGeneration !== docGenerationAtSnapshot) {
-          return false;
-        }
-        toolbar.updateSaveStatusUI('dirty');
-        const msg = friendlyError(e);
-        if (msg && msg !== 'CANCELLED') {
-          toast.showToast((silent ? 'Autosave failed: ' : 'Save failed: ') + msg, 'error');
-        }
-        return false;
-      } finally {
-        _savesInFlight -= 1;
-        state.isSaving = _savesInFlight > 0;
+        toast.showToast('Could not open file manager: ' + friendlyError(e), 'error');
       }
+    },
+  });
+
+  reg.register({
+    id: 'doc.print',
+    title: 'Print Document...',
+    category: 'File',
+    shortcut: 'Ctrl+P',
+    execute: () => {
+      if (!state.pageInfos || !state.pageInfos.length) {
+        toast.showToast('Open a document first before printing.', 'info');
+        return;
+      }
+      if (typeof window.print === 'function') window.print();
     },
   });
 

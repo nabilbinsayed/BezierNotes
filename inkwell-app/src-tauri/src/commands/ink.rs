@@ -3,11 +3,15 @@
 use super::*;
 
 /// Build the pressure brush for a committed or synced stroke, keeping highlighters flat.
-pub(crate) fn stroke_brush(kind: ToolKind, base_width: f64) -> Brush {
+pub(crate) fn stroke_brush(kind: ToolKind, base_width: f64, gamma: Option<f64>) -> Brush {
     Brush {
         base_width,
         min_ratio: if kind == ToolKind::Highlighter { 1.0 } else { 0.22 },
-        gamma: 1.0,
+        gamma: if kind == ToolKind::Highlighter {
+            1.0
+        } else {
+            gamma.filter(|g| g.is_finite()).unwrap_or(1.0).clamp(0.3, 3.0)
+        },
     }
 }
 
@@ -20,6 +24,7 @@ pub async fn commit_stroke(
     base_width: f64,
     samples: Vec<RawSampleInput>,
     client_id: Option<String>,
+    gamma: Option<f64>,
     seq: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -42,7 +47,7 @@ pub async fn commit_stroke(
             .as_nanos()
     };
 
-    let brush = stroke_brush(tool_kind, base_width);
+    let brush = stroke_brush(tool_kind, base_width, gamma);
 
     let raw_pts: Vec<Sample> = samples
         .into_iter()
@@ -79,7 +84,7 @@ fn frontend_stroke_to_core(fs: &FrontendStroke) -> Option<Stroke> {
         "highlighter" => ToolKind::Highlighter,
         _ => ToolKind::Pen,
     };
-    let brush = stroke_brush(kind, fs.base_width);
+    let brush = stroke_brush(kind, fs.base_width, fs.gamma);
     let raw_samples: Vec<Sample> = fs.points.iter().map(|p| Sample {
         x: p.x,
         y: p.y,
@@ -483,16 +488,85 @@ pub async fn erase_strokes_in_rect(
     Ok(removed.into_iter().map(|id| id.to_string()).collect())
 }
 
-#[tauri::command]
-pub async fn get_document_info(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let doc_guard = state.doc.lock().unwrap();
-    let doc = doc_guard.as_ref().ok_or("No document open")?;
+pub(crate) fn compute_document_info(state: &AppState) -> Result<serde_json::Value, String> {
+    let doc_stats = state.doc.lock().ok().and_then(|g| {
+        g.as_ref().map(|doc| {
+            let sheets = doc.sheets.len();
+            let strokes = doc.stroke_count();
+            let samples = doc.sample_count();
+            let shapes: usize = doc.sheets.iter().map(|s| s.shapes.len()).sum();
+            let texts: usize = doc
+                .sheets
+                .iter()
+                .map(|s| s.text_objects.iter().filter(|t| !t.text.trim().is_empty()).count())
+                .sum();
+            let images: usize = doc
+                .sheets
+                .iter()
+                .map(|s| {
+                    s.images
+                        .iter()
+                        .filter(|im| !im.id.starts_with("template_bg_") && !im.id.starts_with("img_template_bg_"))
+                        .count()
+                })
+                .sum();
+            (sheets, strokes, samples, shapes, texts, images)
+        })
+    });
+
+    let Some((sheets, strokes, samples, shapes, texts, images)) = doc_stats else {
+        return Err("No document open".to_string());
+    };
+
+    let pdf_path = state.pdf_path.lock().ok().and_then(|g| g.clone());
+    let temp_dir = std::env::temp_dir();
+    let is_temp_path = pdf_path.as_ref().is_some_and(|p| p.starts_with(&temp_dir));
+    let pdf_bytes_opt = state.pdf_bytes.lock().ok().and_then(|g| g.clone());
+    let file_size_bytes: u64 = if let Some(ref p) = pdf_path.as_ref().filter(|_| !is_temp_path) {
+        std::fs::metadata(p)
+            .map(|m| m.len())
+            .unwrap_or_else(|_| pdf_bytes_opt.as_ref().map(|b| b.len() as u64).unwrap_or(0))
+    } else {
+        pdf_bytes_opt.as_ref().map(|b| b.len() as u64).unwrap_or(0)
+    };
+    let pdf_version = pdf_bytes_opt
+        .as_deref()
+        .and_then(|b| parse_pdf_header_version(b))
+        .unwrap_or_else(|| "1.7".to_string());
+    let is_dirty = state.is_dirty.load(std::sync::atomic::Ordering::Relaxed);
+    let ink_locked = state.ink_locked.lock().ok().and_then(|g| g.clone());
 
     Ok(serde_json::json!({
-        "sheets": doc.sheets.len(),
-        "strokes": doc.stroke_count(),
-        "samples": doc.sample_count(),
+        "sheets": sheets,
+        "pages": sheets,
+        "strokes": strokes,
+        "samples": samples,
+        "shapes": shapes,
+        "texts": texts,
+        "images": images,
+        "file_path": if is_temp_path { None } else { pdf_path.map(|p| p.to_string_lossy().to_string()) },
+        "is_temp": is_temp_path,
+        "file_size_bytes": file_size_bytes,
+        "pdf_version": pdf_version,
+        "is_dirty": is_dirty,
+        "ink_locked": ink_locked.is_some(),
+        "ink_locked_reason": ink_locked,
     }))
+}
+
+#[tauri::command]
+pub async fn get_document_info(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    compute_document_info(state.inner())
+}
+
+fn parse_pdf_header_version(bytes: &[u8]) -> Option<String> {
+    let head = std::str::from_utf8(bytes.get(..32).unwrap_or(bytes)).ok()?;
+    let rest = head.strip_prefix("%PDF-")?;
+    let ver: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    if ver.is_empty() { None } else { Some(ver) }
 }
 
 #[cfg(test)]
@@ -501,12 +575,81 @@ mod tests {
 
     #[test]
     fn stroke_brush_uses_constant_width_for_highlighters_and_taper_for_pens() {
-        let hl = stroke_brush(ToolKind::Highlighter, 16.0);
+        let hl = stroke_brush(ToolKind::Highlighter, 16.0, Some(0.5));
         assert_eq!(hl.min_ratio, 1.0);
+        assert_eq!(hl.gamma, 1.0);
         assert_eq!(hl.base_width, 16.0);
 
-        let pen = stroke_brush(ToolKind::Pen, 2.0);
+        let pen = stroke_brush(ToolKind::Pen, 2.0, None);
         assert_eq!(pen.min_ratio, 0.22);
+        assert_eq!(pen.gamma, 1.0);
         assert_eq!(pen.base_width, 2.0);
+    }
+
+    #[test]
+    fn stroke_brush_applies_and_clamps_pressure_gamma() {
+        let soft = stroke_brush(ToolKind::Pen, 2.0, Some(0.5));
+        let neutral = stroke_brush(ToolKind::Pen, 2.0, Some(1.0));
+        let firm = stroke_brush(ToolKind::Pen, 2.0, Some(2.0));
+        assert!(soft.width_for(0.25) > neutral.width_for(0.25));
+        assert!(firm.width_for(0.25) < neutral.width_for(0.25));
+
+        assert!((stroke_brush(ToolKind::Pen, 2.0, Some(0.05)).gamma - 0.3).abs() < f64::EPSILON);
+        assert!((stroke_brush(ToolKind::Pen, 2.0, Some(9.0)).gamma - 3.0).abs() < f64::EPSILON);
+        assert!((stroke_brush(ToolKind::Pen, 2.0, Some(f64::NAN)).gamma - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn parse_pdf_header_version_extracts_standard_headers() {
+        assert_eq!(parse_pdf_header_version(b"%PDF-1.7\n").as_deref(), Some("1.7"));
+        assert_eq!(parse_pdf_header_version(b"%PDF-2.0\r\n").as_deref(), Some("2.0"));
+        assert_eq!(parse_pdf_header_version(b"not-a-pdf"), None);
+    }
+
+    #[test]
+    fn compute_document_info_reports_rich_counts_and_hides_temp_path() {
+        let state = AppState::default();
+        assert!(compute_document_info(&state).is_err());
+
+        let mut doc = Document::for_pdf(2);
+        let mut s = inkwell_core::Stroke::new(
+            1,
+            ToolKind::Pen,
+            [0.0, 0.0, 0.0],
+            stroke_brush(ToolKind::Pen, 2.0, Some(1.4)),
+        );
+        s.samples.push(inkwell_core::Sample { x: 10.0, y: 10.0, p: 0.5, t: 0.0 });
+        s.samples.push(inkwell_core::Sample { x: 20.0, y: 20.0, p: 0.5, t: 16.0 });
+        doc.push_stroke(0, s);
+        doc.push_image(0, inkwell_core::doc::ImageObject {
+            id: "template_bg_0_grid".into(),
+            sheet: 0,
+            x: 0.0,
+            y: 0.0,
+            width: 595.0,
+            height: 842.0,
+            data_url: "data:image/png;base64,AA==".into(),
+        });
+        doc.push_image(0, inkwell_core::doc::ImageObject {
+            id: "img_1".into(),
+            sheet: 0,
+            x: 10.0,
+            y: 10.0,
+            width: 50.0,
+            height: 50.0,
+            data_url: "data:image/png;base64,AA==".into(),
+        });
+        *state.doc.lock().unwrap() = Some(doc);
+        *state.pdf_bytes.lock().unwrap() = Some(std::sync::Arc::new(b"%PDF-1.6\nbody".to_vec()));
+        *state.pdf_path.lock().unwrap() = Some(std::env::temp_dir().join("inkwell-blank-test.pdf"));
+
+        let info = compute_document_info(&state).expect("doc info");
+        assert_eq!(info["pages"], 2);
+        assert_eq!(info["strokes"], 1);
+        assert_eq!(info["images"], 1); // template_bg excluded
+        assert_eq!(info["pdf_version"], "1.6");
+        assert!(info["file_path"].is_null());
+        assert_eq!(info["is_temp"], true);
+        assert_eq!(info["file_size_bytes"], 13);
     }
 }

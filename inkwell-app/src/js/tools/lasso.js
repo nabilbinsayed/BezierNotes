@@ -630,8 +630,18 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
     state.transformLastScaleX = 1.0;
     state.transformLastScaleY = 1.0;
   } else if (mode === 'move') {
-    state.transformLastDx = dx;
-    state.transformLastDy = dy;
+    let moveDx = dx;
+    let moveDy = dy;
+    // Hold Shift to constrain selection translation to horizontal or vertical axis
+    if (e && e.shiftKey) {
+      if (Math.abs(moveDx) >= Math.abs(moveDy)) {
+        moveDy = 0;
+      } else {
+        moveDx = 0;
+      }
+    }
+    state.transformLastDx = moveDx;
+    state.transformLastDy = moveDy;
     state.transformCurrentAngle = 0;
     state.transformLastScaleX = 1.0;
     state.transformLastScaleY = 1.0;
@@ -671,6 +681,13 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
     } else if (mode.includes('n')) {
       scaleY = Math.max(0.1, (ib.height - dy) / ib.height);
       originY = ib.y1;
+    }
+
+    // Hold Shift while dragging a corner handle to lock aspect ratio
+    if (e && e.shiftKey && mode.length === 2) {
+      const uniform = Math.abs(scaleX - 1.0) >= Math.abs(scaleY - 1.0) ? scaleX : scaleY;
+      scaleX = uniform;
+      scaleY = uniform;
     }
 
     state.transformLastDx = 0;

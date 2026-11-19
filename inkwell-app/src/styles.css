@@ -3121,6 +3121,9 @@ body.welcome-active #btnScrollTop,
 body.welcome-active .canvas-edge-nav-btn,
 body.welcome-active #sidebar,
 body.welcome-active #docStatusBadge,
+body.welcome-active #quickColorPresets,
+body.welcome-active #btnHeaderUndo,
+body.welcome-active #btnHeaderRedo,
 body.welcome-active #btnHeaderSave,
 body.welcome-active #btnHeaderExport,
 body.welcome-active #btnHeaderFind {
@@ -5131,7 +5134,8 @@ body.welcome-active .top-header {
     padding: 2px 6px;
   }
   #btnHeaderExport,
-  #btnHeaderSettings {
+  #btnHeaderSettings,
+  #quickColorPresets {
     display: none;
   }
   .floating-dock {
@@ -6459,4 +6463,160 @@ textarea.form-text {
 .first-run-done {
   grid-column: 1 / -1;
   justify-self: end;
+}
+
+/* ---- Wave 4A: Header Active Doc Pill, Quick Color Chips, Pressure Curve & Doc Info ---- */
+.active-doc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-main, #f1f5f9);
+  font-size: 12.5px;
+  font-weight: 500;
+  -webkit-app-region: no-drag;
+}
+
+.active-doc-pill-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-doc-pill-close {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim, #94a3b8);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.active-doc-pill-close::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.active-doc-pill-close:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+
+.quick-color-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  margin-right: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-app-region: no-drag;
+}
+
+.quick-color-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.quick-color-chip::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.quick-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.quick-color-chip:hover .quick-color-dot {
+  transform: scale(1.15);
+}
+
+.quick-color-chip.active .quick-color-dot {
+  transform: scale(1.18);
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75);
+}
+
+.pressure-curve-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.pressure-curve-preview {
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.doc-info-path-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.doc-info-path-row.hidden {
+  display: none;
+}
+
+.doc-info-path-text {
+  font-size: 11.5px;
+  color: var(--text-dim, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.password-error-msg {
+  color: #fca5a5;
+  font-size: 12.5px;
+  margin: 8px 0 0;
+}
+
+.password-error-msg.hidden {
+  display: none;
 }

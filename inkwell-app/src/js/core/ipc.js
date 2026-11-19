@@ -36,8 +36,8 @@ export async function invokeTauri(command, args = {}) {
  * @param {{restoreShelved?: boolean}} [opts] restoreShelved brings back the
  *   changes set aside by "Don't Save" on the last quit (Plan 090).
  */
-export async function openPdf(pathStr, { restoreShelved = false } = {}) {
-  return await invokeTauri('open_pdf', { pathStr, restoreShelved });
+export async function openPdf(pathStr, { restoreShelved = false, password = null } = {}) {
+  return await invokeTauri('open_pdf', { pathStr, restoreShelved, password });
 }
 
 // ---- Journal sequence numbers (Plan 090) ----
@@ -68,8 +68,16 @@ export async function openPdfDialog() {
   return await invokeTauri('open_pdf_dialog');
 }
 
-export async function openPdfBytes(name, bytes) {
-  return await invokeTauri('open_pdf_bytes', { name, bytes });
+export async function openPdfBytes(name, bytes, password = null) {
+  return await invokeTauri('open_pdf_bytes', { name, bytes, password });
+}
+
+export async function closeDocument() {
+  return await invokeTauri('close_document', {});
+}
+
+export async function getDocumentInfo() {
+  return await invokeTauri('get_document_info', {});
 }
 
 function buildSavePayload(strokes, images, texts) {
@@ -82,6 +90,7 @@ function buildSavePayload(strokes, images, texts) {
       kind: s.kind || 'pen',
       rgb: s.rgb || [0.08, 0.09, 0.14],
       base_width: s.base_width || 1.6,
+      gamma: s.gamma != null ? s.gamma : (s.kind === 'highlighter' ? 1.0 : (state.pressureGamma || 1.0)),
       sheet: s.sheet || 0,
       deleted: !!s.deleted,
       points: (s.points || []).map(p => ({
@@ -275,7 +284,7 @@ export async function prefetchPage(pageIndex, px) {
 
 // ---- Vector Stroke Persistence ----
 
-export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null) {
+export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null) {
   // Shapes ride in the stroke list (Plan 095). Every path that commits a
   // stroke (create, transform, erase, undo, paste) commits a shape through
   // here too; journal it as the shape it is.
@@ -287,6 +296,14 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
       return String(clientId);
     }
   }
+  const liveStroke = clientId !== null
+    ? (state.strokes || []).find(s => String(s.id) === String(clientId))
+    : null;
+  const resolvedGamma = gamma != null
+    ? gamma
+    : (liveStroke && liveStroke.gamma != null
+      ? liveStroke.gamma
+      : (tool === 'highlighter' ? 1.0 : (state.pressureGamma || 1.0)));
   const samplesPayload = (points || []).map(pt => ({
     x: pt.x !== undefined ? pt.x : pt[0],
     y: pt.y !== undefined ? pt.y : pt[1],
@@ -302,6 +319,7 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
     baseWidth: baseWidth || 1.6,
     samples: samplesPayload,
     clientId: clientId ? String(clientId) : null,
+    gamma: resolvedGamma,
   });
 }
 
@@ -441,6 +459,17 @@ export async function toggleMaximizeWindow() {
 
 export async function closeWindow() {
   return await invokeTauri('close_window');
+}
+
+export async function setWindowTitle(title) {
+  if (typeof document !== 'undefined') document.title = title;
+  if (!getInvoke()) return false;
+  return await invokeTauri('set_window_title', { title }).catch(() => false);
+}
+
+export async function revealInFileManager(pathStr) {
+  if (!pathStr) return false;
+  return await invokeTauri('reveal_in_file_manager', { pathStr });
 }
 
 export async function checkPdfiumStatus() {

@@ -27,6 +27,7 @@ export function attachKeyboardShortcuts() {
         'insertPageModal',
         'signatureModal',
         'confirmCloseModal',
+        'passwordModal',
         'confirmDeletePageModal',
       ];
       for (const id of openModals) {

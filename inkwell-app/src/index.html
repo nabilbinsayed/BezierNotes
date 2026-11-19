@@ -273,14 +273,30 @@
             <span class="stat-label">Format</span>
             <span id="docStatDimensions" class="stat-value">A4 Portrait</span>
           </div>
+          <div class="stat-card">
+            <span class="stat-label">Shapes & Notes</span>
+            <span id="docStatNotesShapes" class="stat-value">0</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">File Size</span>
+            <span id="docStatFileSize" class="stat-value">—</span>
+          </div>
+        </div>
+        <div id="docInfoPathRow" class="doc-info-path-row hidden">
+          <span id="docInfoPathText" class="doc-info-path-text"></span>
+          <button type="button" id="btnDocInfoReveal" class="btn-modal-secondary" style="min-height: 44px; padding: 6px 12px; font-size: 12px;">Reveal</button>
         </div>
       </div>
 
       <div class="drawer-section-heading">Document Quick Actions</div>
       <div class="doc-actions-stack">
-        <button id="btnDocInfoExport" class="btn-doc-action primary" aria-label="Save and export document as PDF">
+        <button id="btnDocInfoExport" class="btn-doc-action primary" aria-label="Save document">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          <span>Save & Export PDF</span>
+          <span>Save Document</span>
+        </button>
+        <button id="btnDocInfoSaveAs" class="btn-doc-action" aria-label="Save a copy as a new PDF">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span>Save As…</span>
         </button>
         <button id="btnDocInfoInsertPage" class="btn-doc-action" aria-label="Insert blank page into document">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
@@ -293,6 +309,10 @@
         <button id="btnDocInfoClearInk" class="btn-doc-action danger" aria-label="Clear all ink on current page">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>Clear Page Ink</span>
+        </button>
+        <button id="btnDocInfoClose" class="btn-doc-action" aria-label="Close current document">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <span>Close Document</span>
         </button>
       </div>
 
@@ -406,6 +426,17 @@
 
       <!-- Right Action Tools -->
       <div class="header-right" data-tauri-drag-region>
+        <div id="quickColorPresets" class="quick-color-presets" role="group" aria-label="Quick Ink Colors">
+          <button type="button" class="quick-color-chip active" data-slot="0" title="Quick Color 1" aria-label="Quick Color 1"><span class="quick-color-dot"></span></button>
+          <button type="button" class="quick-color-chip" data-slot="1" title="Quick Color 2" aria-label="Quick Color 2"><span class="quick-color-dot"></span></button>
+          <button type="button" class="quick-color-chip" data-slot="2" title="Quick Color 3" aria-label="Quick Color 3"><span class="quick-color-dot"></span></button>
+        </div>
+        <button id="btnHeaderUndo" class="header-icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+        </button>
+        <button id="btnHeaderRedo" class="header-icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+        </button>
         <button id="btnHeaderSave" class="header-icon-btn" title="Save Document (Ctrl+S)" aria-label="Save PDF">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         </button>
@@ -1399,10 +1430,34 @@
       <p id="confirmCloseMsg" style="color: var(--text-dim); margin-bottom: 24px; font-size: 14px; line-height: 1.5;">Do you want to save the changes you made to this document?</p>
     </div>
     <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
-      <button id="btnConfirmCloseCancel" class="btn-secondary" style="min-height: 38px; padding: 0 16px;">Cancel</button>
-      <button id="btnConfirmCloseDiscard" class="btn-secondary" style="min-height: 38px; padding: 0 16px; color: #ef4444; border-color: rgba(239, 68, 68, 0.35);">Don't Save</button>
-      <button id="btnConfirmCloseSave" class="btn-primary" style="min-height: 38px; padding: 0 18px;">Save</button>
+      <button id="btnConfirmCloseCancel" class="btn-secondary" style="min-height: 44px; padding: 0 16px;">Cancel</button>
+      <button id="btnConfirmCloseDiscard" class="btn-secondary" style="min-height: 44px; padding: 0 16px; color: #ef4444; border-color: rgba(239, 68, 68, 0.35);">Don't Save</button>
+      <button id="btnConfirmCloseSave" class="btn-primary" style="min-height: 44px; padding: 0 18px;">Save</button>
     </div>
+  </div>
+</div>
+
+<!-- Password Prompt Modal (Encrypted PDFs) -->
+<div id="passwordModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="passwordModalTitle">
+  <div class="modal-card modal-card-sm">
+    <div class="modal-header">
+      <div class="modal-title-group">
+        <h3 id="passwordModalTitle" class="modal-title">Password Required</h3>
+        <p id="passwordModalDocName" class="modal-subtitle">Enter password to unlock this PDF</p>
+      </div>
+      <button type="button" id="btnClosePasswordModal" class="drawer-close-btn" title="Cancel" aria-label="Close password prompt">✕</button>
+    </div>
+    <form id="passwordForm" class="modal-form">
+      <div class="form-group">
+        <label class="form-label" for="passwordInput">Document Password</label>
+        <input type="password" id="passwordInput" class="form-input" placeholder="Enter PDF password…" autofocus autocomplete="current-password">
+        <p id="passwordErrorMsg" class="password-error-msg hidden">Incorrect password. Please try again.</p>
+      </div>
+      <div class="modal-actions-row">
+        <button type="button" id="btnCancelPassword" class="btn-modal-secondary" style="min-height: 44px;">Cancel</button>
+        <button type="submit" id="btnSubmitPassword" class="btn-modal-primary" style="min-height: 44px;">Unlock PDF</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -1514,6 +1569,21 @@
                   <span class="toggle-slider"></span>
                 </div>
               </label>
+            </div>
+
+            <div class="settings-card">
+              <div class="setting-header-row">
+                <div class="toggle-text">
+                  <span class="setting-title">Pressure Response Curve</span>
+                  <span class="setting-desc">Lower values lift thin light strokes; higher values require firmer pen pressure</span>
+                </div>
+                <span id="pressureGammaVal" class="inspector-val-badge">1.00× (Linear)</span>
+              </div>
+              <div class="pressure-curve-row">
+                <input type="range" id="pressureGammaSlider" min="0.40" max="2.40" step="0.05" value="1.00" class="custom-range-slider" aria-label="Stylus pressure response gamma">
+                <canvas id="pressureCurvePreview" class="pressure-curve-preview" width="96" height="44" aria-hidden="true"></canvas>
+                <button type="button" id="btnResetPressureGamma" class="btn-secondary" style="font-size: 12px; padding: 6px 12px; min-height: 36px;">Reset</button>
+              </div>
             </div>
 
             <div class="settings-card">

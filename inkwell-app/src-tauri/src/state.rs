@@ -91,6 +91,8 @@ pub struct AppState {
     pub doc: Mutex<Option<Document>>,
     pub pdf_path: Mutex<Option<PathBuf>>,
     pub pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
+    /// Password used to unlock an encrypted PDF for the active view-only session.
+    pub pdf_password: Mutex<Option<String>>,
     /// Pristine bytes from the originally opened file. Never mutated by save
     /// cycles. Used as the base for image embedding to prevent compounding
     /// duplicate image objects across repeated saves.
@@ -141,6 +143,17 @@ pub struct AppState {
     /// Prevents spawning overlapping native "Save Changes?" quit dialogs when
     /// CloseRequested arrives repeatedly while one prompt is already visible.
     pub close_prompt_open: std::sync::atomic::AtomicBool,
+    /// Latest window size/position observed during the session; flushed on close.
+    pub window_geometry: Mutex<Option<WindowGeometry>>,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct WindowGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub maximized: bool,
 }
 
 /// Raised when the crash journal cannot be opened or written. The first
@@ -188,6 +201,7 @@ impl Default for AppState {
             doc: Mutex::new(None),
             pdf_path: Mutex::new(None),
             pdf_bytes: Mutex::new(None),
+            pdf_password: Mutex::new(None),
             original_pdf_bytes: Mutex::new(None),
             wal: Mutex::new(None),
             pdfium: Mutex::new(None),
@@ -206,6 +220,7 @@ impl Default for AppState {
             ink_locked: Mutex::new(None),
             journal_alarm: Arc::new(JournalAlarm::default()),
             close_prompt_open: std::sync::atomic::AtomicBool::new(false),
+            window_geometry: Mutex::new(None),
         }
     }
 }

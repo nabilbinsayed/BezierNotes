@@ -167,10 +167,18 @@ export function openDrawer(drawerName) {
   emit('drawerOpened', { drawer: drawerName });
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export function renderDocInfo() {
   const titleEl = $('docInfoTitle');
   if (titleEl) {
-    titleEl.textContent = state.currentDocTitle || (state.filePath ? state.filePath.split(/[\\/]/).pop() : 'Untitled.pdf');
+    titleEl.textContent = state.currentDocTitle || (state.currentDocPath ? state.currentDocPath.split(/[\\/]/).pop() : 'Untitled.pdf');
   }
 
   const statPages = $('docStatPages');
@@ -198,6 +206,48 @@ export function renderDocInfo() {
     } else {
       statDims.textContent = 'A4 Portrait';
     }
+  }
+
+  const statNotesShapes = $('docStatNotesShapes');
+  if (statNotesShapes) {
+    const shapeCount = (state.strokes || []).filter(s => !s.deleted && s.shape).length;
+    const textCount = (state.textObjects || []).filter(t => !t.deleted && (t.text || '').trim().length > 0).length;
+    const imgCount = (state.images || []).filter(im => !im.deleted && !String(im.id || '').startsWith('template_bg_') && !String(im.id || '').startsWith('img_template_bg_')).length;
+    statNotesShapes.textContent = `${shapeCount} / ${textCount}` + (imgCount > 0 ? ` (+${imgCount} img)` : '');
+  }
+
+  const pathRow = $('docInfoPathRow');
+  const pathText = $('docInfoPathText');
+  if (pathRow && pathText) {
+    if (state.currentDocPath) {
+      pathText.textContent = state.currentDocPath;
+      pathText.title = state.currentDocPath;
+      pathRow.classList.remove('hidden');
+    } else {
+      pathRow.classList.add('hidden');
+    }
+  }
+
+  const statSize = $('docStatFileSize');
+  if (ipc.getInvoke()) {
+    const gen = state.docGeneration;
+    ipc.getDocumentInfo().then(info => {
+      if (!info || state.docGeneration !== gen) return;
+      if (statSize) {
+        const ver = info.pdf_version ? ` (PDF ${info.pdf_version})` : '';
+        statSize.textContent = formatBytes(info.file_size_bytes) + ver;
+      }
+      if (statPages && typeof info.pages === 'number') {
+        statPages.textContent = String(info.pages);
+      }
+      if (pathRow && pathText && info.file_path && !state.currentDocPath) {
+        pathText.textContent = info.file_path;
+        pathText.title = info.file_path;
+        pathRow.classList.remove('hidden');
+      }
+    }).catch(() => {});
+  } else if (statSize) {
+    statSize.textContent = 'Browser Session';
   }
 
   // Update hardware telemetry badge defaults if not yet emitted
