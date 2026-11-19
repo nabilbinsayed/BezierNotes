@@ -788,10 +788,14 @@ fn arc(c: (f64, f64), from: (f64, f64), to: (f64, f64), steps: usize) -> Vec<(f6
     let a0 = (from.1 - c.1).atan2(from.0 - c.0);
     let mut a1 = (to.1 - c.1).atan2(to.0 - c.0);
     let r = (from.0 - c.0).hypot(from.1 - c.1);
-    while a1 - a0 > std::f64::consts::PI {
+    // Both caps sweep clockwise in math coords (-PI, i.e., anticlockwise in y-down
+    // canvas space) from `from` around the outward stroke tip to `to`. Keeping
+    // the angular delta in (-TAU, 0] prevents `±PI` rounding or antipodal signs
+    // from flipping a start/end semicircle inward into a bowtie.
+    while a1 > a0 {
         a1 -= std::f64::consts::TAU;
     }
-    while a1 - a0 < -std::f64::consts::PI {
+    while a1 <= a0 - std::f64::consts::TAU {
         a1 += std::f64::consts::TAU;
     }
     (1..steps)

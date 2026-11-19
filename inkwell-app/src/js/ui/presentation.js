@@ -7,6 +7,7 @@
  * ========================================================================== */
 
 import { state, $ } from '../core/state.js';
+import { commands } from '../core/commands.js';
 import * as navigation from '../workspace/navigation.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as compositor from '../render/compositor.js';
@@ -14,7 +15,7 @@ import * as compositor from '../render/compositor.js';
 let _active = false;
 let _blank = false;
 let _prevTool = 'pen';
-let _prevZoom = { zoom: 1, panX: 0, panY: 0, splitMode: false };
+let _prevZoom = { zoom: 1, panX: 0, panY: 0, splitMode: false, page: 0 };
 let _hudTimer = null;
 let _initialized = false;
 
@@ -126,6 +127,7 @@ export function enterPresentation() {
       rightZoom: vp.rightZoom,
       rightPanX: vp.rightPanX,
       rightPanY: vp.rightPanY,
+      page: typeof vp.getActivePageInView === 'function' ? vp.getActivePageInView('left') : 0,
     };
   }
 
@@ -140,8 +142,8 @@ export function enterPresentation() {
   }
 
   // Presentation is single-page by definition; leave split view temporarily.
-  if (vp && vp.splitMode && typeof window.commands !== 'undefined') {
-    window.commands.execute('view.toggleSplit');
+  if (vp && vp.splitMode) {
+    commands.execute('view.toggleSplit');
   }
 
   document.body.classList.add('presentation-mode');
@@ -178,19 +180,25 @@ export function exitPresentation() {
   try { toolManager.setTool(_prevTool || 'pen'); } catch (_) {}
 
   const vp = viewport();
+  const exitSlide = vp && typeof vp.getActivePageInView === 'function' ? vp.getActivePageInView('left') : null;
+  const saved = { ..._prevZoom };
   requestAnimationFrame(() => {
     compositor.resize();
-    if (vp) {
-      vp.zoom = _prevZoom.zoom || 1;
-      vp.panX = _prevZoom.panX || 0;
-      vp.panY = _prevZoom.panY || 0;
-      vp.rightZoom = _prevZoom.rightZoom || vp.zoom;
-      vp.rightPanX = _prevZoom.rightPanX || 0;
-      vp.rightPanY = _prevZoom.rightPanY || 0;
-      if (typeof vp.onChange === 'function') vp.onChange();
+    if (saved.splitMode && vp && !vp.splitMode) {
+      commands.execute('view.toggleSplit');
     }
-    if (_prevZoom.splitMode && vp && !vp.splitMode && typeof window.commands !== 'undefined') {
-      window.commands.execute('view.toggleSplit');
+    if (vp) {
+      vp.zoom = saved.zoom || 1;
+      vp.panX = saved.panX || 0;
+      vp.panY = saved.panY || 0;
+      vp.rightZoom = saved.rightZoom || vp.zoom;
+      vp.rightPanX = saved.rightPanX || 0;
+      vp.rightPanY = saved.rightPanY || 0;
+      if (exitSlide !== null && saved.page !== undefined && exitSlide !== saved.page) {
+        navigation.goToPage(exitSlide, 'left', vp, false);
+      } else if (typeof vp.onChange === 'function') {
+        vp.onChange();
+      }
     }
     compositor.scheduleRedrawTiles();
     compositor.scheduleRedrawAll();
@@ -259,9 +267,14 @@ export function initPresentation() {
   $('btnPresentBlank') && $('btnPresentBlank').addEventListener('click', togglePresentationBlank);
   $('btnPresentExit') && $('btnPresentExit').addEventListener('click', exitPresentation);
 
+  const wakeHud = () => { if (_active) showHud(); };
   const stage = $('stage');
   if (stage) {
-    stage.addEventListener('pointermove', () => { if (_active) showHud(); }, { passive: true });
+    stage.addEventListener('pointermove', wakeHud, { passive: true });
+  }
+  const blankOverlay = $('presentationBlank');
+  if (blankOverlay) {
+    blankOverlay.addEventListener('pointermove', wakeHud, { passive: true });
   }
 
   window.addEventListener('keydown', handlePresentationKey, true);

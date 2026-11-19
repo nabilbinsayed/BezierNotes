@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Build the pressure brush for a committed or synced stroke, keeping highlighters flat.
+pub(crate) fn stroke_brush(kind: ToolKind, base_width: f64) -> Brush {
+    Brush {
+        base_width,
+        min_ratio: if kind == ToolKind::Highlighter { 1.0 } else { 0.22 },
+        gamma: 1.0,
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn commit_stroke(
@@ -33,11 +42,7 @@ pub async fn commit_stroke(
             .as_nanos()
     };
 
-    let brush = Brush {
-        base_width,
-        min_ratio: 0.22,
-        gamma: 1.0,
-    };
+    let brush = stroke_brush(tool_kind, base_width);
 
     let raw_pts: Vec<Sample> = samples
         .into_iter()
@@ -74,11 +79,7 @@ fn frontend_stroke_to_core(fs: &FrontendStroke) -> Option<Stroke> {
         "highlighter" => ToolKind::Highlighter,
         _ => ToolKind::Pen,
     };
-    let brush = Brush {
-        base_width: fs.base_width,
-        gamma: 1.0,
-        min_ratio: if kind == ToolKind::Highlighter { 1.0 } else { 0.22 },
-    };
+    let brush = stroke_brush(kind, fs.base_width);
     let raw_samples: Vec<Sample> = fs.points.iter().map(|p| Sample {
         x: p.x,
         y: p.y,
@@ -492,4 +493,20 @@ pub async fn get_document_info(state: State<'_, AppState>) -> Result<serde_json:
         "strokes": doc.stroke_count(),
         "samples": doc.sample_count(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stroke_brush_uses_constant_width_for_highlighters_and_taper_for_pens() {
+        let hl = stroke_brush(ToolKind::Highlighter, 16.0);
+        assert_eq!(hl.min_ratio, 1.0);
+        assert_eq!(hl.base_width, 16.0);
+
+        let pen = stroke_brush(ToolKind::Pen, 2.0);
+        assert_eq!(pen.min_ratio, 0.22);
+        assert_eq!(pen.base_width, 2.0);
+    }
 }

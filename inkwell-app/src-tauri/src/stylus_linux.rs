@@ -11,8 +11,24 @@ use std::fs::{self, OpenOptions};
 use std::io::Read;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "linux"))]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::io::AsRawFd;
+
+mod posix {
+    #[repr(C)]
+    pub struct PollFd {
+        pub fd: i32,
+        pub events: i16,
+        pub revents: i16,
+    }
+    pub const POLLIN: i16 = 0x0001;
+    pub const O_NONBLOCK: i32 = 0o4000;
+
+    extern "C" {
+        pub fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+    }
+}
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
@@ -82,7 +98,24 @@ const O_NONBLOCK: i32 = 0x800; // Linux O_NONBLOCK (octal 04000)
 
 // Event constants
 #[cfg(target_os = "linux")]
+/// Combine independent rubber & barrel button flags into active stylus tool (`1 = pen, 2 = eraser`).
+pub(crate) fn resolve_stylus_tool(rubber_active: bool, stylus1_active: bool, stylus2_active: bool) -> u8 {
+    if rubber_active || stylus1_active || stylus2_active { 2 } else { 1 }
+}
+
+fn sleep_interruptible(is_running: &AtomicBool, dur: Duration) {
+    let deadline = std::time::Instant::now() + dur;
+    while is_running.load(Ordering::Relaxed) {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        thread::sleep((deadline - now).min(Duration::from_millis(200)));
+    }
+}
+
 const EV_SYN: u16 = 0x00;
+const SYN_DROPPED: u16 = 3;
 #[cfg(target_os = "linux")]
 const EV_KEY: u16 = 0x01;
 #[cfg(target_os = "linux")]
@@ -335,13 +368,17 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                         } else {
                             Duration::from_millis(500)
                         };
-                        thread::sleep(sleep_duration);
+                        sleep_interruptible(&is_running, sleep_duration);
                         continue;
                     }
                 }
 
                 let dev = active_device.as_ref().unwrap().clone();
-                let file = match OpenOptions::new().read(true).open(&dev.path) {
+                let file = match OpenOptions::new()
+                    .read(true)
+                    .custom_flags(posix::O_NONBLOCK)
+                    .open(&dev.path)
+                {
                     Ok(f) => f,
                     Err(err) => {
                         if err.kind() == std::io::ErrorKind::PermissionDenied {
@@ -354,11 +391,11 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                 permission_warned = true;
                             }
                             active_device = None;
-                            thread::sleep(Duration::from_secs(10));
+                            sleep_interruptible(&is_running, Duration::from_secs(10));
                         } else {
-                            eprintln!("[inkwell/stylus] Failed to open device {}: {err}. Retrying in 2s...", dev.path);
+                            eprintln!("[inkwell/stylus] Failed to open device {}: {err}. Retrying in 1s...", dev.path);
                             active_device = None;
-                            thread::sleep(Duration::from_millis(2000));
+                            sleep_interruptible(&is_running, Duration::from_secs(1));
                         }
                         continue;
                     }
@@ -375,6 +412,9 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                 let mut cur_x = 0i32;
                 let mut cur_y = 0i32;
                 let mut is_touch_down = false;
+                let mut rubber_active = false;
+                let mut stylus1_active = false;
+                let mut stylus2_active = false;
                 let mut cur_tool = 1u8; // 1 = pen, 2 = eraser
                 let mut state_changed = false;
 
@@ -384,6 +424,20 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                 let mut last_sent_time = std::time::Instant::now();
 
                 while is_running.load(Ordering::Relaxed) {
+                    let mut pfd = posix::PollFd { fd, events: posix::POLLIN, revents: 0 };
+                    let rc = unsafe { posix::poll(&mut pfd, 1, 250) };
+                    if rc == 0 {
+                        continue;
+                    }
+                    if rc < 0 {
+                        let err = std::io::Error::last_os_error();
+                        if err.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        eprintln!("[inkwell/stylus] Poll error on {}: {err}. Rescanning devices...", dev.path);
+                        active_device = None;
+                        break;
+                    }
                     match reader.read_exact(&mut event_buf) {
                         Ok(()) => {
                             let ev: InputEvent = unsafe { std::ptr::read_unaligned(event_buf.as_ptr() as *const InputEvent) };
@@ -402,23 +456,45 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                     }
                                     _ => {}
                                 },
-                                EV_KEY => match ev.code {
-                                    BTN_TOUCH => {
-                                        is_touch_down = ev.value != 0;
-                                        state_changed = true;
-                                    }
-                                    BTN_TOOL_RUBBER | BTN_STYLUS | BTN_STYLUS2 => {
-                                        cur_tool = if ev.value != 0 { 2 } else { 1 };
-                                        state_changed = true;
-                                    }
-                                    BTN_TOOL_PEN => {
-                                        if ev.value != 0 {
-                                            cur_tool = 1;
+                                    EV_KEY => match ev.code {
+                                        BTN_TOUCH => {
+                                            is_touch_down = ev.value != 0;
+                                            state_changed = true;
                                         }
-                                        state_changed = true;
-                                    }
+                                        BTN_TOOL_RUBBER => {
+                                            rubber_active = ev.value != 0;
+                                            cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
+                                            state_changed = true;
+                                        }
+                                        BTN_STYLUS => {
+                                            stylus1_active = ev.value != 0;
+                                            cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
+                                            state_changed = true;
+                                        }
+                                        BTN_STYLUS2 => {
+                                            stylus2_active = ev.value != 0;
+                                            cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
+                                            state_changed = true;
+                                        }
+                                        BTN_TOOL_PEN => {
+                                            if ev.value != 0 {
+                                                rubber_active = false;
+                                                cur_tool = resolve_stylus_tool(false, stylus1_active, stylus2_active);
+                                            }
+                                            state_changed = true;
+                                        }
                                     _ => {}
                                 },
+                                EV_SYN if ev.code == SYN_DROPPED => {
+                                    // Evdev queue overflowed: clear latched contact & button flags cleanly.
+                                    is_touch_down = false;
+                                    rubber_active = false;
+                                    stylus1_active = false;
+                                    stylus2_active = false;
+                                    cur_raw_pressure = 0;
+                                    cur_tool = 1;
+                                    state_changed = true;
+                                }
                                 EV_SYN if ev.code == SYN_REPORT && state_changed => {
                                     let is_now_down = is_touch_down || (cur_raw_pressure > dev.min_pressure);
 
@@ -474,6 +550,7 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                 _ => {}
                             }
                         }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
                         Err(e) => {
                             eprintln!("[inkwell/stylus] Read error on {}: {e}. Rescanning devices...", dev.path);
                             active_device = None;
@@ -540,5 +617,15 @@ mod tests {
         assert!(score_device_name("xp-pen deco mini7") >= 80);
         // Unrecognised chipsets must score below the pen-key threshold (60).
         assert!(score_device_name("hid 256c:006e") < 60);
+    }
+
+    #[test]
+    fn stylus_tool_keeps_eraser_when_barrel_releases_while_rubber_active() {
+        assert_eq!(resolve_stylus_tool(true, false, false), 2);
+        assert_eq!(resolve_stylus_tool(true, true, false), 2);
+        assert_eq!(resolve_stylus_tool(true, false, true), 2);
+        assert_eq!(resolve_stylus_tool(false, true, false), 2);
+        assert_eq!(resolve_stylus_tool(false, false, true), 2);
+        assert_eq!(resolve_stylus_tool(false, false, false), 1);
     }
 }

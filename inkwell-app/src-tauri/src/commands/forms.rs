@@ -58,13 +58,15 @@ pub(crate) fn form_dto(bytes: &[u8], pending: &std::collections::BTreeMap<String
             .filter_map(|w| {
                 let page = w.page?;
                 let b = file.page_box_at(page)?;
+                let rotate = file.page_rotate_at(page).unwrap_or(0);
+                let [x0, y0, x1, y1] = inkwell_core::pdf::pdf_rect_to_canvas(w.rect, b, rotate);
                 Some(WidgetDto {
                     page,
                     order: w.order,
-                    x: w.rect[0] - b[0],
-                    y: b[3] - w.rect[3],
-                    w: w.rect[2] - w.rect[0],
-                    h: w.rect[3] - w.rect[1],
+                    x: x0,
+                    y: y0,
+                    w: (x1 - x0).max(0.0),
+                    h: (y1 - y0).max(0.0),
                     on_state: w.on_state.clone(),
                 })
             })
@@ -133,5 +135,37 @@ mod tests {
         // /Rect [100 700 400 724] on a 792 pt tall page
         assert_eq!((w.x, w.y, w.w, w.h), (100.0, 68.0, 300.0, 24.0));
         assert_eq!(dto.fields.iter().find(|f| f.name == "size").unwrap().widgets.len(), 2);
+    }
+
+    #[test]
+    fn form_dto_maps_widget_rects_across_cropbox_and_rotate_90() {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"%PDF-1.4\n");
+        let objs = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] /Rotate 90 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /CropBox [50 40 550 760] /Annots [4 0 R] >>\nendobj\n",
+            "4 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (note) /Rect [150 240 250 340] >>\nendobj\n",
+        ];
+        let mut offsets = vec![0usize];
+        for o in &objs {
+            offsets.push(out.len());
+            out.extend_from_slice(o.as_bytes());
+        }
+        let xref_pos = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+        for off in &offsets[1..] {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n", objs.len() + 1).as_bytes());
+
+        let dto = form_dto(&out, &std::collections::BTreeMap::new());
+        assert_eq!(dto.fields.len(), 1);
+        let w = &dto.fields[0].widgets[0];
+        // Box [50 40 550 760] @ Rotate 90: canvas x = yp - lly = [200..300], canvas y = xp - llx = [100..200]
+        assert!((w.x - 200.0).abs() < 1e-6, "x={}", w.x);
+        assert!((w.y - 100.0).abs() < 1e-6, "y={}", w.y);
+        assert!((w.w - 100.0).abs() < 1e-6, "w={}", w.w);
+        assert!((w.h - 100.0).abs() < 1e-6, "h={}", w.h);
     }
 }

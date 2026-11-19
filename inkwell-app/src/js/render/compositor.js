@@ -185,11 +185,22 @@ export function redrawTiles() {
   scheduleAdjacentPrefetch();
 
   const panes = visiblePanes();
+  let allVisibleDarkTemplate = panes.length > 0;
+  let sawAnyPage = false;
   for (const pane of panes) {
     const visiblePages = _viewport.getVisiblePages(pane);
     for (const pl of visiblePages) {
+      sawAnyPage = true;
       const pi = state.pageInfos && state.pageInfos[pl.sheet];
+      if (!pi || pi.template !== 'dark') allVisibleDarkTemplate = false;
       templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane);
+    }
+  }
+  const nativeDark = sawAnyPage && allVisibleDarkTemplate ? 'true' : 'false';
+  for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
+    if (c && c.dataset) {
+      if (nativeDark === 'true') c.dataset.nativeDark = 'true';
+      else delete c.dataset.nativeDark;
     }
   }
 

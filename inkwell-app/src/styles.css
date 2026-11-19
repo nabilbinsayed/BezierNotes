@@ -1508,8 +1508,10 @@ html, body {
 }
 
 #tiles { z-index: 1; }
-#tiles.reading-mode-dark {
-  filter: invert(0.92) hue-rotate(180deg) contrast(1.05);
+#tiles.reading-mode-dark:not([data-native-dark="true"]),
+#dry.reading-mode-dark:not([data-native-dark="true"]),
+#wet.reading-mode-dark:not([data-native-dark="true"]) {
+  filter: invert(0.92) hue-rotate(180deg);
 }
 #tiles.reading-mode-sepia {
   filter: sepia(0.38) brightness(0.95) contrast(0.96);

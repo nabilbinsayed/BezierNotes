@@ -2371,6 +2371,7 @@ with sync_playwright() as pw:
     dry_cache_res = pg.evaluate("""() => {
       const vp = window.getViewport();
       vp.zoom = 1.0;
+      window.navigation.goToPage(0, 'left', vp, false);
       // Isolate the cache test from annotations left by earlier sections.
       window.state.images = [];
       window.state.textObjects = [];
@@ -4282,6 +4283,145 @@ with sync_playwright() as pw:
           w2b_res["propPopoverNoToggleRace"], f"res={w2b_res}")
     check("radial menu positions without double margin offset",
           w2b_res["radialCenteredNoDoubleOffset"], f"res={w2b_res}")
+
+    # -------------------------------------------------------------
+    # T42: Wave 3 Inking, Eraser, Text Editor, Dark Mode, Presentation & Shapes
+    # -------------------------------------------------------------
+    print("\n=== T42 Wave 3 Inking, Tools & Reading/Presentation Polish ===", flush=True)
+    w3_res = pg.evaluate("""(async () => {
+      const { commands } = await import('./js/core/commands.js');
+      const { setReadingMode } = await import('./js/ui/reading-mode.js');
+      const { getViewport } = await import('./js/app/viewport-ref.js');
+      const pres = await import('./js/ui/presentation.js');
+      const compositor = await import('./js/render/compositor.js');
+      const docOps = await import('./js/core/document.js');
+      const shapesModel = await import('./js/core/shapes-model.js');
+      const lasso = await import('./js/tools/lasso.js');
+      const vp = getViewport();
+      const wet = document.getElementById('wet');
+      const stage = document.getElementById('stage');
+      const rect = wet.getBoundingClientRect();
+      const out = {};
+
+      // 1. Stylus barrel button (button === 2, buttons === 2) starts & releases eraser cleanly
+      commands.execute('tool.pen');
+      wet.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, pointerId: 42, pointerType: 'pen', button: 2, buttons: 2,
+        clientX: rect.left + 120, clientY: rect.top + 120
+      }));
+      const erasingDown = !!window.state.isErasing;
+      wet.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, pointerId: 42, pointerType: 'pen', button: 2, buttons: 0,
+        clientX: rect.left + 120, clientY: rect.top + 120
+      }));
+      out.barrelEraserReleases = erasingDown && !window.state.isErasing;
+
+      // 2. Text editor clamps inside stage near bottom-right corner and auto-commits on tool change
+      commands.execute('tool.text');
+      const prevCount = (window.state.textObjects || []).filter(t => !t.deleted).length;
+      wet.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, pointerId: 43, pointerType: 'mouse', button: 0, buttons: 1,
+        clientX: rect.right - 6, clientY: rect.bottom - 6
+      }));
+      const ed = document.getElementById('inlineTextEditor');
+      const ta = document.getElementById('inlineTextarea');
+      const clampedX = parseFloat(ed.style.left);
+      const clampedY = parseFloat(ed.style.top);
+      ta.value = 'Wave3 auto-commit note';
+      commands.execute('tool.pen');
+      const afterCount = (window.state.textObjects || []).filter(t => !t.deleted).length;
+      out.textClampedAndAutoCommitted = ed.classList.contains('hidden')
+        && clampedX <= stage.clientWidth - 200
+        && clampedY <= stage.clientHeight - 100
+        && afterCount === prevCount + 1;
+
+      // 3. Dark reading mode filters #tiles + #dry + #wet, and suppresses inversion on native dark templates
+      const savedPageInfos = (window.state.pageInfos || []).slice();
+      setReadingMode('dark');
+      const tilesDark = document.getElementById('tiles').classList.contains('reading-mode-dark');
+      const dryDark = document.getElementById('dry').classList.contains('reading-mode-dark');
+      const wetDark = document.getElementById('wet').classList.contains('reading-mode-dark');
+      window.state.pageInfos = [{ page_index: 0, width_pt: 595, height_pt: 842, template: 'dark', canvas: true }];
+      vp.updateDocumentLayout(window.state.pageInfos);
+      compositor.redrawTiles();
+      const darkSuppressed = document.getElementById('tiles').dataset.nativeDark === 'true'
+        && document.getElementById('dry').dataset.nativeDark === 'true';
+      window.state.pageInfos = savedPageInfos;
+      vp.updateDocumentLayout(savedPageInfos);
+      compositor.redrawTiles();
+      setReadingMode('normal');
+      out.darkReadingModeConsistent = tilesDark && dryDark && wetDark && darkSuppressed
+        && !document.getElementById('tiles').dataset.nativeDark;
+
+      // 4. Presentation mode restores split view & zoom, stays on advanced slide on exit, wakes HUD on blank overlay
+      window.state.pageInfos = [
+        { page_index: 0, width_pt: 595, height_pt: 842, template: null, canvas: false },
+        { page_index: 1, width_pt: 595, height_pt: 842, template: null, canvas: false },
+      ];
+      vp.updateDocumentLayout(window.state.pageInfos);
+      if (!vp.splitMode) commands.execute('view.toggleSplit');
+      vp.zoom = 1.45; vp.panX = 22; vp.panY = -120;
+      pres.enterPresentation();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const inPresNotSplit = !vp.splitMode;
+      pres.presentationNext();
+      const blankOv = document.getElementById('presentationBlank');
+      const hudEl = document.getElementById('presentationHud');
+      pres.togglePresentationBlank();
+      hudEl.classList.add('present-hud-dim');
+      blankOv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 50, clientY: 50 }));
+      const hudWokenOnBlank = !hudEl.classList.contains('present-hud-dim');
+      pres.exitPresentation();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const splitRestored = !!vp.splitMode;
+      const zoomRestored = Math.abs(vp.zoom - 1.45) < 0.02;
+      const stayedOnPage2 = vp.getActivePageInView('left') === 1;
+      if (vp.splitMode) commands.execute('view.toggleSplit');
+      window.state.pageInfos = savedPageInfos;
+      vp.updateDocumentLayout(savedPageInfos);
+      out.presentationRoundtrip = inPresNotSplit && hudWokenOnBlank && splitRestored && zoomRestored && stayedOnPage2;
+      out.presDetail = { inPresNotSplit, hudWokenOnBlank, splitRestored, zoomRestored, stayedOnPage2, zoom: vp.zoom, page: vp.getActivePageInView('left') };
+
+      // 5. Lasso transform preserves shape descriptor and updates tight shape bbox across undo/redo
+      const shp = shapesModel.makeShapeStroke({
+        kind: 'line', sheet: 0, points: [[100, 100], [200, 100]], width: 2.0, arrowEnd: false,
+      });
+      docOps.addStroke(shp, { recordHistory: true });
+      window.state.selectedStrokes = [shp];
+      window.state.transformMode = 'move';
+      window.state.transformStartPt = [100, 100];
+      window.state.transformInitialBounds = { x0: 99, y0: 99, x1: 201, y1: 101, width: 102, height: 2 };
+      window.state.transformLastDx = 40;
+      window.state.transformLastDy = 25;
+      window.state.transformInitialStrokes = [{
+        id: shp.id, stroke: shp, sheet: 0, kind: shp.kind, rgb: shp.rgb, base_width: shp.base_width,
+        points: shp.points.map(p => ({ ...p })), bbox: [...shp.bbox], shape: JSON.parse(JSON.stringify(shp.shape))
+      }];
+      lasso.onLassoUp(null, vp);
+      const movedShapeKept = shp.shape && shp.shape.kind === 'line' && shp.bbox[0] > 130;
+      commands.execute('edit.undo');
+      const undoRestoredShape = shp.shape && shp.shape.kind === 'line' && shp.points[0].x === 100;
+      commands.execute('edit.redo');
+      const redoKeptShape = shp.shape && shp.shape.kind === 'line' && shp.points[0].x === 140;
+      out.lassoPreservesShape = movedShapeKept && undoRestoredShape && redoKeptShape;
+
+      window.state.selectedStrokes = [];
+      window.state.strokes = [];
+      window.state.textObjects = [];
+      window.state.isDirty = false;
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      return out;
+    })()""")
+    check("barrel-button eraser pointerup releases state.isErasing cleanly",
+          w3_res["barrelEraserReleases"], f"res={w3_res}")
+    check("inline text editor clamps inside stage bounds and auto-commits on tool change",
+          w3_res["textClampedAndAutoCommitted"], f"res={w3_res}")
+    check("dark reading mode filters tiles/dry/wet together and skips native dark templates",
+          w3_res["darkReadingModeConsistent"], f"res={w3_res}")
+    check("presentation mode restores split/zoom, preserves current slide, and wakes HUD over blackout",
+          w3_res["presentationRoundtrip"], f"res={w3_res}")
+    check("lasso transform preserves shape metadata and updates bbox across undo/redo",
+          w3_res["lassoPreservesShape"], f"res={w3_res}")
 
     # -------------------------------------------------------------
     # T14: Console Hygiene

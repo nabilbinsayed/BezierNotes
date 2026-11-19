@@ -9,6 +9,10 @@ import * as overlays from '../render/overlays.js';
 import * as compositor from '../render/compositor.js';
 import { noteFont } from '../core/note-font.js';
 
+function cloneShapeDesc(s) {
+  return s && s.shape ? { shape: JSON.parse(JSON.stringify(s.shape)) } : {};
+}
+
 export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
   const handle = overlays.getSelectionHandleAt(screenPt[0], screenPt[1], state, viewport, pane);
   
@@ -33,6 +37,7 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
       base_width: s.base_width || s.baseWidth || 1.6,
       points: (s.points || s._pts || []).map(p => ({ ...p })),
       bbox: s.bbox ? [...s.bbox] : null,
+      ...cloneShapeDesc(s),
     }));
     state.transformInitialImages = (state.selectedImages || []).map(img => ({
       id: img.id,
@@ -93,6 +98,7 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
         base_width: s.base_width || s.baseWidth || 1.6,
         points: (s.points || s._pts || []).map(p => ({ ...p })),
         bbox: s.bbox ? [...s.bbox] : null,
+        ...cloneShapeDesc(s),
       }));
       state.transformInitialImages = (state.selectedImages || []).map(img => ({
         id: img.id,
@@ -351,9 +357,11 @@ export function onLassoUp(e, viewport) {
       }
     }
 
-    // 2. Recompute exact bboxes for all moved strokes and invalidate _cachedPath2D
+    // 2. Recompute exact bboxes for all moved strokes/shapes and invalidate _cachedPath2D
     for (const s of (state.selectedStrokes || [])) {
-      if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+      if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
+        s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));
+      } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
         s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
       }
       s._cachedPath2D = null;
@@ -371,7 +379,8 @@ export function onLassoUp(e, viewport) {
         kind: s.kind || s.tool || 'pen',
         rgb: s.rgb || [0, 0, 0],
         base_width: s.base_width || s.baseWidth || 1.6,
-        points: s.points.map(p => ({ ...p }))
+        points: s.points.map(p => ({ ...p })),
+        ...cloneShapeDesc(s),
       })),
       finalImages: (state.selectedImages || []).map(img => ({
         id: img.id,

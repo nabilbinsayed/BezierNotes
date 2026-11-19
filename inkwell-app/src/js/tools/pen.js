@@ -214,6 +214,9 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
   resetWetChunkLayer();
+  // Pre-warm the frozen-prefix layer on pen-down so chunk #1 never stalls a pointermove.
+  const { wctx } = compositor.getContexts();
+  if (wctx && !isHighlighter) wetLayerFor(wctx);
   resetHoldSnapState();
   state.drawingPane = pane;
   state.penWarmup = 0;
@@ -421,8 +424,8 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
   const [psx, psy] = viewport.worldToScreen(pl.x, pl.y, pane);
   const z = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
 
-  // 1. Gather predicted points for zero-latency stylus tracking
-  let displayPts = rawPts;
+  // 1. Gather predicted points for zero-latency stylus tracking (kept out of rawPts copy!)
+  let predictedPts = null;
   if (rawEvent && typeof rawEvent.getPredictedEvents === 'function') {
     try {
       const preds = rawEvent.getPredictedEvents();
@@ -430,12 +433,12 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
         const stageEl = (typeof document !== 'undefined') ? document.getElementById('stage') : null;
         const r = compositor.getStageRect() || (stageEl ? stageEl.getBoundingClientRect() : null);
         if (r) {
-          const predicted = [];
+          predictedPts = [];
           const lastPt = rawPts[rawPts.length - 1];
           for (let k = 0; k < preds.length; k++) {
             const predEvt = preds[k];
             const wx = viewport.screenToWorld(predEvt.clientX - r.left, predEvt.clientY - r.top, pane);
-            predicted.push({
+            predictedPts.push({
               x: pl ? (wx[0] - pl.x) : wx[0],
               y: pl ? (wx[1] - pl.y) : wx[1],
               p: lastPt.p,
@@ -443,16 +446,10 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
               t: predEvt.timeStamp || performance.now(),
             });
           }
-          if (predicted.length > 0) {
-            displayPts = rawPts.concat(predicted);
-          }
         }
       }
     } catch (_) {}
   }
-
-  // 2. Real-time online curve smoothing for silky fluidity during active drawing
-  const renderPts = displayPts;
 
   const hasTracer = !!(window.Ink && typeof window.Ink.traceRibbonContour === 'function');
   // Highlighters are excluded: their 0.42-alpha multiply fills would double-
@@ -578,7 +575,10 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
 
     // Live tail only: the last frozen point plus every unfrozen/predicted point.
     const tailStart = Math.max(0, chunkedIndex - 1);
-    const tailPts = renderPts.slice(tailStart);
+    const tailPts = rawPts.slice(tailStart);
+    if (predictedPts && predictedPts.length) {
+      for (let i = 0; i < predictedPts.length; i++) tailPts.push(predictedPts[i]);
+    }
     if (tailPts.length) {
       wctx.beginPath();
       window.Ink.traceRibbonContour(wctx, tailPts, baseW);
@@ -588,6 +588,7 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
     return;
   }
 
+  const renderPts = (predictedPts && predictedPts.length) ? rawPts.concat(predictedPts) : rawPts;
   wctx.beginPath();
   if (hasTracer) {
     window.Ink.traceRibbonContour(wctx, renderPts, baseW);

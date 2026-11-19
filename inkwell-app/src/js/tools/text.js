@@ -10,8 +10,13 @@ import * as compositor from '../render/compositor.js';
 
 let _activeEditingObj = null;
 let _isNewNote = false;
+let _activeEditingZoom = 1.0;
 
 export function onTextToolClick(e, ptWorld, pane, viewport) {
+  if (_activeEditingObj) {
+    commitEditing();
+    return;
+  }
   const pageCoord = viewport.worldToPage(ptWorld[0], ptWorld[1]);
   const activeSheet = pageCoord.sheet;
   const pl = viewport.getPageLayout(activeSheet);
@@ -60,14 +65,24 @@ export function startEditing(textObj, viewport, pane = 'left', options = {}) {
 
   const pl = viewport.getPageLayout(textObj.sheet || 0);
   const [sx, sy] = viewport.worldToScreen(pl.x + textObj.x, pl.y + textObj.y, pane);
+  const z = (pane === 'right' && viewport.splitMode) ? (viewport.rightZoom || 1) : (viewport.zoom || 1);
+  _activeEditingZoom = Math.max(0.25, z);
 
-  editor.style.left = `${sx}px`;
-  editor.style.top = `${sy}px`;
   editor.classList.remove('hidden');
+  const stageEl = $('stage');
+  const stageW = stageEl && stageEl.clientWidth > 0 ? stageEl.clientWidth : (typeof window !== 'undefined' ? window.innerWidth : 1024);
+  const stageH = stageEl && stageEl.clientHeight > 0 ? stageEl.clientHeight : (typeof window !== 'undefined' ? window.innerHeight : 768);
+  const edW = Math.max(editor.offsetWidth || 220, 220);
+  const edH = Math.max(editor.offsetHeight || 110, 110);
+  const clampedX = Math.max(8, Math.min(Math.max(8, stageW - edW - 8), sx));
+  const clampedY = Math.max(8, Math.min(Math.max(8, stageH - edH - 8), sy));
+
+  editor.style.left = `${clampedX}px`;
+  editor.style.top = `${clampedY}px`;
 
   const fontSize = textObj.fontSize || 16;
   textarea.value = textObj.text || '';
-  textarea.style.fontSize = `${fontSize}px`;
+  textarea.style.fontSize = `${Math.round(fontSize * _activeEditingZoom * 10) / 10}px`;
   textarea.style.color = textObj.color || '#141724';
   textarea.style.fontWeight = textObj.bold ? 'bold' : 'normal';
   textarea.style.fontStyle = textObj.italic ? 'italic' : 'normal';
@@ -127,7 +142,7 @@ export function changeFontSize(delta) {
   const lbl = $('lblTextSize');
   if (lbl) lbl.textContent = `${next}pt`;
   const textarea = $('inlineTextarea');
-  if (textarea) textarea.style.fontSize = `${next}px`;
+  if (textarea) textarea.style.fontSize = `${Math.round(next * _activeEditingZoom * 10) / 10}px`;
 }
 
 export function toggleBold() {

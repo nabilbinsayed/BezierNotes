@@ -541,13 +541,17 @@ fn extract_pdf_meta(
     }
 
     // Fallback: use the shallow PdfFile reader (only works for classic-xref PDFs)
-    let n = PdfFile::open(bytes.to_vec())
-        .map(|f| f.page_count())
-        .unwrap_or(1);
-    let page_infos = (0..n)
-        .map(|i| PageInfo { page_index: i, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false })
-        .collect();
-    (page_infos, Vec::new())
+    if let Ok(file) = PdfFile::open(bytes.to_vec()) {
+        let n = file.page_count();
+        let page_infos = (0..n)
+            .map(|i| {
+                let (w, h) = file.page_size_displayed_at(i).unwrap_or((595.0, 842.0));
+                PageInfo { page_index: i, width_pt: w, height_pt: h, template: None, canvas: false }
+            })
+            .collect();
+        return (page_infos, Vec::new());
+    }
+    (vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false }], Vec::new())
 }
 
 #[cfg(test)]

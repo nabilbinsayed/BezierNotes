@@ -1,6 +1,7 @@
 import { state, emit } from '../core/state.js';
 import { latency, recordNative } from '../dev/latency.js';
 import * as ipc from '../core/ipc.js';
+import { commitEditing as commitActiveTextEditor } from './text.js';
 
 export const TOOL_NAMES = [
   'pen', 'highlighter', 'eraser', 'lasso', 'ruler', 'line', 'rect', 'ellipse', 'laser', 'text', 'textSelect', 'pan'
@@ -177,6 +178,10 @@ export function setTool(toolName, { isUserSwitch = true } = {}) {
   
   if (isUserSwitch && tool !== 'pan' && state.activeTool && state.activeTool !== 'pan' && state.activeTool !== tool) {
     state.lastActiveTool = state.activeTool;
+  }
+
+  if (state.activeTool === 'text' && tool !== 'text') {
+    commitActiveTextEditor();
   }
 
   if (state.activeTool === 'lasso' && tool !== 'lasso') {

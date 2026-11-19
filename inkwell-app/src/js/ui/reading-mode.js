@@ -16,10 +16,15 @@ export function setReadingMode(mode) {
     localStorage.setItem('inkwell.readingMode', effectiveMode);
   } catch (_) {}
 
-  const tiles = $('tiles');
-  if (tiles) {
-    tiles.classList.toggle('reading-mode-dark', effectiveMode === 'dark');
-    tiles.classList.toggle('reading-mode-sepia', effectiveMode === 'sepia');
+  const isDark = effectiveMode === 'dark';
+  const isSepia = effectiveMode === 'sepia';
+  for (const id of ['tiles', 'dry', 'wet']) {
+    const el = $(id);
+    if (!el) continue;
+    el.classList.toggle('reading-mode-dark', isDark);
+    if (id === 'tiles') {
+      el.classList.toggle('reading-mode-sepia', isSepia);
+    }
   }
 
   const select = $('selectReadingMode');

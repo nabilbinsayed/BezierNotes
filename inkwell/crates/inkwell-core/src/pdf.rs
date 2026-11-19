@@ -32,6 +32,55 @@ pub const DEFAULT_GROUP: usize = 64;
 /// Page size infinite-canvas sheets are tiled into on save (A4 portrait).
 pub const CANVAS_TILE: (f64, f64) = (595.0, 842.0);
 
+/// Convert a point `(xc, yc)` in canvas space (origin top-left of the displayed
+/// cropped page, y down) into PDF user space for `(page_box, rotate)`.
+pub fn canvas_to_pdf_pt(xc: f64, yc: f64, page_box: [f64; 4], rotate: i32) -> (f64, f64) {
+    let [llx, lly, urx, ury] = page_box;
+    match rotate.rem_euclid(360) {
+        90 => (llx + yc, lly + xc),
+        180 => (urx - xc, lly + yc),
+        270 => (urx - yc, ury - xc),
+        _ => (llx + xc, ury - yc),
+    }
+}
+
+/// Inverse of `canvas_to_pdf_pt`: PDF user space `(xp, yp)` to canvas space (y down).
+pub fn pdf_to_canvas_pt(xp: f64, yp: f64, page_box: [f64; 4], rotate: i32) -> (f64, f64) {
+    let [llx, lly, urx, ury] = page_box;
+    match rotate.rem_euclid(360) {
+        90 => (yp - lly, xp - llx),
+        180 => (urx - xp, yp - lly),
+        270 => (ury - yp, urx - xp),
+        _ => (xp - llx, ury - yp),
+    }
+}
+
+/// Map a canvas-space rectangle `[x0, y0, x1, y1]` to its bounding `/Rect` in PDF user space.
+pub fn canvas_rect_to_pdf(r: [f64; 4], page_box: [f64; 4], rotate: i32) -> [f64; 4] {
+    let (ax, ay) = canvas_to_pdf_pt(r[0], r[1], page_box, rotate);
+    let (bx, by) = canvas_to_pdf_pt(r[2], r[3], page_box, rotate);
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+}
+
+/// Map a PDF user-space `/Rect` to its bounding rectangle in canvas space `[x0, y0, x1, y1]`.
+pub fn pdf_rect_to_canvas(r: [f64; 4], page_box: [f64; 4], rotate: i32) -> [f64; 4] {
+    let (ax, ay) = pdf_to_canvas_pt(r[0], r[1], page_box, rotate);
+    let (bx, by) = pdf_to_canvas_pt(r[2], r[3], page_box, rotate);
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+}
+
+/// Returns `(cm, rect_w, rect_h)` mapping upright local box `[0..disp_w] × [0..disp_h]`
+/// into an unrotated `/AP` `/BBox [0 0 rect_w rect_h]` so it appears upright after
+/// the viewer applies `rotate` degrees clockwise to the page.
+fn upright_ap_matrix(disp_w: f64, disp_h: f64, rotate: i32) -> ([f64; 6], f64, f64) {
+    match rotate.rem_euclid(360) {
+        90 => ([0.0, 1.0, -1.0, 0.0, disp_h, 0.0], disp_h, disp_w),
+        180 => ([-1.0, 0.0, 0.0, -1.0, disp_w, disp_h], disp_w, disp_h),
+        270 => ([0.0, -1.0, 1.0, 0.0, 0.0, disp_w], disp_h, disp_w),
+        _ => ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], disp_w, disp_h),
+    }
+}
+
 /// Approximate bounds of a text note (page space), as the canvas draws it.
 fn text_bounds(t: &doc::TextObject) -> [f64; 4] {
     let lines = t.text.split('\n').count().max(1) as f64;
@@ -215,42 +264,95 @@ impl PdfFile {
         }
     }
 
-    /// The box (CropBox, else MediaBox) of the page at `index`.
+    /// The visible box of the page at `index`: `/CropBox` intersected with `/MediaBox`.
     pub fn page_box_at(&self, index: usize) -> Option<[f64; 4]> {
         self.pages.get(index).map(|n| self.page_box(*n))
     }
 
-    pub fn page_box(&self, page_num: u32) -> [f64; 4] {
-        let mut cur_obj = page_num;
-        let mut depth = 0;
+    /// Clockwise page `/Rotate` in degrees (`0 | 90 | 180 | 270`) at `index`.
+    pub fn page_rotate_at(&self, index: usize) -> Option<i32> {
+        self.pages.get(index).map(|n| self.page_rotate(*n))
+    }
 
-        while depth < 32 {
-            if let Ok(dict) = self.obj_dict(cur_obj) {
-                // Check CropBox first, then MediaBox
-                let box_ref = po::dict_get(&self.view, dict, "/CropBox")
-                    .or_else(|| po::dict_get(&self.view, dict, "/MediaBox"));
+    /// Displayed `(width, height)` in points at `index` (cropped & rotated).
+    pub fn page_size_displayed_at(&self, index: usize) -> Option<(f64, f64)> {
+        let &n = self.pages.get(index)?;
+        let b = self.page_box(n);
+        let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
+        if matches!(self.page_rotate(n), 90 | 270) {
+            Some((bh, bw))
+        } else {
+            Some((bw, bh))
+        }
+    }
 
-                if let Some(r) = box_ref {
-                    if let Some(nums) = self.resolve_rectangle(r) {
-                        let (llx, urx) = if nums[0] <= nums[2] { (nums[0], nums[2]) } else { (nums[2], nums[0]) };
-                        let (lly, ury) = if nums[1] <= nums[3] { (nums[1], nums[3]) } else { (nums[3], nums[1]) };
-                        return [llx, lly, urx, ury];
-                    }
-                }
+    /// Visible box of page object `page_obj`: inherited `/CropBox` intersected with
+    /// inherited `/MediaBox`, or A4 default.
+    pub fn page_box(&self, page_obj: u32) -> [f64; 4] {
+        let norm = |b: [f64; 4]| [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])];
+        let mut media: Option<[f64; 4]> = None;
+        let mut crop: Option<[f64; 4]> = None;
+        let mut cur_obj = page_obj;
 
-                // If not found on this node, follow /Parent up the page tree
-                if let Some(parent_ref) = po::dict_get(&self.view, dict, "/Parent") {
-                    if let Some(parent_num) = po::as_ref_num(&self.view, parent_ref) {
-                        cur_obj = parent_num;
-                        depth += 1;
-                        continue;
-                    }
-                }
+        for _ in 0..32 {
+            let Ok(dict) = self.obj_dict(cur_obj) else { break };
+            if crop.is_none() {
+                crop = po::dict_get(&self.view, dict, "/CropBox")
+                    .and_then(|r| self.resolve_rectangle(r))
+                    .map(norm);
             }
-            break;
+            if media.is_none() {
+                media = po::dict_get(&self.view, dict, "/MediaBox")
+                    .and_then(|r| self.resolve_rectangle(r))
+                    .map(norm);
+            }
+            if media.is_some() && crop.is_some() {
+                break;
+            }
+            let Some(parent_ref) = po::dict_get(&self.view, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(&self.view, parent_ref) else { break };
+            cur_obj = parent_num;
         }
 
-        [0.0, 0.0, 595.0, 842.0]
+        let m = media.unwrap_or([0.0, 0.0, 595.0, 842.0]);
+        match crop {
+            Some(c) => {
+                let inter = [c[0].max(m[0]), c[1].max(m[1]), c[2].min(m[2]), c[3].min(m[3])];
+                if inter[2] > inter[0] && inter[3] > inter[1] { inter } else { m }
+            }
+            None => m,
+        }
+    }
+
+    /// Clockwise `/Rotate` in degrees (`0`, `90`, `180`, `270`), inherited from `/Parent`.
+    pub fn page_rotate(&self, page_obj: u32) -> i32 {
+        let mut cur_obj = page_obj;
+        for _ in 0..32 {
+            let Ok(dict) = self.obj_dict(cur_obj) else { break };
+            if let Some(r) = po::dict_get(&self.view, dict, "/Rotate") {
+                let resolved = if let Some(ref_num) = po::as_ref_num(&self.view, r) {
+                    if let Some((start, _)) = self.index.find(&self.view, ref_num) {
+                        (start, po::skip_value(&self.view, start))
+                    } else {
+                        r
+                    }
+                } else {
+                    r
+                };
+                if let Some(deg) = po::as_int(&self.view, resolved) {
+                    return match deg.rem_euclid(360) as i32 {
+                        90 => 90,
+                        180 => 180,
+                        270 => 270,
+                        _ => 0,
+                    };
+                }
+            }
+            let Some(parent_ref) = po::dict_get(&self.view, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(&self.view, parent_ref) else { break };
+            cur_obj = parent_num;
+        }
+        0
     }
 
     pub fn page_height(&self, page_num: u32) -> f64 {
@@ -317,6 +419,7 @@ impl PdfFile {
             } else {
                 self.page_box(page_num)
             };
+            let prot = self.page_rotate(page_num);
 
             let strokes: Vec<&Stroke> = sheet.strokes().collect();
             let mut annots = Vec::new();
@@ -324,7 +427,7 @@ impl PdfFile {
             // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack)
             for img in &sheet.images {
                 if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
-                    if let Some(a) = self.emit_image_annot(img, pbox) {
+                    if let Some(a) = self.emit_image_annot(img, pbox, prot) {
                         annots.push(a);
                     }
                 }
@@ -333,15 +436,26 @@ impl PdfFile {
             // 2. User embedded images (below strokes so ink markup over figures remains visible)
             for img in &sheet.images {
                 if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
-                    if let Some(a) = self.emit_image_annot(img, pbox) {
+                    if let Some(a) = self.emit_image_annot(img, pbox, prot) {
                         annots.push(a);
                     }
                 }
             }
 
-            // 3. Vector ink strokes (on top of background templates and user images)
-            for chunk in strokes.chunks(group) {
-                if let Some(a) = self.emit_group(chunk, pbox) {
+            // 3. Vector ink strokes (highlighters ordered before opaque pens across all groups)
+            let mut ordered_strokes: Vec<&Stroke> = strokes
+                .iter()
+                .filter(|s| s.kind == ToolKind::Highlighter)
+                .copied()
+                .collect();
+            ordered_strokes.extend(
+                strokes
+                    .iter()
+                    .filter(|s| s.kind != ToolKind::Highlighter)
+                    .copied(),
+            );
+            for chunk in ordered_strokes.chunks(group) {
+                if let Some(a) = self.emit_group(chunk, pbox, prot) {
                     annots.push(a);
                 }
             }
@@ -349,7 +463,7 @@ impl PdfFile {
             // 4. Parametric shapes (Plan 095): native /Square, /Circle,
             //    /Line, /Polygon, /PolyLine with /AP
             for shape in &sheet.shapes {
-                if let Some(a) = self.emit_shape_annot(shape, pbox) {
+                if let Some(a) = self.emit_shape_annot(shape, pbox, prot) {
                     annots.push(a);
                 }
             }
@@ -357,7 +471,7 @@ impl PdfFile {
             // 5. Text objects / annotations (top layer)
             for txt in &sheet.text_objects {
                 if !txt.text.trim().is_empty() {
-                    if let Some(a) = self.emit_text_annot(txt, pbox) {
+                    if let Some(a) = self.emit_text_annot(txt, pbox, prot) {
                         annots.push(a);
                     }
                 }
@@ -402,7 +516,7 @@ impl PdfFile {
 
     /// One `/Ink` annotation covering `strokes`, with an `/AP` appearance stream
     /// holding their filled ribbons.
-    fn emit_group(&mut self, strokes: &[&Stroke], page_box: [f64; 4]) -> Option<u32> {
+    fn emit_group(&mut self, strokes: &[&Stroke], page_box: [f64; 4], rotate: i32) -> Option<u32> {
         let llx = page_box[0];
         let lly = page_box[1];
         let urx = page_box[2];
@@ -441,14 +555,10 @@ impl PdfFile {
                 s.rgb[0], s.rgb[1], s.rgb[2]
             );
 
-            // PDF user space: origin is bottom-left, y grows up.
-            // Canvas space: origin is top-left, y grows down.
-            // Map: x_pdf = llx + x_canvas, y_pdf = ury - y_canvas.
             for cmd in &path {
                 match cmd {
                     PathCmd::MoveTo(p) => {
-                        let xp = llx + p.0;
-                        let yp = ury - p.1;
+                        let (xp, yp) = canvas_to_pdf_pt(p.0, p.1, page_box, rotate);
                         min_x = min_x.min(xp);
                         max_x = max_x.max(xp);
                         min_y = min_y.min(yp);
@@ -456,8 +566,7 @@ impl PdfFile {
                         let _ = writeln!(content, "{} {} m", fmt_coord(xp), fmt_coord(yp));
                     }
                     PathCmd::LineTo(p) => {
-                        let xp = llx + p.0;
-                        let yp = ury - p.1;
+                        let (xp, yp) = canvas_to_pdf_pt(p.0, p.1, page_box, rotate);
                         min_x = min_x.min(xp);
                         max_x = max_x.max(xp);
                         min_y = min_y.min(yp);
@@ -465,9 +574,12 @@ impl PdfFile {
                         let _ = writeln!(content, "{} {} l", fmt_coord(xp), fmt_coord(yp));
                     }
                     PathCmd::CurveTo(c) => {
-                        for pt in c {
-                            let xp = llx + pt.0;
-                            let yp = ury - pt.1;
+                        let m = [
+                            canvas_to_pdf_pt(c[0].0, c[0].1, page_box, rotate),
+                            canvas_to_pdf_pt(c[1].0, c[1].1, page_box, rotate),
+                            canvas_to_pdf_pt(c[2].0, c[2].1, page_box, rotate),
+                        ];
+                        for (xp, yp) in m {
                             min_x = min_x.min(xp);
                             max_x = max_x.max(xp);
                             min_y = min_y.min(yp);
@@ -476,12 +588,12 @@ impl PdfFile {
                         let _ = writeln!(
                             content,
                             "{} {} {} {} {} {} c",
-                            fmt_coord(llx + c[0].0),
-                            fmt_coord(ury - c[0].1),
-                            fmt_coord(llx + c[1].0),
-                            fmt_coord(ury - c[1].1),
-                            fmt_coord(llx + c[2].0),
-                            fmt_coord(ury - c[2].1),
+                            fmt_coord(m[0].0),
+                            fmt_coord(m[0].1),
+                            fmt_coord(m[1].0),
+                            fmt_coord(m[1].1),
+                            fmt_coord(m[2].0),
+                            fmt_coord(m[2].1),
                         );
                     }
                     PathCmd::CloseSubpath => {
@@ -523,7 +635,7 @@ impl PdfFile {
             true,
         );
 
-        // /InkList: decimated centrelines converted to PDF user space (x_pdf = llx + x_canvas, y_pdf = ury - y_canvas)
+        // /InkList: decimated centrelines converted to PDF user space
         let mut inklist = String::new();
         for s in strokes {
             let is_rect = crate::ink::is_axis_aligned_rect(&s.samples).is_some();
@@ -539,8 +651,7 @@ impl PdfFile {
             };
             inklist.push('[');
             for (x, y) in centreline {
-                let x_pdf = llx + x;
-                let y_pdf = ury - y;
+                let (x_pdf, y_pdf) = canvas_to_pdf_pt(x, y, page_box, rotate);
                 inklist.push_str(&fmt_coord(x_pdf));
                 inklist.push(' ');
                 inklist.push_str(&fmt_coord(y_pdf));
@@ -572,19 +683,12 @@ impl PdfFile {
         Some(annot)
     }
 
-    fn emit_image_annot(&mut self, img: &doc::ImageObject, page_box: [f64; 4]) -> Option<u32> {
-        let llx = page_box[0];
-        let ury = page_box[3];
-
+    fn emit_image_annot(&mut self, img: &doc::ImageObject, page_box: [f64; 4], rotate: i32) -> Option<u32> {
         if img.width <= 0.0 || img.height <= 0.0 {
             return None;
         }
 
-        let x0 = llx + img.x;
-        let y0 = ury - (img.y + img.height);
-        let x1 = x0 + img.width;
-        let y1 = y0 + img.height;
-        let annot_rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        let annot_rect = canvas_rect_to_pdf([img.x, img.y, img.x + img.width, img.y + img.height], page_box, rotate);
 
         let idx = img.data_url.find("base64,")?;
         let b64 = &img.data_url[idx + 7..];
@@ -626,16 +730,26 @@ impl PdfFile {
 
         let img_xobject = self.add_stream(&img_dict, &rgb_bytes, true);
 
-        let annot_w = (x1 - x0).abs();
-        let annot_h = (y1 - y0).abs();
+        let annot_w = img.width;
+        let annot_h = img.height;
+        let ([a, b, c, d, e, f], bbox_w, bbox_h) = upright_ap_matrix(annot_w, annot_h, rotate);
         let mut form_content = Vec::new();
-        let _ = writeln!(form_content, "q\n{:.3} 0 0 {:.3} 0 0 cm\n/Im Do\nQ", annot_w, annot_h);
+        if rotate.rem_euclid(360) == 0 {
+            let _ = writeln!(form_content, "q\n{:.3} 0 0 {:.3} 0 0 cm\n/Im Do\nQ", annot_w, annot_h);
+        } else {
+            let _ = writeln!(
+                form_content,
+                "q\n{} {} {} {} {} {} cm\n{:.3} 0 0 {:.3} 0 0 cm\n/Im Do\nQ",
+                fmt_coord(a), fmt_coord(b), fmt_coord(c), fmt_coord(d), fmt_coord(e), fmt_coord(f),
+                annot_w, annot_h
+            );
+        }
 
         let ap = self.add_stream(
             &format!(
                 "/Type /XObject /Subtype /Form /BBox [0 0 {:.3} {:.3}] \
                  /Resources << /XObject << /Im {img_xobject} 0 R >> >>",
-                annot_w, annot_h
+                bbox_w, bbox_h
             ),
             &form_content,
             false,
@@ -658,10 +772,7 @@ impl PdfFile {
         Some(annot)
     }
 
-    fn emit_text_annot(&mut self, text_obj: &doc::TextObject, page_box: [f64; 4]) -> Option<u32> {
-        let llx = page_box[0];
-        let ury = page_box[3];
-
+    fn emit_text_annot(&mut self, text_obj: &doc::TextObject, page_box: [f64; 4], rotate: i32) -> Option<u32> {
         let trimmed = text_obj.text.trim();
         if trimmed.is_empty() {
             return None;
@@ -679,38 +790,55 @@ impl PdfFile {
             .fold(0.0, f64::max);
         let approx_w = text_obj.width.max(60.0).max(widest.ceil() + 1.0);
 
-        let x0 = llx + text_obj.x;
-        let y0 = ury - (text_obj.y + approx_h);
-        let x1 = x0 + approx_w;
-        let y1 = y0 + approx_h;
-        let annot_w = (x1 - x0).abs();
-        let annot_h = (y1 - y0).abs();
+        let annot_w = approx_w;
+        let annot_h = approx_h;
         // Accents on capitals, Bengali vowel signs and italic overhang reach
         // outside the line box; the canvas doesn't clip them, so neither may
         // the /BBox. Glyphs keep their line-box coordinates; only the
         // appearance (and /Rect with it) grows.
         let (pad_x, pad_y) = (0.15 * fs, 0.4 * fs);
-        let annot_rect = [x0.min(x1) - pad_x, y0.min(y1) - pad_y, x0.max(x1) + pad_x, y0.max(y1) + pad_y];
+        let annot_rect = canvas_rect_to_pdf(
+            [
+                text_obj.x - pad_x,
+                text_obj.y - pad_y,
+                text_obj.x + annot_w + pad_x,
+                text_obj.y + annot_h + pad_y,
+            ],
+            page_box,
+            rotate,
+        );
 
         let (cr, cg, cb) = parse_hex_color_rgb(&text_obj.color);
 
         // Glyph outlines, not font text: every script renders identically in
         // every reader with nothing embedded (see `text_shape`).
         let mut form_content = Vec::new();
-        let _ = writeln!(form_content, "q\n{:.3} {:.3} {:.3} rg", cr, cg, cb);
+        let _ = writeln!(form_content, "q");
+        if rotate.rem_euclid(360) != 0 {
+            let disp_w = annot_w + 2.0 * pad_x;
+            let disp_h = annot_h + 2.0 * pad_y;
+            let ([a, b, c, d, e, f], _, _) = upright_ap_matrix(disp_w, disp_h, rotate);
+            let _ = writeln!(
+                form_content,
+                "{} {} {} {} {} {} cm\n1 0 0 1 {} {} cm",
+                fmt_coord(a), fmt_coord(b), fmt_coord(c), fmt_coord(d), fmt_coord(e), fmt_coord(f),
+                fmt_coord(pad_x), fmt_coord(pad_y)
+            );
+        }
+        let _ = writeln!(form_content, "{:.3} {:.3} {:.3} rg", cr, cg, cb);
         form_content.extend_from_slice(
             text_shape::note_paths(&text_obj.text, fs, text_obj.bold, text_obj.italic, annot_h).as_bytes(),
         );
         let _ = writeln!(form_content, "f\nQ");
 
+        let bbox_str = if rotate.rem_euclid(360) == 0 {
+            format!("{:.3} {:.3} {:.3} {:.3}", -pad_x, -pad_y, annot_w + pad_x, annot_h + pad_y)
+        } else {
+            let (_, bbox_w, bbox_h) = upright_ap_matrix(annot_w + 2.0 * pad_x, annot_h + 2.0 * pad_y, rotate);
+            format!("0 0 {:.3} {:.3}", bbox_w, bbox_h)
+        };
         let ap = self.add_stream(
-            &format!(
-                "/Type /XObject /Subtype /Form /BBox [{:.3} {:.3} {:.3} {:.3}] /Resources << >>",
-                -pad_x,
-                -pad_y,
-                annot_w + pad_x,
-                annot_h + pad_y
-            ),
+            &format!("/Type /XObject /Subtype /Form /BBox [{bbox_str}] /Resources << >>"),
             &form_content,
             true,
         );
@@ -760,18 +888,20 @@ impl PdfFile {
     /// rects and ellipses that aren't axis-aligned become `/Polygon`s, since
     /// `/Square` and `/Circle` can only describe page-aligned ones. A rounded
     /// rect stays a `/Square` (its corners are in the `/AP` only).
-    fn emit_shape_annot(&mut self, s: &crate::shape::ShapeObject, page_box: [f64; 4]) -> Option<u32> {
+    fn emit_shape_annot(&mut self, s: &crate::shape::ShapeObject, page_box: [f64; 4], rotate: i32) -> Option<u32> {
         use crate::shape::{PathCmd, ShapeKind};
         if s.points.len() < 2 || !s.points.iter().flatten().all(|v| v.is_finite()) {
             return None;
         }
-        let (llx, ury) = (page_box[0], page_box[3]);
-        let pt = |q: [f64; 2]| -> [f64; 2] { [llx + q[0], ury - q[1]] };
+        let pt = |q: [f64; 2]| -> [f64; 2] {
+            let (px, py) = canvas_to_pdf_pt(q[0], q[1], page_box, rotate);
+            [px, py]
+        };
         let num = |v: f64| fmt_coord(v);
         let b = s.bbox();
         // /Rect: the drawn bounds in PDF space, a little slack for joins
         let slack = s.stroke_width.max(0.0) * 0.5 + 0.5;
-        let rect = [llx + b[0] - slack, ury - b[3] - slack, llx + b[2] + slack, ury - b[1] + slack];
+        let rect = canvas_rect_to_pdf([b[0] - slack, b[1] - slack, b[2] + slack, b[3] + slack], page_box, rotate);
 
         let width = s.stroke_width.max(0.0);
         let opacity = s.opacity.clamp(0.0, 1.0);
@@ -855,7 +985,7 @@ impl PdfFile {
             ShapeKind::Rect | ShapeKind::Ellipse if aligned.is_some() => {
                 let a = aligned.unwrap_or_default();
                 // /RD: inset from /Rect to the shape's own bounds
-                let inner = [llx + a[0], ury - a[3], llx + a[2], ury - a[1]];
+                let inner = canvas_rect_to_pdf(a, page_box, rotate);
                 let rd = [inner[0] - rect[0], inner[1] - rect[1], rect[2] - inner[2], rect[3] - inner[3]]
                     .map(|v| v.max(0.0));
                 let sub = if s.kind == ShapeKind::Rect { "/Square" } else { "/Circle" };
@@ -940,22 +1070,22 @@ impl PdfFile {
                         .iter()
                         .filter(|i| !is_template_bg_image(&i.id) && hit([i.x, i.y, i.x + i.width, i.y + i.height]))
                     {
-                        if let Some(a) = self.emit_image_annot(img, pbox) {
+                        if let Some(a) = self.emit_image_annot(img, pbox, 0) {
                             annots.push(a);
                         }
                     }
                     for chunk in strokes.chunks(group) {
-                        if let Some(a) = self.emit_group(chunk, pbox) {
+                        if let Some(a) = self.emit_group(chunk, pbox, 0) {
                             annots.push(a);
                         }
                     }
                     for s in sheet.shapes.iter().filter(|s| hit(s.bbox())) {
-                        if let Some(a) = self.emit_shape_annot(s, pbox) {
+                        if let Some(a) = self.emit_shape_annot(s, pbox, 0) {
                             annots.push(a);
                         }
                     }
                     for t in sheet.text_objects.iter().filter(|t| !t.text.trim().is_empty() && hit(text_bounds(t))) {
-                        if let Some(a) = self.emit_text_annot(t, pbox) {
+                        if let Some(a) = self.emit_text_annot(t, pbox, 0) {
                             annots.push(a);
                         }
                     }

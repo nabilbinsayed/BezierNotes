@@ -375,4 +375,48 @@ fn test_turnaround_reversal_normals_do_not_flip_or_fork() {
     }
 }
 
+#[test]
+fn round_caps_sweep_outward_across_all_quadrants_and_two_point_pens() {
+    let w = 10.0;
+    let hw = w / 2.0;
+    let s45 = std::f64::consts::FRAC_1_SQRT_2;
+    let dirs = [
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (s45, s45),
+        (-s45, -s45),
+    ];
+    for (dx, dy) in dirs {
+        let s = Stroke {
+            id: 1,
+            kind: ToolKind::Pen,
+            rgb: [0.0; 3],
+            brush: Brush { base_width: w, gamma: 1.0, min_ratio: 1.0 },
+            samples: vec![
+                Sample::new(100.0, 100.0, 1.0, 0.0),
+                Sample::new(100.0 + 40.0 * dx, 100.0 + 40.0 * dy, 1.0, 10.0),
+            ],
+        };
+        let poly = flatten_path(&ribbon_path(&s, 12), 4);
+        let start_tip = (100.0 - dx * (hw * 0.85), 100.0 - dy * (hw * 0.85));
+        let end_tip = (100.0 + 40.0 * dx + dx * (hw * 0.85), 100.0 + 40.0 * dy + dy * (hw * 0.85));
+        assert!(
+            poly.iter().any(|p| (p.0 - 100.0) * (-dx) + (p.1 - 100.0) * (-dy) > hw * 0.9),
+            "start cap must extend outward behind origin for dir ({dx}, {dy}); start_tip={start_tip:?}"
+        );
+        assert!(
+            poly.iter().any(|p| (p.0 - (100.0 + 40.0 * dx)) * dx + (p.1 - (100.0 + 40.0 * dy)) * dy > hw * 0.9),
+            "end cap must extend outward ahead of endpoint for dir ({dx}, {dy}); end_tip={end_tip:?}"
+        );
+
+        let outline = ribbon_outline(&s, 12);
+        assert!(
+            outline.iter().any(|p| (p.0 - 100.0) * (-dx) + (p.1 - 100.0) * (-dy) > hw * 0.9),
+            "ribbon_outline start cap must extend outward for dir ({dx}, {dy})"
+        );
+    }
+}
+
 

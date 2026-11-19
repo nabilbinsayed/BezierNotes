@@ -1575,3 +1575,75 @@ fn an_id_array_without_spaces_stays_a_two_element_array_after_saving() {
         "ISO 32000 /ID array must have exactly two elements, got {up_to_bracket:?}"
     );
 }
+
+#[test]
+fn cropbox_intersects_mediabox_and_rotate_inherits_across_all_quadrants() {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let objs = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] /Rotate 90 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /CropBox [-50 40 700 760] /Resources <<>> >>\nendobj\n",
+    ];
+    let mut offsets = Vec::new();
+    for obj in objs {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(obj.as_bytes());
+    }
+    let xref_off = bytes.len();
+    bytes.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for off in offsets {
+        bytes.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n").as_bytes(),
+    );
+
+    let file = PdfFile::open(bytes).unwrap();
+    let b = file.page_box_at(0).unwrap();
+    // CropBox intersected with MediaBox [0 0 600 800] -> [0, 40, 600, 760]
+    assert_eq!(b, [0.0, 40.0, 600.0, 760.0]);
+    assert_eq!(file.page_rotate_at(0), Some(90));
+    // Displayed width/height swaps at Rotate 90: (720, 600)
+    assert_eq!(file.page_size_displayed_at(0), Some((720.0, 600.0)));
+
+    for rot in [0, 90, 180, 270] {
+        let (xp, yp) = pdf::canvas_to_pdf_pt(120.5, 45.25, b, rot);
+        let (xc, yc) = pdf::pdf_to_canvas_pt(xp, yp, b, rot);
+        assert!((xc - 120.5).abs() < 1e-9 && (yc - 45.25).abs() < 1e-9, "rot {rot}: ({xc}, {yc})");
+
+        let cr = [30.0, 50.0, 180.0, 220.0];
+        let pr = pdf::canvas_rect_to_pdf(cr, b, rot);
+        let back = pdf::pdf_rect_to_canvas(pr, b, rot);
+        for k in 0..4 {
+            assert!((back[k] - cr[k]).abs() < 1e-9, "rect rot {rot}[{k}]: {} != {}", back[k], cr[k]);
+        }
+    }
+}
+
+#[test]
+fn highlighters_are_emitted_before_opaque_pens_even_across_group_chunks() {
+    let base = fixture();
+    let mut f = PdfFile::open(base.clone()).unwrap();
+    let mut doc = Document::for_pdf(1);
+    let mut ids = IdGen::seeded(0xFACE);
+    // Write a pen stroke first, then a highlighter after it. With group=1 they sit in
+    // separate /Ink annotations; the highlighter /GSm must appear before the opaque /GSn.
+    let mut pen = StrokeBuilder::new(ids.next_id(), ToolKind::Pen, [0.0, 0.0, 0.0], Brush::default(), false);
+    pen.push(100.0, 100.0, 0.7, 0.0);
+    pen.push(200.0, 100.0, 0.7, 10.0);
+    doc.push_stroke(0, pen.finish(0.0));
+
+    let mut hl = StrokeBuilder::new(ids.next_id(), ToolKind::Highlighter, [1.0, 1.0, 0.0], Brush { base_width: 14.0, min_ratio: 1.0, gamma: 1.0 }, false);
+    hl.push(100.0, 100.0, 0.5, 0.0);
+    hl.push(200.0, 100.0, 0.5, 10.0);
+    doc.push_stroke(0, hl.finish(0.0));
+
+    f.write_document(&doc, 1).unwrap();
+    let saved = f.finish();
+    let tail = &saved[base.len()..];
+    let mul_pos = inkwell_core::pdfobj::find(tail, b"/BM /Multiply", 0).expect("highlighter Multiply GState");
+    let pen_annot_pos = String::from_utf8_lossy(tail)
+        .rfind("/Subtype /Ink")
+        .expect("trailing pen /Ink annotation");
+    assert!(mul_pos < pen_annot_pos, "highlighter annotation ({mul_pos}) must precede opaque pen annotation ({pen_annot_pos})");
+}

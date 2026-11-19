@@ -190,9 +190,10 @@ export function attachPointerHandlers(wetCanvas) {
       state.isStylusActive = true;
       state.lastStylusTime = Date.now();
     } else if (e.pointerType === 'touch') {
-      const isPalm = state.isStylusActive || (Date.now() - (state.lastStylusTime || 0) < 1000);
+      const wideContact = Number(e.width) >= 25 || Number(e.height) >= 25;
+      const isPalm = state.isStylusActive || wideContact || (Date.now() - (state.lastStylusTime || 0) < 450);
       if (isPalm) {
-        // Touch rejected while stylus is in active handwriting session
+        // Touch rejected while stylus is in active handwriting session or wide palm contact
         e.preventDefault();
         return;
       }
@@ -372,19 +373,26 @@ export function attachPointerHandlers(wetCanvas) {
   }
 
   wetCanvas.addEventListener('pointerup', e => {
+    if (e.pointerType === 'pen') {
+      state.isStylusActive = false;
+      state.lastStylusTime = Date.now();
+    }
     if (e.pointerType === 'touch' && getViewport() && (getViewport().isPinching || getViewport().gestureOccurred || (getViewport().activeTouches && getViewport().activeTouches.size >= 2))) {
       cancelPendingTouchStroke();
       try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
-      return;
-    }
-    if (e.button === 2) {
-      // Right-click release: handled by contextmenu event
       return;
     }
     const tool = state.activeTool || 'pen';
 
     if (state.isErasing) {
       eraserTool.onEraserUp();
+      try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      return;
+    }
+    if (e.button === 2) {
+      try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      // Non-eraser right-click release: handled by contextmenu event
+      return;
     }
     if (tool === 'pan') {
       _panState.isDown = false;

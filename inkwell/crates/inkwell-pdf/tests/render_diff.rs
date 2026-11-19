@@ -117,13 +117,17 @@ fn render_pdfium(pdfium: &Pdfium, bytes: &[u8]) -> Gray {
     Gray { w: bw, h: bh, px }
 }
 
-fn render_gs(bytes: &[u8]) -> Gray {
+fn render_gs_with(bytes: &[u8], use_crop_box: bool) -> Gray {
     let dir = tempfile::tempdir().unwrap();
     let inp = dir.path().join("in.pdf");
     let out = dir.path().join("out.pgm");
     std::fs::write(&inp, bytes).unwrap();
-    let st = Command::new("gs")
-        .args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pgmraw", "-dFirstPage=1", "-dLastPage=1"])
+    let mut cmd = Command::new("gs");
+    cmd.args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pgmraw", "-dFirstPage=1", "-dLastPage=1"]);
+    if use_crop_box {
+        cmd.arg("-dUseCropBox");
+    }
+    let st = cmd
         .args(["-dTextAlphaBits=4", "-dGraphicsAlphaBits=4"])
         .arg(format!("-r{DPI}"))
         .arg(format!("-sOutputFile={}", out.display()))
@@ -132,6 +136,10 @@ fn render_gs(bytes: &[u8]) -> Gray {
         .expect("run gs");
     assert!(st.status.success(), "gs failed: {}", String::from_utf8_lossy(&st.stderr));
     parse_pgm(&std::fs::read(&out).unwrap())
+}
+
+fn render_gs(bytes: &[u8]) -> Gray {
+    render_gs_with(bytes, false)
 }
 
 fn parse_pgm(b: &[u8]) -> Gray {
@@ -341,5 +349,59 @@ fn canvas_tiles_show_ink_in_pdfium_and_ghostscript() {
         let g = parse_pgm(&std::fs::read(&outp).unwrap());
         let gdark = g.px.iter().filter(|v| **v < 100).count();
         assert!(gdark > 100, "Ghostscript shows no ink on tile page {page} ({gdark} px)");
+    }
+}
+
+/// Verify that `/Rotate` (90/180/270) + `/CropBox` pages align strokes, text notes,
+/// and shapes identically in both PDFium and Ghostscript (including upper-left placement).
+#[test]
+fn rotated_and_cropped_page_renders_upright_and_aligned_in_pdfium_and_ghostscript() {
+    let _pdfium_turn = PDFIUM.lock().unwrap_or_else(|e| e.into_inner());
+    let has_gs = Command::new("gs").arg("--version").output().is_ok_and(|o| o.status.success());
+    let pdfium = init_pdfium().ok();
+    let (true, Some(pdfium)) = (has_gs, pdfium) else {
+        assert!(!strict(), "rotated render diff needs gs and PDFium (BEZIER_CONFORMANCE_STRICT=1)");
+        return;
+    };
+
+    for rot in [90, 180, 270] {
+        let mut base = b"%PDF-1.4\n".to_vec();
+        let page_obj = format!(
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /CropBox [40 20 560 740] /Rotate {rot} /Resources <<>> >>\nendobj\n"
+        );
+        let objs = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            &page_obj,
+        ];
+        let mut offs = Vec::new();
+        for o in objs {
+            offs.push(base.len());
+            base.extend_from_slice(o.as_bytes());
+        }
+        let xref_pos = base.len();
+        base.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+        for off in offs {
+            base.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        base.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n").as_bytes());
+
+        let out = save(&pdfium, &base, &ink_doc(1));
+        let (pb, pa) = (render_pdfium(&pdfium, &base), render_pdfium(&pdfium, &out));
+        let (gb, ga) = (render_gs_with(&base, true), render_gs_with(&out, true));
+        assert_eq!((pa.w, pa.h), (ga.w, ga.h), "rot {rot}: PDFium vs GS CropBox size mismatch");
+        if matches!(rot, 90 | 270) {
+            assert!(pa.w > pa.h, "rot {rot} should be landscape, got {}x{}", pa.w, pa.h);
+        } else {
+            assert!(pa.h > pa.w, "rot {rot} should be portrait, got {}x{}", pa.w, pa.h);
+        }
+        let (w, h) = (pa.w, pa.h);
+        let pm = ink_mask(&pb, &pa, w, h);
+        let gm = ink_mask(&gb, &ga, w, h);
+        let (pn, gn) = (pm.iter().filter(|x| **x).count(), gm.iter().filter(|x| **x).count());
+        assert!(pn > 1500 && gn > 1500, "rot {rot}: missing ink pdfium={pn} gs={gn}");
+        let score = iou(&pm, &gm, w, h);
+        eprintln!("rot={rot}+cropped: pdfium={pn} gs={gn} agreement={score:.3}");
+        assert!(score >= MIN_IOU, "rot {rot}: renderers disagree ({score:.3} < {MIN_IOU})");
     }
 }
