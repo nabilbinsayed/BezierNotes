@@ -569,8 +569,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     const propPop = $('propPopover');
     const dockBtn = $('btnDockAddPreset');
+    const penBtn = $('btnDockPen');
+    const hiBtn = $('btnDockHighlighter');
+    const isToggleBtn = (dockBtn && dockBtn.contains(e.target))
+      || (penBtn && penBtn.contains(e.target) && state.activeTool === 'pen')
+      || (hiBtn && hiBtn.contains(e.target) && state.activeTool === 'highlighter');
     if (propPop && !propPop.classList.contains('hidden')) {
-      if (!propPop.contains(e.target) && (!dockBtn || !dockBtn.contains(e.target))) {
+      if (!propPop.contains(e.target) && !isToggleBtn) {
         toolbar.hidePropPopover();
       }
     }

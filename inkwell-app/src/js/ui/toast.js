@@ -57,18 +57,21 @@ export function showToast(message, type = 'info', { actions = [], duration = nul
   const text = String(message == null ? '' : message);
   if (!text) return null;
 
+  const effectiveDuration = duration || (actions.length ? 20000 : DEFAULT_DURATION);
+
   // Coalesce an identical toast that is still on screen instead of stacking
   // three copies of "Colour saved" when the user clicks a few slots quickly.
   const existing = actions.length ? null : Array.from(container.children).find(t => t.dataset.message === text);
   if (existing) {
     existing.classList.remove('toast-leaving');
     existing.classList.add('show');
-    armDismiss(existing, DEFAULT_DURATION);
+    armDismiss(existing, effectiveDuration);
     const bar = existing.querySelector('.toast-life');
     if (bar) {
       bar.style.animation = 'none';
       void bar.offsetWidth;
       bar.style.animation = '';
+      bar.style.animationDuration = `${effectiveDuration}ms`;
     }
     return existing;
   }
@@ -89,6 +92,7 @@ export function showToast(message, type = 'info', { actions = [], duration = nul
   label.textContent = text;
   const life = document.createElement('span');
   life.className = 'toast-life';
+  life.style.animationDuration = `${effectiveDuration}ms`;
   life.setAttribute('aria-hidden', 'true');
   toast.appendChild(label);
   if (actions.length) {
@@ -126,6 +130,6 @@ export function showToast(message, type = 'info', { actions = [], duration = nul
 
   requestAnimationFrame(() => toast.classList.add('show'));
   // A toast that asks for a decision stays long enough to make it.
-  armDismiss(toast, duration || (actions.length ? 20000 : DEFAULT_DURATION));
+  armDismiss(toast, effectiveDuration);
   return toast;
 }

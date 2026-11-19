@@ -331,7 +331,7 @@
     <!-- Top Header Bar (Frameless Drag Region) -->
     <header id="topHeader" class="top-header" data-tauri-drag-region>
       <!-- Left history & navigation controls -->
-      <div class="header-left">
+      <div class="header-left" data-tauri-drag-region>
         <button id="btnNavBack" class="header-icon-btn" title="Back in navigation history" aria-label="Back">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
         </button>
@@ -349,13 +349,13 @@
       </div>
 
       <!-- Document Multi-Tab Strip -->
-      <div id="tabBar" class="tab-bar">
-        <div id="tabList" class="tab-list"></div>
+      <div id="tabBar" class="tab-bar" data-tauri-drag-region>
+        <div id="tabList" class="tab-list" data-tauri-drag-region></div>
         <button id="btnNewTab" class="tab-add-btn" title="Open new document / tab (Ctrl+N)" aria-label="New tab">+</button>
       </div>
 
       <!-- Center: First-Class Page Navigation Suite -->
-      <div class="header-center">
+      <div class="header-center" data-tauri-drag-region>
         <div id="pageNavCluster" class="page-nav-cluster">
           <button id="btnHeaderPrevPage" class="nav-cluster-btn" title="Previous Page (Left Arrow / PageUp)" aria-label="Previous page">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m15 18-6-6 6-6"/></svg>
@@ -405,7 +405,7 @@
       </div>
 
       <!-- Right Action Tools -->
-      <div class="header-right">
+      <div class="header-right" data-tauri-drag-region>
         <button id="btnHeaderSave" class="header-icon-btn" title="Save Document (Ctrl+S)" aria-label="Save PDF">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         </button>
@@ -1390,7 +1390,7 @@
 </div>
 
 <!-- Confirm Close / Unsaved Changes Modal -->
-<div id="confirmCloseModal" class="modal-backdrop hidden" aria-modal="true" role="dialog" aria-labelledby="confirmCloseTitle">
+<div id="confirmCloseModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="confirmCloseTitle">
   <div class="modal-card">
     <div class="modal-header">
       <h3 id="confirmCloseTitle">Save changes before closing?</h3>
@@ -1407,7 +1407,7 @@
 </div>
 
 <!-- Confirm Delete Page Modal -->
-<div id="confirmDeletePageModal" class="modal-backdrop hidden" aria-modal="true" role="dialog" aria-labelledby="confirmDeletePageTitle">
+<div id="confirmDeletePageModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="confirmDeletePageTitle">
   <div class="modal-card modal-card-sm">
     <div class="modal-header">
       <h3 id="confirmDeletePageTitle">Delete Page</h3>

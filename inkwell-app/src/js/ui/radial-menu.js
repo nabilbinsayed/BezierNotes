@@ -12,7 +12,7 @@ export function showRadialMenu(screenX, screenY) {
   const menu = $('radialMenu');
   if (!menu) return;
 
-  const menuSize = 180;
+  const menuSize = 240;
   const x = Math.max(10, Math.min(window.innerWidth - menuSize - 10, screenX - menuSize / 2));
   const y = Math.max(10, Math.min(window.innerHeight - menuSize - 10, screenY - menuSize / 2));
 

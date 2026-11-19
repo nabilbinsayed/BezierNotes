@@ -7,9 +7,12 @@ import * as ipc from '../core/ipc.js';
 
 export const TILE_PT = 512;
 export const TILE_CACHE_MAX = 200;
+export const THUMB_CACHE_MAX = 80;
 
 const tileCache = new Map();
 const tilesPending = new Map();
+const thumbCache = new Map();
+const thumbPending = new Map();
 let tileRenderError = null;
 let _cacheGeneration = 0;
 
@@ -21,31 +24,44 @@ export function getLastTileError() {
   return tileRenderError;
 }
 
-export function evictTileCache() {
-  if (tileCache.size <= TILE_CACHE_MAX) return;
-  let count = tileCache.size - TILE_CACHE_MAX;
-  for (const [key, val] of tileCache.entries()) {
+function evictMapCache(cacheMap, maxEntries) {
+  if (cacheMap.size <= maxEntries) return;
+  let count = cacheMap.size - maxEntries;
+  for (const [key, val] of cacheMap.entries()) {
     if (count-- <= 0) break;
     if (val && val._bitmap && typeof val._bitmap.close === 'function') {
       val._bitmap.close();
     } else if (val && typeof val.close === 'function') {
       val.close();
     }
-    tileCache.delete(key);
+    cacheMap.delete(key);
   }
 }
 
-export function clearTileCache() {
-  _cacheGeneration += 1;
-  for (const val of tileCache.values()) {
+export function evictTileCache() {
+  evictMapCache(tileCache, TILE_CACHE_MAX);
+}
+
+function clearBitmapMap(cacheMap, pendingMap) {
+  for (const val of cacheMap.values()) {
     if (val && val._bitmap && typeof val._bitmap.close === 'function') {
       val._bitmap.close();
     } else if (val && typeof val.close === 'function') {
       val.close();
     }
   }
-  tileCache.clear();
-  tilesPending.clear();
+  cacheMap.clear();
+  pendingMap.clear();
+}
+
+export function clearThumbnailCache() {
+  clearBitmapMap(thumbCache, thumbPending);
+}
+
+export function clearTileCache() {
+  _cacheGeneration += 1;
+  clearBitmapMap(tileCache, tilesPending);
+  clearBitmapMap(thumbCache, thumbPending);
 }
 
 export function tileGridForRect(rx0, ry0, rx1, ry1) {
@@ -86,15 +102,15 @@ export function findCachedTileFallback(sheetIdx, tr) {
   return null;
 }
 
-export async function fetchTile(page, rect, px) {
+function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries) {
   const key = `${page}:${rect.join(',')}:${px}`;
-  if (tileCache.has(key)) {
-    const val = tileCache.get(key);
-    tileCache.delete(key);
-    tileCache.set(key, val);
-    return { key, data: val };
+  if (cacheMap.has(key)) {
+    const val = cacheMap.get(key);
+    cacheMap.delete(key);
+    cacheMap.set(key, val);
+    return Promise.resolve({ key, data: val });
   }
-  if (tilesPending.has(key)) return tilesPending.get(key);
+  if (pendingMap.has(key)) return pendingMap.get(key);
 
   const generation = _cacheGeneration;
   const task = (async () => {
@@ -149,7 +165,8 @@ export async function fetchTile(page, rect, px) {
         if (bitmap && typeof bitmap.close === 'function') bitmap.close();
         return null;
       }
-      tileCache.set(key, bitmap);
+      cacheMap.set(key, bitmap);
+      evictMapCache(cacheMap, maxEntries);
       tileRenderError = null;
       return { key, data: bitmap };
     } catch (err) {
@@ -158,12 +175,20 @@ export async function fetchTile(page, rect, px) {
       if (generation === _cacheGeneration) tileRenderError = msg;
       return null;
     } finally {
-      if (tilesPending.get(key) === task) tilesPending.delete(key);
+      if (pendingMap.get(key) === task) pendingMap.delete(key);
     }
   })();
 
-  tilesPending.set(key, task);
+  pendingMap.set(key, task);
   return task;
+}
+
+export async function fetchTile(page, rect, px) {
+  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX);
+}
+
+export async function fetchThumbnailTile(page, pw, ph, px) {
+  return fetchCachedTileInto(page, [0, 0, pw, ph], px, thumbCache, thumbPending, THUMB_CACHE_MAX);
 }
 
 /**

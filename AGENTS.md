@@ -28,7 +28,7 @@ Read this before making changes to the InkWell codebase.
 
 | Scope / Target | Command | Expected Outcome |
 |---|---|---|
-| Desktop App Smoke Test | `cd inkwell-app; py -3 test_app_smoke.py` | exit 0, all 216 checks pass |
+| Desktop App Smoke Test | `cd inkwell-app; py -3 test_app_smoke.py` | exit 0, all 221 checks pass |
 | Rust Workspace Tests | `cd inkwell; cargo test --workspace -- --test-threads=1` | exit 0, all 192 tests (+ 1 doc-test) pass (incl. Plan 087 conformance, golden, round-trip property and render-diff suites, Plan 091 `sync_meta` with the pre-091 fixtures in `inkwell/fixtures/v1/`, and Plan 092 `merge_prop`: CRDT laws and two-device file merges) |
 | Rust Clippy | `cd inkwell; cargo clippy --all-targets` | zero warnings |
 | App Crate Tests & Clippy | `cargo test -p inkwell-app; cargo clippy -p inkwell-app --all-targets -- -D warnings` (repo root) | 59 tests pass; zero warnings |

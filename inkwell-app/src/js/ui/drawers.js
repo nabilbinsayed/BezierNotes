@@ -474,22 +474,29 @@ async function handleReorderPage(fromIdx, toIdx) {
 let _thumbObserver = null;
 let _thumbQueue = new Map();
 let _thumbFrame = null;
+const MAX_RENDERED_THUMBS = 48;
+const _visibleThumbs = new Set();
+const _renderedThumbCards = new Map(); // idx -> card
 
-function countAnnotationsOnPage(pageIndex) {
-  let n = 0;
+function computeAnnotationCountsBySheet() {
+  const counts = new Map();
+  const bump = sheet => {
+    const s = sheet || 0;
+    counts.set(s, (counts.get(s) || 0) + 1);
+  };
   for (const s of state.strokes || []) {
-    if (!s.deleted && (s.sheet || 0) === pageIndex) n++;
+    if (!s.deleted) bump(s.sheet);
   }
   for (const t of state.textObjects || []) {
-    if (!t.deleted && (t.sheet || 0) === pageIndex) n++;
+    if (!t.deleted) bump(t.sheet);
   }
   for (const im of state.images || []) {
-    if (im.deleted || (im.sheet || 0) !== pageIndex) continue;
+    if (im.deleted) continue;
     const id = String(im.id || '');
     if (id.startsWith('template_bg_') || id.startsWith('img_template_bg_')) continue;
-    n++;
+    bump(im.sheet);
   }
-  return n;
+  return counts;
 }
 
 export async function drawThumbnailCanvas(canvas, idx, pi) {
@@ -522,7 +529,7 @@ export async function drawThumbnailCanvas(canvas, idx, pi) {
     try {
       const baseSpan = (pw <= 512 && ph <= 512) ? 512 : Math.max(pw, ph);
       const px = Math.round((thumbW / pw) * baseSpan);   // backend output width = pw*px/baseSpan = thumbW
-      const res = await tiles.fetchTile(idx, [0, 0, pw, ph], px);
+      const res = await tiles.fetchThumbnailTile(idx, pw, ph, px);
       const isDetachedFromDom = canvas.parentElement && !canvas.isConnected;
       if (!isDetachedFromDom && res && res.data) {
         ctx.drawImage(res.data, 0, 0, thumbW, thumbH);
@@ -604,11 +611,32 @@ export async function drawThumbnailCanvas(canvas, idx, pi) {
   }
 }
 
+function pruneRenderedThumbnails() {
+  if (_renderedThumbCards.size <= MAX_RENDERED_THUMBS) return;
+  for (const [oldIdx, oldCard] of _renderedThumbCards) {
+    if (_renderedThumbCards.size <= MAX_RENDERED_THUMBS) break;
+    if (_visibleThumbs.has(oldIdx)) continue;
+    _renderedThumbCards.delete(oldIdx);
+    const oldCanvas = oldCard && oldCard.querySelector ? oldCard.querySelector('canvas.thumb-canvas') : null;
+    if (oldCanvas) {
+      const octx = oldCanvas.getContext('2d');
+      if (octx) octx.clearRect(0, 0, oldCanvas.width, oldCanvas.height);
+    }
+    if (oldCard) {
+      oldCard.classList.remove('thumb-rendered');
+      if (_thumbObserver && oldCard.isConnected) _thumbObserver.observe(oldCard);
+    }
+  }
+}
+
 async function paintThumbJob(job) {
   if (!job || !job.card || !job.card.isConnected) return;
   await drawThumbnailCanvas(job.canvas, job.idx, job.pi);
   if (job.card && job.card.isConnected) {
     job.card.classList.add('thumb-rendered');
+    _renderedThumbCards.delete(job.idx);
+    _renderedThumbCards.set(job.idx, job.card);
+    pruneRenderedThumbnails();
   }
 }
 
@@ -644,12 +672,13 @@ function queueThumbnail(card, canvas, idx, pi, immediate = false) {
 export function refreshThumbnailBadges() {
   const grid = $('thumbnailGrid');
   if (!grid) return;
+  const countsBySheet = computeAnnotationCountsBySheet();
   grid.querySelectorAll('.thumb-card').forEach(card => {
     const idx = parseInt(card.getAttribute('data-page'), 10);
     if (Number.isNaN(idx)) return;
     const badge = card.querySelector('.thumb-anno-count');
     if (!badge) return;
-    const n = countAnnotationsOnPage(idx);
+    const n = countsBySheet.get(idx) || 0;
     badge.textContent = n > 99 ? '99+' : String(n);
     badge.classList.toggle('hidden', n === 0);
   });
@@ -680,26 +709,36 @@ export function renderThumbnails() {
     _thumbObserver = null;
   }
   _thumbQueue.clear();
+  _visibleThumbs.clear();
+  _renderedThumbCards.clear();
 
   grid.innerHTML = '';
   const pageCount = state.pageInfos.length;
+  const countsBySheet = computeAnnotationCountsBySheet();
   const railBadge = $('badgeThumbnails');
   if (railBadge) railBadge.textContent = String(pageCount);
 
+  const scrollRoot = grid.closest('.drawer-content');
+  const observerRoot = (scrollRoot && scrollRoot.clientHeight > 0) ? scrollRoot : null;
   const observer = (typeof IntersectionObserver === 'function')
     ? new IntersectionObserver(entries => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
           const card = entry.target;
           const idx = parseInt(card.getAttribute('data-page'), 10);
-          const canvas = card.querySelector('canvas.thumb-canvas');
-          const pi = state.pageInfos[idx];
-          if (canvas && pi && !card.classList.contains('thumb-rendered')) {
-            queueThumbnail(card, canvas, idx, pi, false);
+          if (entry.isIntersecting) {
+            _visibleThumbs.add(idx);
+            const canvas = card.querySelector('canvas.thumb-canvas');
+            const pi = state.pageInfos[idx];
+            if (canvas && pi && !card.classList.contains('thumb-rendered')) {
+              queueThumbnail(card, canvas, idx, pi, false);
+            }
+          } else {
+            _visibleThumbs.delete(idx);
+            const pi = state.pageInfos[idx];
+            _thumbQueue.delete(`${idx}:${pi && pi.width_pt}:${pi && pi.height_pt}`);
           }
-          observer.unobserve(card);
         }
-      }, { rootMargin: '260px 0px' })
+      }, { root: observerRoot, rootMargin: '260px 0px' })
     : null;
   _thumbObserver = observer;
 
@@ -767,7 +806,7 @@ export function renderThumbnails() {
     // Annotation count badge
     const annoBadge = document.createElement('span');
     annoBadge.className = 'thumb-anno-count hidden';
-    const annoCount = countAnnotationsOnPage(idx);
+    const annoCount = countsBySheet.get(idx) || 0;
     annoBadge.textContent = annoCount > 99 ? '99+' : String(annoCount);
     annoBadge.classList.toggle('hidden', annoCount === 0);
     card.appendChild(annoBadge);
@@ -839,8 +878,14 @@ export function renderThumbnails() {
 
     grid.appendChild(card);
 
-    if (observer) observer.observe(card);
-    queueThumbnail(card, canvas, idx, pi, idx < 2);
+    if (observer) {
+      observer.observe(card);
+      if (idx === (state.leftSheet || 0) || idx === 0) {
+        queueThumbnail(card, canvas, idx, pi, true);
+      }
+    } else {
+      queueThumbnail(card, canvas, idx, pi, idx < 2);
+    }
   });
 
   // Keep the active page visible when the drawer opens on a deep page.

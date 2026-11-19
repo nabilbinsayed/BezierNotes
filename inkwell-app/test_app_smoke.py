@@ -4181,6 +4181,109 @@ with sync_playwright() as pw:
           w2a_res["splitPaneDragLocked"], f"res={w2a_res}")
 
     # -------------------------------------------------------------
+    # T41: Wave 2B UI Polish, Thumbnails Cache, Filter+Search & Overlays
+    # -------------------------------------------------------------
+    print("\n=== T41 Wave 2B Thumbnails, Filter+Search, Popover & CSS Polish ===", flush=True)
+    w2b_res = pg.evaluate("""(async () => {
+      const loading = await import('./js/app/document-loading.js');
+      const drawers = await import('./js/ui/drawers.js');
+      const tiles = await import('./js/render/tiles.js');
+      const anno = await import('./js/workspace/annotations.js');
+      const toast = await import('./js/ui/toast.js');
+      const rm = await import('./js/ui/radial-menu.js');
+      const { commands } = await import('./js/core/commands.js');
+      const out = {};
+
+      // 1. Large-doc thumbnails use separate thumbCache & do not pollute stage tileCache or queue all 80 pages
+      const pages80 = Array.from({ length: 80 }, (_, i) => ({ page_index: i, width_pt: 595, height_pt: 842 }));
+      loading.handlePdfLoadResult('big80.pdf', '/tmp/big80.pdf', {
+        page_infos: pages80,
+        loaded_strokes: [], loaded_images: [], outline: [], bookmarks: [], sidecar_state: 'absent',
+        loaded_texts: [
+          { id: 'n1', sheet: 0, x: 20, y: 20, text: 'Alpha Note Target', color: '#111', deleted: false },
+          { id: 'n2', sheet: 1, x: 20, y: 60, text: 'Beta Other Note', color: '#111', deleted: false },
+        ],
+      });
+      await new Promise(r => setTimeout(r, 120));
+      const stageCacheBeforeThumbs = tiles.getTileCacheSize();
+      drawers.openDrawer('thumbnails');
+      await new Promise(r => setTimeout(r, 350));
+      const renderedCount80 = document.querySelectorAll('#thumbnailGrid .thumb-card.thumb-rendered').length;
+      out.thumbsDoNotPolluteStageCache = tiles.getTileCacheSize() === stageCacheBeforeThumbs && renderedCount80 >= 1 && renderedCount80 < 30;
+      drawers.closeDrawer();
+
+      // 2. Annotation review category filter + search combine cleanly
+      drawers.openDrawer('annotations');
+      window.documentOps.addStroke({
+        id: 's_alpha', kind: 'pen', rgb: [0, 0, 0], base_width: 2, sheet: 0, label: 'Alpha',
+        points: [{ x: 10, y: 10, p: 0.5 }, { x: 20, y: 20, p: 0.5 }],
+      });
+      const noteChip = document.querySelector('#annotationFilterChips .annotation-filter-chip[data-filter="note"]');
+      const searchIn = document.getElementById('annotationSearchInput');
+      if (noteChip) noteChip.click();
+      if (searchIn) {
+        searchIn.value = 'Alpha';
+        searchIn.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await new Promise(r => setTimeout(r, 150));
+      const combined = anno.collectAnnotations();
+      out.annotationFilterPlusSearch = combined.length === 1 && combined[0].id === 'n1';
+      anno.resetAnnotationsView();
+      drawers.closeDrawer();
+
+      // 3. Modals use .modal-overlay, .btn-primary has styled fill, toast life-bar matches custom/action duration
+      const delModal = document.getElementById('confirmDeletePageModal');
+      const closeModal = document.getElementById('confirmCloseModal');
+      const btnMerge = document.getElementById('btnMergeExternal');
+      const modalZ = parseInt(getComputedStyle(delModal).zIndex || '0', 10);
+      const selPopZ = parseInt(getComputedStyle(document.getElementById('textSelectionPopover')).zIndex || '0', 10);
+      const toastEl = toast.showToast('Action duration check', 'info', { actions: [{ label: 'Ok', onClick: () => {} }] });
+      const lifeEl = toastEl ? toastEl.querySelector('.toast-life') : null;
+      const lifeDur = lifeEl ? lifeEl.style.animationDuration : '';
+      const toastZ = parseInt(getComputedStyle(document.getElementById('toastContainer')).zIndex || '0', 10);
+      if (toastEl) toastEl.remove();
+      out.cssTokensAndZOrder = !!delModal?.classList.contains('modal-overlay')
+        && !!closeModal?.classList.contains('modal-overlay')
+        && getComputedStyle(btnMerge).backgroundColor !== 'rgba(0, 0, 0, 0)'
+        && modalZ > selPopZ && toastZ > modalZ
+        && lifeDur === '20000ms';
+
+      // 4. #propPopover toggle race: clicking active pen button closes open popover cleanly (no close+reopen bounce)
+      commands.execute('tool.pen');
+      document.getElementById('btnDockAddPreset').click();
+      const popOpenBefore = !document.getElementById('propPopover').classList.contains('hidden');
+      const penBtn = document.getElementById('btnDockPen');
+      penBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      penBtn.click();
+      const popClosedAfter = document.getElementById('propPopover').classList.contains('hidden');
+      out.propPopoverNoToggleRace = popOpenBefore && popClosedAfter;
+
+      // 5. Radial menu centers without negative double-offset margin
+      rm.showRadialMenu(500, 400);
+      const rMenu = document.getElementById('radialMenu');
+      const rStyle = getComputedStyle(rMenu);
+      out.radialCenteredNoDoubleOffset = rStyle.marginLeft === '0px' && rStyle.marginTop === '0px'
+        && parseFloat(rMenu.style.left) === 380 && parseFloat(rMenu.style.top) === 280;
+      rm.hideRadialMenu();
+
+      window.state.isDirty = false;
+      window.state.strokes = [];
+      window.state.textObjects = [];
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      return out;
+    })()""")
+    check("large-doc thumbnails use separate cache and defer offscreen rendering",
+          w2b_res["thumbsDoNotPolluteStageCache"], f"res={w2b_res}")
+    check("annotation review combines category filter and search query",
+          w2b_res["annotationFilterPlusSearch"], f"res={w2b_res}")
+    check("confirm modals share .modal-overlay, .btn-primary is styled, z-index scale and toast life duration match",
+          w2b_res["cssTokensAndZOrder"], f"res={w2b_res}")
+    check("#propPopover toggles closed cleanly when clicking active tool dock button",
+          w2b_res["propPopoverNoToggleRace"], f"res={w2b_res}")
+    check("radial menu positions without double margin offset",
+          w2b_res["radialCenteredNoDoubleOffset"], f"res={w2b_res}")
+
+    # -------------------------------------------------------------
     # T14: Console Hygiene
     # -------------------------------------------------------------
     print("\n=== T14 Console Hygiene ===", flush=True)

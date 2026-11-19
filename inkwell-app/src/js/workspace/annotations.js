@@ -187,14 +187,14 @@ function collectAllAnnotations() {
 }
 
 export function collectAnnotations() {
-  const items = collectAllAnnotations();
+  let items = collectAllAnnotations();
 
   if (_filter !== 'all') {
     const wanted = _filter === 'ink' ? ['ink']
       : _filter === 'markup' ? ['markup']
         : _filter === 'note' ? ['note']
           : _filter === 'image' ? ['image'] : [];
-    if (wanted.length) return items.filter(item => wanted.includes(item.category));
+    if (wanted.length) items = items.filter(item => wanted.includes(item.category));
   }
   if (!_query) return items;
   const q = _query.toLowerCase();
