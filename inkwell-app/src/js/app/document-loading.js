@@ -59,6 +59,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     strokes: liveStrokes || loadedStrokes,
     images: liveImages || loadedImages,
     textObjects: liveTexts || loadedTexts,
+    outline,
     bookmarks: liveBookmarks || bookmarks,
   });
 
@@ -88,6 +89,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   navigation.goToPage(0, 'left', getViewport(), false);
   scrollbar.updateDocScrollbar(getViewport());
   drawers.renderOutline();
+  drawers.resetSearchUI();
   drawers.renderBookmarks();
   annotations.resetAnnotationsView();
   const pageBadge = $('badgeThumbnails');

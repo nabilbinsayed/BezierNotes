@@ -19,36 +19,49 @@ export function resetNavHistory() {
   }
 }
 
-export function pushNav(sheet) {
-  if (_navIndex >= 0 && _navHistory[_navIndex] === sheet) return;
+export function getTargetPane(viewport = null) {
+  const split = viewport ? !!viewport.splitMode : !!state.splitMode;
+  return (split && (state.activePane === 'right' || state.drawingPane === 'right')) ? 'right' : 'left';
+}
+
+export function pushNav(sheet, pane = 'left') {
+  const targetPane = pane === 'right' ? 'right' : 'left';
+  const cur = _navHistory[_navIndex];
+  if (_navIndex >= 0 && cur && cur.sheet === sheet && cur.pane === targetPane) return;
   if (_navIndex < _navHistory.length - 1) {
     _navHistory.splice(_navIndex + 1);
   }
-  _navHistory.push(sheet);
+  _navHistory.push({ sheet, pane: targetPane });
   _navIndex = _navHistory.length - 1;
 }
 
 export function navBack(viewport) {
   if (_navIndex > 0 && viewport) {
     _navIndex--;
-    goToPage(_navHistory[_navIndex], 'left', viewport, false);
+    const entry = _navHistory[_navIndex];
+    const sheet = typeof entry === 'number' ? entry : entry.sheet;
+    const pane = (typeof entry === 'object' && entry.pane === 'right' && viewport.splitMode) ? 'right' : 'left';
+    goToPage(sheet, pane, viewport, false);
   }
 }
 
 export function navForward(viewport) {
   if (_navIndex < _navHistory.length - 1 && viewport) {
     _navIndex++;
-    goToPage(_navHistory[_navIndex], 'left', viewport, false);
+    const entry = _navHistory[_navIndex];
+    const sheet = typeof entry === 'number' ? entry : entry.sheet;
+    const pane = (typeof entry === 'object' && entry.pane === 'right' && viewport.splitMode) ? 'right' : 'left';
+    goToPage(sheet, pane, viewport, false);
   }
 }
 
 export function goToPage(pageIdx, pane = 'left', viewport = null, recordNav = true) {
   if (!state.pageInfos || pageIdx < 0 || pageIdx >= state.pageInfos.length) return;
-  if (recordNav && (pane !== 'right' || !viewport || !viewport.splitMode)) {
-    pushNav(pageIdx);
-  }
-
   const isRight = pane === 'right' && viewport && viewport.splitMode;
+  const resolvedPane = isRight ? 'right' : 'left';
+  if (recordNav) {
+    pushNav(pageIdx, resolvedPane);
+  }
   if (isRight) {
     state.rightSheet = pageIdx;
   } else {
@@ -85,38 +98,46 @@ export function fitPageInPanes(viewport, stageRect, piLeft = state.pageInfos[sta
     const availRightW = Math.max(100, rightW - margin);
     const availH = Math.max(100, stageH - margin);
 
-    const fitZoomLeft = Math.max(0.2, Math.min(4.0, Math.min(availLeftW / maxW, availH / (piLeft.height_pt || 842.0))));
-    const fitZoomRight = Math.max(0.2, Math.min(4.0, Math.min(availRightW / maxW, availH / (piRight.height_pt || 842.0))));
+    const leftPageW = (piLeft && piLeft.width_pt) || maxW;
+    const rightPageW = (piRight && piRight.width_pt) || maxW;
+    const fitZoomLeft = Math.max(0.2, Math.min(4.0, Math.min(availLeftW / leftPageW, availH / (piLeft.height_pt || 842.0))));
+    const fitZoomRight = Math.max(0.2, Math.min(4.0, Math.min(availRightW / rightPageW, availH / (piRight.height_pt || 842.0))));
 
     const layoutLeft = viewport.getPageLayout(state.leftSheet || 0);
     const layoutRight = viewport.getPageLayout(state.rightSheet || 0);
+    const centerPanX = (paneOffset, paneW, layout, fallbackW, z) => {
+      const lx = layout ? layout.x : 0;
+      const lw = layout ? layout.width : fallbackW;
+      return Math.round(paneOffset + paneW / 2 - (lx + lw / 2) * z);
+    };
 
     if (targetPane === 'left') {
       viewport.zoom = fitZoomLeft;
-      viewport.panX = Math.round((leftW - maxW * fitZoomLeft) / 2);
+      viewport.panX = centerPanX(0, leftW, layoutLeft, leftPageW, fitZoomLeft);
       viewport.panY = Math.round(-(layoutLeft ? layoutLeft.y : 0) * fitZoomLeft + 30);
     } else if (targetPane === 'right') {
       viewport.rightZoom = fitZoomRight;
-      viewport.rightPanX = Math.round(leftW + (rightW - maxW * fitZoomRight) / 2);
+      viewport.rightPanX = centerPanX(leftW, rightW, layoutRight, rightPageW, fitZoomRight);
       viewport.rightPanY = Math.round(-(layoutRight ? layoutRight.y : 0) * fitZoomRight + 30);
     } else {
       const fitZoom = Math.min(fitZoomLeft, fitZoomRight);
       viewport.zoom = fitZoom;
       viewport.rightZoom = fitZoom;
 
-      viewport.panX = Math.round((leftW - maxW * fitZoom) / 2);
+      viewport.panX = centerPanX(0, leftW, layoutLeft, leftPageW, fitZoom);
       viewport.panY = Math.round(-(layoutLeft ? layoutLeft.y : 0) * fitZoom + 30);
 
-      viewport.rightPanX = Math.round(leftW + (rightW - maxW * fitZoom) / 2);
+      viewport.rightPanX = centerPanX(leftW, rightW, layoutRight, rightPageW, fitZoom);
       viewport.rightPanY = Math.round(-(layoutRight ? layoutRight.y : 0) * fitZoom + 30);
     }
   } else {
     const availW = Math.max(100, stageW - margin);
     const availH = Math.max(100, stageH - margin);
-    const fitZoom = Math.max(0.2, Math.min(4.0, Math.min(availW / maxW, availH / (piLeft.height_pt || 842.0))));
-    viewport.zoom = fitZoom;
     const layoutLeft = viewport.getPageLayout(state.leftSheet || 0);
-    viewport.panX = Math.round((stageW - maxW * fitZoom) / 2);
+    const pageW = (layoutLeft && layoutLeft.width) || (piLeft && piLeft.width_pt) || maxW;
+    const fitZoom = Math.max(0.2, Math.min(4.0, Math.min(availW / pageW, availH / (piLeft.height_pt || 842.0))));
+    viewport.zoom = fitZoom;
+    viewport.panX = Math.round(stageW / 2 - ((layoutLeft ? layoutLeft.x : 0) + pageW / 2) * fitZoom);
     viewport.panY = Math.round(-(layoutLeft ? layoutLeft.y : 0) * fitZoom + 30);
   }
 

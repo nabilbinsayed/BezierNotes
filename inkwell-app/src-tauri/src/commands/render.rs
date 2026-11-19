@@ -27,10 +27,35 @@ fn normalize_page_rgba_in_place(bytes: &mut [u8]) {
     }
 }
 
+/// Filter out InkWell-authored annotations in-memory so they are not baked into
+/// the background bitmap tile (avoiding ghosting and preserving interactive
+/// erasing/selection). Third-party annotations are preserved. When locked,
+/// InkWell annotations stay rendered so unreadable/newer ink remains visible.
+fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool) {
+    if ink_locked {
+        return;
+    }
+    /// Authors (`/T`) the writer gives its own annotations: ink, images and text
+    /// notes are "Inkwell", shapes are "BezierNotes" (inkwell-core `pdf.rs`).
+    const OWN_ANNOTATION_AUTHORS: [&str; 2] = ["Inkwell", "BezierNotes"];
+    let annot_count = page_obj.annotations().len();
+    for i in (0..annot_count).rev() {
+        let is_inkwell = if let Ok(annot) = page_obj.annotations().get(i) {
+            annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c))
+        } else {
+            false
+        };
+        if is_inkwell {
+            let annots = page_obj.annotations_mut();
+            if let Ok(annot) = annots.get(i) {
+                let _ = annots.delete_annotation(annot);
+            }
+        }
+    }
+}
+
 /// Render (or fetch from the LRU cache) a full-page PDFium bitmap at `scale`.
-///
-/// PDFium page rendering is the expensive part of first paint, so both the
-/// visible-tile path and the idle adjacent-page prefetch share this helper.
+/// Used when the full scaled page fits within the 4096px dimension cap.
 /// Callers must not hold any state lock when invoking it.
 fn page_bitmap_for_scale(
     state: &AppState,
@@ -81,32 +106,7 @@ fn page_bitmap_for_scale(
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut page_obj = doc.pages_mut().get(page as i32).map_err(|e| format!("PDFium page error: {e:?}"))?;
-
-    // Filter out InkWell-authored annotations in-memory so they are not baked into
-    // the background bitmap tile (avoiding ghosting and preserving full interactive erasing/selection).
-    // Third-party annotations (from Okular, Acrobat, Drawboard, etc.) are preserved and rendered.
-    // When the session is locked (newer/unreadable sidecar), keep them rendered so ink stays visible.
-    if !ink_locked {
-        /// Authors (`/T`) the writer gives its own annotations: ink, images and text
-        /// notes are "Inkwell", shapes are "BezierNotes" (inkwell-core `pdf.rs`).
-        /// All of them are drawn live by the frontend, so they must not also be
-        /// baked into the page background.
-        const OWN_ANNOTATION_AUTHORS: [&str; 2] = ["Inkwell", "BezierNotes"];
-        let annot_count = page_obj.annotations().len();
-        for i in (0..annot_count).rev() {
-            let is_inkwell = if let Ok(annot) = page_obj.annotations().get(i) {
-                annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c))
-            } else {
-                false
-            };
-            if is_inkwell {
-                let annots = page_obj.annotations_mut();
-                if let Ok(annot) = annots.get(i) {
-                    let _ = annots.delete_annotation(annot);
-                }
-            }
-        }
-    }
+    strip_own_annotations(&mut page_obj, ink_locked);
 
     let actual_w = page_obj.width().value as f64;
     let actual_h = page_obj.height().value as f64;
@@ -153,12 +153,159 @@ fn page_bitmap_for_scale(
     Ok((rgba, bw, bh))
 }
 
+/// Render a high-zoom sub-rectangle tile directly when the full-page bitmap at
+/// `scale` would exceed the 4096px full-page cache limit, keeping high zoom
+/// sharp and alignment exact without multi-hundred-MB full-page allocations.
+fn render_subrect_at_scale(
+    state: &AppState,
+    page: u32,
+    rect: [f64; 4],
+    scale: f64,
+    out_w: u32,
+    out_h: u32,
+) -> Result<Vec<u8>, String> {
+    let arc_bytes = state
+        .pdf_bytes
+        .lock()
+        .map_err(|e| format!("Lock error: {e}"))?
+        .clone()
+        .ok_or("No PDF loaded")?;
+    let ink_locked = state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
+
+    let expected_len = (out_w as usize)
+        .checked_mul(out_h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| format!("Tile dimensions overflow: {out_w}x{out_h}"))?;
+    let mut rgba_data = vec![255u8; expected_len];
+
+    let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
+    let pdfium = pdfium_guard.as_ref().ok_or_else(|| {
+        "PDFium is not available (pdfium.dll was not found at startup). \
+         PDF tiles cannot be rendered.".to_string()
+    })?;
+
+    let mut doc = pdfium
+        .load_pdf_from_byte_slice(&arc_bytes, None)
+        .map_err(|e| format!("PDFium load error: {e:?}"))?;
+    let mut page_obj = doc
+        .pages_mut()
+        .get(page as i32)
+        .map_err(|e| format!("PDFium page error: {e:?}"))?;
+    strip_own_annotations(&mut page_obj, ink_locked);
+
+    let actual_w = page_obj.width().value as f64;
+    let actual_h = page_obj.height().value as f64;
+    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+        dim_guard.insert(page, (actual_w, actual_h));
+    }
+
+    let full_w = (actual_w * scale).round().max(1.0) as Pixels;
+    let full_h = (actual_h * scale).round().max(1.0) as Pixels;
+    let x0 = (rect[0] * scale).round().max(0.0) as Pixels;
+    let y0 = (rect[1] * scale).round().max(0.0) as Pixels;
+
+    let mut bitmap = PdfBitmap::from_bytes(
+        out_w as Pixels,
+        out_h as Pixels,
+        PdfBitmapFormat::BGRA,
+        &mut rgba_data,
+    )
+    .map_err(|e| format!("PDFium bitmap allocation failed: {e:?}"))?;
+
+    let config = PdfRenderConfig::new()
+        .set_fixed_size(full_w, full_h)
+        .set_origin(-x0, -y0)
+        .clear_before_rendering(false)
+        .render_annotations(true);
+
+    page_obj
+        .render_into_bitmap_with_config(&mut bitmap, &config)
+        .map_err(|e| format!("PDFium failed to render high-zoom tile on page {page}: {e:?}"))?;
+    drop(bitmap);
+
+    normalize_page_rgba_in_place(&mut rgba_data);
+    Ok(rgba_data)
+}
+
+fn render_tile_blocking(
+    state: &AppState,
+    page: u32,
+    rect: [f64; 4],
+    px: u32,
+) -> Result<Vec<u8>, String> {
+    let rw = (rect[2] - rect[0]).max(1.0);
+    let rh = (rect[3] - rect[1]).max(1.0);
+    // Standardize scale against the 512pt grid tile size when rw/rh <= 512,
+    // so boundary-clipped tiles (< 512pt wide/tall) hit the same cached full-page bitmap.
+    let base_span = if rw <= 512.0 && rh <= 512.0 { 512.0 } else { rw.max(rh) };
+    let scale = (px as f64) / base_span;
+    let out_w = (rw * scale).round().max(1.0) as u32;
+    let out_h = (rh * scale).round().max(1.0) as u32;
+
+    let (page_w, page_h) = {
+        let dim_guard = state.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+        dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
+    };
+
+    // Track that a user-visible tile is waiting so the idle prefetcher can yield
+    // instead of holding the PDFium lock for an off-screen page.
+    state
+        .active_tile_renders
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let _guard = ActiveTileRenderGuard(&state.active_tile_renders);
+
+    if (page_w * scale).round() > 4096.0 || (page_h * scale).round() > 4096.0 {
+        return render_subrect_at_scale(state, page, rect, scale, out_w, out_h);
+    }
+
+    let (rgba_bytes, bitmap_w, bitmap_h) = page_bitmap_for_scale(state, page, scale)?;
+
+    // Check against actual page dimensions in case `page_dimensions` was unpopulated.
+    let actual_w = {
+        let dim_guard = state.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+        dim_guard.get(&page).copied().unwrap_or((page_w, page_h))
+    };
+    if (actual_w.0 * scale).round() > 4096.0 || (actual_w.1 * scale).round() > 4096.0 {
+        return render_subrect_at_scale(state, page, rect, scale, out_w, out_h);
+    }
+
+    let x0 = (rect[0] * scale).round().max(0.0) as u32;
+    let y0 = (rect[1] * scale).round().max(0.0) as u32;
+
+    let mut rgba_data = vec![255u8; (out_w * out_h * 4) as usize];
+    if x0 < bitmap_w && y0 < bitmap_h {
+        let copy_cols = out_w.min(bitmap_w.saturating_sub(x0));
+        let copy_rows = out_h.min(bitmap_h.saturating_sub(y0));
+        let row_bytes = (copy_cols * 4) as usize;
+
+        for row in 0..copy_rows {
+            let src_start = (((y0 + row) * bitmap_w + x0) * 4) as usize;
+            let src_end = src_start + row_bytes;
+            let dst_start = ((row * out_w) * 4) as usize;
+            let dst_end = dst_start + row_bytes;
+            if src_end <= rgba_bytes.len() {
+                rgba_data[dst_start..dst_end].copy_from_slice(&rgba_bytes[src_start..src_end]);
+            }
+        }
+    }
+
+    let expected_len = (out_w as usize) * (out_h as usize) * 4;
+    if rgba_data.len() != expected_len {
+        return Err(format!(
+            "PDFium returned an invalid tile buffer for page {page}: expected {expected_len} RGBA bytes ({out_w}x{out_h}), got {}",
+            rgba_data.len()
+        ));
+    }
+
+    Ok(rgba_data)
+}
+
 #[tauri::command]
 pub async fn render_tile(
     page: u32,
     rect: [f64; 4],
     px: u32,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
     // Cap tile resolution to bound the IPC payload size (RGBA = w*h*4 bytes).
     let px = px.clamp(16, 2048);
@@ -173,61 +320,15 @@ pub async fn render_tile(
         eprintln!("[inkwell/tile] request page {page} rect {rect:?} px {px}");
     }
 
-    let rw = (rect[2] - rect[0]).max(1.0);
-    let rh = (rect[3] - rect[1]).max(1.0);
-    // Standardize scale against the 512pt grid tile size when px >= 64 and rw/rh <= 512,
-    // so boundary-clipped tiles (< 512pt wide/tall) hit the same cached full-page bitmap.
-    let base_span = if rw <= 512.0 && rh <= 512.0 { 512.0 } else { rw.max(rh) };
-    let scale = (px as f64) / base_span;
-
-    // Track that a user-visible tile is waiting so the idle prefetcher can yield
-    // instead of holding the PDFium lock for an off-screen page.
-    state
-        .active_tile_renders
-        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let (rgba_bytes, bitmap_w, bitmap_h) = {
-        let _guard = ActiveTileRenderGuard(&state.active_tile_renders);
-        page_bitmap_for_scale(state.inner(), page, scale)?
-    };
-
-    // Offload the tile crop to a worker thread. The source page bitmap is
-    // normalized RGBA, so cropping is one memcpy per row.
-    tauri::async_runtime::spawn_blocking(move || {
-        let out_w = (rw * scale).round().max(1.0) as u32;
-        let out_h = (rh * scale).round().max(1.0) as u32;
-
-        let x0 = (rect[0] * scale).round().max(0.0) as u32;
-        let y0 = (rect[1] * scale).round().max(0.0) as u32;
-
-        let mut rgba_data = vec![255u8; (out_w * out_h * 4) as usize];
-        if x0 < bitmap_w && y0 < bitmap_h {
-            let copy_cols = out_w.min(bitmap_w.saturating_sub(x0));
-            let copy_rows = out_h.min(bitmap_h.saturating_sub(y0));
-            let row_bytes = (copy_cols * 4) as usize;
-
-            for row in 0..copy_rows {
-                let src_start = (((y0 + row) * bitmap_w + x0) * 4) as usize;
-                let src_end = src_start + row_bytes;
-                let dst_start = ((row * out_w) * 4) as usize;
-                let dst_end = dst_start + row_bytes;
-                if src_end <= rgba_bytes.len() {
-                    rgba_data[dst_start..dst_end].copy_from_slice(&rgba_bytes[src_start..src_end]);
-                }
-            }
-        }
-
-        let expected_len = (out_w as usize) * (out_h as usize) * 4;
-        if rgba_data.len() != expected_len {
-            return Err(format!(
-                "PDFium returned an invalid tile buffer for page {page}: expected {expected_len} RGBA bytes ({out_w}x{out_h}), got {}",
-                rgba_data.len()
-            ));
-        }
-
-        Ok(tauri::ipc::Response::new(rgba_data))
+    let rgba_data = tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        render_tile_blocking(&state, page, rect, px)
     })
     .await
-    .map_err(|e| format!("Tile worker task failed: {e}"))?
+    .map_err(|e| format!("Tile worker task failed: {e}"))??;
+
+    Ok(tauri::ipc::Response::new(rgba_data))
 }
 
 /// Warm the full-page bitmap cache for an off-screen page without paying the
@@ -324,6 +425,62 @@ mod tile_pipeline_tests {
             *clean_px,
             *annot_px,
             "saved shape must be filtered from background bitmap so it does not ghost"
+        );
+    }
+
+    #[test]
+    fn high_zoom_tile_past_4096_renders_exact_subrect_in_rgba() {
+        use pdfium_render::prelude::*;
+
+        let _guard = pdfium_test_guard();
+        let pdfium = inkwell_pdf::init_pdfium().expect("PDFium must be available");
+        let mut doc = pdfium.create_new_pdf().expect("create pdf");
+        let mut page = doc
+            .pages_mut()
+            .create_page_at_index(
+                PdfPagePaperSize::Custom(PdfPoints::new(1400.0), PdfPoints::new(1400.0)),
+                0,
+            )
+            .expect("create page");
+        // Rect near top-left in screen coords (y in PDF points is from bottom: 1400 - 800..1400 - 650 = 600..750)
+        let path = PdfPagePathObject::new_rect(
+            &doc,
+            PdfRect::new(
+                PdfPoints::new(650.0),
+                PdfPoints::new(600.0),
+                PdfPoints::new(750.0),
+                PdfPoints::new(750.0),
+            ),
+            None,
+            None,
+            Some(PdfColor::new(220, 20, 60, 255)),
+        )
+        .expect("rect");
+        page.objects_mut().add_path_object(path).expect("add rect");
+        let bytes = doc.save_to_bytes().expect("save");
+        drop(page);
+        drop(doc);
+
+        let state = AppState::default();
+        *state.pdfium.lock().unwrap() = Some(pdfium);
+        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
+        state.page_dimensions.lock().unwrap().insert(0, (1400.0, 1400.0));
+
+        // 250x250 pt subrect at px=2048 => base_span=512, scale=4.0, full page=5600x5600 (>4096), tile=1000x1000.
+        let rgba = render_tile_blocking(&state, 0, [600.0, 600.0, 850.0, 850.0], 2048)
+            .expect("high-zoom tile must render");
+        assert_eq!(rgba.len(), 1000 * 1000 * 4);
+
+        // Background corner inside tile (10, 10) must be opaque white.
+        let bg = (10 * 1000 + 10) * 4;
+        assert_eq!(&rgba[bg..bg + 4], &[255, 255, 255, 255]);
+
+        // Inside drawn rect: PDF x=650..750, screen y=(1400-750)..(1400-600)=650..800 => tile-local (50..150, 50..200) * 4 = 200..600 px
+        let fg = (300 * 1000 + 300) * 4;
+        assert_eq!(
+            &rgba[fg..fg + 4],
+            &[220, 20, 60, 255],
+            "subrect must align at >4096px full-page scale and keep RGBA channel order"
         );
     }
 }

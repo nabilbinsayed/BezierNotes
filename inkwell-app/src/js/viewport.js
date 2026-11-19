@@ -334,8 +334,10 @@ class ViewportManager {
   }
 
   fitPage(pageWidthPt, pageHeightPt, pane = 'left') {
-    const docW = this.maxDocWidth || pageWidthPt || 595.0;
-    const firstH = (this.pageLayouts && this.pageLayouts[0]) ? this.pageLayouts[0].height : (pageHeightPt || 842.0);
+    const activeIdx = this.pageLayouts && this.pageLayouts.length ? this.getActivePageInView(pane) : 0;
+    const layout = (this.pageLayouts && this.pageLayouts[activeIdx]) ? this.pageLayouts[activeIdx] : null;
+    const docW = pageWidthPt || (layout ? layout.width : this.maxDocWidth) || 595.0;
+    const docH = pageHeightPt || (layout ? layout.height : 842.0);
     if (!this.stageRect) this.updateStageRect();
     const bounds = this.getPaneBounds(pane);
     const stageW = bounds.width;
@@ -345,21 +347,40 @@ class ViewportManager {
     const availW = Math.max(100, stageW - margin);
     const availH = Math.max(100, stageH - margin);
 
-    const fitZoom = Math.max(0.2, Math.min(4.0, Math.min(availW / docW, availH / firstH)));
+    const fitZoom = Math.max(0.2, Math.min(4.0, Math.min(availW / docW, availH / docH)));
     this.setZoom(fitZoom, null, pane);
-    this.centerDocument(docW, firstH, pane, false);
+    const layoutW = layout ? layout.width : docW;
+    const layoutH = layout ? layout.height : docH;
+    const layoutX = layout ? layout.x : 0;
+    const layoutY = layout ? layout.y : 0;
+    const targetPanX = Math.round(bounds.x + stageW / 2 - (layoutX + layoutW / 2) * fitZoom);
+    const scaledH = layoutH * fitZoom;
+    const padY = scaledH < stageH ? Math.max(24, Math.round((stageH - scaledH) / 2)) : 24;
+    const targetPanY = Math.round(padY - layoutY * fitZoom);
+    this.setPan(targetPanX, targetPanY, pane);
   }
 
   fitWidth(pageWidthPt, pane = 'left') {
-    const docW = this.maxDocWidth || pageWidthPt || 595.0;
+    const activeIdx = this.pageLayouts && this.pageLayouts.length ? this.getActivePageInView(pane) : 0;
+    const layout = (this.pageLayouts && this.pageLayouts[activeIdx]) ? this.pageLayouts[activeIdx] : null;
+    const docW = pageWidthPt || (layout ? layout.width : this.maxDocWidth) || 595.0;
     if (!this.stageRect) this.updateStageRect();
+    const isRight = pane === 'right' && this.splitMode;
     const bounds = this.getPaneBounds(pane);
     const stageW = bounds.width;
     const margin = 48;
     const availW = Math.max(100, stageW - margin);
     const fitZoom = Math.max(0.2, Math.min(6.0, availW / docW));
-    this.setZoom(fitZoom, null, pane);
-    this.centerDocument(docW, null, pane, true);
+    const anchorY = bounds.y + bounds.height / 2;
+    const curZoom = isRight ? this.rightZoom : this.zoom;
+    const curPanY = isRight ? this.rightPanY : this.panY;
+    const worldCenterY = (anchorY - curPanY) / (curZoom || 1);
+    this.setZoom(fitZoom, [bounds.x + stageW / 2, anchorY], pane);
+    const layoutW = layout ? layout.width : docW;
+    const layoutX = layout ? layout.x : 0;
+    const targetPanX = Math.round(bounds.x + stageW / 2 - (layoutX + layoutW / 2) * fitZoom);
+    const targetPanY = Math.round(anchorY - worldCenterY * fitZoom);
+    this.setPan(targetPanX, targetPanY, pane);
   }
 
   scrollToPage(sheetIndex, pane = 'left') {
@@ -411,8 +432,27 @@ class ViewportManager {
     }
 
     const onWheel = e => {
-      // Allow native scroll inside explicit scrollable dialogs/drawers
-      if (e.target && e.target.closest && e.target.closest('.drawer-body, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, #outlineList, #searchResultList, #bookmarksList')) {
+      if (typeof document !== 'undefined' && document.querySelector('.modal-overlay:not(.hidden)')) {
+        return;
+      }
+      const tgt = e.target;
+      if (tgt && tgt.closest && tgt.closest(
+        '.drawer-body, .left-drawer, .icon-rail, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, ' +
+        '#outlineList, #searchResultList, #bookmarksList, #propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, ' +
+        '#textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
+        '.modal-overlay, .welcome-dropzone, .toast, input, textarea, select, [contenteditable="true"]'
+      )) {
+        return;
+      }
+      if (
+        this.stageElement &&
+        tgt &&
+        tgt !== window &&
+        tgt !== document &&
+        tgt !== document.documentElement &&
+        tgt !== document.body &&
+        !this.stageElement.contains(tgt)
+      ) {
         return;
       }
 
@@ -421,11 +461,6 @@ class ViewportManager {
       const relX = e.clientX - stageRect.left;
       const relY = e.clientY - stageRect.top;
       const pane = this.paneAtScreenX(relX);
-      this.activePane = pane;
-      if (typeof window !== 'undefined' && window.state) {
-        window.state.activePane = pane;
-        window.state.drawingPane = pane;
-      }
 
       // NOTE [UNSOLVED]: On Windows WebView2, precision touchpad pinch gestures are
       // handled/intercepted by DirectManipulation at the webview host level and may not
@@ -518,10 +553,18 @@ class ViewportManager {
       const stageRect = this.stageRect || { left: 0, top: 0, width: 1000 };
       const relX = e.clientX - stageRect.left;
       const pane = this.paneAtScreenX(relX);
-      this.activePane = pane;
-      if (typeof window !== 'undefined' && window.state) {
-        window.state.activePane = pane;
-        window.state.drawingPane = pane;
+      const inStage = !element || !e.target || (e.target.nodeType === 1 && element.contains(e.target));
+      const onUiOverlay = e.target && e.target.closest && e.target.closest(
+        '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #textSelectionPopover, ' +
+        '#lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
+        '.modal-overlay, .welcome-dropzone, .left-drawer, .icon-rail'
+      );
+      if (inStage && !onUiOverlay) {
+        this.activePane = pane;
+        if (typeof window !== 'undefined' && window.state) {
+          window.state.activePane = pane;
+          window.state.drawingPane = pane;
+        }
       }
 
       if (e.pointerType === 'pen') {

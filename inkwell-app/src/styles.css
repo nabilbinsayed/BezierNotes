@@ -433,8 +433,66 @@ html, body {
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 4px 6px 4px 10px;
-  margin-bottom: 14px;
+  margin-bottom: 8px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.search-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.search-options-group,
+.search-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.search-opt-btn,
+.search-nav-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.search-opt-btn:hover,
+.search-nav-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-main);
+}
+
+.search-opt-btn[aria-pressed="true"] {
+  background: rgba(37, 99, 235, 0.25);
+  border-color: #3b82f6;
+  color: #fff;
+}
+
+.search-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.search-match-counter {
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .search-box-wrap:focus-within {
@@ -504,7 +562,8 @@ html, body {
   transition: all 0.15s ease;
 }
 
-.search-result-card:hover {
+.search-result-card:hover,
+.search-result-card.active {
   background: rgba(255, 255, 255, 0.08);
   border-color: #2563eb;
   transform: translateY(-1px);

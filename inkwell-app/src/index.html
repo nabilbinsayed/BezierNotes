@@ -180,6 +180,17 @@
         <input type="text" id="drawerSearchInput" placeholder="Search in document text..." autocomplete="off" aria-label="Search document text">
         <button id="btnExecuteSearch" class="btn-search-exec" aria-label="Find search matches">Find</button>
       </div>
+      <div class="search-controls-row">
+        <div class="search-options-group" role="group" aria-label="Search options">
+          <button type="button" id="btnSearchCase" class="search-opt-btn" aria-pressed="false" title="Match Case" aria-label="Match case">Aa</button>
+          <button type="button" id="btnSearchWord" class="search-opt-btn" aria-pressed="false" title="Match Whole Word" aria-label="Match whole word">\b</button>
+        </div>
+        <div class="search-nav-group">
+          <span id="searchMatchCounter" class="search-match-counter" aria-live="polite">0 / 0</span>
+          <button type="button" id="btnSearchPrev" class="search-nav-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>↑</button>
+          <button type="button" id="btnSearchNext" class="search-nav-btn" title="Next match (Enter)" aria-label="Next match" disabled>↓</button>
+        </div>
+      </div>
       <div id="drawerSearchResults" class="search-results-list">
         <div class="drawer-empty-state">
           <div class="empty-state-icon">🔍</div>
@@ -666,7 +677,7 @@
           </button>
           <button type="button" class="zoom-menu-item" data-zoom="fit-width">
             <span>Fit to Width</span>
-            <kbd>Ctrl+2</kbd>
+            <kbd>Ctrl+9</kbd>
           </button>
           <div class="zoom-menu-divider"></div>
           <button type="button" class="zoom-menu-item" data-zoom="0.5">50%</button>

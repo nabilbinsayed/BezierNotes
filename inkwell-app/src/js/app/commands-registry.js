@@ -363,6 +363,22 @@ export function registerCoreCommands() {
     },
   });
 
+  reg.register({
+    id: 'nav.searchNext',
+    title: 'Next Search Match',
+    category: 'Navigation',
+    shortcut: 'F3',
+    execute: () => drawers.nextSearchMatch(),
+  });
+
+  reg.register({
+    id: 'nav.searchPrev',
+    title: 'Previous Search Match',
+    category: 'Navigation',
+    shortcut: 'Shift+F3',
+    execute: () => drawers.prevSearchMatch(),
+  });
+
   // View commands
   reg.register({
     id: 'view.toggleSplit',

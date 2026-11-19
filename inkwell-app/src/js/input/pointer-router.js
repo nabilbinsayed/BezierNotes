@@ -28,6 +28,9 @@ export let _panState = {
   pane: 'left',
 };
 
+let _activeGesturePane = null;
+let _activeGesturePointerId = null;
+
 export function cancelPendingTouchStroke() {
   if (typeof penTool.onPenCancel === 'function') {
     penTool.onPenCancel();
@@ -37,6 +40,8 @@ export function cancelPendingTouchStroke() {
   state.shapeStart = null;
   state.shapeEnd = null;
   _panState.isDown = false;
+  _activeGesturePane = null;
+  _activeGesturePointerId = null;
   compositor.clearWet();
 }
 window.cancelPendingTouchStroke = cancelPendingTouchStroke;
@@ -44,9 +49,9 @@ window.cancelPendingTouchStroke = cancelPendingTouchStroke;
 export function attachPointerHandlers(wetCanvas) {
   if (!wetCanvas) return;
 
-  function localXY(e) {
-    const pane = compositor.paneForEvent(e);
-    if (state.activePane !== pane) {
+  function localXY(e, lockedPane = null) {
+    const pane = lockedPane || compositor.paneForEvent(e);
+    if (!lockedPane && state.activePane !== pane) {
       state.activePane = pane;
       state.drawingPane = pane;
       if (getViewport()) getViewport().activePane = pane;
@@ -202,6 +207,8 @@ export function attachPointerHandlers(wetCanvas) {
     toolbar.hidePropPopover();
     try { wetCanvas.setPointerCapture(e.pointerId); } catch (_) {}
     const { ptWorld, pane, screenPt } = localXY(e);
+    _activeGesturePane = pane;
+    _activeGesturePointerId = e.pointerId;
     state._lastPointerScreenPt = [e.clientX, e.clientY];
     const tool = state.activeTool || 'pen';
 
@@ -311,7 +318,7 @@ export function attachPointerHandlers(wetCanvas) {
 
     for (let i = 0; i < events.length; i++) {
       const subEvt = events[i];
-      const { ptWorld, pane, screenPt } = localXY(subEvt);
+      const { ptWorld, pane, screenPt } = localXY(subEvt, _activeGesturePane);
 
       if (state.isErasing) {
         eraserTool.onEraserMove(subEvt, ptWorld, pane, getViewport());
@@ -359,7 +366,7 @@ export function attachPointerHandlers(wetCanvas) {
       if (!isTextSelectTool()) return;
       if (e.pointerType === 'touch' && getViewport() && (getViewport().isPinching || getViewport().gestureOccurred || (getViewport().activeTouches && getViewport().activeTouches.size >= 2))) return;
       if (!state.isSelectingText && !(state.textSelectPending && state.textSelectPending.isDown)) return;
-      const { ptWorld } = localXY(e);
+      const { ptWorld } = localXY(e, _activeGesturePane);
       handleTextSelectDrag(ptWorld);
     });
   }
@@ -421,11 +428,17 @@ export function attachPointerHandlers(wetCanvas) {
       }
       compositor.redrawAll();
     }
+    if (e.pointerId === _activeGesturePointerId || _activeGesturePointerId == null) {
+      _activeGesturePane = null;
+      _activeGesturePointerId = null;
+    }
     try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
   });
 
   wetCanvas.addEventListener('pointercancel', e => {
     _panState.isDown = false;
+    _activeGesturePane = null;
+    _activeGesturePointerId = null;
     penTool.onPenCancel();
     eraserTool.onEraserUp();
     lassoTool.onLassoUp(e, getViewport());
@@ -434,6 +447,8 @@ export function attachPointerHandlers(wetCanvas) {
   });
 
   window.cancelPendingTouchStroke = () => {
+    _activeGesturePane = null;
+    _activeGesturePointerId = null;
     if (state.cur) {
       penTool.onPenCancel();
     }
@@ -453,6 +468,10 @@ export function attachPointerHandlers(wetCanvas) {
     if (_panState.isDown) {
       _panState.isDown = false;
     }
+    if (e.pointerId === _activeGesturePointerId) {
+      _activeGesturePane = null;
+      _activeGesturePointerId = null;
+    }
   });
 
   window.addEventListener('pointercancel', () => {
@@ -461,5 +480,7 @@ export function attachPointerHandlers(wetCanvas) {
       penTool.onPenCancel();
     }
     _panState.isDown = false;
+    _activeGesturePane = null;
+    _activeGesturePointerId = null;
   });
 }

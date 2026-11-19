@@ -147,13 +147,14 @@ export function getSelectionHandleAt(screenX, screenY, state, viewport, pane = '
   return null;
 }
 
-export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left') {
+export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', clipPaneFn = null) {
   if (!ctx || !state || !viewport) return;
   if (state.activeTool !== 'lasso') return;
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(dpr, dpr);
+  if (typeof clipPaneFn === 'function') clipPaneFn(ctx, pane);
 
   // 1. Freeform lasso drawing in progress
   if (state.lassoPath && state.lassoPath.length > 1) {
@@ -442,26 +443,26 @@ export function drawPersistentTextSelectionHighlights(ctx, state, viewport, dpr,
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.scale(dpr, dpr);
     if (typeof clipPaneFn === 'function') clipPaneFn(ctx, pane);
-    const pl = viewport.getPageLayout(sel.sheet);
-    if (pl) {
-      for (const r of sel.rects) {
-        const [sx0, sy0] = viewport.worldToScreen(pl.x + r.rect[0], pl.y + r.rect[1], pane);
-        const [sx1, sy1] = viewport.worldToScreen(pl.x + r.rect[2], pl.y + r.rect[3], pane);
-        const w = sx1 - sx0;
-        const h = sy1 - sy0;
+    for (const r of sel.rects) {
+      const sheetIdx = r.sheet !== undefined ? r.sheet : sel.sheet;
+      const pl = viewport.getPageLayout(sheetIdx);
+      if (!pl) continue;
+      const [sx0, sy0] = viewport.worldToScreen(pl.x + r.rect[0], pl.y + r.rect[1], pane);
+      const [sx1, sy1] = viewport.worldToScreen(pl.x + r.rect[2], pl.y + r.rect[3], pane);
+      const w = sx1 - sx0;
+      const h = sy1 - sy0;
 
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.32)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(sx0, sy0, w, h, 2);
-        } else {
-          ctx.rect(sx0, sy0, w, h);
-        }
-        ctx.fill();
-        ctx.stroke();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.32)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(sx0, sy0, w, h, 2);
+      } else {
+        ctx.rect(sx0, sy0, w, h);
       }
+      ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -485,7 +486,7 @@ export function drawSearchHighlights(ctx, state, viewport, dpr, panes, clipPaneF
       const [sx0, sy0] = viewport.worldToScreen(pl.x + res.rect[0], pl.y + res.rect[1], pane);
       const [sx1, sy1] = viewport.worldToScreen(pl.x + res.rect[2], pl.y + res.rect[3], pane);
 
-      const isCurrent = (res === activeMatch);
+      const isCurrent = (res === activeMatch) || (activeMatch && activeMatch.matchId != null && res.matchId === activeMatch.matchId);
       ctx.fillStyle = isCurrent ? 'rgba(234, 179, 8, 0.65)' : 'rgba(250, 204, 21, 0.35)';
       ctx.strokeStyle = isCurrent ? '#ca8a04' : 'rgba(202, 138, 4, 0.5)';
       ctx.lineWidth = 1;

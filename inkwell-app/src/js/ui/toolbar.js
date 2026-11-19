@@ -480,26 +480,34 @@ function bindZoomControls() {
   $('btnZoomMenu') && $('btnZoomMenu').addEventListener('click', (e) => {
     e.stopPropagation();
     const pop = $('zoomMenuPopover');
-    if (pop) pop.classList.toggle('hidden');
+    if (pop) {
+      pop.classList.toggle('hidden');
+      if (!pop.classList.contains('hidden')) updateZoomMenuActive();
+    }
   });
 
   document.querySelectorAll('.zoom-menu-item').forEach(btn => {
     btn.addEventListener('click', () => {
       const zoomVal = btn.getAttribute('data-zoom');
+      const pane = (_viewport && _viewport.splitMode && state.activePane === 'right') ? 'right' : 'left';
+      const activeIdx = pane === 'right' ? (state.rightSheet || 0) : (state.leftSheet || 0);
+      const pi = (state.pageInfos && (state.pageInfos[activeIdx] || state.pageInfos[0])) || null;
       if (zoomVal === 'fit-page') {
-        if (_viewport && state.pageInfos && state.pageInfos[0]) {
-          _viewport.fitPage(state.pageInfos[0].width_pt, state.pageInfos[0].height_pt, 'left');
+        if (_viewport && pi) {
+          _viewport.fitPage(pi.width_pt, pi.height_pt, pane);
         }
       } else if (zoomVal === 'fit-width') {
-        if (_viewport && state.pageInfos && state.pageInfos[0]) {
-          _viewport.fitWidth(state.pageInfos[0].width_pt, 'left');
+        if (_viewport && pi) {
+          _viewport.fitWidth(pi.width_pt, pane);
         }
       } else {
         const factor = parseFloat(zoomVal);
         if (!isNaN(factor) && _viewport) {
-          _viewport.setZoom(factor, [_viewport.stageW / 2, _viewport.stageH / 2], 'left');
+          const b = _viewport.getPaneBounds(pane);
+          _viewport.setZoom(factor, [b.x + b.width / 2, b.y + b.height / 2], pane);
         }
       }
+      updateZoomMenuActive();
       closeZoomMenu();
     });
   });
@@ -508,6 +516,16 @@ function bindZoomControls() {
     if (!e.target.closest('#zoomMenuPopover') && !e.target.closest('#btnZoomMenu')) {
       closeZoomMenu();
     }
+  });
+}
+
+export function updateZoomMenuActive() {
+  if (!_viewport) return;
+  const pane = (_viewport.splitMode && state.activePane === 'right') ? 'right' : 'left';
+  const z = pane === 'right' ? _viewport.rightZoom : _viewport.zoom;
+  document.querySelectorAll('.zoom-menu-item').forEach(btn => {
+    const val = parseFloat(btn.getAttribute('data-zoom'));
+    btn.classList.toggle('active', !isNaN(val) && Math.abs(val - z) < 0.015);
   });
 }
 

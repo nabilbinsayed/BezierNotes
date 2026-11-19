@@ -329,7 +329,7 @@ export function bindAllUIEvents() {
     }
   }
 
-  $('btnScrollTop') && $('btnScrollTop').addEventListener('click', () => navigation.goToPage(0, 'left', getViewport()));
+  $('btnScrollTop') && $('btnScrollTop').addEventListener('click', () => navigation.goToPage(0, navigation.getTargetPane(getViewport()), getViewport()));
 
   // Custom Zoom
   const applyCustomZoom = () => {
@@ -542,7 +542,7 @@ export function bindAllUIEvents() {
       };
       documentOps.insertPageAtIndex(targetIndex, newPageInfo);
       if (getViewport()) getViewport().updateDocumentLayout(state.pageInfos);
-      navigation.goToPage(targetIndex, 'left', getViewport());
+      navigation.goToPage(targetIndex, navigation.getTargetPane(getViewport()), getViewport());
       drawers.renderThumbnails();
       compositor.redrawAll();
 
@@ -563,17 +563,17 @@ export function bindAllUIEvents() {
     const input = $('goToPageInput');
     const val = input ? parseInt(input.value, 10) : 1;
     if (!isNaN(val) && val >= 1) {
-      navigation.goToPage(val - 1, 'left', getViewport());
+      navigation.goToPage(val - 1, navigation.getTargetPane(getViewport()), getViewport());
     }
   });
   $('btnJumpFirstPage') && $('btnJumpFirstPage').addEventListener('click', () => {
     toolbar.closeGoToPageModal();
-    navigation.goToPage(0, 'left', getViewport());
+    navigation.goToPage(0, navigation.getTargetPane(getViewport()), getViewport());
   });
   $('btnJumpLastPage') && $('btnJumpLastPage').addEventListener('click', () => {
     toolbar.closeGoToPageModal();
     if (state.pageInfos && state.pageInfos.length) {
-      navigation.goToPage(state.pageInfos.length - 1, 'left', getViewport());
+      navigation.goToPage(state.pageInfos.length - 1, navigation.getTargetPane(getViewport()), getViewport());
     }
   });
 
@@ -600,9 +600,7 @@ export function bindAllUIEvents() {
 
   // Text selection popover actions
   $('btnTextCopy') && $('btnTextCopy').addEventListener('click', () => {
-    if (textSelection.copySelectedPdfText()) {
-      toast.showToast('Copied text to clipboard', 'info');
-    }
+    textSelection.copySelectedPdfText();
     const pop = $('textSelectionPopover');
     if (pop) pop.classList.add('hidden');
   });
@@ -794,7 +792,7 @@ export async function addCanvasPage() {
     const pageInfo = { ...info, page_index: index };
     documentOps.insertPageAtIndex(index, pageInfo, { recordHistory: true });
     if (getViewport()) getViewport().updateDocumentLayout(state.pageInfos);
-    navigation.goToPage(index, 'left', getViewport());
+    navigation.goToPage(index, navigation.getTargetPane(getViewport()), getViewport());
     drawers.renderThumbnails();
     compositor.redrawAll();
     toast.showToast('Added a canvas page: it grows as you draw near its edges, and saves as ordinary pages any PDF reader shows.', 'success');

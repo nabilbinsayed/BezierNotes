@@ -9,10 +9,94 @@ pub struct SearchResultItem {
     pub match_count: usize,
 }
 
-#[tauri::command]
-pub async fn search_pdf(
+fn is_word_boundary(chars: &[char], idx_opt: Option<usize>) -> bool {
+    match idx_opt.and_then(|i| chars.get(i)) {
+        None => true,
+        Some(c) => !(c.is_alphanumeric() || *c == '_'),
+    }
+}
+
+fn search_page_text(
+    page_text: &str,
+    query: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+) -> Option<(String, usize)> {
+    if page_text.is_empty() || query.is_empty() {
+        return None;
+    }
+    let orig_chars: Vec<char> = page_text.chars().collect();
+    let q_chars: Vec<char> = if case_sensitive {
+        query.chars().collect()
+    } else {
+        query.chars().flat_map(|c| c.to_lowercase()).collect()
+    };
+    if q_chars.is_empty() {
+        return None;
+    }
+
+    // Build folded char stream alongside each folded char's source index in
+    // `orig_chars` so Unicode case-folding expansions (e.g. 'İ' -> "i\u{307}")
+    // never desynchronise snippet slicing bounds.
+    let mut folded: Vec<char> = Vec::with_capacity(orig_chars.len());
+    let mut orig_map: Vec<usize> = Vec::with_capacity(orig_chars.len());
+    for (orig_idx, &ch) in orig_chars.iter().enumerate() {
+        if case_sensitive {
+            folded.push(ch);
+            orig_map.push(orig_idx);
+        } else {
+            for lc in ch.to_lowercase() {
+                folded.push(lc);
+                orig_map.push(orig_idx);
+            }
+        }
+    }
+
+    let q_len = q_chars.len();
+    if folded.len() < q_len {
+        return None;
+    }
+
+    let mut first_orig_range: Option<(usize, usize)> = None;
+    let mut match_count = 0usize;
+    let mut i = 0usize;
+    while i + q_len <= folded.len() {
+        if folded[i..i + q_len] == q_chars[..] {
+            let orig_start = orig_map[i];
+            let orig_end = orig_map[i + q_len - 1] + 1;
+            let boundary_ok = !whole_word
+                || (is_word_boundary(&orig_chars, orig_start.checked_sub(1))
+                    && is_word_boundary(&orig_chars, Some(orig_end)));
+            if boundary_ok {
+                if first_orig_range.is_none() {
+                    first_orig_range = Some((orig_start, orig_end));
+                }
+                match_count += 1;
+                i += q_len;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    let (m_start, m_end) = first_orig_range?;
+    let start = m_start.saturating_sub(40).min(orig_chars.len());
+    let end = (m_end + 40).min(orig_chars.len()).max(start);
+    let snippet_str: String = orig_chars[start..end].iter().collect();
+    let snippet = format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        snippet_str.replace('\n', " "),
+        if end < orig_chars.len() { "…" } else { "" }
+    );
+    Some((snippet, match_count))
+}
+
+fn search_pdf_blocking(
+    state: &AppState,
     query: String,
-    state: State<'_, AppState>,
+    case_sensitive: bool,
+    whole_word: bool,
 ) -> Result<Vec<SearchResultItem>, String> {
     let query_trimmed = query.trim();
     if query_trimmed.is_empty() {
@@ -22,63 +106,92 @@ pub async fn search_pdf(
     let bytes = state
         .pdf_bytes
         .lock()
-        .unwrap()
+        .map_err(|e| format!("Lock error: {e}"))?
         .clone()
         .ok_or("No PDF loaded")?;
 
-    let pdfium_guard = state.pdfium.lock().unwrap();
-    let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
+    let known_pages = state
+        .page_dimensions
+        .lock()
+        .ok()
+        .map(|d| d.len())
+        .unwrap_or(0);
 
+    // Check if all pages already exist in cache before touching PDFium.
+    let all_cached = known_pages > 0
+        && (0..known_pages).all(|i| cached_page_text(state, i as u32).is_some());
+
+    if all_cached {
+        let mut results = Vec::new();
+        for i in 0..known_pages {
+            if let Some(data) = cached_page_text(state, i as u32) {
+                if let Some((snippet, match_count)) =
+                    search_page_text(&data.text, query_trimmed, case_sensitive, whole_word)
+                {
+                    results.push(SearchResultItem {
+                        page_index: i,
+                        snippet,
+                        match_count,
+                    });
+                }
+            }
+        }
+        return Ok(results);
+    }
+
+    let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
+    let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
     let doc = pdfium
         .load_pdf_from_byte_slice(&bytes, None)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut results = Vec::new();
-    let q_lower = query_trimmed.to_lowercase();
     let n_pages = doc.pages().len() as usize;
 
-    let q_chars: Vec<char> = q_lower.chars().collect();
     for i in 0..n_pages {
         let page_index = i as u32;
         // Reuse the memoized page text model: a full-document search must not
         // re-parse every page through PDFium on each keystroke.
-        let data = match cached_page_text(state.inner(), page_index) {
+        let data = match cached_page_text(state, page_index) {
             Some(cached) => cached,
             None => {
                 let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index);
-                store_page_text(state.inner(), page_index, extracted)
+                store_page_text(state, page_index, extracted)
             }
         };
-        if data.text.is_empty() {
-            continue;
-        }
-
-        let text_chars: Vec<char> = data.text.chars().collect();
-        let text_lower: String = data.text.to_lowercase();
-        let text_lower_chars: Vec<char> = text_lower.chars().collect();
-
-        if !q_chars.is_empty() {
-            if let Some(char_idx) = text_lower_chars.windows(q_chars.len()).position(|w| w == q_chars.as_slice()) {
-                let start = char_idx.saturating_sub(40).min(text_chars.len());
-                let end = (char_idx + q_chars.len() + 40).min(text_chars.len()).max(start);
-                let snippet_str: String = text_chars[start..end].iter().collect();
-                let snippet = format!(
-                    "{}{}{}",
-                    if start > 0 { "…" } else { "" },
-                    snippet_str.replace('\n', " "),
-                    if end < text_chars.len() { "…" } else { "" }
-                );
-                let match_count = text_lower_chars.windows(q_chars.len()).filter(|w| *w == q_chars.as_slice()).count();
-                results.push(SearchResultItem {
-                    page_index: i,
-                    snippet,
-                    match_count,
-                });
-            }
+        if let Some((snippet, match_count)) =
+            search_page_text(&data.text, query_trimmed, case_sensitive, whole_word)
+        {
+            results.push(SearchResultItem {
+                page_index: i,
+                snippet,
+                match_count,
+            });
         }
     }
 
     Ok(results)
+}
+
+#[tauri::command]
+pub async fn search_pdf(
+    query: String,
+    case_sensitive: Option<bool>,
+    whole_word: Option<bool>,
+    app: tauri::AppHandle,
+) -> Result<Vec<SearchResultItem>, String> {
+    if query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let cs = case_sensitive.unwrap_or(false);
+    let ww = whole_word.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        search_pdf_blocking(&state, query, cs, ww)
+    })
+    .await
+    .map_err(|e| format!("Search task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -156,4 +269,45 @@ pub async fn get_pdf_outline(state: State<'_, AppState>) -> Result<Vec<inkwell_p
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     Ok(inkwell_pdf::extract_outline(&doc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_page_text;
+
+    #[test]
+    fn search_page_text_handles_case_whole_word_and_unicode_expansion() {
+        let text = "İİİİİ Hello World hello catalog cat Cat_1 cat";
+
+        let expanded = search_page_text(text, "İİİİİ", false, false).expect("case-fold expansion match");
+        assert_eq!(expanded.1, 1);
+
+        // Matches after 5x 'İ' (10 folded chars -> 5 source chars) must still slice exact source bounds.
+        let shifted = search_page_text("İİİİİ end", "end", false, false).expect("post-expansion slice");
+        assert_eq!(shifted.1, 1);
+        assert_eq!(shifted.0, "İİİİİ end");
+
+        let sensitive = search_page_text(text, "Hello", true, false).expect("case-sensitive match");
+        assert_eq!(sensitive.1, 1);
+        assert_eq!(
+            search_page_text(text, "hello", false, false).expect("case-insensitive").1,
+            2
+        );
+
+        let any_cat = search_page_text(text, "cat", false, false).expect("substring cat");
+        assert_eq!(any_cat.1, 4);
+
+        let whole_cat = search_page_text(text, "cat", false, true).expect("whole-word cat");
+        assert_eq!(whole_cat.1, 2);
+
+        let exact_whole = search_page_text(text, "Cat_1", true, true).expect("underscore part of word");
+        assert_eq!(exact_whole.1, 1);
+    }
+
+    #[test]
+    fn search_page_text_matches_greek_sigma_consistently() {
+        let text = "Τεστ ΑΣ τέλος";
+        let res = search_page_text(text, "ΑΣ", false, true).expect("symmetric char fold");
+        assert_eq!(res.1, 1);
+    }
 }

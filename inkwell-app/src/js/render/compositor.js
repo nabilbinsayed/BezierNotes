@@ -231,25 +231,26 @@ function scheduleAdjacentPrefetch() {
   if (pageInfos.length < 2) return;
 
   const leftActive = _viewport.getActivePageInView('left');
+  const leftPx = tiles.quantizeTilePx(_viewport.zoom, state.dpr);
   const targets = [];
-  if (leftActive + 1 < pageInfos.length) targets.push(leftActive + 1);
-  if (!_viewport.splitMode && leftActive + 2 < pageInfos.length) targets.push(leftActive + 2);
+  if (leftActive + 1 < pageInfos.length) targets.push({ target: leftActive + 1, px: leftPx, pane: 'left' });
+  if (!_viewport.splitMode && leftActive + 2 < pageInfos.length) targets.push({ target: leftActive + 2, px: leftPx, pane: 'left' });
   if (_viewport.splitMode) {
     const rightActive = _viewport.getActivePageInView('right');
-    if (rightActive + 1 < pageInfos.length && rightActive + 1 !== leftActive + 1) {
-      targets.push(rightActive + 1);
+    const rightPx = tiles.quantizeTilePx(_viewport.rightZoom, state.dpr);
+    if (rightActive + 1 < pageInfos.length) {
+      targets.push({ target: rightActive + 1, px: rightPx, pane: 'right' });
     }
   }
   if (!targets.length) return;
 
   if (_prefetchTimer) clearTimeout(_prefetchTimer);
   const seq = ++_prefetchSeq;
-  const zoom = _viewport.zoom;
-  const px = tiles.quantizeTilePx(zoom, state.dpr);
 
   const run = () => {
     if (seq !== _prefetchSeq || !_viewport || state.presentationMode || state.cur) return;
-    const current = _viewport.getActivePageInView('left');
+    const curLeft = _viewport.getActivePageInView('left');
+    const curRight = _viewport.splitMode ? _viewport.getActivePageInView('right') : curLeft;
     const now = Date.now();
     // Drop stale entries so the map cannot grow on long sessions.
     if (_prefetchedAt.size > 80) {
@@ -257,8 +258,9 @@ function scheduleAdjacentPrefetch() {
         if (now - at > 30000) _prefetchedAt.delete(key);
       }
     }
-    for (const target of targets) {
-      if (target < current - 1 || target > current + 2) continue;
+    for (const { target, px, pane } of targets) {
+      const paneCur = pane === 'right' ? curRight : curLeft;
+      if (target < paneCur - 1 || target > paneCur + 2) continue;
       if (pageInfos[target] && pageInfos[target].canvas) continue;
       const key = `${target}:${px}`;
       if (now - (_prefetchedAt.get(key) || 0) < 8000) continue;
@@ -642,8 +644,10 @@ export function redrawAll() {
   overlays.drawSearchHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
   overlays.drawMergeHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
 
-  // Draw selection / lasso overlay on wet layer
-  overlays.drawSelectionOverlay(_wctx, state, _viewport, state.dpr, state.activePane || state.drawingPane || 'left');
+  // Draw selection / lasso overlay on wet layer (clipped per visible pane)
+  for (const pane of visiblePanes()) {
+    overlays.drawSelectionOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
+  }
 }
 
 export function drawCommittedStroke(stroke) {

@@ -319,3 +319,38 @@ fn saved_sticky_note_text_is_readable_by_pdfium() {
         "PDFium should read the note text from /Contents, got {contents:?}"
     );
 }
+
+#[test]
+fn test_extract_outline_preserves_hierarchy_without_root_duplicates() {
+    let _lock = PDFIUM_TEST_LOCK.lock().unwrap();
+    let pdfium = match init_pdfium() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/corpus/arxiv_attention.pdf");
+    let bytes = std::fs::read(&path).expect("read arxiv_attention.pdf");
+    let doc = pdfium.load_pdf_from_byte_slice(&bytes, None).expect("load arxiv_attention.pdf");
+    let outline = inkwell_pdf::extract_outline(&doc);
+    assert!(!outline.is_empty(), "arxiv_attention.pdf should have a non-empty outline");
+
+    let mut nested_titles = std::collections::HashSet::new();
+    fn collect_descendants(items: &[inkwell_pdf::TocItem], out: &mut std::collections::HashSet<String>) {
+        for item in items {
+            out.insert(item.title.clone());
+            collect_descendants(&item.children, out);
+        }
+    }
+    for root in &outline {
+        collect_descendants(&root.children, &mut nested_titles);
+    }
+    assert!(!nested_titles.is_empty(), "arxiv_attention.pdf should have nested outline children");
+    for root in &outline {
+        assert!(
+            !nested_titles.contains(&root.title),
+            "child outline item '{}' should not be duplicated at root level",
+            root.title
+        );
+    }
+}

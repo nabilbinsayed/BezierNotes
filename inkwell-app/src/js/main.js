@@ -164,14 +164,37 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (leftEl) leftEl.textContent = `${(left !== undefined ? left : 0) + 1}`;
     const rightEl = $('rightPanePageNum');
     if (rightEl) rightEl.textContent = `${(right !== undefined ? right : 0) + 1}`;
+    const activeSheet = (state.activePane === 'right' && state.splitMode)
+      ? (right !== undefined ? right : 0)
+      : (left !== undefined ? left : 0);
+    const pageDisplay = $('pageNumDisplay');
+    if (pageDisplay) pageDisplay.textContent = `${activeSheet + 1}`;
+    const totalDisplay = $('pageTotalDisplay');
+    if (totalDisplay) totalDisplay.textContent = `${(state.pageInfos || []).length || 1}`;
+    const hudPageEl = $('pageNum');
+    if (hudPageEl) hudPageEl.textContent = `${activeSheet + 1}`;
     if (state.activeDrawer === 'thumbnails') {
       drawers.updateThumbnailActiveCards();
+    } else if (state.activeDrawer === 'docinfo') {
+      drawers.renderDocInfo();
     }
   });
   on('activePaneChanged', () => {
     updatePaneHighlights();
+    const activeSheet = (state.activePane === 'right' && state.splitMode)
+      ? (state.rightSheet || 0)
+      : (state.leftSheet || 0);
+    const pageDisplay = $('pageNumDisplay');
+    if (pageDisplay) pageDisplay.textContent = `${activeSheet + 1}`;
+    const hudPageEl = $('pageNum');
+    if (hudPageEl) hudPageEl.textContent = `${activeSheet + 1}`;
+    if (typeof window.emitZoomChanged === 'function' && _viewport) {
+      window.emitZoomChanged(_viewport);
+    }
     if (state.activeDrawer === 'thumbnails') {
       drawers.updateThumbnailActiveCards();
+    } else if (state.activeDrawer === 'docinfo') {
+      drawers.renderDocInfo();
     }
   });
   on('zoomChanged', payload => {
@@ -179,6 +202,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (el && payload && typeof payload.zoom === 'number') {
       el.textContent = Math.round(payload.zoom * 100) + '%';
     }
+    toolbar.updateZoomMenuActive();
   });
   on('selectionChanged', () => {
     updateTextSelectionPopover();

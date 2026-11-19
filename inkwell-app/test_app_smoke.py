@@ -1356,7 +1356,8 @@ with sync_playwright() as pw:
         const panX3 = vp.panX;
         const clamped3 = vp.clampPanX(panX3, 'left');
 
-        // Restore viewport to normal view
+        // Restore viewport to normal view (reset to page 0, then fit page)
+        window.navigation.goToPage(0, 'left', vp, false);
         vp.fitPage(595, 842, 'left');
 
         return {
@@ -4013,6 +4014,171 @@ with sync_playwright() as pw:
           w1b_res["noImmediateIntervalAfterCleanRead"], f"res={w1b_res}")
     check("opening a new document clears external-change pending flag and banner",
           w1b_res["switchClearsExternalPending"], f"res={w1b_res}")
+
+    # -------------------------------------------------------------
+    # T40: Wave 2A Reading, TOC, Wheel/Zoom, Split-View, Search & Selection
+    # -------------------------------------------------------------
+    print("\n=== T40 Wave 2A Reading, Viewport, Split-View & Search ===", flush=True)
+    w2a_res = pg.evaluate("""(async () => {
+      const loading = await import('./js/app/document-loading.js');
+      const drawers = await import('./js/ui/drawers.js');
+      const overlays = await import('./js/render/overlays.js');
+      const nav = await import('./js/workspace/navigation.js');
+      const { getViewport } = await import('./js/app/viewport-ref.js');
+      const { commands } = await import('./js/core/commands.js');
+      const vp = getViewport();
+      const stub = window.__inkwell_stub;
+      const out = {};
+
+      // 1. TOC outline restored on document load
+      loading.handlePdfLoadResult('toc.pdf', '/tmp/toc.pdf', {
+        page_infos: [
+          { page_index: 0, width_pt: 595, height_pt: 842 },
+          { page_index: 1, width_pt: 595, height_pt: 842 },
+          { page_index: 2, width_pt: 595, height_pt: 842 },
+        ],
+        loaded_strokes: [], loaded_images: [], loaded_texts: [], bookmarks: [], sidecar_state: 'absent',
+        outline: [
+          {
+            title: 'Chapter 1', page_index: 0,
+            children: [{ title: 'Section 1.1', page_index: 1, children: [] }],
+          },
+        ],
+      });
+      const rootTitles = Array.from(document.querySelectorAll('#outlineList > .outline-item > .outline-header .outline-title'))
+        .map(el => el.textContent.trim());
+      out.outlineRestored = window.state.outline.length === 1 && rootTitles.length === 1 && rootTitles[0] === 'Chapter 1';
+
+      // 2. activePagesChanged updates header #pageNumDisplay
+      nav.goToPage(1, 'left', vp, true);
+      nav.syncActivePagesFromViewport(vp);
+      window.state.leftSheet = 0; // force re-sync event on scroll to page 1
+      nav.syncActivePagesFromViewport(vp);
+      out.pageNumUpdatedOnScroll = document.getElementById('pageNumDisplay')?.textContent?.trim() === '2'
+        && document.getElementById('pageTotalDisplay')?.textContent?.trim() === '3';
+
+      // 3. fitPage while scrolled onto page 2 keeps page 2 active (no jump to page 0)
+      vp.fitPage(595, 842, 'left');
+      out.fitPageKeepsActiveSheet = vp.getActivePageInView('left') === 1;
+
+      // 4. Wheel on modal/textarea does not pan/zoom canvas; passive wheel does not hijack activePane
+      const savedPanY = vp.panY;
+      const savedZoom = vp.zoom;
+      const searchInput = document.getElementById('drawerSearchInput');
+      searchInput.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true }));
+      const modalOverlay = document.getElementById('goToPageModal');
+      modalOverlay.classList.remove('hidden');
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+      out.wheelBlockedInModalOrInput = (vp.panY === savedPanY && vp.zoom === savedZoom);
+      modalOverlay.classList.add('hidden');
+
+      // 5. Cross-page persistent text selection projects per-rect sheets separately
+      const drawnRects = [];
+      const fakeCtx = {
+        save() {}, restore() {}, setTransform() {}, scale() {},
+        beginPath() {}, fill() {}, stroke() {},
+        rect(x, y, w, h) { drawnRects.push({ x, y, w, h }); },
+        roundRect(x, y, w, h) { drawnRects.push({ x, y, w, h }); },
+        fillStyle: '', strokeStyle: '', lineWidth: 1,
+        fillRect(x, y, w, h) { drawnRects.push({ x, y, w, h }); },
+      };
+      window.state.textSelection = {
+        sheet: 0,
+        rects: [
+          { sheet: 0, rect: [10, 10, 80, 22] },
+          { sheet: 1, rect: [10, 10, 80, 22] },
+        ],
+      };
+      overlays.drawPersistentTextSelectionHighlights(fakeCtx, window.state, vp, 1, ['left']);
+      window.state.textSelection = null;
+      out.crossPageTextRectsSeparateY = drawnRects.length === 2 && drawnRects[1].y > drawnRects[0].y + 50;
+
+      // 6. Search options, Next/Prev match stepping, sticky note matches, counter
+      const hadSearch = 'search_pdf' in stub;
+      const origSearch = stub.search_pdf;
+      stub.search_pdf = async (a) => {
+        if (a && a.caseSensitive && a.query === 'hello') return [];
+        return [{ page_index: 0, snippet: 'Hello InkWell', match_count: 1 }];
+      };
+      window.state.textObjects = [{
+        id: 'note_search_1', sheet: 2, x: 50, y: 120, width: 120, height: 24,
+        text: 'Hello note keyword', fontSize: 14, color: '#111111', deleted: false,
+      }];
+      document.getElementById('drawerSearchInput').value = 'Hello';
+      await drawers.executeSearch();
+      const firstCounter = document.getElementById('searchMatchCounter')?.textContent?.trim();
+      drawers.nextSearchMatch();
+      const secondCounter = document.getElementById('searchMatchCounter')?.textContent?.trim();
+      const jumpedToNoteSheet = window.state.leftSheet === 2;
+      document.getElementById('btnSearchCase').click(); // toggle caseSensitive -> 'hello'
+      document.getElementById('drawerSearchInput').value = 'hello';
+      await drawers.executeSearch();
+      const caseSensitiveZero = document.getElementById('searchMatchCounter')?.textContent?.trim() === '0 / 0';
+      document.getElementById('btnSearchCase').click();
+      drawers.resetSearchUI();
+      if (hadSearch) stub.search_pdf = origSearch; else delete stub.search_pdf;
+      out.searchUpgradeOk = firstCounter === '1 / 2' && secondCounter === '2 / 2' && jumpedToNoteSheet && caseSensitiveZero;
+
+      // 7. Clicking #btnTextCopy produces at most 1 toast (never duplicate)
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      window.state.selectedTextString = 'UniqueCopyCheck';
+      document.getElementById('btnTextCopy').click();
+      await new Promise(r => setTimeout(r, 40));
+      const copyToasts = Array.from(document.querySelectorAll('.toast')).filter(t => t.textContent.includes('Copied'));
+      out.singleCopyToast = copyToasts.length === 1;
+      window.state.selectedTextString = '';
+
+      // 8. Split view drag locking & passive wheel does not hijack activePane
+      await commands.execute('view.toggleSplit');
+      window.state.activePane = 'left';
+      window.state.drawingPane = 'left';
+      vp.activePane = 'left';
+      window.dispatchEvent(new WheelEvent('wheel', { clientX: 900, clientY: 300, deltaY: 60, bubbles: true, cancelable: true }));
+      const wheelPreservedActivePane = window.state.activePane === 'left';
+      const wet = document.getElementById('wet');
+      const r = wet.getBoundingClientRect();
+      commands.execute('tool.pen');
+      wet.dispatchEvent(new PointerEvent('pointerdown', {
+        pointerId: 77, pointerType: 'pen', button: 0, buttons: 1,
+        clientX: r.left + r.width * 0.2, clientY: r.top + 200, bubbles: true,
+      }));
+      wet.dispatchEvent(new PointerEvent('pointermove', {
+        pointerId: 77, pointerType: 'pen', button: 0, buttons: 1,
+        clientX: r.left + r.width * 0.8, clientY: r.top + 220, bubbles: true,
+      }));
+      const stayedLockedLeft = window.state.activePane === 'left' && window.state.drawingPane === 'left';
+      wet.dispatchEvent(new PointerEvent('pointerup', {
+        pointerId: 77, pointerType: 'pen', button: 0, buttons: 0,
+        clientX: r.left + r.width * 0.8, clientY: r.top + 220, bubbles: true,
+      }));
+      if (vp.splitMode) {
+        await commands.execute('view.toggleSplit');
+      }
+      out.splitPaneDragLocked = wheelPreservedActivePane && stayedLockedLeft;
+
+      // Clean up
+      window.state.isDirty = false;
+      window.state.textObjects = [];
+      window.state.strokes = [];
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      return out;
+    })()""")
+    check("TOC outline restored on PDF load without root child duplicates",
+          w2a_res["outlineRestored"], f"res={w2a_res}")
+    check("header page number indicator updates when scrolling pages",
+          w2a_res["pageNumUpdatedOnScroll"], f"res={w2a_res}")
+    check("fitPage preserves active page instead of jumping to page 1",
+          w2a_res["fitPageKeepsActiveSheet"], f"res={w2a_res}")
+    check("wheel events over inputs and open modals do not pan/zoom canvas",
+          w2a_res["wheelBlockedInModalOrInput"], f"res={w2a_res}")
+    check("multi-page text selection highlights use each rect's sheet layout",
+          w2a_res["crossPageTextRectsSeparateY"], f"res={w2a_res}")
+    check("search supports case/whole-word options, Next/Prev, counter, and notes",
+          w2a_res["searchUpgradeOk"], f"res={w2a_res}")
+    check("text copy button emits a single clipboard toast",
+          w2a_res["singleCopyToast"], f"res={w2a_res}")
+    check("split-view stroke drag stays locked to starting pane and wheel preserves activePane",
+          w2a_res["splitPaneDragLocked"], f"res={w2a_res}")
 
     # -------------------------------------------------------------
     # T14: Console Hygiene

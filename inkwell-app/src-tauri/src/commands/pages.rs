@@ -42,41 +42,32 @@ pub(super) fn pdf_insert_blank_page(
         .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
 }
 
-/// The PDF without page `index`.
+/// The PDF without page `index`. Deletes in-place so document-level
+/// `/Outlines`, `/AcroForm`, and catalog metadata remain intact.
 pub(super) fn pdf_delete_page(
     pdfium: &Pdfium,
     bytes: &[u8],
     index: usize,
 ) -> Result<Vec<u8>, String> {
-    let src_doc = pdfium
+    let doc = pdfium
         .load_pdf_from_byte_slice(bytes, None)
         .map_err(|e| format!("PDFium failed to load PDF for page deletion: {e:?}"))?;
-    let total_pages = src_doc.pages().len();
+    let total_pages = doc.pages().len();
     if total_pages <= 1 || index >= total_pages as usize {
         return Err(format!(
             "Cannot delete page {index} (page out of bounds or only remaining page)"
         ));
     }
-    let mut dest_doc = pdfium
-        .create_new_pdf()
-        .map_err(|e| format!("PDFium create_new_pdf failed: {e:?}"))?;
-
-    if index > 0 {
-        dest_doc
-            .pages_mut()
-            .copy_page_range_from_document(&src_doc, 0..=(index as i32 - 1), 0)
-            .map_err(|e| format!("PDFium copy before failed: {e:?}"))?;
-    }
-    if (index as i32 + 1) < total_pages {
-        let dest_len = dest_doc.pages().len();
-        dest_doc
-            .pages_mut()
-            .copy_page_range_from_document(&src_doc, (index as i32 + 1)..=(total_pages - 1), dest_len)
-            .map_err(|e| format!("PDFium copy after failed: {e:?}"))?;
+    {
+        let page = doc
+            .pages()
+            .get(index as i32)
+            .map_err(|e| format!("PDFium page lookup failed for deletion: {e:?}"))?;
+        page.delete()
+            .map_err(|e| format!("PDFium delete page failed: {e:?}"))?;
     }
 
-    dest_doc
-        .save_to_bytes()
+    doc.save_to_bytes()
         .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
 }
 
@@ -704,5 +695,46 @@ mod tests {
         let pdfium = inkwell_pdf::init_pdfium().expect("PDFium must be available");
         let res = pdf_rotate_page(&pdfium, &bytes, 9999, true);
         assert!(res.is_err(), "rotating an out-of-range page must fail");
+    }
+
+    #[test]
+    fn deleting_a_page_preserves_outlines_and_acroforms() {
+        let _guard = pdfium_test_guard();
+        let pdfium = inkwell_pdf::init_pdfium().expect("PDFium must be available");
+
+        let attention_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/arxiv_attention.pdf"
+        );
+        let attention_bytes = std::fs::read(attention_path).expect("arxiv_attention fixture");
+        let before_doc = pdfium.load_pdf_from_byte_slice(&attention_bytes, None).unwrap();
+        let before_outline = inkwell_pdf::extract_outline(&before_doc);
+        let before_pages = before_doc.pages().len();
+        assert!(!before_outline.is_empty());
+        assert!(before_pages > 2);
+        drop(before_doc);
+
+        let after_bytes = pdf_delete_page(&pdfium, &attention_bytes, (before_pages - 1) as usize)
+            .expect("delete last page");
+        let after_doc = pdfium.load_pdf_from_byte_slice(&after_bytes, None).unwrap();
+        assert_eq!(after_doc.pages().len(), before_pages - 1);
+        let after_outline = inkwell_pdf::extract_outline(&after_doc);
+        assert_eq!(
+            after_outline.len(),
+            before_outline.len(),
+            "deleting a page must preserve document /Outlines"
+        );
+        drop(after_doc);
+
+        let w9_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/irs_w9.pdf"
+        );
+        let w9_bytes = std::fs::read(w9_path).expect("irs_w9 fixture");
+        let w9_before = PdfFile::open(w9_bytes.clone()).unwrap().form_fields();
+        assert!(!w9_before.fields.is_empty());
+        let w9_after_bytes = pdf_delete_page(&pdfium, &w9_bytes, 5).expect("delete trailing instruction page");
+        let w9_after = PdfFile::open(w9_after_bytes).unwrap().form_fields();
+        assert_eq!(w9_after.fields.len(), w9_before.fields.len());
     }
 }
