@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use pdfium_render::prelude::*;
-use inkwell_core::{Document, Sample, Stroke, ToolKind, Brush, PdfFile, SidecarStatus, wal::{atomic_write, Wal, WalEntry}};
+use inkwell_core::{Document, Sample, Stroke, ToolKind, Brush, PdfFile, SidecarStatus, TextMarkupMeta, wal::{atomic_write, Wal, WalEntry}};
 use tauri_plugin_dialog::DialogExt;
 
 // One module per area; each child does `use super::*` so the shared
@@ -392,6 +392,8 @@ pub struct FrontendStroke {
     pub base_width: f64,
     #[serde(default)]
     pub gamma: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_markup: Option<TextMarkupMeta>,
     pub points: Vec<FrontendSample>,
     pub sheet: usize,
     pub deleted: bool,
@@ -485,6 +487,7 @@ fn extract_frontend_strokes(doc: &Document) -> Vec<FrontendStroke> {
                 rgb: stroke.rgb,
                 base_width: stroke.brush.base_width,
                 gamma: Some(stroke.brush.gamma),
+                text_markup: sheet.stroke_markups.get(&stroke.id_hex()).cloned(),
                 points,
                 sheet: sheet_idx,
                 deleted: false,

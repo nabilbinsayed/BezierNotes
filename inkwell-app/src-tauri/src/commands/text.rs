@@ -267,6 +267,29 @@ pub async fn get_pdf_outline(state: State<'_, AppState>) -> Result<Vec<inkwell_p
     Ok(inkwell_pdf::extract_outline(&doc))
 }
 
+#[tauri::command]
+pub async fn get_page_links(
+    page_index: usize,
+    state: State<'_, AppState>,
+) -> Result<Vec<inkwell_pdf::PdfLinkItem>, String> {
+    let bytes_opt = state.pdf_bytes.lock().unwrap().clone();
+    let Some(bytes) = bytes_opt else {
+        return Ok(Vec::new());
+    };
+    let (page_box, rotate) = PdfFile::open(bytes.to_vec())
+        .ok()
+        .and_then(|pf| pf.page_box_and_rotate_at(page_index))
+        .map(|(b, r)| (Some(b), r))
+        .unwrap_or((None, 0));
+
+    let pdfium_guard = state.pdfium.lock().unwrap();
+    let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
+    let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
+        .map_err(|e| format!("PDFium load error: {e:?}"))?;
+
+    Ok(inkwell_pdf::extract_page_links(&doc, page_index as u32, page_box, rotate))
+}
+
 #[cfg(test)]
 mod tests {
     use super::search_page_text;

@@ -655,9 +655,10 @@ export function redrawAll() {
   overlays.drawSearchHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
   overlays.drawMergeHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
 
-  // Draw selection / lasso overlay on wet layer (clipped per visible pane)
+  // Draw selection / lasso & hovered link overlays on wet layer (clipped per visible pane)
   for (const pane of visiblePanes()) {
     overlays.drawSelectionOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
+    overlays.drawHoveredLinkOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
   }
 }
 
@@ -688,4 +689,46 @@ export function clearWet() {
   _wctx.setTransform(1, 0, 0, 1, 0, 0);
   _wctx.clearRect(0, 0, _wetCanvas.width, _wetCanvas.height);
   _wctx.scale(state.dpr, state.dpr);
+}
+
+/**
+ * Render a single document page (PDF underlay + template + images + text + ink)
+ * into a standalone offscreen canvas for printing.
+ */
+export async function renderPageForPrint(sheetIndex, maxPx = 1600) {
+  if (typeof document === 'undefined') return null;
+  const pi = state.pageInfos && state.pageInfos[sheetIndex];
+  if (!pi) return null;
+  const wPt = pi.width_pt || 595.0;
+  const hPt = pi.height_pt || 842.0;
+  const scale = Math.max(1.0, Math.min(2.5, maxPx / Math.max(wPt, hPt)));
+  const outW = Math.max(1, Math.round(wPt * scale));
+  const outH = Math.max(1, Math.round(hPt * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  canvas.className = 'print-page-canvas';
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.save();
+  ctx.fillStyle = pi.template === 'dark' ? '#1e222d' : '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+
+  // Rasterize full PDF base page when available
+  if (!pi.canvas && pi.template !== 'dark') {
+    try {
+      const px = Math.min(2048, Math.max(outW, outH));
+      const tile = await tiles.fetchTile(sheetIndex, [0, 0, wPt, hPt], px);
+      if (tile && tile.data) {
+        ctx.drawImage(tile.data, 0, 0, outW, outH);
+      }
+    } catch (_) { /* blank/mock fallback renders annotations cleanly */ }
+  }
+
+  ctx.scale(scale, scale);
+  drawPageContent(ctx, { sheet: sheetIndex, x: 0, y: 0, width: wPt, height: hPt }, pi);
+  ctx.restore();
+  return canvas;
 }

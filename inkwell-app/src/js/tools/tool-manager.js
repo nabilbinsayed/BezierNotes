@@ -12,6 +12,7 @@ let liveNativePressure = 0.0;
 let liveNativeDown = false;
 let liveNativeTool = 'pen';
 let lastNativeSampleTime = 0;
+let lastNativeCoord = null; // { xNorm, yNorm, t }
 
 let lastPointerTime = 0;
 let lastPointerX = 0;
@@ -24,7 +25,55 @@ const activeStylusDevice = {
   path: '',
   minPressure: 0,
   maxPressure: 65535,
+  xMin: null,
+  xMax: null,
+  yMin: null,
+  yMax: null,
 };
+
+/**
+ * Map normalized hardware tablet coordinates [0..1] x [0..1] linearly into a
+ * specific pane rectangle in stage/client coordinates (Plan 106 F8).
+ */
+export function mapNormalizedTabletToPane(xNorm, yNorm, paneBounds, stageRect = null) {
+  const cx = Math.max(0, Math.min(1, Number(xNorm) || 0));
+  const cy = Math.max(0, Math.min(1, Number(yNorm) || 0));
+  const bounds = paneBounds || { x: 0, y: 0, width: 800, height: 600 };
+  const offX = stageRect ? (stageRect.left || 0) : 0;
+  const offY = stageRect ? (stageRect.top || 0) : 0;
+  const relX = bounds.x + cx * bounds.width;
+  const relY = bounds.y + cy * bounds.height;
+  return {
+    relX,
+    relY,
+    clientX: offX + relX,
+    clientY: offY + relY,
+  };
+}
+
+export function resolveLockedStylusPoint(e, targetPane, viewport, stageRect = null) {
+  if (!state.tabletPaneLock || !viewport || !viewport.splitMode || !e || e.pointerType !== 'pen') {
+    return null;
+  }
+  if (!lastNativeCoord || (performance.now() - lastNativeCoord.t) > 120) {
+    return null;
+  }
+  const pane = targetPane === 'right' ? 'right' : 'left';
+  const bounds = viewport.getPaneBounds(pane);
+  return mapNormalizedTabletToPane(lastNativeCoord.xNorm, lastNativeCoord.yNorm, bounds, stageRect);
+}
+
+export function setTabletPaneLock(enabled) {
+  const next = !!enabled;
+  state.tabletPaneLock = next;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('inkwell.tabletPaneLock', next ? '1' : '0');
+    }
+  } catch (_) {}
+  emit('tabletPaneLockChanged', { enabled: next });
+  return next;
+}
 
 export function getLiveNativeTool() {
   const now = performance.now();
@@ -51,6 +100,10 @@ export function initStylusIntegration() {
         activeStylusDevice.path = payload.device_path || '';
         activeStylusDevice.minPressure = payload.pressure_min || 0;
         activeStylusDevice.maxPressure = payload.pressure_max || 65535;
+        if (typeof payload.x_min === 'number') activeStylusDevice.xMin = payload.x_min;
+        if (typeof payload.x_max === 'number') activeStylusDevice.xMax = payload.x_max;
+        if (typeof payload.y_min === 'number') activeStylusDevice.yMin = payload.y_min;
+        if (typeof payload.y_max === 'number') activeStylusDevice.yMax = payload.y_max;
         state.nativeDeviceInfo = `${activeStylusDevice.name} (${activeStylusDevice.path})`;
         emit('hardwareDiagnostics', {
           device: activeStylusDevice,
@@ -66,6 +119,9 @@ export function initStylusIntegration() {
       liveNativeDown = !!s.down;
       liveNativeTool = s.tool === 2 ? 'eraser' : 'pen';
       lastNativeSampleTime = performance.now();
+      if (typeof s.x_norm === 'number' && typeof s.y_norm === 'number') {
+        lastNativeCoord = { xNorm: s.x_norm, yNorm: s.y_norm, t: lastNativeSampleTime };
+      }
       if (latency.enabled) recordNative(s.kernel_to_emit_us);
     }
   });

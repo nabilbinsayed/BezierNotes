@@ -13,10 +13,12 @@ import * as compositor from '../render/compositor.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as lassoTool from '../tools/lasso.js';
 import * as navigation from '../workspace/navigation.js';
+import * as scrollbar from '../workspace/scrollbar.js';
 import * as textSelection from '../workspace/text-selection.js';
 import * as annotations from '../workspace/annotations.js';
 import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
+import { printDocument } from '../ui/print.js';
 import * as popovers from '../ui/popovers.js';
 import * as drawers from '../ui/drawers.js';
 import * as contextMenu from '../ui/context-menu.js';
@@ -167,13 +169,7 @@ export function registerCoreCommands() {
     title: 'Print Document...',
     category: 'File',
     shortcut: 'Ctrl+P',
-    execute: () => {
-      if (!state.pageInfos || !state.pageInfos.length) {
-        toast.showToast('Open a document first before printing.', 'info');
-        return;
-      }
-      if (typeof window.print === 'function') window.print();
-    },
+    execute: () => printDocument(),
   });
 
   reg.register({
@@ -654,6 +650,93 @@ export function registerCoreCommands() {
     category: 'View',
     shortcut: 'Ctrl+Shift+D',
     execute: () => cycleReadingMode(),
+  });
+
+  function applyLayoutMode(mode, { announce = true } = {}) {
+    const vp = getViewport();
+    const normalized = ['continuous', 'single', 'facing'].includes(mode) ? mode : 'continuous';
+    state.layoutMode = normalized;
+    if (vp && typeof vp.setLayoutMode === 'function') {
+      vp.setLayoutMode(normalized, state.pageInfos);
+      if (state.pageInfos && state.pageInfos.length) {
+        compositor.updateStageRect();
+        navigation.fitPageInPanes(
+          vp,
+          compositor.getStageRect(),
+          state.pageInfos[state.leftSheet || 0],
+          vp.splitMode ? state.pageInfos[state.rightSheet || 0] : null,
+        );
+      }
+      scrollbar.updateDocScrollbar(vp);
+    } else {
+      try {
+        localStorage.setItem('inkwell.layoutMode', normalized);
+      } catch (_) {}
+    }
+    emit('layoutModeChanged', { mode: normalized });
+    toolbar.syncLayoutModeUI();
+    compositor.scheduleRedrawTiles();
+    compositor.redrawAll();
+    if (announce) {
+      const names = {
+        continuous: 'Continuous Scroll',
+        single: 'Single Page Focus',
+        facing: 'Two-Page Spread',
+      };
+      toast.showToast(`Page Layout: ${names[normalized] || normalized}`, 'info');
+    }
+    return normalized;
+  }
+
+  reg.register({
+    id: 'view.layoutContinuous',
+    title: 'Page Layout: Continuous Scroll',
+    category: 'View',
+    execute: () => applyLayoutMode('continuous'),
+  });
+
+  reg.register({
+    id: 'view.layoutSingle',
+    title: 'Page Layout: Single Page Focus',
+    category: 'View',
+    execute: () => applyLayoutMode('single'),
+  });
+
+  reg.register({
+    id: 'view.layoutFacing',
+    title: 'Page Layout: Two-Page Spread',
+    category: 'View',
+    execute: () => applyLayoutMode('facing'),
+  });
+
+  reg.register({
+    id: 'view.cycleLayout',
+    title: 'Cycle Page Layout Mode (Continuous / Spread / Single)',
+    category: 'View',
+    execute: () => {
+      const order = ['continuous', 'facing', 'single'];
+      const cur = state.layoutMode || 'continuous';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      return applyLayoutMode(next);
+    },
+  });
+
+  reg.register({
+    id: 'input.toggleTabletPaneLock',
+    title: 'Toggle Lock Stylus Area to Active Split Pane',
+    category: 'Input',
+    execute: () => {
+      const next = toolManager.setTabletPaneLock(!state.tabletPaneLock);
+      const cb = $('cTabletPaneLock');
+      if (cb) cb.checked = next;
+      toast.showToast(
+        next
+          ? 'Stylus tablet area locked to active split pane'
+          : 'Stylus tablet area spans full window',
+        'info',
+      );
+      return next;
+    },
   });
 
   reg.register({

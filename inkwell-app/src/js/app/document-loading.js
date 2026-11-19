@@ -8,6 +8,7 @@ import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
 import * as navigation from '../workspace/navigation.js';
+import * as links from '../workspace/links.js';
 import * as scrollbar from '../workspace/scrollbar.js';
 import * as annotations from '../workspace/annotations.js';
 import * as toast from '../ui/toast.js';
@@ -367,6 +368,8 @@ export async function closeActiveDocument() {
   state.currentDocTitle = null;
   state.outline = [];
   state.bookmarks = [];
+  state.pageLinks = {};
+  state.hoveredLink = null;
   state.inkLocked = false;
   state.inkLockedReason = '';
   state.isDirty = false;
@@ -422,6 +425,8 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
 
   if (!preserveAnnotations) {
     state.externalChangePending = false;
+    state.pageLinks = {};
+    state.hoveredLink = null;
     $('externalChangeBanner') && $('externalChangeBanner').classList.add('hidden');
     hideConflictBanner();
     navigation.resetNavHistory();
@@ -444,6 +449,8 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     toast.showToast(state.inkLockedReason, 'error');
   } else if (sidecarState === 'stale') {
     toast.showToast('This PDF was changed by another app since BezierNotes last saved it. Your ink was restored from BezierNotes data.', 'info');
+  } else if (sidecarState === 'recovered_inklist') {
+    toast.showToast('Recovered ink strokes from PDF annotations (BezierNotes sidecar was absent).', 'info');
   }
 
   if (preserveAnnotations) {
@@ -514,6 +521,14 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   // The PDF's own form fields (Plan 096).
   if (pathStr) setTimeout(() => { forms.loadForm(); }, 300);
   else forms.clearForm();
+  if (getViewport()) links.prefetchVisiblePageLinks(getViewport());
+
+  if (!window.__inkwellPageLinksListenerAttached) {
+    window.__inkwellPageLinksListenerAttached = true;
+    on('pageChanged', () => {
+      if (getViewport()) links.prefetchVisiblePageLinks(getViewport());
+    });
+  }
 
   // Conflict copies left by a sync client (Plan 092): offered, never merged silently.
   if (pathStr) setTimeout(() => { checkForConflictCopies(); }, 600);

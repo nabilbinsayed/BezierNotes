@@ -177,12 +177,15 @@ fn save_blocking(
         None
     };
 
+    let replace_imported = state.replace_imported_ink.load(Ordering::Acquire);
+    pdf_file.set_replace_imported_ink(replace_imported);
     pdf_file.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP)
         .map_err(|e| format!("Failed to write document annotations: {e}"))?;
 
     let final_bytes = pdf_file.finish();
     atomic_write(&target_path, &final_bytes)
         .map_err(|e| format!("Failed atomic save to {:?}: {e}", target_path))?;
+    state.replace_imported_ink.store(false, Ordering::Release);
     // Our own write must never be reported as an external modification.
     state.record_disk_stamp(&target_path);
     // Earlier interrupted saves may have left temps in the (synced) folder.

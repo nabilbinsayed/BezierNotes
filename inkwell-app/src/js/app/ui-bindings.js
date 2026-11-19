@@ -9,6 +9,7 @@ import * as documentOps from '../core/document.js';
 import * as clipboard from '../core/clipboard.js';
 import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
+import * as toolManager from '../tools/tool-manager.js';
 import * as textTool from '../tools/text.js';
 import * as navigation from '../workspace/navigation.js';
 import * as forms from '../workspace/forms.js';
@@ -55,6 +56,26 @@ export function bindAllUIEvents() {
   $('selectReadingMode') && $('selectReadingMode').addEventListener('change', e => {
     setReadingMode(e.target.value);
   });
+  const selectLayoutMode = $('selectLayoutMode');
+  if (selectLayoutMode) {
+    selectLayoutMode.value = state.layoutMode || 'continuous';
+    selectLayoutMode.addEventListener('change', e => {
+      const val = e.target.value;
+      const cmdMap = {
+        continuous: 'view.layoutContinuous',
+        single: 'view.layoutSingle',
+        facing: 'view.layoutFacing',
+      };
+      commandsModule.commands.execute(cmdMap[val] || 'view.layoutContinuous');
+    });
+  }
+  const tabletPaneLockToggle = $('cTabletPaneLock');
+  if (tabletPaneLockToggle) {
+    tabletPaneLockToggle.checked = !!state.tabletPaneLock;
+    tabletPaneLockToggle.addEventListener('change', () => {
+      toolManager.setTabletPaneLock(tabletPaneLockToggle.checked);
+    });
+  }
   $('btnResetShortcuts') && $('btnResetShortcuts').addEventListener('click', () => {
     commandsModule.commands.resetKeybindings();
     renderShortcutsEditor();
@@ -682,6 +703,7 @@ export function bindAllUIEvents() {
   $('btnDocInfoClearInk') && $('btnDocInfoClearInk').addEventListener('click', clearInk);
   $('btnDocInfoExport') && $('btnDocInfoExport').addEventListener('click', () => commandsModule.commands.execute('file.save'));
   $('btnDocInfoSaveAs') && $('btnDocInfoSaveAs').addEventListener('click', () => commandsModule.commands.execute('file.saveAs'));
+  $('btnDocInfoPrint') && $('btnDocInfoPrint').addEventListener('click', () => commandsModule.commands.execute('doc.print'));
   $('btnDocInfoClose') && $('btnDocInfoClose').addEventListener('click', () => commandsModule.commands.execute('file.close'));
   $('btnDocInfoReveal') && $('btnDocInfoReveal').addEventListener('click', () => commandsModule.commands.execute('file.reveal'));
   $('btnDocInfoInsertPage') && $('btnDocInfoInsertPage').addEventListener('click', () => openInsertPageModal());
@@ -748,6 +770,10 @@ export function bindAllUIEvents() {
         rgb,
         base_width,
         points,
+        textMarkup: {
+          kind: mode === 'strikethrough' ? 'strikeout' : mode,
+          rect: [x0, y0, x1, y1],
+        },
         deleted: false
       };
       if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {

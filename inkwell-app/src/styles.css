@@ -1057,6 +1057,12 @@ html, body {
   background: rgba(255, 255, 255, 0.14);
 }
 
+.header-icon-btn.active {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
 .split-divider {
   position: absolute;
   top: 0;
@@ -3126,6 +3132,7 @@ body.welcome-active #btnHeaderUndo,
 body.welcome-active #btnHeaderRedo,
 body.welcome-active #btnHeaderSave,
 body.welcome-active #btnHeaderExport,
+body.welcome-active #btnHeaderLayout,
 body.welcome-active #btnHeaderFind {
   display: none !important;
 }
@@ -6619,4 +6626,54 @@ textarea.form-text {
 
 .password-error-msg.hidden {
   display: none;
+}
+
+/* ============================================================================
+ * Clean Printable View (@media print & offscreen #printSheetContainer)
+ * ========================================================================== */
+.print-sheet-container {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+  html, body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body > *:not(#printSheetContainer),
+  #app-container,
+  .radial-menu,
+  .toast-container,
+  .modal-overlay {
+    display: none !important;
+  }
+  #printSheetContainer,
+  .print-sheet-container {
+    display: block !important;
+    background: #ffffff;
+  }
+  .print-page-wrapper {
+    page-break-after: always;
+    break-after: page;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+  }
+  .print-page-wrapper:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .print-page-canvas {
+    max-width: 100%;
+    height: auto;
+    display: block;
+  }
 }

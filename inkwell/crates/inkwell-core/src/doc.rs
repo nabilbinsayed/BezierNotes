@@ -65,6 +65,21 @@ pub struct Bookmark {
     pub created_at: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextMarkupKind {
+    Highlight,
+    Underline,
+    StrikeOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextMarkupMeta {
+    pub kind: TextMarkupKind,
+    /// Canvas-space rectangle [x0, y0, x1, y1] (top-left origin) covered by this markup.
+    pub rect: [f64; 4],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sheet {
     pub kind: SheetKind,
@@ -80,6 +95,12 @@ pub struct Sheet {
     /// before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<ShapeObject>,
+    /// Text-markup annotation metadata keyed by lowercase 32-hex stroke id, so
+    /// selection highlight/underline/strikeout strokes persist as standard PDF
+    /// Text Markup annotations (`/Highlight`, `/Underline`, `/StrikeOut`) with
+    /// `/QuadPoints` while preserving full stroke undo/eraser compatibility.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stroke_markups: BTreeMap<String, TextMarkupMeta>,
     /// Stable identity across devices (Plan 091). `0` = not assigned yet: base
     /// PDF pages get one derived from the base file at open
     /// (`Document::assign_base_page_ids`), new pages one at the next save.
@@ -100,6 +121,7 @@ impl Sheet {
             text_objects: Vec::new(),
             template: None,
             shapes: Vec::new(),
+            stroke_markups: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
         }
@@ -114,6 +136,7 @@ impl Sheet {
             text_objects: Vec::new(),
             template: Some("dot".into()),
             shapes: Vec::new(),
+            stroke_markups: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
         }
@@ -127,6 +150,7 @@ impl Sheet {
             text_objects: Vec::new(),
             template: None,
             shapes: Vec::new(),
+            stroke_markups: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
         }
@@ -582,7 +606,20 @@ impl Document {
                 out.insert(ObjectId::Page(p), page_hash(sh));
             }
             for s in sh.strokes() {
-                out.insert(ObjectId::Stroke(s.id), stroke_hash(p, s));
+                let mut h = stroke_hash(p, s);
+                if let Some(meta) = sh.stroke_markups.get(&s.id_hex()) {
+                    let mut mh = Fnv::new();
+                    mh.word(h).word(match meta.kind {
+                        TextMarkupKind::Highlight => 1,
+                        TextMarkupKind::Underline => 2,
+                        TextMarkupKind::StrikeOut => 3,
+                    });
+                    for coord in meta.rect {
+                        mh.q(coord, POS_Q);
+                    }
+                    h = mh.finish();
+                }
+                out.insert(ObjectId::Stroke(s.id), h);
             }
             for im in &sh.images {
                 out.insert(ObjectId::Image(im.id.clone()), image_hash(p, im));

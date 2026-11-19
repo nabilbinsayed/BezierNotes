@@ -86,9 +86,9 @@ const EVIOCGABS_PRESSURE: std::os::raw::c_ulong = 0x80184558; // 0x40 + ABS_PRES
 #[cfg(target_os = "linux")]
 const EVIOCSCLOCKID: std::os::raw::c_ulong = 0x400445a0; // Set evdev clock domain
 
-#[allow(dead_code)]
+#[cfg(target_os = "linux")]
 const EVIOCGABS_X: std::os::raw::c_ulong = 0x80184540;
-#[allow(dead_code)]
+#[cfg(target_os = "linux")]
 const EVIOCGABS_Y: std::os::raw::c_ulong = 0x80184541;
 
 #[cfg(target_os = "linux")]
@@ -154,6 +154,10 @@ pub struct NativeStylusSample {
     pub pressure: f32,
     pub x: i32,
     pub y: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_norm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_norm: Option<f64>,
     pub down: bool,
     pub tool: u8, // 1 = pen, 2 = eraser
     pub device_name: String,
@@ -184,6 +188,19 @@ struct TargetDevice {
     score: i32,
     min_pressure: i32,
     max_pressure: i32,
+    min_x: i32,
+    max_x: i32,
+    min_y: i32,
+    max_y: i32,
+}
+
+pub(crate) fn normalize_abs_coord(val: i32, min: i32, max: i32) -> Option<f64> {
+    if max <= min {
+        return None;
+    }
+    let span = (max as i64 - min as i64) as f64;
+    let rel = (val as i64 - min as i64) as f64;
+    Some((rel / span).clamp(0.0, 1.0))
 }
 
 /// Device names that are never a pressure-sensitive pen tablet, even though
@@ -289,7 +306,7 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
         let name_end = name_buf.iter().position(|&b| b == 0).unwrap_or(name_buf.len());
         let name = String::from_utf8_lossy(&name_buf[..name_end]).trim().to_string();
 
-        // 3. Query pressure bounds
+        // 3. Query pressure and X/Y digitizer bounds
         let mut abs_info = InputAbsInfo::default();
         let _ = unsafe { ioctl(fd, EVIOCGABS_PRESSURE, &mut abs_info) };
         let min_p = abs_info.minimum;
@@ -297,6 +314,10 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
         if max_p <= min_p {
             max_p = 65535;
         }
+        let mut abs_x = InputAbsInfo::default();
+        let _ = unsafe { ioctl(fd, EVIOCGABS_X, &mut abs_x) };
+        let mut abs_y = InputAbsInfo::default();
+        let _ = unsafe { ioctl(fd, EVIOCGABS_Y, &mut abs_y) };
 
         // 4. Reject non-stylus hardware outright and score the rest
         let name_lower = name.to_lowercase();
@@ -322,6 +343,10 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
             score,
             min_pressure: min_p,
             max_pressure: max_p,
+            min_x: abs_x.minimum,
+            max_x: abs_x.maximum,
+            min_y: abs_y.minimum,
+            max_y: abs_y.maximum,
         });
     }
 
@@ -528,6 +553,8 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                             pressure: norm_p,
                                             x: cur_x,
                                             y: cur_y,
+                                            x_norm: normalize_abs_coord(cur_x, dev.min_x, dev.max_x),
+                                            y_norm: normalize_abs_coord(cur_y, dev.min_y, dev.max_y),
                                             down: is_now_down,
                                             tool: cur_tool,
                                             device_name: dev.name.clone(),
@@ -627,5 +654,14 @@ mod tests {
         assert_eq!(resolve_stylus_tool(false, true, false), 2);
         assert_eq!(resolve_stylus_tool(false, false, true), 2);
         assert_eq!(resolve_stylus_tool(false, false, false), 1);
+    }
+
+    #[test]
+    fn normalize_abs_coord_maps_and_clamps_device_extents() {
+        assert_eq!(normalize_abs_coord(500, 0, 1000), Some(0.5));
+        assert_eq!(normalize_abs_coord(0, -100, 100), Some(0.5));
+        assert_eq!(normalize_abs_coord(-50, 0, 100), Some(0.0));
+        assert_eq!(normalize_abs_coord(200, 0, 100), Some(1.0));
+        assert_eq!(normalize_abs_coord(10, 10, 10), None);
     }
 }

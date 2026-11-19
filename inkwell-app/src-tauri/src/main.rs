@@ -249,6 +249,7 @@ fn main() {
             commands::text::search_pdf,
             commands::text::get_page_text_spans,
             commands::text::get_page_text_data,
+            commands::text::get_page_links,
             commands::text::get_pdf_outline,
             commands::session::switch_document_session,
             commands::session::close_document_session,
@@ -268,6 +269,7 @@ fn main() {
             commands::window::close_window,
             commands::window::set_window_title,
             commands::window::reveal_in_file_manager,
+            commands::window::open_external_url,
             commands::window::check_pdfium_status,
             commands::window::autosave_tick,
         ])

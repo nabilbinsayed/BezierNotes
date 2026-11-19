@@ -59,7 +59,7 @@ pub mod tiles;
 pub mod wal;
 pub mod xref;
 
-pub use doc::{Document, Sheet, SheetKind, Viewport};
+pub use doc::{Document, Sheet, SheetKind, TextMarkupKind, TextMarkupMeta, Viewport};
 pub use ink::{Brush, IdGen, Sample, Stroke, StrokeBuilder, ToolKind};
 pub use pdf::{PdfFile, SidecarStatus};
 pub use wal::{FlushPolicy, FlushReason, FlushSignals, Wal, WalEntry};

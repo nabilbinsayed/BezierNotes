@@ -255,8 +255,13 @@ export function onLassoUp(e, viewport) {
           if (mode === 'vertex') {
             const idx = state.transformVertexIndex;
             s.points = init.points.map((p, i) => i === idx ? { ...p, x: p.x + dx, y: p.y + dy } : { ...p });
+            if (s.textMarkup) delete s.textMarkup;
           } else if (mode === 'move') {
             s.points = init.points.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+            if (s.textMarkup && Array.isArray(s.textMarkup.rect) && s.textMarkup.rect.length === 4) {
+              const [rx0, ry0, rx1, ry1] = s.textMarkup.rect;
+              s.textMarkup.rect = [rx0 + dx, ry0 + dy, rx1 + dx, ry1 + dy];
+            }
           } else if (mode === 'rotate') {
             if (center) {
               const cosA = Math.cos(currentAngle);
@@ -270,6 +275,7 @@ export function onLassoUp(e, viewport) {
                 return { ...p, x: rx - pl.x, y: ry - pl.y };
               });
             }
+            if (s.textMarkup) delete s.textMarkup;
           } else {
             // Scale
             const pl = viewport.getPageLayout(s.sheet || 0);
@@ -280,6 +286,16 @@ export function onLassoUp(e, viewport) {
               const nwy = originY + (wy - originY) * scaleY;
               return { ...p, x: nwx - pl.x, y: nwy - pl.y };
             });
+            if (s.textMarkup && Array.isArray(s.textMarkup.rect) && s.textMarkup.rect.length === 4) {
+              const [rx0, ry0, rx1, ry1] = s.textMarkup.rect;
+              const ox = originX - pl.x;
+              const oy = originY - pl.y;
+              const nx0 = ox + (rx0 - ox) * scaleX;
+              const nx1 = ox + (rx1 - ox) * scaleX;
+              const ny0 = oy + (ry0 - oy) * scaleY;
+              const ny1 = oy + (ry1 - oy) * scaleY;
+              s.textMarkup.rect = [Math.min(nx0, nx1), Math.min(ny0, ny1), Math.max(nx0, nx1), Math.max(ny0, ny1)];
+            }
           }
         }
       }

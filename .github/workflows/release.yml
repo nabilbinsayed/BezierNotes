@@ -266,7 +266,9 @@ jobs:
           fi
           APPIMAGE="$(cd release-assets && ls *.AppImage | head -1)"
           SHA="$(sha256sum "release-assets/$APPIMAGE" | cut -d' ' -f1)"
-          sed -e "s/@VERSION@/$VERSION/" -e "s/@APPIMAGE@/$APPIMAGE/" -e "s/@SHA256@/$SHA/" packaging/aur/PKGBUILD.in > release-assets/PKGBUILD
+          cp inkwell-app/src-tauri/icons/128x128.png release-assets/beziernotes.png
+          ICON_SHA="$(sha256sum "release-assets/beziernotes.png" | cut -d' ' -f1)"
+          sed -e "s/@VERSION@/$VERSION/" -e "s/@APPIMAGE@/$APPIMAGE/" -e "s/@SHA256@/$SHA/" -e "s/@ICON_SHA256@/$ICON_SHA/" packaging/aur/PKGBUILD.in > release-assets/PKGBUILD
           cd release-assets && sha256sum $(ls | grep -v SHA256SUMS) > SHA256SUMS.txt
 
       - name: Determine Tag Name

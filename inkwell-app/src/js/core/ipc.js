@@ -80,7 +80,7 @@ export async function getDocumentInfo() {
   return await invokeTauri('get_document_info', {});
 }
 
-function buildSavePayload(strokes, images, texts) {
+export function buildSavePayload(strokes, images, texts) {
   const all = strokes || [];
   const payload = {
     // Plan 095: shapes travel separately, as the backend's ShapeObjects
@@ -93,6 +93,7 @@ function buildSavePayload(strokes, images, texts) {
       gamma: s.gamma != null ? s.gamma : (s.kind === 'highlighter' ? 1.0 : (state.pressureGamma || 1.0)),
       sheet: s.sheet || 0,
       deleted: !!s.deleted,
+      text_markup: s.textMarkup || s.text_markup || null,
       points: (s.points || []).map(p => ({
         x: p.x !== undefined ? p.x : (p[0] !== undefined ? p[0] : 0),
         y: p.y !== undefined ? p.y : (p[1] !== undefined ? p[1] : 0),
@@ -266,6 +267,35 @@ export async function insertBlankPage(afterIndex = 0, widthPt = 595.0, heightPt 
 
 export async function extractOutline() {
   return await invokeTauri('get_pdf_outline');
+}
+
+export async function getPageLinks(pageIndex) {
+  if (!getInvoke()) return [];
+  try {
+    const links = await invokeTauri('get_page_links', { pageIndex });
+    return Array.isArray(links) ? links : [];
+  } catch (e) {
+    const msg = e && e.message ? String(e.message) : String(e || '');
+    if (!(e instanceof TypeError) && !msg.includes('not a function')) {
+      console.warn('[inkwell/ipc] get_page_links error:', e);
+    }
+    return [];
+  }
+}
+
+export async function openExternalUrl(url) {
+  if (!url || !/^https?:\/\//i.test(url)) {
+    throw new Error('Blocked unsafe or unsupported URL scheme');
+  }
+  if (!getInvoke()) {
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return true;
+    }
+    return false;
+  }
+  await invokeTauri('open_external_url', { url });
+  return true;
 }
 
 // ---- LOD Tile Rasterization ----

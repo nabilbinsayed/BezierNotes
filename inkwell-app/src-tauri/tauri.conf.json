@@ -29,7 +29,17 @@
   },
   "bundle": {
     "active": true,
+    "category": "Productivity",
     "targets": ["nsis", "appimage", "deb"],
+    "fileAssociations": [
+      {
+        "ext": ["pdf"],
+        "name": "PDF Document",
+        "description": "Portable Document Format (PDF)",
+        "mimeType": "application/pdf",
+        "role": "Editor"
+      }
+    ],
     "resources": [
       "../../bin/*"
     ],

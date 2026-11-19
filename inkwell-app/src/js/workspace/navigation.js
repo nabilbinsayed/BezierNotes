@@ -133,12 +133,17 @@ export function fitPageInPanes(viewport, stageRect, piLeft = state.pageInfos[sta
   } else {
     const availW = Math.max(100, stageW - margin);
     const availH = Math.max(100, stageH - margin);
-    const layoutLeft = viewport.getPageLayout(state.leftSheet || 0);
-    const pageW = (layoutLeft && layoutLeft.width) || (piLeft && piLeft.width_pt) || maxW;
-    const fitZoom = Math.max(0.2, Math.min(4.0, Math.min(availW / pageW, availH / (piLeft.height_pt || 842.0))));
+    const activeSheet = state.leftSheet || 0;
+    const baseLayout = viewport.getPageLayout(activeSheet);
+    const rowBounds = (viewport.layoutMode === 'facing' && typeof viewport.getRowBoundsForSheet === 'function')
+      ? viewport.getRowBoundsForSheet(activeSheet)
+      : baseLayout;
+    const pageW = (rowBounds && rowBounds.width) || (piLeft && piLeft.width_pt) || maxW;
+    const pageH = (rowBounds && rowBounds.height) || (piLeft && piLeft.height_pt) || 842.0;
+    const fitZoom = Math.max(0.2, Math.min(4.0, Math.min(availW / pageW, availH / pageH)));
     viewport.zoom = fitZoom;
-    viewport.panX = Math.round(stageW / 2 - ((layoutLeft ? layoutLeft.x : 0) + pageW / 2) * fitZoom);
-    viewport.panY = Math.round(-(layoutLeft ? layoutLeft.y : 0) * fitZoom + 30);
+    viewport.panX = Math.round(stageW / 2 - ((rowBounds ? rowBounds.x : 0) + pageW / 2) * fitZoom);
+    viewport.panY = Math.round(-(rowBounds ? rowBounds.y : 0) * fitZoom + 30);
   }
 
   if (typeof window !== 'undefined' && typeof window.emitZoomChanged === 'function') {

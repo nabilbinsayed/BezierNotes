@@ -9,6 +9,7 @@ pub(super) struct LoadedDoc {
     pub doc: Document,
     pub sidecar_state: &'static str,
     pub locked: Option<String>,
+    pub replace_imported_ink: bool,
 }
 
 pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
@@ -31,17 +32,33 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
             doc: pad_sheets(d),
             sidecar_state: "ok",
             locked: None,
+            replace_imported_ink: false,
         },
         Ok(SidecarStatus::Stale(d)) => LoadedDoc {
             doc: pad_sheets(d),
             sidecar_state: "stale",
             locked: None,
+            replace_imported_ink: false,
         },
-        Ok(SidecarStatus::Absent) => LoadedDoc {
-            doc: Document::for_pdf(n_pages),
-            sidecar_state: "absent",
-            locked: None,
-        },
+        Ok(SidecarStatus::Absent) => {
+            if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+                let (recovered, has_foreign) = pf.recover_ink_from_annots();
+                if recovered.stroke_count() > 0 {
+                    return LoadedDoc {
+                        doc: pad_sheets(recovered),
+                        sidecar_state: if has_foreign { "recovered_inklist" } else { "absent" },
+                        locked: None,
+                        replace_imported_ink: has_foreign,
+                    };
+                }
+            }
+            LoadedDoc {
+                doc: Document::for_pdf(n_pages),
+                sidecar_state: "absent",
+                locked: None,
+                replace_imported_ink: false,
+            }
+        }
         Ok(SidecarStatus::TooNew(v)) => LoadedDoc {
             doc: Document::for_pdf(n_pages),
             sidecar_state: "newer",
@@ -50,6 +67,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                  It is open read-only so that none of its ink is lost. \
                  Update BezierNotes to edit it."
             )),
+            replace_imported_ink: false,
         },
         Ok(SidecarStatus::Corrupt(e)) => LoadedDoc {
             doc: Document::for_pdf(n_pages),
@@ -59,6 +77,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                  It is open read-only so that nothing is overwritten. \
                  Your ink is still in the file."
             )),
+            replace_imported_ink: false,
         },
         Err(e) => LoadedDoc {
             doc: Document::for_pdf(n_pages),
@@ -68,6 +87,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                  It is open read-only so that nothing is overwritten. \
                  Your ink is still in the file."
             )),
+            replace_imported_ink: false,
         },
     }
 }
@@ -612,6 +632,7 @@ pub async fn open_pdf(
     let _switch_guard = begin_document_switch(state.inner())?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
+    state.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
     *state.pdf_password.lock().unwrap() = password;
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
@@ -857,6 +878,7 @@ pub(super) fn open_pdf_bytes_inner(
     let _switch_guard = begin_document_switch(state)?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
+    state.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
     *state.pdf_password.lock().unwrap() = password;
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
@@ -922,6 +944,7 @@ pub async fn close_document(state: State<'_, AppState>) -> Result<(), String> {
     state.close_wal_and_wait(std::time::Duration::from_millis(500));
     state.is_dirty.store(false, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = None;
+    state.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
     *state.pdf_password.lock().unwrap() = None;
     *state.doc.lock().unwrap() = None;
     *state.pdf_path.lock().unwrap() = None;
@@ -1332,5 +1355,32 @@ mod page_replay_tests {
         assert!(state.doc.lock().unwrap().is_none());
         assert!(state.pdf_password.lock().unwrap().is_none());
         assert!(state.pdf_bytes.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn load_session_document_falls_back_to_inklist_when_sidecar_absent() {
+        let header = b"%PDF-1.4\n";
+        let o1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+        let o2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+        let o3 = b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [4 0 R] >>\nendobj\n";
+        let o4 = b"4 0 obj\n<< /Type /Annot /Subtype /Ink /Rect [40 40 160 160] /InkList [[50 100 150 120]] /BS << /W 3.5 >> >>\nendobj\n";
+        let mut bytes = header.to_vec();
+        let mut offs = Vec::new();
+        for o in [o1.as_slice(), o2, o3, o4] {
+            offs.push(bytes.len());
+            bytes.extend_from_slice(o);
+        }
+        let xref = bytes.len();
+        bytes.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for off in offs {
+            bytes.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+
+        let loaded = load_session_document(&bytes, 1);
+        assert_eq!(loaded.sidecar_state, "recovered_inklist");
+        assert!(loaded.locked.is_none());
+        assert!(loaded.replace_imported_ink);
+        assert_eq!(loaded.doc.stroke_count(), 1);
     }
 }

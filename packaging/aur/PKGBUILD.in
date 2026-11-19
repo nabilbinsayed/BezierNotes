@@ -11,11 +11,15 @@ depends=('webkit2gtk-4.1' 'gtk3' 'fuse2')
 provides=('beziernotes')
 conflicts=('beziernotes')
 options=('!strip')
-source=("BezierNotes_${pkgver}_amd64.AppImage::https://github.com/nabilbinsayed/BezierNotes/releases/download/v${pkgver}/@APPIMAGE@")
-sha256sums=('@SHA256@')
+source=(
+  "BezierNotes_${pkgver}_amd64.AppImage::https://github.com/nabilbinsayed/BezierNotes/releases/download/v${pkgver}/@APPIMAGE@"
+  "beziernotes-${pkgver}.png::https://github.com/nabilbinsayed/BezierNotes/releases/download/v${pkgver}/beziernotes.png"
+)
+sha256sums=('@SHA256@' '@ICON_SHA256@')
 
 package() {
   install -Dm755 "BezierNotes_${pkgver}_amd64.AppImage" "$pkgdir/opt/beziernotes/BezierNotes.AppImage"
+  install -Dm644 "beziernotes-${pkgver}.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/beziernotes.png"
   install -dm755 "$pkgdir/usr/bin"
   ln -s /opt/beziernotes/BezierNotes.AppImage "$pkgdir/usr/bin/beziernotes"
   install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/beziernotes.desktop" <<DESKTOP
@@ -28,5 +32,7 @@ Terminal=false
 Type=Application
 Categories=Office;Graphics;Viewer;
 MimeType=application/pdf;
+StartupNotify=true
+StartupWMClass=beziernotes
 DESKTOP
 }

@@ -334,6 +334,7 @@ pub(super) fn apply_frontend_payload_to_doc(
             for layer in &mut sheet.layers {
                 layer.strokes.clear();
             }
+            sheet.stroke_markups.clear();
         }
         for fs in stroke_list {
             if !fs.deleted {
@@ -343,6 +344,11 @@ pub(super) fn apply_frontend_payload_to_doc(
                     }
                     if doc.sheets[fs.sheet].layers.is_empty() {
                         doc.sheets[fs.sheet].layers.push(inkwell_core::doc::Layer::new("Ink"));
+                    }
+                    if let Some(ref mk) = fs.text_markup {
+                        doc.sheets[fs.sheet]
+                            .stroke_markups
+                            .insert(core_stroke.id_hex(), mk.clone());
                     }
                     doc.sheets[fs.sheet].layers[0].strokes.push(core_stroke);
                 }

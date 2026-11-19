@@ -298,6 +298,10 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
           <span>Save As…</span>
         </button>
+        <button id="btnDocInfoPrint" class="btn-doc-action" aria-label="Print document">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <span>Print Document…</span>
+        </button>
         <button id="btnDocInfoInsertPage" class="btn-doc-action" aria-label="Insert blank page into document">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
           <span>Insert Blank Page</span>
@@ -442,6 +446,9 @@
         </button>
         <button id="btnHeaderExport" class="header-icon-btn" title="Export & Share PDF" aria-label="Export PDF">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+        </button>
+        <button id="btnHeaderLayout" class="header-icon-btn" data-layout-mode="continuous" title="Page Layout: Continuous Scroll (Click to cycle)" aria-label="Cycle page layout mode">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/></svg>
         </button>
         <button id="btnHeaderFind" class="header-icon-btn" title="Search Text in Document (Ctrl+F)" aria-label="Search text">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -1587,6 +1594,19 @@
             </div>
 
             <div class="settings-card">
+              <label class="setting-toggle-row" for="cTabletPaneLock">
+                <div class="toggle-text">
+                  <span class="setting-title">Lock Stylus Area to Active Split Pane</span>
+                  <span class="setting-desc">When Split View is active, maps full Linux evdev tablet coordinates strictly onto the active drawing pane</span>
+                </div>
+                <div class="custom-toggle">
+                  <input type="checkbox" id="cTabletPaneLock">
+                  <span class="toggle-slider"></span>
+                </div>
+              </label>
+            </div>
+
+            <div class="settings-card">
               <div class="setting-toggle-row">
                 <div class="toggle-text">
                   <span class="setting-title">Multi-Touch Gestures</span>
@@ -1706,6 +1726,22 @@
             <div class="settings-card">
               <div class="setting-header-row">
                 <div class="toggle-text">
+                  <span class="setting-title">Page Layout Mode</span>
+                  <span class="setting-desc">Switch between continuous scrolling, single-page focus, or side-by-side book spreads</span>
+                </div>
+              </div>
+              <div class="setting-select-wrap" style="margin-top: 10px;">
+                <select id="selectLayoutMode" class="custom-select settings-select" aria-label="Page Layout Mode">
+                  <option value="continuous" selected>Continuous Scroll (Vertical Stack)</option>
+                  <option value="single">Single Page Focus</option>
+                  <option value="facing">Two-Page Spread (Facing Pages)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="setting-header-row">
+                <div class="toggle-text">
                   <span class="setting-title">PDF Reading Mode</span>
                   <span class="setting-desc">Applies eye-strain reduction filter to PDF base pages while keeping ink natural</span>
                 </div>
@@ -1747,7 +1783,7 @@
             <div class="setting-toggle-row">
               <div class="toggle-text">
                 <span class="setting-title">BezierNotes Desktop</span>
-                <span class="setting-desc">Version 0.2.0 • Pure Rust Core + Tauri v2 Desktop Host</span>
+                <span class="setting-desc">Version 0.3.0 • Pure Rust Core + Tauri v2 Desktop Host</span>
               </div>
             </div>
           </div>
@@ -1766,6 +1802,9 @@
 
 <!-- Toast Container -->
 <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true" role="region" aria-label="Notifications"></div>
+
+<!-- Printable Offscreen Sheet Container (visible strictly under @media print) -->
+<div id="printSheetContainer" class="print-sheet-container" aria-hidden="true"></div>
 
 <script src="js/ink.js"></script>
 <script src="js/viewport.js"></script>

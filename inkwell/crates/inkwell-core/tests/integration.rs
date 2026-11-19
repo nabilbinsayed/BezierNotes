@@ -1647,3 +1647,84 @@ fn highlighters_are_emitted_before_opaque_pens_even_across_group_chunks() {
         .expect("trailing pen /Ink annotation");
     assert!(mul_pos < pen_annot_pos, "highlighter annotation ({mul_pos}) must precede opaque pen annotation ({pen_annot_pos})");
 }
+
+#[test]
+fn recovers_inklist_without_sidecar_and_resaves_without_duplication() {
+    let header = b"%PDF-1.4\n";
+    let obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+    let obj2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+    let obj3 = b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Rotate 90 /Annots [4 0 R 5 0 R] >>\nendobj\n";
+    let obj4 = b"4 0 obj\n<< /Type /Annot /Subtype /Ink /Rect [95 195 105 405] /InkList [[100 200 100 400]] /C [0.9 0.1 0.1] /BS << /W 4.0 >> >>\nendobj\n";
+    let obj5 = b"5 0 obj\n<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /A << /S /URI /URI (https://example.org) >> >>\nendobj\n";
+    let mut pdf_bytes = header.to_vec();
+    let mut offs = Vec::new();
+    for o in [obj1.as_slice(), obj2, obj3, obj4, obj5] {
+        offs.push(pdf_bytes.len());
+        pdf_bytes.extend_from_slice(o);
+    }
+    let xref = pdf_bytes.len();
+    pdf_bytes.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for off in offs {
+        pdf_bytes.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf_bytes.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+
+    assert!(matches!(pdf::read_sidecar(&pdf_bytes).expect("sidecar"), SidecarStatus::Absent));
+    let mut pf = PdfFile::open(pdf_bytes).expect("open");
+    let (recovered_doc, has_foreign) = pf.recover_ink_from_annots();
+    assert!(has_foreign);
+    assert_eq!(recovered_doc.stroke_count(), 1);
+    let s = recovered_doc.sheets[0].strokes().next().unwrap();
+    assert!((s.brush.base_width - 4.0).abs() < 1e-6);
+    let (cx0, cy0) = pdf::pdf_to_canvas_pt(100.0, 200.0, [0.0, 0.0, 600.0, 800.0], 90);
+    assert!((s.samples[0].x - cx0).abs() < 1e-4 && (s.samples[0].y - cy0).abs() < 1e-4);
+
+    // Re-saving with set_replace_imported_ink(true) keeps /Link and replaces foreign /Ink cleanly
+    pf.set_replace_imported_ink(true);
+    pf.write_document(&recovered_doc, pdf::DEFAULT_GROUP).expect("resave");
+    let saved = pf.finish();
+    let tail_str = String::from_utf8_lossy(&saved[xref..]);
+    assert!(String::from_utf8_lossy(&saved).contains("/Subtype /Link"));
+    assert!(tail_str.contains("/Annots [5 0 R "), "expected kept 5 0 R link: {tail_str}");
+    assert!(!tail_str.contains(" 4 0 R"), "old foreign /Ink 4 0 R must be replaced cleanly: {tail_str}");
+    assert!(matches!(pdf::read_sidecar(&saved).expect("re-open saved"), SidecarStatus::Ok(d) if d.stroke_count() == 1));
+}
+
+#[test]
+fn writes_real_highlight_underline_strikeout_annotations_with_quadpoints() {
+    let base = fixture();
+    let mut pf = PdfFile::open(base).expect("open");
+    let mut doc = Document::for_pdf(pf.page_count());
+    let mut ids = IdGen::seeded(777);
+
+    let cases = [
+        (inkwell_core::TextMarkupKind::Highlight, ToolKind::Highlighter, [1.0, 0.9, 0.2], [50.0, 100.0, 250.0, 114.0]),
+        (inkwell_core::TextMarkupKind::Underline, ToolKind::Pen, [0.1, 0.2, 0.8], [50.0, 130.0, 220.0, 142.0]),
+        (inkwell_core::TextMarkupKind::StrikeOut, ToolKind::Pen, [0.9, 0.1, 0.1], [50.0, 160.0, 200.0, 172.0]),
+    ];
+    for (mk_kind, t_kind, rgb, rect) in cases {
+        let mut sb = StrokeBuilder::new(ids.next_id(), t_kind, rgb, Brush::default(), false);
+        let cy = (rect[1] + rect[3]) * 0.5;
+        sb.push(rect[0], cy, 0.8, 0.0);
+        sb.push(rect[2], cy, 0.8, 16.0);
+        let st = sb.finish(0.0);
+        doc.sheets[0].stroke_markups.insert(
+            st.id_hex(),
+            inkwell_core::TextMarkupMeta { kind: mk_kind, rect },
+        );
+        doc.push_stroke(0, st);
+    }
+
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).expect("write");
+    let out = pf.finish();
+    let out_str = String::from_utf8_lossy(&out);
+    assert!(out_str.contains("/Subtype /Highlight"), "expected /Highlight");
+    assert!(out_str.contains("/Subtype /Underline"), "expected /Underline");
+    assert!(out_str.contains("/Subtype /StrikeOut"), "expected /StrikeOut");
+    assert!(out_str.contains("/QuadPoints ["), "expected /QuadPoints");
+
+    let SidecarStatus::Ok(reopened) = pdf::read_sidecar(&out).expect("sidecar") else {
+        panic!("expected valid sidecar after text markups");
+    };
+    assert_eq!(reopened.sheets[0].stroke_markups.len(), 3);
+}

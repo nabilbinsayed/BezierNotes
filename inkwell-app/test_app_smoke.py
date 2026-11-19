@@ -4643,6 +4643,204 @@ with sync_playwright() as pw:
           f"res={w4a_res}")
 
     # -------------------------------------------------------------
+    # T44: Wave 4B Text Markup, PDF Links, Layout Modes, F8, F1, Print
+    # -------------------------------------------------------------
+    print("\n=== T44 Wave 4B Markup, PDF Links, Layouts, F8/F1 & Print ===", flush=True)
+    w4b_res = pg.evaluate("""(async () => {
+      const { state } = await import('./js/core/state.js');
+      const { commands } = await import('./js/core/commands.js');
+      const ipc = await import('./js/core/ipc.js');
+      const docLoad = await import('./js/app/document-loading.js');
+      const links = await import('./js/workspace/links.js');
+      const navigation = await import('./js/workspace/navigation.js');
+      const toolManager = await import('./js/tools/tool-manager.js');
+      const printMod = await import('./js/ui/print.js');
+      const { getViewport } = await import('./js/app/viewport-ref.js');
+      const vp = getViewport();
+
+      // 1. Load 3-page document with recovered_inklist status (F1 toast check)
+      docLoad.handlePdfLoadResult('wave4b.pdf', '/tmp/wave4b.pdf', {
+        page_infos: [
+          { page_index: 0, width_pt: 595, height_pt: 842 },
+          { page_index: 1, width_pt: 595, height_pt: 842 },
+          { page_index: 2, width_pt: 595, height_pt: 842 },
+        ],
+        loaded_strokes: [
+          { id: 'rec_1', sheet: 0, kind: 'pen', rgb: [0, 0, 0], base_width: 2, points: [{ x: 20, y: 20, p: 0.5, w: 2 }], deleted: false }
+        ],
+        loaded_images: [],
+        loaded_texts: [],
+        loaded_shapes: [],
+        outline: [],
+        sidecar_state: 'recovered_inklist',
+      }, { restoreSavedView: false });
+      const f1ToastSeen = Array.from(document.querySelectorAll('#toastContainer .toast')).some(el => el.textContent.includes('Recovered ink'));
+
+      // 2. Real PDF Text Markup metadata + buildSavePayload serialization
+      state.textSelection = {
+        sheet: 0,
+        text: 'Sample marked text',
+        rects: [{ sheet: 0, rect: [50, 120, 220, 136] }],
+      };
+      document.getElementById('btnTextHighlight')?.click();
+      state.textSelection = {
+        sheet: 0,
+        text: 'Sample underline',
+        rects: [{ sheet: 0, rect: [50, 150, 220, 166] }],
+      };
+      document.getElementById('btnTextUnderline')?.click();
+      state.textSelection = {
+        sheet: 0,
+        text: 'Sample strikeout',
+        rects: [{ sheet: 0, rect: [50, 180, 220, 196] }],
+      };
+      document.getElementById('btnTextStrikethrough')?.click();
+
+      const markupKinds = (state.strokes || [])
+        .filter(s => !s.deleted && s.textMarkup)
+        .map(s => s.textMarkup.kind);
+      const savePayload = ipc.buildSavePayload(state.strokes, state.images, state.textObjects);
+      const serializedMarkupKinds = savePayload.strokes
+        .filter(s => !s.deleted && s.text_markup)
+        .map(s => s.text_markup.kind);
+
+      // 3. PDF Hyperlinks: hit test + internal GoTo jump & Back + external URI IPC
+      state.pageLinks = {
+        0: [
+          { page_index: 0, rect: [40, 40, 180, 65], target_page: 2, uri: null },
+          { page_index: 0, rect: [40, 80, 200, 105], target_page: null, uri: 'https://beziernotes.dev' },
+        ],
+        1: [],
+        2: [],
+      };
+      const internalHit = links.findLinkAtPageCoord(0, 100, 50);
+      const externalHit = links.findLinkAtPageCoord(0, 100, 90);
+      const jumped = links.activateLink(internalHit, 'left', vp);
+      const pageAfterLinkJump = state.leftSheet;
+      navigation.navBack(vp);
+      const pageAfterBack = state.leftSheet;
+
+      const origInvoke = window.__TAURI__.core.invoke;
+      let openedExternalUrl = null;
+      try {
+        window.__TAURI__.core.invoke = async (cmd, args) => {
+          if (cmd === 'open_external_url') {
+            openedExternalUrl = args.url;
+            return null;
+          }
+          return await origInvoke(cmd, args);
+        };
+        links.activateLink(externalHit, 'left', vp);
+        await new Promise(r => setTimeout(r, 20));
+      } finally {
+        window.__TAURI__.core.invoke = origInvoke;
+      }
+
+      // 4. Layout modes: Facing spread -> worldToPage on right spread page, Single -> 1 visible page, Cycle -> continuous
+      commands.execute('view.layoutFacing');
+      const facingState = state.layoutMode;
+      const pl0 = vp.getPageLayout(0);
+      const pl1 = vp.getPageLayout(1);
+      const facingSideBySide = Math.abs(pl0.y - pl1.y) < 0.5 && pl1.x > pl0.x + pl0.width;
+      const hitSpreadRight = vp.worldToPage(pl1.x + 25, pl1.y + 25).sheet === 1;
+
+      commands.execute('view.layoutSingle');
+      const singleState = state.layoutMode;
+      const singleVisibleCount = vp.getVisiblePages('left').length;
+      const headerActiveSingle = document.getElementById('btnHeaderLayout')?.classList.contains('active') || false;
+
+      commands.execute('view.cycleLayout'); // single -> continuous
+      const cycledToContinuous = state.layoutMode === 'continuous' && vp.layoutMode === 'continuous';
+      const selectSynced = document.getElementById('selectLayoutMode')?.value === 'continuous';
+
+      // 5. F8 tablet split-pane mapping + toggle persistence
+      const mappedPt = toolManager.mapNormalizedTabletToPane(
+        0.5,
+        0.25,
+        { x: 600, y: 0, width: 600, height: 800 },
+        { left: 48, top: 44 },
+      );
+      const lockCb = document.getElementById('cTabletPaneLock');
+      let lockPersisted = false;
+      if (lockCb) {
+        lockCb.checked = true;
+        lockCb.dispatchEvent(new Event('change', { bubbles: true }));
+        lockPersisted = state.tabletPaneLock === true && localStorage.getItem('inkwell.tabletPaneLock') === '1';
+        lockCb.checked = false;
+        lockCb.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+
+      // 6. Clean print orchestration (#printSheetContainer + @media print + Ctrl+P command)
+      const origPrint = window.print;
+      let nativePrintCalled = 0;
+      let printPageCount = 0;
+      try {
+        window.print = () => { nativePrintCalled++; };
+        await commands.execute('doc.print');
+        printPageCount = document.querySelectorAll('#printSheetContainer .print-page-wrapper canvas.print-page-canvas').length;
+      } finally {
+        printMod.clearPrintContainer();
+        window.print = origPrint;
+      }
+      const printBtnExists = !!document.getElementById('btnDocInfoPrint');
+      const clearedPrintContainer = document.querySelectorAll('#printSheetContainer .print-page-wrapper').length === 0;
+
+      // Reset clean single-page whiteboard state for T14
+      localStorage.removeItem('inkwell.layoutMode');
+      localStorage.removeItem('inkwell.tabletPaneLock');
+      localStorage.removeItem('inkwell.recentFiles');
+      state.isDirty = false;
+      await docLoad.createNewWhiteboard();
+      state.isDirty = false;
+      return {
+        f1ToastSeen,
+        markupKinds,
+        serializedMarkupKinds,
+        jumped,
+        pageAfterLinkJump,
+        pageAfterBack,
+        openedExternalUrl,
+        facingState,
+        facingSideBySide,
+        hitSpreadRight,
+        singleState,
+        singleVisibleCount,
+        headerActiveSingle,
+        cycledToContinuous,
+        selectSynced,
+        mappedPt,
+        lockPersisted,
+        nativePrintCalled,
+        printPageCount,
+        printBtnExists,
+        clearedPrintContainer,
+      };
+    })()""")
+    check("F1 toast appears when ink strokes are recovered from /InkList without sidecar",
+          w4b_res["f1ToastSeen"], f"res={w4b_res}")
+    check("text selection Highlight / Underline / Strikeout attach textMarkup metadata to stroke and save payload",
+          w4b_res["markupKinds"] == ["highlight", "underline", "strikeout"]
+          and w4b_res["serializedMarkupKinds"] == ["highlight", "underline", "strikeout"],
+          f"res={w4b_res}")
+    check("PDF hyperlinks support GoTo jump with Back history and safe external URI dispatch",
+          w4b_res["jumped"] and w4b_res["pageAfterLinkJump"] == 2 and w4b_res["pageAfterBack"] == 0
+          and w4b_res["openedExternalUrl"] == "https://beziernotes.dev",
+          f"res={w4b_res}")
+    check("viewport layout modes support Facing spread hit-testing, Single-page isolation, and Continuous cycling",
+          w4b_res["facingState"] == "facing" and w4b_res["facingSideBySide"] and w4b_res["hitSpreadRight"]
+          and w4b_res["singleState"] == "single" and w4b_res["singleVisibleCount"] == 1
+          and w4b_res["headerActiveSingle"] and w4b_res["cycledToContinuous"] and w4b_res["selectSynced"],
+          f"res={w4b_res}")
+    check("F8 normalized tablet mapping targets active split pane accurately and persists toggle",
+          w4b_res["mappedPt"] == {"relX": 900, "relY": 200, "clientX": 948, "clientY": 244}
+          and w4b_res["lockPersisted"],
+          f"res={w4b_res}")
+    check("doc.print populates #printSheetContainer with rendered page canvases and invokes window.print",
+          w4b_res["nativePrintCalled"] == 1 and w4b_res["printPageCount"] == 3
+          and w4b_res["printBtnExists"] and w4b_res["clearedPrintContainer"],
+          f"res={w4b_res}")
+
+    # -------------------------------------------------------------
     # T14: Console Hygiene
     # -------------------------------------------------------------
     print("\n=== T14 Console Hygiene ===", flush=True)

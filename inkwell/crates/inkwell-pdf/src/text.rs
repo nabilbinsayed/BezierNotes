@@ -305,3 +305,133 @@ pub fn extract_page_text_data(document: &PdfDocument<'_>, page_index: u32) -> Pa
         spans: word_spans,
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfLinkItem {
+    pub page_index: usize,
+    /// Displayed canvas-space rectangle [x0, y0, x1, y1] (top-left origin).
+    pub rect: [f64; 4],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_page: Option<usize>,
+}
+
+/// Extract interactive `/Link` annotations from `page_index`, mapping PDF user
+/// space rects via `inkwell_core::pdf::pdf_rect_to_canvas` so CropBox and
+/// page `/Rotate` match displayed coordinates accurately.
+pub fn extract_page_links(
+    document: &PdfDocument<'_>,
+    page_index: u32,
+    page_box: Option<[f64; 4]>,
+    rotate: i32,
+) -> Vec<PdfLinkItem> {
+    let mut out = Vec::new();
+    let Ok(page) = document.pages().get(page_index as i32) else {
+        return out;
+    };
+    let page_h = page.height().value as f64;
+    let page_w = page.width().value as f64;
+    let fallback_box = page_box.unwrap_or_else(|| {
+        if rotate.rem_euclid(180) == 90 {
+            [0.0, 0.0, page_h, page_w]
+        } else {
+            [0.0, 0.0, page_w, page_h]
+        }
+    });
+
+    for link in page.links().iter() {
+        let Ok(r) = link.rect() else {
+            continue;
+        };
+        let mut uri: Option<String> = None;
+        let mut target_page: Option<usize> = None;
+
+        if let Some(action) = link.action() {
+            match action {
+                PdfAction::Uri(u) => {
+                    if let Ok(raw_uri) = u.uri() {
+                        let trimmed = raw_uri.trim().to_string();
+                        if !trimmed.is_empty() {
+                            uri = Some(trimmed);
+                        }
+                    }
+                }
+                PdfAction::LocalDestination(local) => {
+                    if let Ok(dest) = local.destination() {
+                        if let Ok(pi) = dest.page_index() {
+                            target_page = Some(pi as usize);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if uri.is_none() && target_page.is_none() {
+            if let Some(dest) = link.destination() {
+                if let Ok(pi) = dest.page_index() {
+                    target_page = Some(pi as usize);
+                }
+            }
+        }
+        if uri.is_none() && target_page.is_none() {
+            continue;
+        }
+
+        let pdf_rect = [
+            r.left().value as f64,
+            r.bottom().value as f64,
+            r.right().value as f64,
+            r.top().value as f64,
+        ];
+        let rect = inkwell_core::pdf::pdf_rect_to_canvas(pdf_rect, fallback_box, rotate);
+        out.push(PdfLinkItem {
+            page_index: page_index as usize,
+            rect,
+            uri,
+            target_page,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use crate::init_pdfium;
+
+    #[test]
+    fn extract_page_links_reads_uri_and_local_destination_in_canvas_coords() {
+        let Ok(pdfium) = init_pdfium() else {
+            return;
+        };
+        let h1 = "%PDF-1.4\n";
+        let o1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+        let o2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n";
+        let o3 = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [5 0 R 6 0 R] >>\nendobj\n";
+        let o4 = "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>\nendobj\n";
+        let o5 = "5 0 obj\n<< /Type /Annot /Subtype /Link /Rect [50 700 200 740] /A << /S /URI /URI (https://example.org/docs) >> >>\nendobj\n";
+        let o6 = "6 0 obj\n<< /Type /Annot /Subtype /Link /Rect [50 620 200 660] /Dest [4 0 R /Fit] >>\nendobj\n";
+        let mut pdf = Vec::from(h1);
+        let mut offs = vec![0usize];
+        for o in [o1, o2, o3, o4, o5, o6] {
+            offs.push(pdf.len());
+            pdf.extend_from_slice(o.as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+        for off in &offs[1..] {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(format!("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+
+        let doc = pdfium.load_pdf_from_byte_slice(&pdf, None).expect("load link fixture");
+        let links = extract_page_links(&doc, 0, Some([0.0, 0.0, 600.0, 800.0]), 0);
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].uri.as_deref(), Some("https://example.org/docs"));
+        assert!((links[0].rect[0] - 50.0).abs() < 0.5);
+        assert!((links[0].rect[1] - 60.0).abs() < 0.5); // 800 - 740 = 60
+        assert!((links[0].rect[3] - 100.0).abs() < 0.5); // 800 - 700 = 100
+        assert_eq!(links[1].target_page, Some(1));
+    }
+}

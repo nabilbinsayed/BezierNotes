@@ -6,7 +6,7 @@ pub mod text;
 pub use normalise::normalise;
 pub use outline::{extract_outline, TocItem};
 pub use rasterizer::PdfiumRasterizer;
-pub use text::{extract_text, extract_text_spans, extract_page_text_data, TextSpan, CharSpan, TextLine, PageTextData};
+pub use text::{extract_text, extract_text_spans, extract_page_text_data, extract_page_links, TextSpan, CharSpan, TextLine, PageTextData, PdfLinkItem};
 
 // Re-export core PDFium types so dependents don't need a direct pdfium_render dependency.
 pub use pdfium_render::prelude::{Pdfium, PdfiumError};

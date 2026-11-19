@@ -179,4 +179,12 @@ export const state = {
   // Incoming ink highlighted briefly after a merge (Plan 092): { ids: Set, until }.
   mergeHighlight: null,
   lastSavedAt: null,
+
+  // Wave 4B: Hyperlinks, Page Layout Mode, and Tablet Pane Lock (F8)
+  pageLinks: {},         // { [sheet]: Array<{ page_index, rect, uri, target_page }> }
+  hoveredLink: null,     // { sheet, rect, uri, target_page }
+  layoutMode: (typeof localStorage !== 'undefined' && ['continuous', 'single', 'facing'].includes(localStorage.getItem('inkwell.layoutMode')))
+    ? localStorage.getItem('inkwell.layoutMode')
+    : 'continuous',
+  tabletPaneLock: typeof localStorage !== 'undefined' && localStorage.getItem('inkwell.tabletPaneLock') === '1',
 };

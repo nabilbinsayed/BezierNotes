@@ -31,7 +31,7 @@ fn normalize_page_rgba_in_place(bytes: &mut [u8]) {
 /// the background bitmap tile (avoiding ghosting and preserving interactive
 /// erasing/selection). Third-party annotations are preserved. When locked,
 /// InkWell annotations stay rendered so unreadable/newer ink remains visible.
-fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool) {
+fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_imported_ink: bool) {
     if ink_locked {
         return;
     }
@@ -40,12 +40,13 @@ fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool) {
     const OWN_ANNOTATION_AUTHORS: [&str; 2] = ["Inkwell", "BezierNotes"];
     let annot_count = page_obj.annotations().len();
     for i in (0..annot_count).rev() {
-        let is_inkwell = if let Ok(annot) = page_obj.annotations().get(i) {
+        let should_strip = if let Ok(annot) = page_obj.annotations().get(i) {
             annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c))
+                || (replace_imported_ink && annot.annotation_type() == PdfPageAnnotationType::Ink)
         } else {
             false
         };
-        if is_inkwell {
+        if should_strip {
             let annots = page_obj.annotations_mut();
             if let Ok(annot) = annots.get(i) {
                 let _ = annots.delete_annotation(annot);
@@ -86,6 +87,7 @@ fn page_bitmap_for_scale(
     }
 
     let ink_locked = state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
+    let replace_imported = state.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let cached_inside = {
         let mut cache_guard = state.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
@@ -105,7 +107,7 @@ fn page_bitmap_for_scale(
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut page_obj = doc.pages_mut().get(page as i32).map_err(|e| format!("PDFium page error: {e:?}"))?;
-    strip_own_annotations(&mut page_obj, ink_locked);
+    strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
 
     let actual_w = page_obj.width().value as f64;
     let actual_h = page_obj.height().value as f64;
@@ -170,6 +172,7 @@ fn render_subrect_at_scale(
         .clone()
         .ok_or("No PDF loaded")?;
     let ink_locked = state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
+    let replace_imported = state.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
 
     let expected_len = (out_w as usize)
         .checked_mul(out_h as usize)
@@ -189,7 +192,7 @@ fn render_subrect_at_scale(
         .pages_mut()
         .get(page as i32)
         .map_err(|e| format!("PDFium page error: {e:?}"))?;
-    strip_own_annotations(&mut page_obj, ink_locked);
+    strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
 
     let actual_w = page_obj.width().value as f64;
     let actual_h = page_obj.height().value as f64;

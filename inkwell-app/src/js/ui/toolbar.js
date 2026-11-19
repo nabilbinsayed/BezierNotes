@@ -24,8 +24,13 @@ export function initToolbar(viewport) {
   bindModals();
   updateToolbarUI();
   updateUndoRedoUI();
+  syncLayoutModeUI();
   renderCustomColorSwatches();
   on('toolPropertyChanged', () => syncColorUI());
+  on('layoutModeChanged', () => syncLayoutModeUI());
+  $('btnHeaderLayout') && $('btnHeaderLayout').addEventListener('click', () => {
+    commandsModule.commands.execute('view.cycleLayout');
+  });
 }
 
 export function updateToolbarUI() {
@@ -172,6 +177,28 @@ export function syncDocumentChrome() {
         });
       }
     }
+  }
+}
+
+export function syncLayoutModeUI() {
+  const mode = (state && ['continuous', 'single', 'facing'].includes(state.layoutMode))
+    ? state.layoutMode
+    : 'continuous';
+  const labels = {
+    continuous: 'Page Layout: Continuous Scroll (Click to cycle)',
+    single: 'Page Layout: Single Page Focus (Click to cycle)',
+    facing: 'Page Layout: Two-Page Spread (Click to cycle)',
+  };
+  const btn = $('btnHeaderLayout');
+  if (btn) {
+    btn.setAttribute('data-layout-mode', mode);
+    btn.classList.toggle('active', mode !== 'continuous');
+    btn.title = labels[mode];
+    btn.setAttribute('aria-label', labels[mode]);
+  }
+  const sel = $('selectLayoutMode');
+  if (sel && sel.value !== mode) {
+    sel.value = mode;
   }
 }
 

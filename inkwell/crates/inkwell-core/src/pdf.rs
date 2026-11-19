@@ -127,6 +127,7 @@ pub struct PdfFile {
     xref_stream: bool,
     pub(crate) pages: Vec<u32>,
     new_objs: BTreeMap<u32, Vec<u8>>,
+    replace_imported_ink: bool,
 }
 
 impl PdfFile {
@@ -155,9 +156,16 @@ impl PdfFile {
             trailer_info: tr.info,
             pages: Vec::new(),
             new_objs: BTreeMap::new(),
+            replace_imported_ink: false,
         };
         f.pages = f.collect_pages()?;
         Ok(f)
+    }
+
+    /// Replace foreign `/Subtype /Ink` annotations on save so `/InkList` fallback
+    /// recovery does not leave duplicate ink on re-save.
+    pub fn set_replace_imported_ink(&mut self, replace: bool) {
+        self.replace_imported_ink = replace;
     }
 
     pub fn page_count(&self) -> usize {
@@ -355,6 +363,12 @@ impl PdfFile {
         0
     }
 
+    /// Box and `/Rotate` of page `index` (0-based), for coordinate mapping.
+    pub fn page_box_and_rotate_at(&self, index: usize) -> Option<([f64; 4], i32)> {
+        let obj_num = *self.pages.get(index)?;
+        Some((self.page_box(obj_num), self.page_rotate(obj_num)))
+    }
+
     pub fn page_height(&self, page_num: u32) -> f64 {
         let b = self.page_box(page_num);
         (b[3] - b[1]).abs()
@@ -442,21 +456,40 @@ impl PdfFile {
                 }
             }
 
-            // 3. Vector ink strokes (highlighters ordered before opaque pens across all groups)
-            let mut ordered_strokes: Vec<&Stroke> = strokes
+            // 3. Vector ink strokes and semantic text-markup annotations
+            //    (/Highlight markups -> freehand strokes ordered HL-before-Pen -> /Underline & /StrikeOut)
+            let mut ordered_freehand: Vec<&Stroke> = strokes
                 .iter()
-                .filter(|s| s.kind == ToolKind::Highlighter)
+                .filter(|s| !sheet.stroke_markups.contains_key(&s.id_hex()) && s.kind == ToolKind::Highlighter)
                 .copied()
                 .collect();
-            ordered_strokes.extend(
+            ordered_freehand.extend(
                 strokes
                     .iter()
-                    .filter(|s| s.kind != ToolKind::Highlighter)
+                    .filter(|s| !sheet.stroke_markups.contains_key(&s.id_hex()) && s.kind != ToolKind::Highlighter)
                     .copied(),
             );
-            for chunk in ordered_strokes.chunks(group) {
+            for s in &strokes {
+                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                    if meta.kind == doc::TextMarkupKind::Highlight {
+                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
+                            annots.push(a);
+                        }
+                    }
+                }
+            }
+            for chunk in ordered_freehand.chunks(group) {
                 if let Some(a) = self.emit_group(chunk, pbox, prot) {
                     annots.push(a);
+                }
+            }
+            for s in &strokes {
+                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                    if meta.kind != doc::TextMarkupKind::Highlight {
+                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
+                            annots.push(a);
+                        }
+                    }
                 }
             }
 
@@ -1022,6 +1055,102 @@ impl PdfFile {
         Some(annot)
     }
 
+    /// Standard PDF Text Markup annotation (`/Highlight`, `/Underline`,
+    /// `/StrikeOut`) carrying `/QuadPoints` and a vector `/AP` appearance
+    /// stream so PDF viewers treat it natively as text markup.
+    fn emit_text_markup_annot(
+        &mut self,
+        stroke: &Stroke,
+        meta: &doc::TextMarkupMeta,
+        page_box: [f64; 4],
+        rotate: i32,
+    ) -> Option<u32> {
+        if !meta.rect.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let x0 = meta.rect[0].min(meta.rect[2]);
+        let y0 = meta.rect[1].min(meta.rect[3]);
+        let x1 = meta.rect[0].max(meta.rect[2]);
+        let y1 = meta.rect[1].max(meta.rect[3]);
+        if (x1 - x0) <= 0.1 && (y1 - y0) <= 0.1 {
+            return None;
+        }
+        let [r, g, b] = stroke.rgb.map(|c| c.clamp(0.0, 1.0));
+        let pad = if meta.kind == doc::TextMarkupKind::Highlight {
+            1.0
+        } else {
+            stroke.brush.base_width.clamp(0.8, 4.0) * 0.5 + 1.0
+        };
+        let rect = canvas_rect_to_pdf([x0 - pad, y0 - pad, x1 + pad, y1 + pad], page_box, rotate);
+        let tl = canvas_to_pdf_pt(x0, y0, page_box, rotate);
+        let tr = canvas_to_pdf_pt(x1, y0, page_box, rotate);
+        let bl = canvas_to_pdf_pt(x0, y1, page_box, rotate);
+        let br = canvas_to_pdf_pt(x1, y1, page_box, rotate);
+
+        let subtype = match meta.kind {
+            doc::TextMarkupKind::Highlight => "/Highlight",
+            doc::TextMarkupKind::Underline => "/Underline",
+            doc::TextMarkupKind::StrikeOut => "/StrikeOut",
+        };
+
+        let mut ap_stream = Vec::new();
+        let res_gs = match meta.kind {
+            doc::TextMarkupKind::Highlight => {
+                let gs = self.add(b"<< /Type /ExtGState /ca 0.35 /CA 0.35 /BM /Multiply >>".to_vec());
+                let _ = writeln!(
+                    ap_stream,
+                    "q /GS0 gs {r:.3} {g:.3} {b:.3} rg {} {} m {} {} l {} {} l {} {} l h f Q",
+                    fmt_coord(tl.0), fmt_coord(tl.1),
+                    fmt_coord(tr.0), fmt_coord(tr.1),
+                    fmt_coord(br.0), fmt_coord(br.1),
+                    fmt_coord(bl.0), fmt_coord(bl.1),
+                );
+                format!("/ExtGState << /GS0 {gs} 0 R >>")
+            }
+            doc::TextMarkupKind::Underline | doc::TextMarkupKind::StrikeOut => {
+                let cy = if meta.kind == doc::TextMarkupKind::Underline {
+                    (y1 - 1.0).max(y0)
+                } else {
+                    (y0 + y1) * 0.5
+                };
+                let p0 = canvas_to_pdf_pt(x0, cy, page_box, rotate);
+                let p1 = canvas_to_pdf_pt(x1, cy, page_box, rotate);
+                let lw = stroke.brush.base_width.clamp(0.8, 4.0);
+                let _ = writeln!(
+                    ap_stream,
+                    "q {lw:.2} w 1 J {r:.3} {g:.3} {b:.3} RG {} {} m {} {} l S Q",
+                    fmt_coord(p0.0), fmt_coord(p0.1),
+                    fmt_coord(p1.0), fmt_coord(p1.1),
+                );
+                String::new()
+            }
+        };
+
+        let ap_dict = format!(
+            "/Type /XObject /Subtype /Form /BBox [{}] /Resources << {res_gs} >>",
+            fmt_rect(&rect),
+        );
+        let ap = self.add_stream(&ap_dict, &ap_stream, true);
+        let sid = escape_pdf_string(&format!("mk_{}", stroke.id_hex()));
+        let nm = escape_pdf_string(&format!("txtm_{}", stroke.id_hex()));
+
+        let annot = self.add(
+            format!(
+                "<< /Type /Annot /Subtype {subtype} /F 4 /Rect [{}] \
+                 /QuadPoints [{} {} {} {} {} {} {} {}] \
+                 /C [{r:.3} {g:.3} {b:.3}] /T (BezierNotes) /NM ({nm}) \
+                 /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
+                fmt_rect(&rect),
+                fmt_coord(tl.0), fmt_coord(tl.1),
+                fmt_coord(tr.0), fmt_coord(tr.1),
+                fmt_coord(bl.0), fmt_coord(bl.1),
+                fmt_coord(br.0), fmt_coord(br.1),
+            )
+            .into_bytes(),
+        );
+        Some(annot)
+    }
+
     /// Whether the page object is a tile we generated from a canvas sheet.
     fn is_canvas_tile(&self, page: u32) -> bool {
         self.obj_dict(page).is_ok_and(|d| po::dict_get(&self.view, d, "/Inkw_CanvasTile").is_some())
@@ -1138,7 +1267,13 @@ impl PdfFile {
                         .ok()
                         .map(|d| po::dict_get(&self.view, d, "/Inkw_Sid").is_some())
                         .unwrap_or(false);
-                    if !is_ours {
+                    let is_replaced_foreign_ink = self.replace_imported_ink
+                        && self
+                            .obj_dict(n)
+                            .ok()
+                            .and_then(|d| po::dict_get(&self.view, d, "/Subtype"))
+                            .is_some_and(|sub_r| self.view[sub_r.0..sub_r.1].trim_ascii() == b"/Ink");
+                    if !is_ours && !is_replaced_foreign_ink {
                         kept.push(n);
                     }
                 }
@@ -1461,6 +1596,221 @@ pub fn read_sidecar(bytes: &[u8]) -> Result<SidecarStatus> {
         Err(doc::SidecarError::UnsupportedVersion(v)) => Ok(SidecarStatus::TooNew(v as u32)),
         Err(e) => Ok(SidecarStatus::Corrupt(e.to_string())),
     }
+}
+
+impl PdfFile {
+    /// Plan 106 F1: Fallback stroke recovery from standard PDF `/Subtype /Ink`
+    /// `/InkList` annotations when the BezierNotes sidecar is absent or corrupt
+    /// (for instance after a third-party viewer stripped embedded files).
+    /// Returns `(Document, has_foreign_ink)` where `has_foreign_ink` is `true`
+    /// when any recovered annotation lacked `/Inkw_Sid`.
+    pub fn recover_ink_from_annots(&self) -> (Document, bool) {
+        let n_pages = self.real_page_count().max(1);
+        let mut doc = Document::for_pdf(n_pages);
+        let mut has_foreign_ink = false;
+
+        for (page_idx, &page_num) in self.pages.iter().take(n_pages).enumerate() {
+            let Ok(dict) = self.obj_dict(page_num) else { continue };
+            let Some(r) = po::dict_get(&self.view, dict, "/Annots") else { continue };
+            let annot_range = if let Some(ind_num) = po::as_ref_num(&self.view, r) {
+                self.index.find(&self.view, ind_num)
+            } else {
+                Some(r)
+            };
+            let Some(ar) = annot_range else { continue };
+            let pbox = self.page_box(page_num);
+            let prot = self.page_rotate(page_num);
+
+            for (annot_idx, n) in refs_in_array(&self.view, ar).into_iter().enumerate() {
+                let Ok(d) = self.obj_dict(n) else { continue };
+                let Some(sub_r) = po::dict_get(&self.view, d, "/Subtype") else { continue };
+                if self.view[sub_r.0..sub_r.1].trim_ascii() != b"/Ink" {
+                    continue;
+                }
+                let is_ours = po::dict_get(&self.view, d, "/Inkw_Sid").is_some();
+                if !is_ours {
+                    has_foreign_ink = true;
+                }
+
+                let rgb = self.parse_annot_color(d).unwrap_or([0.08, 0.09, 0.14]);
+                let base_width = self.parse_annot_width(d).unwrap_or(2.4);
+                let is_highlighter = self.is_annot_translucent(d);
+                let kind = if is_highlighter { ToolKind::Highlighter } else { ToolKind::Pen };
+                let brush = crate::ink::Brush {
+                    base_width,
+                    min_ratio: if is_highlighter { 1.0 } else { 0.22 },
+                    gamma: 1.0,
+                };
+
+                let Some(inklist_r) = po::dict_get(&self.view, d, "/InkList") else { continue };
+                let resolved_inklist = if let Some(ind) = po::as_ref_num(&self.view, inklist_r) {
+                    self.index.find(&self.view, ind).unwrap_or(inklist_r)
+                } else {
+                    inklist_r
+                };
+                let paths = parse_inklist_paths(&self.view[resolved_inklist.0..resolved_inklist.1]);
+                for (sub_idx, raw_pts) in paths.into_iter().enumerate() {
+                    if raw_pts.is_empty() {
+                        continue;
+                    }
+                    let mut h = 0xcbf2_9ce4_8422_2325_u128;
+                    for word in [page_idx as u128, n as u128, annot_idx as u128, sub_idx as u128, 0x494e_4b4c_u128] {
+                        h ^= word;
+                        h = h.wrapping_mul(0x0100_0000_01b3);
+                    }
+                    let stroke_id = if h == 0 { 1 } else { h };
+                    let mut stroke = Stroke::new(stroke_id, kind, rgb, brush);
+                    for (k, [px, py]) in raw_pts.into_iter().enumerate() {
+                        let (cx, cy) = pdf_to_canvas_pt(px, py, pbox, prot);
+                        stroke.samples.push(crate::ink::Sample {
+                            x: cx,
+                            y: cy,
+                            p: 0.5,
+                            t: (k as f64) * 8.0,
+                        });
+                    }
+                    doc.push_stroke(page_idx, stroke);
+                }
+            }
+        }
+        (doc, has_foreign_ink)
+    }
+
+    fn parse_annot_color(&self, dict: (usize, usize)) -> Option<[f64; 3]> {
+        let r = po::dict_get(&self.view, dict, "/C")?;
+        let rr = if let Some(ind) = po::as_ref_num(&self.view, r) {
+            self.index.find(&self.view, ind).unwrap_or(r)
+        } else {
+            r
+        };
+        let nums = parse_pdf_numbers(&self.view[rr.0..rr.1]);
+        match nums.as_slice() {
+            [r, g, b, ..] => Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]),
+            [gray] => {
+                let g = gray.clamp(0.0, 1.0);
+                Some([g, g, g])
+            }
+            _ => None,
+        }
+    }
+
+    fn parse_annot_width(&self, dict: (usize, usize)) -> Option<f64> {
+        if let Some(bs_r) = po::dict_get(&self.view, dict, "/BS") {
+            let bs_inner = if let Some(ind) = po::as_ref_num(&self.view, bs_r) {
+                self.obj_dict(ind).ok()
+            } else {
+                po::dict_inner(&self.view, bs_r.0).ok()
+            };
+            if let Some(bs_d) = bs_inner {
+                if let Some(w_r) = po::dict_get(&self.view, bs_d, "/W") {
+                    if let Some(w) = parse_pdf_numbers(&self.view[w_r.0..w_r.1]).first().copied() {
+                        if w.is_finite() && w > 0.0 {
+                            return Some(w);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(border_r) = po::dict_get(&self.view, dict, "/Border") {
+            let nums = parse_pdf_numbers(&self.view[border_r.0..border_r.1]);
+            if nums.len() >= 3 && nums[2].is_finite() && nums[2] > 0.0 {
+                return Some(nums[2]);
+            }
+        }
+        None
+    }
+
+    fn is_annot_translucent(&self, dict: (usize, usize)) -> bool {
+        if let Some(ca_r) = po::dict_get(&self.view, dict, "/CA") {
+            if let Some(ca) = parse_pdf_numbers(&self.view[ca_r.0..ca_r.1]).first().copied() {
+                if ca.is_finite() && ca < 0.85 {
+                    return true;
+                }
+            }
+        }
+        if let Some(bm_r) = po::dict_get(&self.view, dict, "/BM") {
+            if self.view[bm_r.0..bm_r.1].trim_ascii() == b"/Multiply" {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn parse_pdf_numbers(slice: &[u8]) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < slice.len() {
+        while i < slice.len() && (slice[i].is_ascii_whitespace() || slice[i] == b'[' || slice[i] == b']') {
+            i += 1;
+        }
+        let start = i;
+        while i < slice.len()
+            && (slice[i].is_ascii_digit() || slice[i] == b'.' || slice[i] == b'+' || slice[i] == b'-')
+        {
+            i += 1;
+        }
+        if i > start {
+            if let Ok(Ok(v)) = std::str::from_utf8(&slice[start..i]).map(|s| s.parse::<f64>()) {
+                if v.is_finite() {
+                    out.push(v);
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn parse_inklist_paths(slice: &[u8]) -> Vec<Vec<[f64; 2]>> {
+    let mut paths = Vec::new();
+    let Some(first_bracket) = slice.iter().position(|&b| b == b'[') else {
+        return paths;
+    };
+    let Some(last_bracket) = slice.iter().rposition(|&b| b == b']') else {
+        return paths;
+    };
+    if last_bracket <= first_bracket {
+        return paths;
+    }
+    let inner = &slice[first_bracket + 1..last_bracket];
+    let mut depth = 0usize;
+    let mut sub_start = None;
+    for (idx, &b) in inner.iter().enumerate() {
+        match b {
+            b'[' => {
+                if depth == 0 {
+                    sub_start = Some(idx + 1);
+                }
+                depth += 1;
+            }
+            b']' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(st) = sub_start.take() {
+                        let pts = nums_to_point_pairs(&parse_pdf_numbers(&inner[st..idx]));
+                        if !pts.is_empty() {
+                            paths.push(pts);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // Single-level `/InkList [x0 y0 x1 y1 ...]` fallback used by minimal PDF producers
+    if paths.is_empty() {
+        let pts = nums_to_point_pairs(&parse_pdf_numbers(inner));
+        if !pts.is_empty() {
+            paths.push(pts);
+        }
+    }
+    paths
+}
+
+fn nums_to_point_pairs(nums: &[f64]) -> Vec<[f64; 2]> {
+    nums.as_chunks::<2>().0.to_vec()
 }
 
 /// Decode one stream object's data, honouring `/Filter /FlateDecode`.

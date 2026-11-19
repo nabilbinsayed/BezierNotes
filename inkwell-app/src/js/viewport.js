@@ -3,6 +3,7 @@
  * ========================================================================== */
 
 const PAGE_GAP = 24.0; // gap in points between consecutive pages in continuous scroll
+const SPREAD_GAP = 20.0; // gap in points between facing pages side-by-side
 
 class ViewportManager {
   constructor(onChange) {
@@ -31,10 +32,71 @@ class ViewportManager {
     this.isTouchPanning = false;
     this.touchPanLast = null;
 
-    // Document multi-page continuous layout state
+    // Document multi-page continuous / single / facing layout state
     this.pageLayouts = []; // array of { sheet, x, y, width, height }
+    this._pageInfos = [];
+    this.layoutMode = (typeof window !== 'undefined' && window.state && ['continuous', 'single', 'facing'].includes(window.state.layoutMode))
+      ? window.state.layoutMode
+      : 'continuous';
     this.maxDocWidth = 595.0;
     this.totalDocHeight = 842.0;
+  }
+
+  setLayoutMode(mode, pageInfos = null) {
+    const normalized = ['continuous', 'single', 'facing'].includes(mode) ? mode : 'continuous';
+    const prevPane = this.activePane || 'left';
+    const activeIdx = this.pageLayouts && this.pageLayouts.length ? this.getActivePageInView(prevPane) : 0;
+    this.layoutMode = normalized;
+    if (typeof window !== 'undefined' && window.state) {
+      window.state.layoutMode = normalized;
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('inkwell.layoutMode', normalized);
+      }
+    } catch (_) {}
+    if (pageInfos) {
+      this._pageInfos = pageInfos;
+    }
+    if (this._pageInfos && this._pageInfos.length) {
+      this.updateDocumentLayout(this._pageInfos);
+      const row = this.getRowBoundsForSheet(activeIdx);
+      if (row) {
+        this.centerDocument(row.width, row.height, 'left', false);
+        this.scrollToPage(activeIdx, 'left');
+        if (this.splitMode) {
+          this.scrollToPage(this.clampedSheetForPane('right'), 'right');
+        }
+      }
+    }
+    if (this.onChange) this.onChange();
+    return normalized;
+  }
+
+  clampedSheetForPane(pane = 'left') {
+    const n = this.pageLayouts ? this.pageLayouts.length : 0;
+    if (!n) return 0;
+    const st = (typeof window !== 'undefined' && window.state) ? window.state : null;
+    const raw = (pane === 'right' && this.splitMode)
+      ? (st ? st.rightSheet : 0)
+      : (st ? st.leftSheet : 0);
+    return Math.max(0, Math.min(n - 1, Number(raw) || 0));
+  }
+
+  getRowBoundsForSheet(sheetIndex) {
+    const pl = this.getPageLayout(sheetIndex);
+    if (!pl || !this.pageLayouts || !this.pageLayouts.length) return pl;
+    if (this.layoutMode !== 'facing') return pl;
+    const rowItems = this.pageLayouts.filter(item => Math.abs(item.y - pl.y) < 0.5);
+    if (rowItems.length <= 1) return pl;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const item of rowItems) {
+      x0 = Math.min(x0, item.x);
+      y0 = Math.min(y0, item.y);
+      x1 = Math.max(x1, item.x + item.width);
+      y1 = Math.max(y1, item.y + item.height);
+    }
+    return { sheet: pl.sheet, x: x0, y: y0, width: x1 - x0, height: y1 - y0, sheets: rowItems.map(r => r.sheet) };
   }
 
   updateStageRect() {
@@ -90,10 +152,62 @@ class ViewportManager {
   }
 
   updateDocumentLayout(pageInfos) {
+    this._pageInfos = Array.isArray(pageInfos) ? pageInfos : [];
     if (!pageInfos || !pageInfos.length) {
       this.pageLayouts = [];
       this.maxDocWidth = 595.0;
       this.totalDocHeight = 842.0;
+      return;
+    }
+
+    if (this.layoutMode === 'facing') {
+      const rows = [];
+      let maxRowW = 0;
+      for (let i = 0; i < pageInfos.length; i += 2) {
+        const leftPi = pageInfos[i];
+        const rightPi = (i + 1 < pageInfos.length) ? pageInfos[i + 1] : null;
+        const lw = leftPi.width_pt || 595.0;
+        const lh = leftPi.height_pt || 842.0;
+        const rw = rightPi ? (rightPi.width_pt || 595.0) : 0;
+        const rh = rightPi ? (rightPi.height_pt || 842.0) : 0;
+        const rowW = rightPi ? (lw + SPREAD_GAP + rw) : lw;
+        const rowH = Math.max(lh, rh);
+        if (rowW > maxRowW) maxRowW = rowW;
+        rows.push({ i, leftPi, rightPi, lw, lh, rw, rh, rowW, rowH });
+      }
+      if (maxRowW <= 0) maxRowW = 595.0;
+      this.maxDocWidth = maxRowW;
+
+      let curY = 0;
+      const layouts = new Array(pageInfos.length);
+      for (const r of rows) {
+        const startX = (maxRowW - r.rowW) / 2;
+        const leftY = curY + (r.rowH - r.lh) / 2;
+        layouts[r.i] = {
+          sheet: r.i,
+          x: startX,
+          y: leftY,
+          width: r.lw,
+          height: r.lh,
+          w: r.lw,
+          h: r.lh,
+        };
+        if (r.rightPi) {
+          const rightY = curY + (r.rowH - r.rh) / 2;
+          layouts[r.i + 1] = {
+            sheet: r.i + 1,
+            x: startX + r.lw + SPREAD_GAP,
+            y: rightY,
+            width: r.rw,
+            height: r.rh,
+            w: r.rw,
+            h: r.rh,
+          };
+        }
+        curY += r.rowH + PAGE_GAP;
+      }
+      this.pageLayouts = layouts;
+      this.totalDocHeight = Math.max(curY - PAGE_GAP, 100);
       return;
     }
 
@@ -142,16 +256,35 @@ class ViewportManager {
     if (!this.pageLayouts || !this.pageLayouts.length) {
       return { sheet: 0, px: wx, py: wy };
     }
-    // Find page whose y bounds enclose wy
+    // Collect pages whose vertical band encloses wy (more than one in facing spread mode)
+    const bandMatches = [];
     for (let i = 0; i < this.pageLayouts.length; i++) {
       const pl = this.pageLayouts[i];
       if (wy >= pl.y && wy <= pl.y + pl.height + PAGE_GAP) {
-        return {
-          sheet: i,
-          px: wx - pl.x,
-          py: Math.max(0, Math.min(pl.height, wy - pl.y)),
-        };
+        bandMatches.push(pl);
       }
+    }
+    if (bandMatches.length > 0) {
+      let chosen = bandMatches[0];
+      if (bandMatches.length > 1) {
+        let bestDist = Infinity;
+        for (const cand of bandMatches) {
+          if (wx >= cand.x && wx <= cand.x + cand.width) {
+            chosen = cand;
+            break;
+          }
+          const hDist = wx < cand.x ? (cand.x - wx) : (wx - (cand.x + cand.width));
+          if (hDist < bestDist) {
+            bestDist = hDist;
+            chosen = cand;
+          }
+        }
+      }
+      return {
+        sheet: chosen.sheet,
+        px: wx - chosen.x,
+        py: Math.max(0, Math.min(chosen.height, wy - chosen.y)),
+      };
     }
     // If above first page
     if (wy < this.pageLayouts[0].y) {
@@ -165,6 +298,10 @@ class ViewportManager {
 
   getVisiblePages(pane = 'left', margin = 300) {
     if (!this.pageLayouts || !this.pageLayouts.length) return [];
+    if (this.layoutMode === 'single') {
+      const idx = this.clampedSheetForPane(pane);
+      return this.pageLayouts[idx] ? [this.pageLayouts[idx]] : [];
+    }
     if (!this.stageRect) this.updateStageRect();
     const bounds = this.getPaneBounds(pane);
 
@@ -182,16 +319,30 @@ class ViewportManager {
 
   getActivePageInView(pane = 'left') {
     if (!this.pageLayouts || !this.pageLayouts.length) return 0;
+    if (this.layoutMode === 'single') {
+      return this.clampedSheetForPane(pane);
+    }
     if (!this.stageRect) this.updateStageRect();
     const bounds = this.getPaneBounds(pane);
     const centerY = bounds.y + bounds.height * 0.35; // upper third center of pane
-    const [, centerWy] = this.screenToWorld(bounds.x + bounds.width / 2, centerY, pane);
+    const [centerWx, centerWy] = this.screenToWorld(bounds.x + bounds.width / 2, centerY, pane);
 
+    const rowMatches = [];
     for (let i = 0; i < this.pageLayouts.length; i++) {
       const pl = this.pageLayouts[i];
       if (centerWy >= pl.y && centerWy <= pl.y + pl.height + PAGE_GAP) {
-        return i;
+        rowMatches.push(pl);
       }
+    }
+    if (rowMatches.length > 0) {
+      if (rowMatches.length > 1) {
+        for (const pl of rowMatches) {
+          if (centerWx >= pl.x && centerWx <= pl.x + pl.width) {
+            return pl.sheet;
+          }
+        }
+      }
+      return rowMatches[0].sheet;
     }
     if (centerWy < this.pageLayouts[0].y) return 0;
     return this.pageLayouts.length - 1;
@@ -221,8 +372,20 @@ class ViewportManager {
     const stageH = bounds.height;
     const isRight = pane === 'right' && this.splitMode;
     const z = isRight ? this.rightZoom : this.zoom;
-    const totalH = this.totalDocHeight * z;
     const minMargin = Math.min(40, stageH * 0.1);
+
+    if (this.layoutMode === 'single') {
+      const pl = this.getPageLayout(this.clampedSheetForPane(pane));
+      if (pl) {
+        const scaledH = pl.height * z;
+        const topOffset = pl.y * z;
+        const minPanY = minMargin - (topOffset + scaledH);
+        const maxPanY = stageH - minMargin - topOffset;
+        return Math.max(minPanY, Math.min(maxPanY, y));
+      }
+    }
+
+    const totalH = this.totalDocHeight * z;
 
     // Allow vertical scrolling/panning smoothly while keeping at least minMargin visible
     const minPanY = minMargin - totalH;
@@ -335,9 +498,11 @@ class ViewportManager {
 
   fitPage(pageWidthPt, pageHeightPt, pane = 'left') {
     const activeIdx = this.pageLayouts && this.pageLayouts.length ? this.getActivePageInView(pane) : 0;
-    const layout = (this.pageLayouts && this.pageLayouts[activeIdx]) ? this.pageLayouts[activeIdx] : null;
-    const docW = pageWidthPt || (layout ? layout.width : this.maxDocWidth) || 595.0;
-    const docH = pageHeightPt || (layout ? layout.height : 842.0);
+    const baseLayout = (this.pageLayouts && this.pageLayouts[activeIdx]) ? this.pageLayouts[activeIdx] : null;
+    const useSpread = this.layoutMode === 'facing' && !this.splitMode;
+    const layout = useSpread ? this.getRowBoundsForSheet(activeIdx) : baseLayout;
+    const docW = (useSpread && layout) ? layout.width : (pageWidthPt || (layout ? layout.width : this.maxDocWidth) || 595.0);
+    const docH = (useSpread && layout) ? layout.height : (pageHeightPt || (layout ? layout.height : 842.0));
     if (!this.stageRect) this.updateStageRect();
     const bounds = this.getPaneBounds(pane);
     const stageW = bounds.width;
@@ -362,8 +527,10 @@ class ViewportManager {
 
   fitWidth(pageWidthPt, pane = 'left') {
     const activeIdx = this.pageLayouts && this.pageLayouts.length ? this.getActivePageInView(pane) : 0;
-    const layout = (this.pageLayouts && this.pageLayouts[activeIdx]) ? this.pageLayouts[activeIdx] : null;
-    const docW = pageWidthPt || (layout ? layout.width : this.maxDocWidth) || 595.0;
+    const baseLayout = (this.pageLayouts && this.pageLayouts[activeIdx]) ? this.pageLayouts[activeIdx] : null;
+    const useSpread = this.layoutMode === 'facing' && !this.splitMode;
+    const layout = useSpread ? this.getRowBoundsForSheet(activeIdx) : baseLayout;
+    const docW = (useSpread && layout) ? layout.width : (pageWidthPt || (layout ? layout.width : this.maxDocWidth) || 595.0);
     if (!this.stageRect) this.updateStageRect();
     const isRight = pane === 'right' && this.splitMode;
     const bounds = this.getPaneBounds(pane);
@@ -389,9 +556,18 @@ class ViewportManager {
     const isRight = pane === 'right' && this.splitMode;
     const z = isRight ? this.rightZoom : this.zoom;
     const curPanX = isRight ? this.rightPanX : this.panX;
+    let targetPanX = curPanX;
+    if (this.layoutMode === 'facing' && !this.splitMode) {
+      if (!this.stageRect) this.updateStageRect();
+      const bounds = this.getPaneBounds(pane);
+      const row = this.getRowBoundsForSheet(sheetIndex);
+      if (row && row.width * z <= bounds.width) {
+        targetPanX = Math.round(bounds.x + bounds.width / 2 - (row.x + row.width / 2) * z);
+      }
+    }
 
     const targetPanY = Math.round(-layout.y * z + 30);
-    this.setPan(curPanX, targetPanY, pane);
+    this.setPan(targetPanX, targetPanY, pane);
   }
 
   screenToWorld(sx, sy, pane = 'left') {

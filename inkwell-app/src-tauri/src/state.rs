@@ -137,6 +137,9 @@ pub struct AppState {
     /// written to the document: a save would replace ink we never loaded.
     /// The string is the user-facing reason.
     pub ink_locked: Mutex<Option<String>>,
+    /// Set when fallback `/InkList` recovery imported third-party `/Ink` annotations
+    /// lacking `/Inkw_Sid`, so tile rendering and saves replace them cleanly without duplication.
+    pub replace_imported_ink: std::sync::atomic::AtomicBool,
     /// Signals journal open/append/trim/shelve failures to the frontend once
     /// per incident (Plan 101).
     pub journal_alarm: Arc<JournalAlarm>,
@@ -218,6 +221,7 @@ impl Default for AppState {
             journal_seq_hi: std::sync::atomic::AtomicU64::new(0),
             device: Mutex::new(crate::device::generate()),
             ink_locked: Mutex::new(None),
+            replace_imported_ink: std::sync::atomic::AtomicBool::new(false),
             journal_alarm: Arc::new(JournalAlarm::default()),
             close_prompt_open: std::sync::atomic::AtomicBool::new(false),
             window_geometry: Mutex::new(None),

@@ -533,3 +533,28 @@ export function drawMergeHighlights(ctx, state, viewport, dpr, panes, clipPaneFn
     ctx.restore();
   }
 }
+
+export function drawHoveredLinkOverlay(ctx, state, viewport, dpr, pane = 'left', clipPaneFn = null) {
+  const link = state && state.hoveredLink;
+  if (!ctx || !link || !viewport || !link.rect) return;
+  const pl = viewport.getPageLayout(link.sheet || 0);
+  if (!pl) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.scale(dpr, dpr);
+  if (typeof clipPaneFn === 'function') clipPaneFn(ctx, pane);
+  const [sx0, sy0] = viewport.worldToScreen(pl.x + link.rect[0], pl.y + link.rect[1], pane);
+  const [sx1, sy1] = viewport.worldToScreen(pl.x + link.rect[2], pl.y + link.rect[3], pane);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(sx0, sy0, sx1 - sx0, sy1 - sy0, 3);
+  } else {
+    ctx.rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}

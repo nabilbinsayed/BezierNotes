@@ -14,6 +14,7 @@ import * as shapesTool from '../tools/shapes.js';
 import * as textTool from '../tools/text.js';
 import * as laserTool from '../tools/laser.js';
 import * as textSelection from '../workspace/text-selection.js';
+import * as links from '../workspace/links.js';
 import * as toolbar from '../ui/toolbar.js';
 import * as contextMenu from '../ui/context-menu.js';
 import { getViewport } from '../app/viewport-ref.js';
@@ -26,6 +27,7 @@ export let _panState = {
   startPanX: 0,
   startPanY: 0,
   pane: 'left',
+  clickedLink: null,
 };
 
 let _activeGesturePane = null;
@@ -49,18 +51,58 @@ window.cancelPendingTouchStroke = cancelPendingTouchStroke;
 export function attachPointerHandlers(wetCanvas) {
   if (!wetCanvas) return;
 
+  function sameHoveredLink(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return a.sheet === b.sheet && a.uri === b.uri && a.target_page === b.target_page &&
+      a.rect && b.rect && a.rect[0] === b.rect[0] && a.rect[1] === b.rect[1];
+  }
+
+  function updateLinkHover(e) {
+    const tool = state.activeTool || 'pen';
+    const allowHover = !state.isWelcomeMode && !state.cur && e && e.buttons === 0 &&
+      e.pointerType !== 'touch' && (tool === 'pan' || e.ctrlKey || e.metaKey);
+    let hit = null;
+    if (allowHover && getViewport()) {
+      const { ptWorld } = localXY(e);
+      hit = links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport());
+    }
+    const prev = state.hoveredLink;
+    if (!sameHoveredLink(prev, hit)) {
+      state.hoveredLink = hit;
+      if (hit) {
+        wetCanvas.style.cursor = 'pointer';
+        wetCanvas.title = hit.uri ? hit.uri : `Go to Page ${(hit.target_page || 0) + 1}`;
+      } else {
+        if (tool !== 'lasso') wetCanvas.style.cursor = '';
+        wetCanvas.title = '';
+      }
+      compositor.redrawAll();
+    }
+  }
+
   function localXY(e, lockedPane = null) {
-    const pane = lockedPane || compositor.paneForEvent(e);
-    if (!lockedPane && state.activePane !== pane) {
+    const vp = getViewport();
+    const forceTabletLock = !!(state.tabletPaneLock && vp && vp.splitMode && e && e.pointerType === 'pen');
+    const pane = lockedPane || (forceTabletLock ? (state.drawingPane || state.activePane || 'left') : compositor.paneForEvent(e));
+    if (!lockedPane && !forceTabletLock && state.activePane !== pane) {
       state.activePane = pane;
       state.drawingPane = pane;
-      if (getViewport()) getViewport().activePane = pane;
+      if (vp) vp.activePane = pane;
       emit('activePaneChanged', { pane });
     }
-    const stageEl = $('stage');
-    const r = compositor.getStageRect() || (stageEl ? stageEl.getBoundingClientRect() : wetCanvas.getBoundingClientRect());
-    const wx = getViewport().screenToWorld(e.clientX - r.left, e.clientY - r.top, pane);
-    return { ptWorld: wx, pane, screenPt: [e.clientX - r.left, e.clientY - r.top] };
+    const r = compositor.getStageRect() || (($('stage') || wetCanvas).getBoundingClientRect());
+    let relX = e.clientX - r.left;
+    let relY = e.clientY - r.top;
+    if (forceTabletLock && typeof toolManager.resolveLockedStylusPoint === 'function') {
+      const mapped = toolManager.resolveLockedStylusPoint(e, pane, vp, r);
+      if (mapped) {
+        relX = mapped.relX;
+        relY = mapped.relY;
+      }
+    }
+    const wx = vp.screenToWorld(relX, relY, pane);
+    return { ptWorld: wx, pane, screenPt: [relX, relY] };
   }
 
   // Extend an active text selection to the pointer's current character. Kept
@@ -222,8 +264,24 @@ export function attachPointerHandlers(wetCanvas) {
       (typeof toolManager.getLiveNativeTool === 'function' && toolManager.getLiveNativeTool() === 'eraser');
     const effectiveTool = isStylusEraser ? 'eraser' : tool;
 
+    _panState.clickedLink = null;
+    if (e.button === 0 && (e.ctrlKey || e.metaKey) && !isStylusEraser) {
+      const ctrlLink = links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport());
+      if (ctrlLink && links.activateLink(ctrlLink, pane, getViewport())) {
+        state.hoveredLink = null;
+        wetCanvas.style.cursor = '';
+        wetCanvas.title = '';
+        _activeGesturePane = null;
+        _activeGesturePointerId = null;
+        try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        return;
+      }
+    }
+
     if (effectiveTool === 'pan') {
+      state.spaceDidPan = false;
       const isRight = (pane === 'right' && getViewport() && getViewport().splitMode);
+      const hitLink = (e.button === 0) ? links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport()) : null;
       _panState = {
         isDown: true,
         startClientX: e.clientX,
@@ -231,6 +289,7 @@ export function attachPointerHandlers(wetCanvas) {
         startPanX: getViewport() ? (isRight ? getViewport().rightPanX : getViewport().panX) : 0,
         startPanY: getViewport() ? (isRight ? getViewport().rightPanY : getViewport().panY) : 0,
         pane,
+        clickedLink: hitLink,
       };
     } else if (effectiveTool === 'pen' || effectiveTool === 'highlighter') {
       penTool.onPenDown(e, ptWorld, pane, getViewport());
@@ -360,17 +419,41 @@ export function attachPointerHandlers(wetCanvas) {
     }
   });
 
-  // Display-aligned text-selection drags. `pointerrawupdate` fires far more
-  // often than the compositor paints, so text selection runs here instead.
+  // Display-aligned text-selection drags and PDF hyperlink hover hints.
+  // `pointerrawupdate` fires far more often than the compositor paints, so
+  // both run at display rate on `pointermove`.
   if (moveEvt === 'pointerrawupdate') {
     wetCanvas.addEventListener('pointermove', e => {
+      if (e.buttons === 0) updateLinkHover(e);
       if (!isTextSelectTool()) return;
       if (e.pointerType === 'touch' && getViewport() && (getViewport().isPinching || getViewport().gestureOccurred || (getViewport().activeTouches && getViewport().activeTouches.size >= 2))) return;
       if (!state.isSelectingText && !(state.textSelectPending && state.textSelectPending.isDown)) return;
       const { ptWorld } = localXY(e, _activeGesturePane);
       handleTextSelectDrag(ptWorld);
     });
+  } else {
+    wetCanvas.addEventListener('pointermove', e => {
+      if (e.buttons === 0) updateLinkHover(e);
+    });
   }
+
+  wetCanvas.addEventListener('pointerleave', () => {
+    if (state.hoveredLink) {
+      state.hoveredLink = null;
+      wetCanvas.style.cursor = '';
+      wetCanvas.title = '';
+      compositor.redrawAll();
+    }
+  });
+
+  on('toolChanged', () => {
+    if (state.hoveredLink) {
+      state.hoveredLink = null;
+      compositor.redrawAll();
+    }
+    wetCanvas.style.cursor = '';
+    wetCanvas.title = '';
+  });
 
   wetCanvas.addEventListener('pointerup', e => {
     if (e.pointerType === 'pen') {
@@ -395,7 +478,13 @@ export function attachPointerHandlers(wetCanvas) {
       return;
     }
     if (tool === 'pan') {
+      const clickedLink = _panState.clickedLink;
       _panState.isDown = false;
+      _panState.clickedLink = null;
+      if (clickedLink && !state.spaceDidPan) {
+        links.activateLink(clickedLink, _activeGesturePane || 'left', getViewport());
+        updateLinkHover(e);
+      }
     } else if (tool === 'pen' || tool === 'highlighter') {
       penTool.onPenUp(e, getViewport());
     } else if (tool === 'eraser') {
