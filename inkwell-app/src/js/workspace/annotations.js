@@ -13,6 +13,7 @@
 
 import { state, $, emit, escapeHtml } from '../core/state.js';
 import * as documentOps from '../core/document.js';
+import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 import * as navigation from './navigation.js';
 import * as toolManager from '../tools/tool-manager.js';
@@ -411,14 +412,17 @@ export function deleteAnnotationById(annotationId) {
   const stroke = (state.strokes || []).find(s => String(s.id) === String(annotationId) && !s.deleted);
   if (stroke) {
     documentOps.deleteStrokes([stroke.id]);
+    ipc.deleteStroke(stroke.id).catch(err => console.warn('[inkwell/annotations] deleteStroke failed:', err));
   } else {
     const note = (state.textObjects || []).find(t => String(t.id) === String(annotationId) && !t.deleted);
     if (note) {
       documentOps.deleteTextObject(note.id);
+      ipc.journalTextMutation('delete', note);
     } else {
       const image = (state.images || []).find(im => String(im.id) === String(annotationId) && !im.deleted);
       if (!image) return false;
       documentOps.deleteImage(image.id);
+      ipc.journalImageMutation('delete', image);
     }
   }
   _renderedSignature = '';

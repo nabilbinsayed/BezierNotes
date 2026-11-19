@@ -108,6 +108,119 @@ fn build_subset_export_base(
     Ok((bytes, remapped))
 }
 
+type ExportPayload = (
+    Option<Vec<FrontendImage>>,
+    Option<Vec<FrontendStroke>>,
+    Option<Vec<FrontendText>>,
+    Option<Vec<inkwell_core::doc::Bookmark>>,
+    Option<Vec<inkwell_core::shape::ShapeObject>>,
+);
+
+fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(out_path_str);
+    refuse_parent_dir(&path, "the export path")?;
+    let is_pdf = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false);
+    if !is_pdf {
+        return Err("Invalid export path: destination file must have a .pdf extension".to_string());
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            return Err(format!("Parent directory does not exist: {parent:?}"));
+        }
+    }
+    Ok(path)
+}
+
+fn export_blocking(
+    state: &AppState,
+    path: PathBuf,
+    payload: ExportPayload,
+    selected_pages: Option<Vec<u32>>,
+    flatten: bool,
+) -> Result<String, String> {
+    refuse_if_ink_locked(state)?;
+
+    // Snapshot under short, non-nested locks so exporting never holds `doc` or
+    // `original_pdf_bytes` across PDFium subset building or file writes, and
+    // never mutates the live session `Document`.
+    let mut export_doc = state
+        .doc
+        .lock()
+        .map_err(|e| format!("Lock error: {e}"))?
+        .clone()
+        .ok_or("No document open")?;
+    let original_bytes = state
+        .original_pdf_bytes
+        .lock()
+        .map_err(|e| format!("Lock error: {e}"))?
+        .clone()
+        .ok_or("No original PDF loaded")?;
+
+    let (images, strokes, texts, bookmarks, shapes) = payload;
+    apply_frontend_payload_to_doc(&mut export_doc, images, strokes, texts, bookmarks, shapes)?;
+
+    // Resolve the requested page subset (0-based, deduplicated, order preserved).
+    let mut subset: Option<Vec<u32>> = None;
+    if let Some(pages) = selected_pages.as_ref() {
+        if !pages.is_empty() {
+            let total_pages = export_doc.sheets.len() as u32;
+            let mut cleaned: Vec<u32> = Vec::new();
+            for p in pages {
+                if *p < total_pages && !cleaned.contains(p) {
+                    cleaned.push(*p);
+                }
+            }
+            if cleaned.is_empty() {
+                return Err("No valid pages selected for export".to_string());
+            }
+            let is_identity = cleaned.len() == total_pages as usize
+                && cleaned.iter().enumerate().all(|(i, p)| *p == i as u32);
+            if !is_identity {
+                subset = Some(cleaned);
+            }
+        }
+    }
+
+    // Base bytes + (for a subset) a remapped document. Drop the pdfium lock
+    // before opening the writable base (which may also lock pdfium on repair).
+    let (base_bytes, final_doc): (Vec<u8>, Document) = match subset {
+        Some(pages) => {
+            let (bytes, remapped) = {
+                let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
+                let pdfium = pdfium_guard
+                    .as_ref()
+                    .ok_or("PDFium is unavailable, so a custom page range cannot be exported")?;
+                build_subset_export_base(pdfium, original_bytes.as_slice(), &export_doc, &pages)?
+            };
+            (bytes, remapped)
+        }
+        None => (original_bytes.as_slice().to_vec(), export_doc),
+    };
+
+    // An export is a new file, so a repaired base needs no backup.
+    let (_repaired, mut pdf_file) = open_writable_base(state, &base_bytes)?;
+
+    if flatten {
+        pdf_file
+            .write_document_flattened(&final_doc, inkwell_core::pdf::DEFAULT_GROUP)
+            .map_err(|e| format!("Failed to write flattened annotations: {e}"))?;
+    } else {
+        pdf_file
+            .write_document(&final_doc, inkwell_core::pdf::DEFAULT_GROUP)
+            .map_err(|e| format!("Failed to write document annotations: {e}"))?;
+    }
+
+    let final_bytes = pdf_file.finish();
+    atomic_write(&path, &final_bytes)
+        .map_err(|e| format!("Failed atomic export to {:?}: {e}", path))?;
+
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// Export the live document without mutating the editing session.
 ///
 /// * `selected_pages` — optional 0-based page subset (order preserved).
@@ -128,89 +241,18 @@ pub async fn export_pdf_custom(
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<String, String> {
-    let path = PathBuf::from(&out_path_str);
-    refuse_parent_dir(&path, "the export path")?;
-    let is_pdf = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("pdf"))
-        .unwrap_or(false);
-    if !is_pdf {
-        return Err("Invalid export path: destination file must have a .pdf extension".to_string());
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            return Err(format!("Parent directory does not exist: {parent:?}"));
-        }
-    }
-
-    refuse_if_ink_locked(state.inner())?;
-    apply_frontend_payload(state.inner(), images, strokes, texts, bookmarks, shapes)?;
-
-    let doc_guard = state.doc.lock().unwrap();
-    let live_doc = doc_guard.as_ref().ok_or("No document open")?;
-    let orig_guard = state.original_pdf_bytes.lock().unwrap();
-    let original_bytes = orig_guard.as_ref().ok_or("No original PDF loaded")?;
-
-    // Resolve the requested page subset (0-based, deduplicated, order preserved).
-    let mut subset: Option<Vec<u32>> = None;
-    if let Some(pages) = selected_pages.as_ref() {
-        if !pages.is_empty() {
-            let total_pages = live_doc.sheets.len() as u32;
-            let mut cleaned: Vec<u32> = Vec::new();
-            for p in pages {
-                if *p < total_pages && !cleaned.contains(p) {
-                    cleaned.push(*p);
-                }
-            }
-            if cleaned.is_empty() {
-                return Err("No valid pages selected for export".to_string());
-            }
-            let is_identity = cleaned.len() == total_pages as usize
-                && cleaned.iter().enumerate().all(|(i, p)| *p == i as u32);
-            if !is_identity {
-                subset = Some(cleaned);
-            }
-        }
-    }
-
-    // Base bytes + (for a subset) a remapped document.
-    let (base_bytes, export_doc_owned): (Vec<u8>, Option<Document>) = match subset {
-        Some(pages) => {
-            let pdfium_guard = state.pdfium.lock().unwrap();
-            let pdfium = pdfium_guard
-                .as_ref()
-                .ok_or("PDFium is unavailable, so a custom page range cannot be exported")?;
-            let (bytes, remapped) =
-                build_subset_export_base(pdfium, original_bytes.as_slice(), live_doc, &pages)?;
-            (bytes, Some(remapped))
-        }
-        None => (original_bytes.as_slice().to_vec(), None),
-    };
-
-    // An export is a new file, so a repaired base needs no backup.
-    let (_repaired, mut pdf_file) = open_writable_base(state.inner(), &base_bytes)?;
-
-    let export_doc: &Document = export_doc_owned.as_ref().unwrap_or(live_doc);
-    if flatten.unwrap_or(false) {
-        pdf_file
-            .write_document_flattened(export_doc, inkwell_core::pdf::DEFAULT_GROUP)
-            .map_err(|e| format!("Failed to write flattened annotations: {e}"))?;
-    } else {
-        pdf_file
-            .write_document(export_doc, inkwell_core::pdf::DEFAULT_GROUP)
-            .map_err(|e| format!("Failed to write document annotations: {e}"))?;
-    }
-
-    let final_bytes = pdf_file.finish();
-    atomic_write(&path, &final_bytes)
-        .map_err(|e| format!("Failed atomic export to {:?}: {e}", path))?;
-
-    // NOTE: intentionally no mutation of state.pdf_bytes / original_pdf_bytes /
-    // pdf_path / WAL / is_dirty — an export never touches the live session.
-    Ok(path.to_string_lossy().to_string())
+    let path = validate_export_path(&out_path_str)?;
+    let payload = (images, strokes, texts, bookmarks, shapes);
+    let do_flatten = flatten.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        export_blocking(&state, path, payload, selected_pages, do_flatten)
+    })
+    .await
+    .map_err(|e| format!("Export task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -240,6 +282,11 @@ pub async fn export_pdf_custom_dialog(
         }
     };
 
+    let app = {
+        use tauri::Manager;
+        window.app_handle().clone()
+    };
+
     let file_option = tauri::async_runtime::spawn_blocking(move || {
         window.dialog()
             .file()
@@ -253,7 +300,7 @@ pub async fn export_pdf_custom_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, selected_pages, flatten, state).await
+        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, selected_pages, flatten, app).await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -501,5 +548,58 @@ mod export_pipeline_tests {
         );
         sheet.images[0].id = "user_img_1".to_string();
         assert!(canvas_sheet_has_content(&sheet));
+    }
+
+    #[test]
+    fn export_blocking_does_not_mutate_live_session_doc() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        ))
+        .expect("fixture");
+        let n = PdfFile::open(bytes.clone()).unwrap().page_count();
+        let state = AppState::default();
+        *state.doc.lock().unwrap() = Some(Document::for_pdf(n));
+        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
+
+        let dir = tempfile::tempdir().unwrap();
+        let out_path = dir.path().join("exported.pdf");
+
+        let stroke = FrontendStroke {
+            id: "12345".to_string(),
+            kind: "pen".to_string(),
+            rgb: [0.1, 0.2, 0.3],
+            base_width: 2.0,
+            sheet: 0,
+            deleted: false,
+            points: vec![
+                FrontendSample { x: 20.0, y: 20.0, w: 2.0, p: 0.7, t: 0.0 },
+                FrontendSample { x: 80.0, y: 50.0, w: 2.0, p: 0.8, t: 8.0 },
+                FrontendSample { x: 140.0, y: 70.0, w: 2.0, p: 0.8, t: 16.0 },
+            ],
+        };
+        let bm = inkwell_core::doc::Bookmark {
+            id: "bm_1".to_string(),
+            page: 0,
+            label: "Exported Only".to_string(),
+            created_at: 1,
+        };
+
+        export_blocking(
+            &state,
+            out_path.clone(),
+            (None, Some(vec![stroke]), None, Some(vec![bm]), None),
+            None,
+            false,
+        )
+        .expect("export_blocking");
+
+        let exported = std::fs::read(&out_path).unwrap();
+        assert_eq!(count_bytes(&exported, b"/Subtype /Ink"), 1);
+
+        let live = state.doc.lock().unwrap();
+        let live_doc = live.as_ref().unwrap();
+        assert_eq!(live_doc.stroke_count(), 0, "live session strokes must remain unmutated");
+        assert!(live_doc.bookmarks.is_empty(), "live session bookmarks must remain unmutated");
     }
 }

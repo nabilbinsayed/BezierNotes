@@ -270,19 +270,45 @@ export function renderBookmarks() {
     return;
   }
 
-  list.innerHTML = bookmarks.map(bm => `
-    <div class="bookmark-card${bm.page === state.leftSheet ? ' active' : ''}" data-page="${bm.page}">
-      <div class="bookmark-info">
-        <span class="bookmark-title">${escapeHtml(bm.label || `Page ${bm.page + 1}`)}</span>
-        <span class="bookmark-meta">Page ${bm.page + 1}</span>
-      </div>
-      <button class="bookmark-delete-btn" title="Remove Bookmark" data-id="${bm.id}">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-  `).join('');
+  list.textContent = '';
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  for (const bm of bookmarks) {
+    const card = document.createElement('div');
+    card.className = 'bookmark-card' + (bm.page === state.leftSheet ? ' active' : '');
+    card.dataset.page = String(bm.page);
 
-  list.querySelectorAll('.bookmark-card').forEach(card => {
+    const info = document.createElement('div');
+    info.className = 'bookmark-info';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'bookmark-title';
+    titleSpan.textContent = bm.label || `Page ${bm.page + 1}`;
+
+    const metaSpan = document.createElement('span');
+    metaSpan.className = 'bookmark-meta';
+    metaSpan.textContent = `Page ${bm.page + 1}`;
+
+    info.appendChild(titleSpan);
+    info.appendChild(metaSpan);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'bookmark-delete-btn';
+    delBtn.title = 'Remove Bookmark';
+    delBtn.dataset.id = String(bm.id ?? '');
+
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.5');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', 'M18 6 6 18M6 6l12 12');
+    svg.appendChild(path);
+    delBtn.appendChild(svg);
+
     card.addEventListener('click', e => {
       if (e.target.closest('.bookmark-delete-btn')) return;
       const pageIdx = parseInt(card.dataset.page, 10);
@@ -293,12 +319,10 @@ export function renderBookmarks() {
         card.classList.add('active');
       }
     });
-  });
 
-  list.querySelectorAll('.bookmark-delete-btn').forEach(btn => {
-    btn.addEventListener('click', e => {
+    delBtn.addEventListener('click', e => {
       e.stopPropagation();
-      const bmId = btn.dataset.id;
+      const bmId = delBtn.dataset.id;
       if (!bmId) return;
       state.bookmarks = (state.bookmarks || []).filter(b => String(b.id) !== String(bmId));
       state.isDirty = true;
@@ -306,7 +330,11 @@ export function renderBookmarks() {
       renderBookmarks();
       emit('toast', { message: 'Bookmark removed', type: 'info' });
     });
-  });
+
+    card.appendChild(info);
+    card.appendChild(delBtn);
+    list.appendChild(card);
+  }
 }
 
 async function handleDuplicatePage(idx) {

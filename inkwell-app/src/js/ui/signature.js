@@ -50,13 +50,21 @@ let _recents = [];
 
 // ---- Local persistence ------------------------------------------------------
 
+const SAFE_SIGNATURE_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafeSignatureDataUrl(url) {
+  return typeof url === 'string' && url.length <= 1500000 && SAFE_SIGNATURE_DATA_URL_RE.test(url);
+}
+
 function loadRecents() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(item => item && typeof item.dataUrl === 'string' && item.dataUrl.startsWith('data:image/')).slice(0, MAX_RECENTS);
+    return parsed
+      .filter(item => item && typeof item.id === 'string' && isSafeSignatureDataUrl(item.dataUrl))
+      .slice(0, MAX_RECENTS);
   } catch (e) {
     console.warn('[inkwell/signature] Could not read saved signatures:', e);
     return [];
@@ -72,7 +80,7 @@ function persistRecents() {
 }
 
 function saveRecentSignature(dataUrl, label, aspect = 3) {
-  if (!dataUrl || dataUrl.length > 1500000) return;
+  if (!isSafeSignatureDataUrl(dataUrl)) return;
   const entry = {
     id: 'sig_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
     dataUrl,
@@ -335,11 +343,28 @@ function renderRecents() {
     return;
   }
   wrap.classList.remove('hidden');
-  list.innerHTML = _recents.map(entry => `
-    <button type="button" class="sig-recent-card" data-recent-id="${entry.id}" title="Use saved signature">
-      <img src="${entry.dataUrl}" alt="Saved signature" draggable="false">
-      <span class="sig-recent-meta">${new Date(entry.createdAt || Date.now()).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
-    </button>`).join('');
+  list.textContent = '';
+  for (const entry of _recents) {
+    if (!entry || !isSafeSignatureDataUrl(entry.dataUrl)) continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sig-recent-card';
+    btn.setAttribute('data-recent-id', String(entry.id ?? ''));
+    btn.title = 'Use saved signature';
+
+    const img = document.createElement('img');
+    img.src = entry.dataUrl;
+    img.alt = 'Saved signature';
+    img.draggable = false;
+
+    const meta = document.createElement('span');
+    meta.className = 'sig-recent-meta';
+    meta.textContent = new Date(entry.createdAt || Date.now()).toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+    btn.appendChild(img);
+    btn.appendChild(meta);
+    list.appendChild(btn);
+  }
 
   const update = () => {
     list.querySelectorAll('.sig-recent-card').forEach(card => {

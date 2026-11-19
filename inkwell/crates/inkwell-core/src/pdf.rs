@@ -39,6 +39,10 @@ fn text_bounds(t: &doc::TextObject) -> [f64; 4] {
     [t.x, t.y, t.x + t.width.max(60.0), t.y + h]
 }
 
+fn is_template_bg_image(id: &str) -> bool {
+    id.starts_with("template_bg_") || id.starts_with("img_template_bg_")
+}
+
 /// Bounds of everything on a canvas sheet, or `None` when it is empty.
 pub fn canvas_bounds(sheet: &doc::Sheet) -> Option<[f64; 4]> {
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -49,7 +53,11 @@ pub fn canvas_bounds(sheet: &doc::Sheet) -> Option<[f64; 4]> {
         b[3] = b[3].max(r[3]);
     };
     sheet.strokes().filter_map(|s| s.bbox()).for_each(&mut grow);
-    sheet.images.iter().for_each(|i| grow([i.x, i.y, i.x + i.width, i.y + i.height]));
+    sheet
+        .images
+        .iter()
+        .filter(|i| !is_template_bg_image(&i.id))
+        .for_each(|i| grow([i.x, i.y, i.x + i.width, i.y + i.height]));
     sheet.shapes.iter().for_each(|s| grow(s.bbox()));
     sheet.text_objects.iter().filter(|t| !t.text.trim().is_empty()).for_each(|t| grow(text_bounds(t)));
     (b[0] <= b[2]).then_some(b)
@@ -927,7 +935,11 @@ impl PdfFile {
                     let pbox = [-ox, -1.0e6, 1.0e6, th + oy];
                     let strokes: Vec<&Stroke> = sheet.strokes().filter(|s| s.bbox().is_some_and(hit)).collect();
                     let mut annots = Vec::new();
-                    for img in sheet.images.iter().filter(|i| hit([i.x, i.y, i.x + i.width, i.y + i.height])) {
+                    for img in sheet
+                        .images
+                        .iter()
+                        .filter(|i| !is_template_bg_image(&i.id) && hit([i.x, i.y, i.x + i.width, i.y + i.height]))
+                    {
                         if let Some(a) = self.emit_image_annot(img, pbox) {
                             annots.push(a);
                         }

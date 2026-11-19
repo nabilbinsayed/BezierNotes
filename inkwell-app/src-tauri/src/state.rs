@@ -15,7 +15,7 @@ pub enum WalOp {
     /// "Don't Save" on quit: close the journal and set it aside (renamed, not
     /// deleted) so the next open of the document can offer to restore it.
     Shelve(Option<std::sync::mpsc::SyncSender<()>>),
-    Close,
+    Close(Option<std::sync::mpsc::SyncSender<()>>),
 }
 
 pub struct CachedPageBitmap {
@@ -138,6 +138,9 @@ pub struct AppState {
     /// Signals journal open/append/trim/shelve failures to the frontend once
     /// per incident (Plan 101).
     pub journal_alarm: Arc<JournalAlarm>,
+    /// Prevents spawning overlapping native "Save Changes?" quit dialogs when
+    /// CloseRequested arrives repeatedly while one prompt is already visible.
+    pub close_prompt_open: std::sync::atomic::AtomicBool,
 }
 
 /// Raised when the crash journal cannot be opened or written. The first
@@ -202,11 +205,24 @@ impl Default for AppState {
             device: Mutex::new(crate::device::generate()),
             ink_locked: Mutex::new(None),
             journal_alarm: Arc::new(JournalAlarm::default()),
+            close_prompt_open: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
 
 impl AppState {
+    /// Flush and close the active WAL worker (if any), waiting up to `timeout`
+    /// for its file handle to be dropped.
+    pub fn close_wal_and_wait(&self, timeout: std::time::Duration) {
+        if let Ok(mut g) = self.wal.lock() {
+            if let Some(tx) = g.take() {
+                let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+                if tx.send(WalOp::Close(Some(ack_tx))).is_ok() {
+                    let _ = ack_rx.recv_timeout(timeout);
+                }
+            }
+        }
+    }
     /// Remember the current on-disk stamp for `path` so our own save/load can
     /// never be reported back to the user as an external modification.
     pub fn record_disk_stamp(&self, path: &std::path::Path) {

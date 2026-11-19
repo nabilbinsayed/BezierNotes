@@ -580,7 +580,12 @@ export function bindAllUIEvents() {
   // Clear current page ink
   const clearInk = () => {
     const activeSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
-    documentOps.clearPageInk(activeSheet);
+    const removed = documentOps.clearPageInk(activeSheet);
+    for (const s of (removed || [])) {
+      if (s && s.id) {
+        ipc.deleteStroke(s.id).catch(err => console.warn('[inkwell/ui] clearPageInk deleteStroke failed:', err));
+      }
+    }
     compositor.redrawAll();
     toast.showToast(`Cleared ink on page ${activeSheet + 1}`, 'info');
   };

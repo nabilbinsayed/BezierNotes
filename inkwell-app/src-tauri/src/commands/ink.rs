@@ -281,9 +281,143 @@ pub async fn journal_text_mutation(
     Ok(true)
 }
 
+fn validate_payload_sheets(
+    images: &Option<Vec<FrontendImage>>,
+    strokes: &Option<Vec<FrontendStroke>>,
+    texts: &Option<Vec<FrontendText>>,
+    shapes: &Option<Vec<inkwell_core::shape::ShapeObject>>,
+) -> Result<(), String> {
+    if let Some(stroke_list) = strokes {
+        for fs in stroke_list {
+            check_sheet(fs.sheet)?;
+        }
+    }
+    if let Some(img_list) = images {
+        for img in img_list {
+            check_sheet(img.sheet)?;
+        }
+    }
+    if let Some(text_list) = texts {
+        for t in text_list {
+            check_sheet(t.sheet)?;
+        }
+    }
+    if let Some(shape_list) = shapes {
+        for s in shape_list {
+            check_sheet(s.sheet)?;
+        }
+    }
+    Ok(())
+}
+
+/// Mirror the frontend's authoritative object lists into `doc`.
+/// Validates every sheet index before mutating `doc`.
+pub(super) fn apply_frontend_payload_to_doc(
+    doc: &mut Document,
+    images: Option<Vec<FrontendImage>>,
+    strokes: Option<Vec<FrontendStroke>>,
+    texts: Option<Vec<FrontendText>>,
+    bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
+    shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+) -> Result<(), String> {
+    validate_payload_sheets(&images, &strokes, &texts, &shapes)?;
+
+    // If frontend provided the active stroke list, sync doc state completely
+    if let Some(ref stroke_list) = strokes {
+        for sheet in &mut doc.sheets {
+            for layer in &mut sheet.layers {
+                layer.strokes.clear();
+            }
+        }
+        for fs in stroke_list {
+            if !fs.deleted {
+                if let Some(core_stroke) = frontend_stroke_to_core(fs) {
+                    while doc.sheets.len() <= fs.sheet {
+                        doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
+                    }
+                    if doc.sheets[fs.sheet].layers.is_empty() {
+                        doc.sheets[fs.sheet].layers.push(inkwell_core::doc::Layer::new("Ink"));
+                    }
+                    doc.sheets[fs.sheet].layers[0].strokes.push(core_stroke);
+                }
+            }
+        }
+        doc.reindex_bounded_sheets();
+    }
+
+    // If frontend provided the active images list, sync doc state completely
+    if let Some(ref img_list) = images {
+        for sheet in &mut doc.sheets {
+            sheet.images.clear();
+        }
+        for img in img_list {
+            while doc.sheets.len() <= img.sheet {
+                doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
+            }
+            if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
+                let parts: Vec<&str> = img.id.split('_').collect();
+                if parts.len() >= 4 {
+                    doc.sheets[img.sheet].template = Some(parts[3..].join("_"));
+                }
+            }
+            doc.sheets[img.sheet].images.push(inkwell_core::doc::ImageObject {
+                id: img.id.clone(),
+                sheet: img.sheet,
+                x: img.x,
+                y: img.y,
+                width: img.width,
+                height: img.height,
+                data_url: img.data_url.clone(),
+            });
+        }
+    }
+
+    // If frontend provided the active text objects list, sync doc state completely
+    if let Some(ref text_list) = texts {
+        for sheet in &mut doc.sheets {
+            sheet.text_objects.clear();
+        }
+        for t in text_list {
+            if !t.text.trim().is_empty() {
+                while doc.sheets.len() <= t.sheet {
+                    doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
+                }
+                doc.sheets[t.sheet].text_objects.push(inkwell_core::doc::TextObject {
+                    id: t.id.clone(),
+                    sheet: t.sheet,
+                    x: t.x,
+                    y: t.y,
+                    text: t.text.clone(),
+                    font_size: t.font_size,
+                    color: t.color.clone(),
+                    bold: t.bold,
+                    italic: t.italic,
+                    width: t.width,
+                    height: t.height,
+                });
+            }
+        }
+    }
+
+    if let Some(ref bm_list) = bookmarks {
+        doc.bookmarks = bm_list.clone();
+    }
+
+    // Parametric shapes (Plan 095): the frontend's list is authoritative.
+    if let Some(shape_list) = shapes {
+        for sheet in &mut doc.sheets {
+            sheet.shapes.clear();
+        }
+        for s in shape_list {
+            doc.upsert_shape(s.sheet, s);
+        }
+    }
+
+    Ok(())
+}
+
 /// Mirror the frontend's authoritative object lists into the backend document
-/// model. Used by both incremental save and custom export so the two paths can
-/// never diverge in what they write.
+/// model. Used by incremental save.
 pub(super) fn apply_frontend_payload(
     state: &AppState,
     images: Option<Vec<FrontendImage>>,
@@ -292,131 +426,12 @@ pub(super) fn apply_frontend_payload(
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
 ) -> Result<(), String> {
-    if let Some(ref stroke_list) = strokes {
-        for fs in stroke_list {
-            check_sheet(fs.sheet)?;
-        }
-    }
-    if let Some(ref img_list) = images {
-        for img in img_list {
-            check_sheet(img.sheet)?;
-        }
-    }
-    if let Some(ref text_list) = texts {
-        for t in text_list {
-            check_sheet(t.sheet)?;
-        }
-    }
-    if let Some(ref shape_list) = shapes {
-        for s in shape_list {
-            check_sheet(s.sheet)?;
-        }
-    }
+    // Validate sheet indices even if no document is open yet.
+    validate_payload_sheets(&images, &strokes, &texts, &shapes)?;
 
-    // If frontend provided the active stroke list, sync doc state completely
-    if let Some(ref stroke_list) = strokes {
-        let mut doc_guard = state.doc.lock().unwrap();
-        if let Some(doc) = doc_guard.as_mut() {
-            for sheet in &mut doc.sheets {
-                for layer in &mut sheet.layers {
-                    layer.strokes.clear();
-                }
-            }
-            for fs in stroke_list {
-                if !fs.deleted {
-                    if let Some(core_stroke) = frontend_stroke_to_core(fs) {
-                        while doc.sheets.len() <= fs.sheet {
-                            doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
-                        }
-                        if doc.sheets[fs.sheet].layers.is_empty() {
-                            doc.sheets[fs.sheet].layers.push(inkwell_core::doc::Layer::new("Ink"));
-                        }
-                        doc.sheets[fs.sheet].layers[0].strokes.push(core_stroke);
-                    }
-                }
-            }
-            doc.reindex_bounded_sheets();
-        }
-    }
-
-    // If frontend provided the active images list, sync doc state completely
-    if let Some(ref img_list) = images {
-        let mut doc_guard = state.doc.lock().unwrap();
-        if let Some(doc) = doc_guard.as_mut() {
-            for sheet in &mut doc.sheets {
-                sheet.images.clear();
-            }
-            for img in img_list {
-                while doc.sheets.len() <= img.sheet {
-                    doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
-                }
-                if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
-                    let parts: Vec<&str> = img.id.split('_').collect();
-                    if parts.len() >= 4 {
-                        doc.sheets[img.sheet].template = Some(parts[3..].join("_"));
-                    }
-                }
-                doc.sheets[img.sheet].images.push(inkwell_core::doc::ImageObject {
-                    id: img.id.clone(),
-                    sheet: img.sheet,
-                    x: img.x,
-                    y: img.y,
-                    width: img.width,
-                    height: img.height,
-                    data_url: img.data_url.clone(),
-                });
-            }
-        }
-    }
-
-    // If frontend provided the active text objects list, sync doc state completely
-    if let Some(ref text_list) = texts {
-        let mut doc_guard = state.doc.lock().unwrap();
-        if let Some(doc) = doc_guard.as_mut() {
-            for sheet in &mut doc.sheets {
-                sheet.text_objects.clear();
-            }
-            for t in text_list {
-                if !t.text.trim().is_empty() {
-                    while doc.sheets.len() <= t.sheet {
-                        doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
-                    }
-                    doc.sheets[t.sheet].text_objects.push(inkwell_core::doc::TextObject {
-                        id: t.id.clone(),
-                        sheet: t.sheet,
-                        x: t.x,
-                        y: t.y,
-                        text: t.text.clone(),
-                        font_size: t.font_size,
-                        color: t.color.clone(),
-                        bold: t.bold,
-                        italic: t.italic,
-                        width: t.width,
-                        height: t.height,
-                    });
-                }
-            }
-        }
-    }
-
-    if let Some(ref bm_list) = bookmarks {
-        let mut doc_guard = state.doc.lock().unwrap();
-        if let Some(doc) = doc_guard.as_mut() {
-            doc.bookmarks = bm_list.clone();
-        }
-    }
-
-    // Parametric shapes (Plan 095): the frontend's list is authoritative.
-    if let Some(shape_list) = shapes {
-        let mut doc_guard = state.doc.lock().unwrap();
-        if let Some(doc) = doc_guard.as_mut() {
-            for sheet in &mut doc.sheets {
-                sheet.shapes.clear();
-            }
-            for s in shape_list {
-                doc.upsert_shape(s.sheet, s);
-            }
-        }
+    let mut doc_guard = state.doc.lock().unwrap();
+    if let Some(doc) = doc_guard.as_mut() {
+        apply_frontend_payload_to_doc(doc, images, strokes, texts, bookmarks, shapes)?;
     }
 
     Ok(())

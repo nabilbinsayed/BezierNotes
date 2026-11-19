@@ -13,7 +13,7 @@ import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
 import * as drawers from '../ui/drawers.js';
 import { getViewport } from '../app/viewport-ref.js';
-import { checkForConflictCopies } from '../ui/merge.js';
+import { checkForConflictCopies, hideConflictBanner } from '../ui/merge.js';
 import * as shapesModel from '../core/shapes-model.js';
 import * as forms from '../workspace/forms.js';
 import * as toolManager from '../tools/tool-manager.js';
@@ -47,6 +47,13 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   state.currentDocPath = pathStr;
   state.currentDocTitle = title;
 
+  if (!preserveAnnotations) {
+    state.externalChangePending = false;
+    $('externalChangeBanner') && $('externalChangeBanner').classList.add('hidden');
+    hideConflictBanner();
+    navigation.resetNavHistory();
+  }
+
   documentOps.setDocument({
     pageInfos,
     strokes: liveStrokes || loadedStrokes,
@@ -69,6 +76,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     // Kept annotations are by definition not yet on disk.
     state.isDirty = true;
     toolbar.updateSaveStatusUI('dirty');
+    ipc.setDocumentDirty(true);
   }
 
   if (getViewport() && pageInfos.length > 0) {

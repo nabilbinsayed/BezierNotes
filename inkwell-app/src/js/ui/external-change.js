@@ -102,13 +102,19 @@ export async function checkForExternalChanges() {
   }
 }
 
-/** Reload the on-disk PDF while keeping every unsaved session annotation. */
+/**
+ * Reload the on-disk PDF. Keeps unsaved local annotations when the session is
+ * dirty and the on-disk file is a plain PDF recompile (e.g. LaTeX); when the
+ * session is clean or the disk file carries BezierNotes ink (e.g. cloud sync),
+ * adopts the on-disk document cleanly.
+ */
 export async function reloadExternalPdf() {
   const path = state.currentDocPath;
   if (!path) {
     hideExternalChangeBanner();
     return false;
   }
+  const wasDirty = !!state.isDirty;
   showOpenProgress('Reloading updated PDF…');
   try {
     const res = await ipc.openPdf(path);
@@ -116,10 +122,23 @@ export async function reloadExternalPdf() {
       toast.showToast('Could not reload the updated PDF from disk', 'error');
       return false;
     }
+    const diskHasInk = !!(
+      (res.loaded_strokes && res.loaded_strokes.length) ||
+      (res.loaded_images && res.loaded_images.length) ||
+      (res.loaded_texts && res.loaded_texts.length) ||
+      (res.loaded_shapes && res.loaded_shapes.length) ||
+      (res.bookmarks && res.bookmarks.length)
+    );
+    const preserveAnnotations = wasDirty && !diskHasInk;
     const title = path.split(/[\\/]/).pop();
-    handlePdfLoadResult(title, path, res, { preserveAnnotations: true });
+    handlePdfLoadResult(title, path, res, { preserveAnnotations });
     resolveExternalChange();
-    toast.showToast('Reloaded the updated PDF — unsaved annotations kept', 'success');
+    toast.showToast(
+      preserveAnnotations
+        ? 'Reloaded the updated PDF — unsaved annotations kept'
+        : 'Reloaded the updated PDF from disk',
+      'success',
+    );
     return true;
   } catch (err) {
     const msg = friendlyError(err);

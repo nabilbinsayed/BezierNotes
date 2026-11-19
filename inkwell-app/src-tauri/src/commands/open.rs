@@ -100,6 +100,8 @@ pub(super) struct Replayed {
     pub texts: usize,
     pub wal_images: Vec<FrontendImage>,
     pub wal_texts: Vec<FrontendText>,
+    /// True when at least one journal record was successfully applied during replay.
+    pub any_applied: bool,
     /// The PDF after the journalled page operations, when there were any.
     pub bytes: Option<Vec<u8>>,
     /// Set when replay had to stop early; everything before it was applied.
@@ -434,6 +436,7 @@ pub(super) fn replay_entries(
                 doc.sheets.insert(insert_at, inkwell_core::doc::Sheet::canvas());
             }
         }
+        replayed.any_applied = true;
     }
 
     replayed.wal_images = doc.sheets.iter().enumerate().flat_map(|(s_idx, s)| {
@@ -564,6 +567,7 @@ pub async fn open_pdf(
     let recovered_strokes = replayed.strokes;
     let recovered_images = replayed.images;
     let recovered_texts = replayed.texts;
+    let has_recovered = replayed.any_applied;
 
     let mut loaded_images = extract_frontend_images(&doc);
     let mut loaded_texts = extract_frontend_texts(&doc);
@@ -588,6 +592,7 @@ pub async fn open_pdf(
     let doc_bookmarks = doc.bookmarks.clone();
 
     let _switch_guard = begin_document_switch(state.inner())?;
+    state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
@@ -615,9 +620,7 @@ pub async fn open_pdf(
 
     // Open WAL in temp dir (not the synced folder).
     let wp = wal_path_for(&path);
-    if let Some(old_tx) = state.wal.lock().unwrap().take() {
-        let _ = old_tx.send(WalOp::Close);
-    }
+    state.close_wal_and_wait(std::time::Duration::from_millis(500));
     match Wal::open(&wp) {
         Ok(wal) => {
             let tx = init_wal_worker(wal, state.journal_alarm.clone());
@@ -648,6 +651,8 @@ pub async fn open_pdf(
         journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
     })
 }
+
+static BLANK_WAL_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 #[tauri::command]
 pub async fn create_blank_document(
@@ -696,27 +701,53 @@ pub async fn create_blank_document(
         }
     };
 
-    open_pdf_bytes(doc_title, pdf_bytes, state).await
+    open_pdf_bytes_inner(doc_title, pdf_bytes, true, state.inner())
 }
 
 #[tauri::command]
 pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppState>) -> Result<OpenPdfResult, String> {
+    open_pdf_bytes_inner(name, bytes, false, state.inner())
+}
+
+pub(super) fn open_pdf_bytes_inner(
+    name: String,
+    bytes: Vec<u8>,
+    unique_wal: bool,
+    state: &AppState,
+) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
-    // Derive a stable temp-file name from the content so different PDFs that
-    // happen to share a file name get distinct WAL journals (and re-opening the
-    // same dropped file still recovers its crash journal).
-    let h = hash_bytes_fnv1a(&bytes[..bytes.len().min(8192)]);
     let clean_name = Path::new(&name)
         .file_name()
         .and_then(|n| n.to_str())
         .map(|n| n.chars().filter(|c| c.is_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect::<String>())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "document.pdf".to_string());
-    let path = std::env::temp_dir().join(format!("inkwell-{:016x}-{}", h, clean_name));
+    let path = if unique_wal {
+        // Every new blank whiteboard must get a fresh WAL path rather than
+        // sharing one keyed by its identical blank-PDF bytes.
+        let nonce = BLANK_WAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "inkwell-blank-{}-{}-{}-{}",
+            std::process::id(),
+            nanos,
+            nonce,
+            clean_name
+        ))
+    } else {
+        // Derive a stable temp-file name from the content so different PDFs that
+        // happen to share a file name get distinct WAL journals (and re-opening the
+        // same dropped file still recovers its crash journal).
+        let h = hash_bytes_fnv1a(&bytes[..bytes.len().min(8192)]);
+        std::env::temp_dir().join(format!("inkwell-{:016x}-{}", h, clean_name))
+    };
     let _ = std::fs::write(&path, &bytes);
 
     let arc_bytes = Arc::new(bytes);
-    let (mut page_infos, outline) = extract_pdf_meta(&arc_bytes, &state);
+    let (mut page_infos, outline) = extract_pdf_meta(&arc_bytes, state);
     // Canvas tile pages (Plan 097) are regenerated on save, not pages of the
     // document: drop them before matching sheets to pages.
     drop_canvas_tiles(&arc_bytes, &mut page_infos);
@@ -752,7 +783,7 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     }
 
     let replayed = if locked_reason.is_none() {
-        replay_wal_journal(&state, &path, &arc_bytes, &mut doc, &mut page_infos)
+        replay_wal_journal(state, &path, &arc_bytes, &mut doc, &mut page_infos)
     } else {
         Replayed::default()
     };
@@ -762,6 +793,7 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     let recovered_strokes = replayed.strokes;
     let recovered_images = replayed.images;
     let recovered_texts = replayed.texts;
+    let has_recovered = replayed.any_applied;
 
     let mut loaded_images = extract_frontend_images(&doc);
     let mut loaded_texts = extract_frontend_texts(&doc);
@@ -785,7 +817,8 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
 
-    let _switch_guard = begin_document_switch(state.inner())?;
+    let _switch_guard = begin_document_switch(state)?;
+    state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *state.ink_locked.lock().unwrap() = locked_reason.clone();
     *state.doc.lock().unwrap() = Some(doc);
     *state.pdf_path.lock().unwrap() = Some(path.clone());
@@ -812,9 +845,7 @@ pub async fn open_pdf_bytes(name: String, bytes: Vec<u8>, state: State<'_, AppSt
     }
 
     let wp = wal_path_for(&path);
-    if let Some(old_tx) = state.wal.lock().unwrap().take() {
-        let _ = old_tx.send(WalOp::Close);
-    }
+    state.close_wal_and_wait(std::time::Duration::from_millis(500));
     match Wal::open(&wp) {
         Ok(wal) => {
             let tx = init_wal_worker(wal, state.journal_alarm.clone());
@@ -1155,5 +1186,62 @@ mod page_replay_tests {
         assert_eq!(replayed.strokes, 1);
         assert!(replayed.bytes.is_none());
         assert_eq!(doc.sheets.len(), orig_n);
+    }
+
+    #[test]
+    fn two_blank_whiteboards_do_not_share_a_wal() {
+        let _guard = pdfium_test_guard();
+        let blank_bytes = multi_fixture();
+        let state = AppState::default();
+
+        open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes.clone(), true, &state)
+            .expect("first whiteboard");
+        let path1 = state.pdf_path.lock().unwrap().clone().expect("path1");
+        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let wp1 = wal_path_for(&path1);
+        {
+            let mut wal = Wal::open(&wp1).expect("open wal1");
+            let mut ids = IdGen::seeded(202);
+            wal.append(&WalEntry::Added { sheet: 0, stroke: stroke_on(ids.next_id()) })
+                .expect("append stroke to wal1");
+        }
+
+        let res2 = open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes, true, &state)
+            .expect("second whiteboard");
+        let path2 = state.pdf_path.lock().unwrap().clone().expect("path2");
+        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let wp2 = wal_path_for(&path2);
+
+        let _ = std::fs::remove_file(&path1);
+        let _ = std::fs::remove_file(&wp1);
+        let _ = std::fs::remove_file(&path2);
+        let _ = std::fs::remove_file(&wp2);
+
+        assert_ne!(path1, path2, "new whiteboards must get distinct temp paths");
+        assert_eq!(res2.recovered_strokes, 0, "second whiteboard must not replay first whiteboard WAL");
+        assert!(res2.loaded_strokes.is_empty());
+        assert!(!state.is_dirty.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[test]
+    fn opening_clean_document_resets_is_dirty_flag() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let state = AppState::default();
+        state.is_dirty.store(true, std::sync::atomic::Ordering::Release);
+
+        let res = open_pdf_bytes_inner("clean.pdf".into(), bytes, true, &state)
+            .expect("open clean doc");
+        let path = state.pdf_path.lock().unwrap().clone().expect("path");
+        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let wp = wal_path_for(&path);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&wp);
+
+        assert_eq!(res.recovered_strokes, 0);
+        assert!(
+            !state.is_dirty.load(std::sync::atomic::Ordering::Acquire),
+            "opening a clean document must clear any stale dirty flag"
+        );
     }
 }

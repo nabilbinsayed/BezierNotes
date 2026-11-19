@@ -22,6 +22,7 @@ const FAILURE_BACKOFF_MS = 30000;
 
 let lastInputAt = Date.now();
 let lastFlushAt = Date.now();
+let wasDirty = false;
 let backoffUntil = 0;
 let ticking = false;
 let lastReason = null;
@@ -50,6 +51,7 @@ export function setAutosaveEnabled(enabled) {
 /** Called after any successful save, manual or automatic. */
 export function noteFlushed(reason = null) {
   lastFlushAt = Date.now();
+  wasDirty = false;
   lastReason = reason;
 }
 
@@ -103,8 +105,20 @@ export async function autosaveTick(focusLost = false, now = Date.now()) {
 
 export function initAutosave() {
   state.autosaveEnabled = loadAutosavePreference();
+  on('documentLoaded', () => {
+    const now = Date.now();
+    lastInputAt = now;
+    lastFlushAt = now;
+    wasDirty = false;
+    backoffUntil = 0;
+  });
   on('documentChanged', () => {
-    lastInputAt = Date.now();
+    const now = Date.now();
+    if (!wasDirty) {
+      lastFlushAt = now;
+      wasDirty = true;
+    }
+    lastInputAt = now;
   });
   setInterval(() => { autosaveTick(false); }, 1000);
   window.addEventListener('blur', () => { autosaveTick(true); });

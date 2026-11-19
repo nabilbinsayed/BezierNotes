@@ -13,11 +13,7 @@ pub async fn start_stylus_stream(
 
 #[tauri::command]
 pub async fn force_close_window(app_handle: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if let Ok(mut wal_guard) = state.wal.lock() {
-        if let Some(tx) = wal_guard.take() {
-            let _ = tx.send(crate::state::WalOp::Close);
-        }
-    };
+    state.close_wal_and_wait(std::time::Duration::from_millis(500));
     app_handle.exit(0);
     Ok(())
 }

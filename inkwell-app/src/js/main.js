@@ -256,6 +256,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       // A merge or its undo swapped every annotation (Plan 092).
       drawers.renderBookmarks();
       compositor.scheduleRedrawAll();
+      ipc.setDocumentDirty(true);
+    } else if (type === 'bookmark_change') {
+      ipc.setDocumentDirty(true);
     }
 
     if (type === 'undo_add_stroke') {
@@ -344,9 +347,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
     } else if (type === 'undo_transform_objects' || type === 'redo_transform_objects') {
       const isUndo = type === 'undo_transform_objects';
-      const strokeList = isUndo ? data.initialStrokes : data.finalStrokes;
-      const imageList = isUndo ? data.initialImages : data.finalImages;
-      const textList = isUndo ? data.initialTextObjects : data.finalTextObjects;
+      const strokeList = data.strokes || (isUndo ? data.initialStrokes : data.finalStrokes);
+      const imageList = data.images || (isUndo ? data.initialImages : data.finalImages);
+      const textList = data.textObjects || (isUndo ? data.initialTextObjects : data.finalTextObjects);
 
       for (const s of (strokeList || [])) {
         if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
@@ -441,6 +444,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   // Quit with unsaved changes Tauri event listener
   if (typeof window !== 'undefined' && window.__TAURI__?.event?.listen) {
     window.__TAURI__.event.listen('app-save-and-close', async () => {
+      if (state.externalChangePending) {
+        toast.showToast(
+          'This file changed on disk. Choose Merge, Reload, Keep mine, or Save a copy before quitting.',
+          'error',
+        );
+        return;
+      }
       try {
         const saved = await commandsModule.commands.execute('file.save');
         if (saved) {

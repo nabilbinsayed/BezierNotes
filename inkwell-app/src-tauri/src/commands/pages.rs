@@ -464,6 +464,7 @@ pub async fn duplicate_page(
         }, seq);
     }
 
+    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(PageInfo {
         page_index: target_idx,
         width_pt: out_w,

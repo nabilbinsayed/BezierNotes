@@ -92,7 +92,7 @@ function buildSavePayload(strokes, images, texts) {
         t: p.t !== undefined ? p.t : (p[3] !== undefined ? p[3] : 0),
       })),
     })),
-    images: (images || []).map(img => ({
+    images: (images || []).filter(img => img && !img.deleted).map(img => ({
       id: String(img.id),
       sheet: img.sheet || 0,
       x: img.x || 0,
@@ -446,5 +446,13 @@ export async function closeWindow() {
 export async function checkPdfiumStatus() {
   const res = await invokeTauri('check_pdfium_status');
   return res === true;
+}
+
+export function setDocumentDirty(dirty) {
+  if (!getInvoke()) return Promise.resolve(false);
+  return invokeTauri('set_document_dirty', { dirty: !!dirty }).catch(err => {
+    console.warn('[inkwell/ipc] set_document_dirty failed:', err);
+    return false;
+  });
 }
 

@@ -57,7 +57,7 @@ pub async fn close_document_session(
     let mut sessions_guard = state.sessions.lock().unwrap();
     if let Some(mut session) = sessions_guard.remove(&session_id) {
         if let Some(tx) = session.wal.take() {
-            let _ = tx.send(crate::state::WalOp::Close);
+            let _ = tx.send(crate::state::WalOp::Close(None));
         }
     }
     let mut active_id_guard = state.active_session_id.lock().unwrap();

@@ -104,3 +104,33 @@ fn canvas_content_at_negative_coordinates_still_gets_a_page() {
     let f = PdfFile::open(out).unwrap();
     assert_eq!(f.page_count() - f.real_page_count(), 1);
 }
+
+#[test]
+fn template_bg_images_on_canvas_do_not_grow_bounds_or_emit_tiles() {
+    let mut d = Document::for_pdf(PdfFile::open(base()).unwrap().page_count());
+    d.sheets.push(Sheet::canvas());
+    let ci = d.sheets.len() - 1;
+    d.sheets[ci].images.push(inkwell_core::doc::ImageObject {
+        id: "template_bg_0_dot".to_string(),
+        sheet: ci,
+        x: 0.0,
+        y: 0.0,
+        width: 2380.0,
+        height: 1684.0,
+        data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=".to_string(),
+    });
+    assert!(
+        pdf::canvas_bounds(&d.sheets[ci]).is_none(),
+        "template_bg_* image must not expand canvas_bounds"
+    );
+    let out_empty = save(&base(), &d);
+    let f_empty = PdfFile::open(out_empty).unwrap();
+    assert_eq!(f_empty.page_count(), f_empty.real_page_count(), "empty canvas with template_bg_* must emit zero tiles");
+
+    d.push_stroke(ci, line(10, &[(50.0, 50.0), (150.0, 80.0)]));
+    let bounds = pdf::canvas_bounds(&d.sheets[ci]).expect("stroke bounds");
+    assert!(bounds[2] < 200.0 && bounds[3] < 120.0, "bounds stayed bounded by stroke: {bounds:?}");
+    let out_one = save(&base(), &d);
+    let f_one = PdfFile::open(out_one).unwrap();
+    assert_eq!(f_one.page_count() - f_one.real_page_count(), 1, "must emit exactly 1 tile instead of multi-tile growth");
+}

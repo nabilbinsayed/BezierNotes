@@ -95,13 +95,17 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                use std::sync::atomic::Ordering;
                 use tauri::Manager;
                 let app_state = window.state::<AppState>();
-                let is_dirty = app_state.is_dirty.load(std::sync::atomic::Ordering::Relaxed);
+                let is_dirty = app_state.is_dirty.load(Ordering::Relaxed);
                 if is_dirty {
                     use tauri::Emitter;
                     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
                     api.prevent_close();
+                    if app_state.close_prompt_open.swap(true, Ordering::AcqRel) {
+                        return;
+                    }
                     let window_clone = window.clone();
                     // Native, so quitting still works if the page's JS is broken.
                     // Cancel / Esc / closing the dialog = keep working (Plan 090).
@@ -116,23 +120,23 @@ fn main() {
                         ))
                         .show_with_result(move |choice| match choice {
                             MessageDialogResult::Yes => {
+                                window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
                                 let _ = window_clone.emit("app-save-and-close", ());
                             }
                             MessageDialogResult::Custom(label) if label == "Save" => {
+                                window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
                                 let _ = window_clone.emit("app-save-and-close", ());
                             }
                             MessageDialogResult::No => quit_without_saving(&window_clone),
                             MessageDialogResult::Custom(label) if label == "Don't Save" => {
                                 quit_without_saving(&window_clone)
                             }
-                            _ => {}
+                            _ => {
+                                window_clone.state::<AppState>().close_prompt_open.store(false, Ordering::Release);
+                            }
                         });
                 } else {
-                    let _ = app_state.wal.lock().map(|mut g| {
-                        if let Some(tx) = g.take() {
-                            let _ = tx.send(crate::state::WalOp::Close);
-                        }
-                    });
+                    app_state.close_wal_and_wait(std::time::Duration::from_millis(500));
                     window.app_handle().exit(0);
                 }
             }

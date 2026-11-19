@@ -2941,6 +2941,7 @@ with sync_playwright() as pw:
       };
 
       window.state.currentDocPath = '/tmp/inkwell-reload-test.pdf';
+      window.state.isDirty = true;
       window.state.strokes = [{
         id: 'reload_keep_me', kind: 'pen', rgb: [0.2, 0.1, 0.4], cssColor: '#332f66',
         base_width: 2, sheet: 0, deleted: false,
@@ -3850,6 +3851,168 @@ with sync_playwright() as pw:
     })()""")
     check("late save result is ignored after document switch", late_res["lateSaveIgnored"], f"res={late_res}")
     check("late tile result is discarded after cache clear", late_res["tileNotCached"], f"res={late_res}")
+
+    # -------------------------------------------------------------
+    # T39: Wave 1B Security, Reload, Transform WAL, Deleted Images,
+    #      3-min Autosave Ceiling & Doc-Switch Cleanups (Plan 107)
+    # -------------------------------------------------------------
+    print("\n=== T39 Wave 1B Security, Reload & WAL Integrity ===", flush=True)
+    w1b_res = pg.evaluate("""(async () => {
+      const drawers = await import('./js/ui/drawers.js');
+      const sig = await import('./js/ui/signature.js');
+      const loading = await import('./js/app/document-loading.js');
+      const autosave = await import('./js/app/autosave.js');
+      const ipcMod = await import('./js/core/ipc.js');
+      const stub = window.__inkwell_stub;
+      const out = {};
+
+      // 1. DOM-XSS sanitization in bookmarks and saved signatures
+      window.__xss = undefined;
+      window.state.bookmarks = [{
+        id: 'x" onclick="window.__xss=1',
+        page: 0,
+        label: '<img src=x onerror="window.__xss=1">',
+      }];
+      drawers.renderBookmarks();
+      const bmList = document.getElementById('bookmarksList');
+      const bmImg = bmList ? bmList.querySelector('img') : null;
+      const bmDel = bmList ? bmList.querySelector('.bookmark-delete-btn') : null;
+      const bmTitle = bmList ? bmList.querySelector('.bookmark-title') : null;
+      out.bookmarkXssSafe = !bmImg && window.__xss === undefined
+        && bmTitle?.textContent === '<img src=x onerror="window.__xss=1">'
+        && bmDel?.dataset.id === 'x" onclick="window.__xss=1';
+
+      out.sigAcceptsPng = sig.isSafeSignatureDataUrl('data:image/png;base64,iVBORw0KGgo=');
+      out.sigRejectsSvg = !sig.isSafeSignatureDataUrl('data:image/svg+xml;base64,PHN2Zy8+');
+      out.sigRejectsAttrBreakout = !sig.isSafeSignatureDataUrl('data:image/png;base64,AA" onerror="x');
+
+      // 2. Clean-session cloud-sync reload adopts disk annotations cleanly
+      const origOpen = stub.open_pdf;
+      const hadOpen = 'open_pdf' in stub;
+      stub.open_pdf = async () => ({
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [{
+          id: 'synced_1', kind: 'pen', rgb: [0, 0, 0], base_width: 2, sheet: 0,
+          points: [{ x: 10, y: 10, p: 0.5, w: 2 }, { x: 40, y: 20, p: 0.5, w: 2 }],
+        }],
+        loaded_images: [], loaded_texts: [], outline: [], bookmarks: [], sidecar_state: 'ok',
+      });
+      loading.handlePdfLoadResult('sync.pdf', '/tmp/sync.pdf', {
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [{
+          id: 'old_local', kind: 'pen', rgb: [0, 0, 0], base_width: 2, sheet: 0,
+          points: [{ x: 1, y: 1, p: 0.5, w: 2 }, { x: 5, y: 5, p: 0.5, w: 2 }],
+        }],
+        loaded_images: [], loaded_texts: [], outline: [], bookmarks: [], sidecar_state: 'ok',
+      });
+      window.state.isDirty = false;
+      await window.reloadExternalPdf();
+      const reloadedIds = window.state.strokes.filter(s => !s.deleted).map(s => s.id);
+      out.cleanReloadSynced = reloadedIds.includes('synced_1') && !reloadedIds.includes('old_local') && window.state.isDirty === false;
+      if (hadOpen) stub.open_pdf = origOpen; else delete stub.open_pdf;
+
+      // 3. Transform undo/redo preserves full dataUrl & text in WAL IPC
+      const imgWalCalls = [];
+      const txtWalCalls = [];
+      const origImgWal = stub.journal_image_mutation;
+      const origTxtWal = stub.journal_text_mutation;
+      stub.journal_image_mutation = async (a) => { imgWalCalls.push(a); return true; };
+      stub.journal_text_mutation = async (a) => { txtWalCalls.push(a); return true; };
+      const im = { id: 'tr_img_1', sheet: 0, x: 10, y: 10, width: 50, height: 50, dataUrl: 'data:image/png;base64,AA==' };
+      const tx = { id: 'tr_txt_1', sheet: 0, x: 20, y: 20, text: 'Keep me', fontSize: 16, color: '#ff0000', bold: true, italic: false, width: 150, height: 40 };
+      window.documentOps.upsertImage(im, { recordHistory: false });
+      window.documentOps.upsertTextObject(tx, { recordHistory: false });
+      imgWalCalls.length = 0; txtWalCalls.length = 0;
+      const initIm = { ...im };
+      const initTx = { ...tx };
+      im.x = 60; im.y = 70;
+      tx.x = 80; tx.y = 90;
+      window.state.selectedStrokes = [];
+      window.state.selectedImages = [im];
+      window.state.selectedTextObjects = [tx];
+      window.documentOps.commitTransform({
+        initialStrokes: [], initialImages: [initIm], initialTextObjects: [initTx],
+        finalStrokes: [], finalImages: [{ ...im }], finalTextObjects: [{ ...tx }],
+      });
+      window.documentOps.performUndo();
+      window.documentOps.performRedo();
+      await new Promise(r => setTimeout(r, 20));
+      const imgUpserts = imgWalCalls.filter(c => c.op === 'upsert');
+      const txtUpserts = txtWalCalls.filter(c => c.op === 'upsert');
+      out.transformWalPreserved = imgUpserts.length >= 2 && txtUpserts.length >= 2
+        && imgUpserts.every(c => c.image?.data_url === 'data:image/png;base64,AA==')
+        && txtUpserts.every(c => c.text?.text === 'Keep me' && c.text?.bold === true && c.text?.color === '#ff0000');
+      stub.journal_image_mutation = origImgWal;
+      stub.journal_text_mutation = origTxtWal;
+
+      // 4. Deleted images excluded from save/merge payload
+      let previewImages = null;
+      const hadPreview = 'preview_merge' in stub;
+      const origPreview = stub.preview_merge;
+      stub.preview_merge = async (a) => { previewImages = a.images; return { same_document: true }; };
+      window.state.images = [
+        { id: 'live_img', sheet: 0, x: 0, y: 0, width: 20, height: 20, dataUrl: 'data:image/png;base64,AA==', deleted: false },
+        { id: 'dead_img', sheet: 0, x: 0, y: 0, width: 20, height: 20, dataUrl: 'data:image/png;base64,AA==', deleted: true },
+      ];
+      await ipcMod.previewMerge(null);
+      out.deletedImageExcluded = Array.isArray(previewImages)
+        && previewImages.length === 1 && previewImages[0].id === 'live_img';
+      if (hadPreview) stub.preview_merge = origPreview; else delete stub.preview_merge;
+
+      // 5. 3-minute autosave ceiling resets on clean -> dirty transition
+      const hadTick = 'autosave_tick' in stub;
+      const origTick = stub.autosave_tick;
+      stub.autosave_tick = async (a) => {
+        if (!a.dirty) return null;
+        if (a.focusLost) return 'focus';
+        if (a.sinceInputS >= 20) return 'idle';
+        if (a.sinceFlushS >= 180) return 'interval';
+        return null;
+      };
+      loading.handlePdfLoadResult('clean2.pdf', '/tmp/clean2.pdf', {
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [], loaded_images: [], loaded_texts: [], outline: [], bookmarks: [], sidecar_state: 'absent',
+      });
+      window.state.autosaveEnabled = true;
+      autosave._ageForTest(200000); // > 3 min idle reading while clean
+      window.documentOps.addStroke({
+        id: 'first_dirty', kind: 'pen', rgb: [0, 0, 0], base_width: 2, sheet: 0,
+        points: [{ x: 10, y: 10, p: 0.5 }, { x: 30, y: 20, p: 0.5 }],
+      });
+      const immediateInterval = await autosave.autosaveTick(false);
+      out.noImmediateIntervalAfterCleanRead = immediateInterval === null;
+      if (hadTick) stub.autosave_tick = origTick; else delete stub.autosave_tick;
+
+      // 6. Doc switch clears externalChangePending & banner
+      window.state.externalChangePending = true;
+      document.getElementById('externalChangeBanner')?.classList.remove('hidden');
+      loading.handlePdfLoadResult('next.pdf', '/tmp/next.pdf', {
+        page_infos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+        loaded_strokes: [], loaded_images: [], loaded_texts: [], outline: [], bookmarks: [], sidecar_state: 'absent',
+      });
+      out.switchClearsExternalPending = window.state.externalChangePending === false
+        && document.getElementById('externalChangeBanner')?.classList.contains('hidden') === true;
+
+      window.state.isDirty = false;
+      window.state.bookmarks = [];
+      drawers.renderBookmarks();
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      return out;
+    })()""")
+    check("bookmarks and saved signatures neutralize XSS payloads",
+          w1b_res["bookmarkXssSafe"] and w1b_res["sigAcceptsPng"]
+          and w1b_res["sigRejectsSvg"] and w1b_res["sigRejectsAttrBreakout"],
+          f"res={w1b_res}")
+    check("clean-session external reload adopts synced disk annotations",
+          w1b_res["cleanReloadSynced"], f"res={w1b_res}")
+    check("transform undo/redo preserves dataUrl and full text attributes in WAL IPC",
+          w1b_res["transformWalPreserved"], f"res={w1b_res}")
+    check("deleted images are excluded from merge/save payload",
+          w1b_res["deletedImageExcluded"], f"res={w1b_res}")
+    check("3-minute autosave interval resets on first edit after clean reading",
+          w1b_res["noImmediateIntervalAfterCleanRead"], f"res={w1b_res}")
+    check("opening a new document clears external-change pending flag and banner",
+          w1b_res["switchClearsExternalPending"], f"res={w1b_res}")
 
     # -------------------------------------------------------------
     # T14: Console Hygiene

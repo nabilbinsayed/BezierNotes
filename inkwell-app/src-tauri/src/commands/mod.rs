@@ -23,7 +23,7 @@ pub mod merge;
 pub mod forms;
 
 // Helpers shared between sibling modules.
-use ink::apply_frontend_payload;
+use ink::{apply_frontend_payload, apply_frontend_payload_to_doc};
 use save::{open_writable_base, rebased_original};
 
 /// Refuse a write while the session is locked (see `AppState::ink_locked`).
@@ -108,6 +108,7 @@ fn init_wal_worker(
     std::thread::spawn(move || {
         let mut wal = wal;
         let mut shelve_ack = None;
+        let mut close_ack = None;
         while let Ok(op) = rx.recv() {
             match op {
                 WalOp::Append(entry, seq) => {
@@ -144,7 +145,10 @@ fn init_wal_worker(
                     shelve_ack = Some(ack);
                     break;
                 }
-                WalOp::Close => break,
+                WalOp::Close(ack) => {
+                    close_ack = ack;
+                    break;
+                }
             }
         }
         if let Some(ack) = shelve_ack {
@@ -179,6 +183,11 @@ fn init_wal_worker(
                 alarm.raise(&format!("Could not set the journal aside ({path:?} -> {shelved:?}): {e}"));
             }
             if let Some(sender) = ack {
+                let _ = sender.send(());
+            }
+        } else {
+            drop(wal);
+            if let Some(sender) = close_ack {
                 let _ = sender.send(());
             }
         }

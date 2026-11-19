@@ -374,30 +374,97 @@ export function deleteObjectsBatch({ strokes = [], images = [], textObjects = []
   }
 }
 
+function snapshotTransformedStroke(s) {
+  const snap = {
+    id: s.id,
+    sheet: s.sheet ?? 0,
+    kind: s.kind || s.tool || 'pen',
+    rgb: s.rgb || [0, 0, 0],
+    base_width: s.base_width || s.baseWidth || 1.6,
+    points: s.points.map(p => ({ ...p })),
+  };
+  if (s.shape) snap.shape = JSON.parse(JSON.stringify(s.shape));
+  return snap;
+}
+
+function snapshotTransformedImage(img) {
+  return { id: img.id, sheet: img.sheet ?? 0, x: img.x, y: img.y, width: img.width, height: img.height };
+}
+
+function snapshotTransformedText(t) {
+  return { id: t.id, sheet: t.sheet ?? 0, x: t.x, y: t.y, fontSize: t.fontSize, width: t.width, height: t.height };
+}
+
+function applyTransformSnapshot(tx, isUndo) {
+  const strokeSnaps = (isUndo ? tx.initialStrokes : tx.finalStrokes) || [];
+  const imageSnaps = (isUndo ? tx.initialImages : tx.finalImages) || [];
+  const textSnaps = (isUndo ? tx.initialTextObjects : tx.finalTextObjects) || [];
+
+  const updatedStrokes = [];
+  for (const snap of strokeSnaps) {
+    const s = state.strokes.find(st => st.id === snap.id);
+    if (s) {
+      s.points = snap.points.map(p => ({ ...p }));
+      if (snap.sheet !== undefined) s.sheet = snap.sheet;
+      if (snap.kind) s.kind = snap.kind;
+      if (snap.rgb) s.rgb = snap.rgb;
+      if (snap.base_width) s.base_width = snap.base_width;
+      if (snap.shape) s.shape = JSON.parse(JSON.stringify(snap.shape));
+      s._cachedPath2D = null;
+      if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+        s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
+      }
+      updatedStrokes.push(s);
+    } else {
+      updatedStrokes.push(snap);
+    }
+  }
+  rebuildStrokesBySheet();
+
+  const updatedImages = [];
+  for (const snap of imageSnaps) {
+    const img = (state.images || []).find(im => im.id === snap.id);
+    if (img) {
+      if (snap.sheet !== undefined) img.sheet = snap.sheet;
+      img.x = snap.x; img.y = snap.y;
+      img.width = snap.width; img.height = snap.height;
+      updatedImages.push(img);
+    } else {
+      updatedImages.push(snap);
+    }
+  }
+
+  const updatedTexts = [];
+  for (const snap of textSnaps) {
+    const t = (state.textObjects || []).find(txt => txt.id === snap.id);
+    if (t) {
+      if (snap.sheet !== undefined) t.sheet = snap.sheet;
+      t.x = snap.x; t.y = snap.y;
+      if (snap.fontSize) {
+        t.fontSize = snap.fontSize;
+        t.font_size = snap.fontSize;
+      }
+      if (snap.width) t.width = snap.width;
+      if (snap.height) t.height = snap.height;
+      updatedTexts.push(t);
+    } else {
+      updatedTexts.push(snap);
+    }
+  }
+
+  return { strokes: updatedStrokes, images: updatedImages, textObjects: updatedTexts };
+}
+
 export function commitTransform({ initialStrokes = [], initialImages = [], initialTextObjects = [], finalStrokes = [], finalImages = [], finalTextObjects = [] }, { recordHistory = true } = {}) {
   if (recordHistory) {
     history.pushTransaction({
       type: 'transform_objects',
-      initialStrokes: initialStrokes.map(s => ({
-        id: s.id,
-        sheet: s.sheet ?? 0,
-        kind: s.kind || s.tool || 'pen',
-        rgb: s.rgb || [0, 0, 0],
-        base_width: s.base_width || s.baseWidth || 1.6,
-        points: s.points.map(p => ({ ...p })),
-      })),
-      initialImages: initialImages.map(img => ({ id: img.id, sheet: img.sheet ?? 0, x: img.x, y: img.y, width: img.width, height: img.height })),
-      initialTextObjects: initialTextObjects.map(t => ({ id: t.id, sheet: t.sheet ?? 0, x: t.x, y: t.y, fontSize: t.fontSize })),
-      finalStrokes: finalStrokes.map(s => ({
-        id: s.id,
-        sheet: s.sheet ?? 0,
-        kind: s.kind || s.tool || 'pen',
-        rgb: s.rgb || [0, 0, 0],
-        base_width: s.base_width || s.baseWidth || 1.6,
-        points: s.points.map(p => ({ ...p })),
-      })),
-      finalImages: finalImages.map(img => ({ id: img.id, sheet: img.sheet ?? 0, x: img.x, y: img.y, width: img.width, height: img.height })),
-      finalTextObjects: finalTextObjects.map(t => ({ id: t.id, sheet: t.sheet ?? 0, x: t.x, y: t.y, fontSize: t.fontSize })),
+      initialStrokes: initialStrokes.map(snapshotTransformedStroke),
+      initialImages: initialImages.map(snapshotTransformedImage),
+      initialTextObjects: initialTextObjects.map(snapshotTransformedText),
+      finalStrokes: finalStrokes.map(snapshotTransformedStroke),
+      finalImages: finalImages.map(snapshotTransformedImage),
+      finalTextObjects: finalTextObjects.map(snapshotTransformedText),
     });
   }
 
@@ -1010,41 +1077,9 @@ export function performUndo() {
     history.pushRedo(tx);
     notifyMutation('undo_delete_text_object', { textObj: tx.textObj });
   } else if (tx.type === 'transform_objects') {
-    for (const init of (tx.initialStrokes || [])) {
-      const s = state.strokes.find(st => st.id === init.id);
-      if (s) {
-        s.points = init.points.map(p => ({ ...p }));
-        if (init.sheet !== undefined) s.sheet = init.sheet;
-        if (init.kind) s.kind = init.kind;
-        if (init.rgb) s.rgb = init.rgb;
-        if (init.base_width) s.base_width = init.base_width;
-        s._cachedPath2D = null;
-        if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
-          s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
-        }
-      }
-    }
-    rebuildStrokesBySheet();
-    for (const init of (tx.initialImages || [])) {
-      const img = (state.images || []).find(im => im.id === init.id);
-      if (img) {
-        if (init.sheet !== undefined) img.sheet = init.sheet;
-        img.x = init.x; img.y = init.y;
-        img.width = init.width; img.height = init.height;
-      }
-    }
-    for (const init of (tx.initialTextObjects || [])) {
-      const t = (state.textObjects || []).find(txt => txt.id === init.id);
-      if (t) {
-        if (init.sheet !== undefined) t.sheet = init.sheet;
-        t.x = init.x; t.y = init.y;
-        if (init.fontSize) t.fontSize = init.fontSize;
-        if (init.width) t.width = init.width;
-        if (init.height) t.height = init.height;
-      }
-    }
+    const updated = applyTransformSnapshot(tx, true);
     history.pushRedo(tx);
-    notifyMutation('undo_transform_objects', tx);
+    notifyMutation('undo_transform_objects', { ...tx, ...updated });
   } else if (tx.type === 'insert_page') {
     deletePageAtIndex(tx.pageIndex, { recordHistory: false });
     history.pushRedo(tx);
@@ -1147,41 +1182,9 @@ export function performRedo() {
     history.pushUndoRaw(tx);
     notifyMutation('redo_add_objects', tx);
   } else if (tx.type === 'transform_objects') {
-    for (const final of (tx.finalStrokes || [])) {
-      const s = state.strokes.find(st => st.id === final.id);
-      if (s) {
-        s.points = final.points.map(p => ({ ...p }));
-        if (final.sheet !== undefined) s.sheet = final.sheet;
-        if (final.kind) s.kind = final.kind;
-        if (final.rgb) s.rgb = final.rgb;
-        if (final.base_width) s.base_width = final.base_width;
-        s._cachedPath2D = null;
-        if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
-          s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
-        }
-      }
-    }
-    rebuildStrokesBySheet();
-    for (const final of (tx.finalImages || [])) {
-      const img = (state.images || []).find(im => im.id === final.id);
-      if (img) {
-        if (final.sheet !== undefined) img.sheet = final.sheet;
-        img.x = final.x; img.y = final.y;
-        img.width = final.width; img.height = final.height;
-      }
-    }
-    for (const final of (tx.finalTextObjects || [])) {
-      const t = (state.textObjects || []).find(txt => txt.id === final.id);
-      if (t) {
-        if (final.sheet !== undefined) t.sheet = final.sheet;
-        t.x = final.x; t.y = final.y;
-        if (final.fontSize) t.fontSize = final.fontSize;
-        if (final.width) t.width = final.width;
-        if (final.height) t.height = final.height;
-      }
-    }
+    const updated = applyTransformSnapshot(tx, false);
     history.pushUndoRaw(tx);
-    notifyMutation('redo_transform_objects', tx);
+    notifyMutation('redo_transform_objects', { ...tx, ...updated });
   } else if (tx.type === 'add_image' && tx.image) {
     tx.image.deleted = false;
     history.pushUndoRaw(tx);

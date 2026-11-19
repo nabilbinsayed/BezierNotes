@@ -10,6 +10,15 @@ import * as forms from './forms.js';
 const _navHistory = [];
 let _navIndex = -1;
 
+export function resetNavHistory() {
+  _navHistory.length = 0;
+  _navIndex = -1;
+  if (state) {
+    state.navHistory = [];
+    state.navIndex = -1;
+  }
+}
+
 export function pushNav(sheet) {
   if (_navIndex >= 0 && _navHistory[_navIndex] === sheet) return;
   if (_navIndex < _navHistory.length - 1) {
