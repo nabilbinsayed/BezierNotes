@@ -108,7 +108,6 @@ def run_tests():
             (".nav-cluster-btn.mini", "#btnLeftPanePrev"),
             (".zoom-dock-btn", "#btnZoomIn"),
             (".zoom-dock-btn", "#btnZoomOut"),
-            (".tab-add-btn", "#btnNewTab"),
             (".drawer-close-btn", "#btnCloseDrawer"),
             (".drawer-close-btn", "#btnCloseExportModal"),
             (".settings-close-btn", "#btnCloseSettingsModal"),
@@ -184,7 +183,6 @@ def run_tests():
             ("Header Icon Button", "#btnHeaderSave"),
             ("Nav Cluster Button", "#btnHeaderNextPage"),
             ("Zoom Dock Button", "#btnZoomIn"),
-            ("Tab Add Button", "#btnNewTab"),
             ("Modal Button", "#btnCancelInsertPage"),
         ]
 

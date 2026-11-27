@@ -50,6 +50,7 @@ import { cycleReadingMode, initReadingMode, setReadingMode } from './ui/reading-
 import { renderShortcutsEditor } from './ui/shortcuts-editor.js';
 import { getViewport, setViewport } from './app/viewport-ref.js';
 import { initAutosave } from './app/autosave.js';
+import { journalDocumentChange } from './app/journal-sync.js';
 
 let _viewport = null;
 
@@ -220,6 +221,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     updateTextSelectionPopover();
     updateLassoSelectionPopover();
   });
+  on('requestToolSwitch', payload => {
+    if (payload && payload.tool) {
+      toolManager.setTool(payload.tool, { isUserSwitch: !!payload.isUserSwitch });
+    }
+  });
+  on('requestToolbarSync', () => toolbar.updateToolbarUI());
+  on('requestRedraw', () => compositor.scheduleRedrawAll());
   on('documentChanged', evt => {
     toolbar.updateSaveStatusUI('dirty');
     annotations.scheduleAnnotationRefresh();
@@ -231,246 +239,16 @@ window.addEventListener('DOMContentLoaded', async () => {
         drawers.refreshThumbnailBadges();
       }, 450);
     }
-    if (!evt) return;
-    const type = evt.type;
-    const data = evt.payload || {};
-
-    if ((type === 'add_stroke' || type === 'redo_add_stroke') && data.stroke) {
-      const s = data.stroke;
-      if (!s.bbox && window.Ink && window.Ink.computeStrokeBbox) s.bbox = window.Ink.computeStrokeBbox(s.points || [], s.base_width);
-      growCanvasForBounds(s.sheet || 0, s.bbox);
-    }
-
-    if (type === 'undo_form_value' || type === 'redo_form_value') {
-      forms.applyValue(data.name, data.value, 'form_value_sync');
-    }
-
-    if (type && type.endsWith('restyle_shapes')) {
-      // Plan 095: journal each restyled shape (commitStroke routes shapes).
-      for (const s of (data.strokes || [])) {
-        journaled(
-          ipc.commitStroke(s.sheet ?? 0, s.kind || 'pen', s.rgb, s.base_width, s.points, s.id),
-          type,
-        );
-      }
-      compositor.scheduleRedrawAll();
-    } else if (type === 'convert_to_shape' || type === 'redo_convert_to_shape') {
-      for (const p of (data.pairs || [])) {
-        if (p.before?.id) {
-          journaled(ipc.deleteStroke(p.before.id), type);
-        }
-        const a = p.after;
-        if (a) {
-          journaled(
-            ipc.commitStroke(a.sheet ?? 0, a.kind || 'pen', a.rgb, a.base_width || 1.6, a.points, a.id),
-            type,
-          );
-        }
-      }
-      compositor.scheduleRedrawAll();
-    } else if (type === 'undo_convert_to_shape') {
-      for (const p of (data.pairs || [])) {
-        if (p.after?.id) {
-          journaled(ipc.deleteStroke(p.after.id), type);
-        }
-        const b = p.before;
-        if (b) {
-          journaled(
-            ipc.commitStroke(b.sheet ?? 0, b.kind || b.tool || 'pen', b.rgb, b.base_width || b.baseWidth || 1.6, b.points, b.id),
-            type,
-          );
-        }
-      }
-      compositor.scheduleRedrawAll();
-    }
-
-    if (type && type.endsWith('replace_annotations')) {
-      // A merge or its undo swapped every annotation (Plan 092).
-      drawers.renderBookmarks();
-      compositor.scheduleRedrawAll();
-      ipc.setDocumentDirty(true);
-    } else if (type === 'bookmark_change') {
-      ipc.setDocumentDirty(true);
-    }
-
-    if (type === 'undo_add_stroke') {
-      if (data.stroke && data.stroke.id) {
-        journaled(ipc.deleteStroke(data.stroke.id), type);
-      }
-    } else if (type === 'undo_erase_strokes') {
-      if (Array.isArray(data.strokes)) {
-        for (const s of data.strokes) {
-          if (s) {
-            journaled(
-              ipc.commitStroke(s.sheet, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id),
-              type,
-            );
-          }
-        }
-      }
-      // Fragments created by a partial erase must be withdrawn from the journal.
-      for (const f of (data.addedStrokes || [])) {
-        if (f && f.id) {
-          journaled(ipc.deleteStroke(f.id), `${type} (fragment)`);
-        }
-      }
-    } else if (type === 'redo_add_stroke') {
-      if (data.stroke) {
-        const s = data.stroke;
-        journaled(
-          ipc.commitStroke(s.sheet, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id),
-          type,
-        );
-      }
-    } else if (type === 'redo_erase_strokes') {
-      if (Array.isArray(data.strokes)) {
-        for (const s of data.strokes) {
-          if (s && s.id) {
-            journaled(ipc.deleteStroke(s.id), type);
-          }
-        }
-      }
-      // Re-apply the split fragments that the original erase produced.
-      for (const f of (data.addedStrokes || [])) {
-        if (f) {
-          journaled(
-            ipc.commitStroke(f.sheet ?? 0, f.kind || 'pen', f.rgb, f.base_width || f.baseWidth || 1.6, f.points, f.id),
-            `${type} (fragment)`,
-          );
-        }
-      }
-    } else if (type === 'undo_add_image' || type === 'redo_delete_image') {
-      if (data.image) journaled(ipc.journalImageMutation('delete', data.image), type);
-    } else if (type === 'undo_delete_image' || type === 'redo_add_image') {
-      if (data.image) journaled(ipc.journalImageMutation('upsert', data.image), type);
-    } else if (type === 'undo_add_text_object' || type === 'redo_delete_text_object') {
-      if (data.textObj) journaled(ipc.journalTextMutation('delete', data.textObj), type);
-    } else if (type === 'undo_delete_text_object' || type === 'redo_add_text_object') {
-      if (data.textObj) journaled(ipc.journalTextMutation('upsert', data.textObj), type);
-    } else if (type === 'add_objects' || type === 'undo_delete_objects' || type === 'redo_add_objects') {
-      for (const s of (data.strokes || [])) {
-        if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
-      }
-      for (const img of (data.images || [])) {
-        if (img) journaled(ipc.journalImageMutation('upsert', img), type);
-      }
-      for (const t of (data.textObjects || [])) {
-        if (t) journaled(ipc.journalTextMutation('upsert', t), type);
-      }
-    } else if (type === 'delete_objects' || type === 'redo_delete_objects' || type === 'undo_add_objects') {
-      for (const s of (data.strokes || [])) {
-        if (s && s.id) journaled(ipc.deleteStroke(s.id), type);
-      }
-      for (const img of (data.images || [])) {
-        if (img) journaled(ipc.journalImageMutation('delete', img), type);
-      }
-      for (const t of (data.textObjects || [])) {
-        if (t) journaled(ipc.journalTextMutation('delete', t), type);
-      }
-    } else if (type === 'transform_objects') {
-      for (const s of (data.strokes || [])) {
-        if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
-      }
-      for (const img of (data.images || [])) {
-        if (img) journaled(ipc.journalImageMutation('upsert', img), type);
-      }
-      for (const t of (data.textObjects || [])) {
-        if (t) journaled(ipc.journalTextMutation('upsert', t), type);
-      }
-    } else if (type === 'undo_transform_objects' || type === 'redo_transform_objects') {
-      const isUndo = type === 'undo_transform_objects';
-      const strokeList = data.strokes || (isUndo ? data.initialStrokes : data.finalStrokes);
-      const imageList = data.images || (isUndo ? data.initialImages : data.finalImages);
-      const textList = data.textObjects || (isUndo ? data.initialTextObjects : data.finalTextObjects);
-
-      for (const s of (strokeList || [])) {
-        if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
-      }
-      for (const img of (imageList || [])) {
-        if (img) journaled(ipc.journalImageMutation('upsert', img), type);
-      }
-      for (const t of (textList || [])) {
-        if (t) journaled(ipc.journalTextMutation('upsert', t), type);
-      }
-    } else if (type === 'undo_insert_page' || type === 'redo_delete_page') {
-      const pIdx = data.pageIndex !== undefined ? data.pageIndex : data.targetIndex;
-      if (pIdx !== undefined) {
-        ipc.deletePage(pIdx).catch(err => console.warn('[inkwell/main] deletePage ipc error:', err));
-      }
-      if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
-      drawers.renderThumbnails();
-      compositor.redrawAll();
-    } else if (type === 'undo_duplicate_page') {
-      const pIdx = data.targetIndex !== undefined ? data.targetIndex : data.pageIndex;
-      if (pIdx !== undefined) {
-        ipc.deletePage(pIdx).catch(err => console.warn('[inkwell/main] deletePage ipc error:', err));
-      }
-      if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
-      drawers.renderThumbnails();
-      compositor.redrawAll();
-    } else if (type === 'undo_delete_page' || type === 'redo_insert_page') {
-      const pi = data.pageInfo || {};
-      const pIdx = data.pageIndex !== undefined ? data.pageIndex : 0;
-      if (pi.canvas) {
-        ipc.addCanvasPage(pIdx).catch(err => console.warn('[inkwell/main] addCanvasPage ipc error:', err));
-      } else {
-        ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] insertBlankPage ipc error:', err));
-      }
-      if (data.strokes) {
-        for (const s of data.strokes) {
-          if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
-        }
-      }
-      if (data.images) {
-        for (const img of data.images) {
-          if (img) journaled(ipc.journalImageMutation('upsert', img), type);
-        }
-      }
-      if (data.textObjects) {
-        for (const t of data.textObjects) {
-          if (t) journaled(ipc.journalTextMutation('upsert', t), type);
-        }
-      }
-      if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
-      drawers.renderThumbnails();
-      drawers.renderBookmarks();
-      compositor.redrawAll();
-    } else if (type === 'redo_duplicate_page') {
-      const pi = data.pageInfo || {};
-      const pIdx = data.targetIndex !== undefined ? data.targetIndex : 0;
-      ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] redo duplicate insertBlankPage ipc error:', err));
-      if (data.clonedStrokes) {
-        for (const s of data.clonedStrokes) {
-          if (s) journaled(ipc.commitStroke(s.sheet ?? 0, s.kind || s.tool || 'pen', s.rgb, s.base_width || s.baseWidth || 1.6, s.points, s.id), type);
-        }
-      }
-      if (data.clonedImages) {
-        for (const img of data.clonedImages) {
-          if (img) journaled(ipc.journalImageMutation('upsert', img), type);
-        }
-      }
-      if (data.clonedTexts) {
-        for (const t of data.clonedTexts) {
-          if (t) journaled(ipc.journalTextMutation('upsert', t), type);
-        }
-      }
-      if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
-      drawers.renderThumbnails();
-      compositor.redrawAll();
-    } else if (type === 'undo_reorder_page' || type === 'redo_reorder_page') {
-      ipc.reorderPages(data.fromIndex, data.toIndex).catch(err => console.warn('[inkwell/main] reorderPages ipc error:', err));
-      if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
-      drawers.renderThumbnails();
-      compositor.redrawAll();
-    } else if (type === 'rotate_page' || type === 'undo_rotate_page' || type === 'redo_rotate_page') {
-      if (type !== 'rotate_page') {
-        ipc.rotatePage(data.pageIndex, data.clockwise).catch(err => console.warn('[inkwell/main] rotatePage ipc error:', err));
-      }
-      if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
-      drawers.renderThumbnails();
-      compositor.scheduleRedrawTiles();
-      compositor.redrawAll();
-    }
+    journalDocumentChange(evt, {
+      ipc,
+      journaled,
+      forms,
+      compositor,
+      drawers,
+      state,
+      viewport: _viewport,
+      growCanvasForBounds,
+    });
   });
 
   // Quit with unsaved changes Tauri event listener
@@ -631,7 +409,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     // Auto-initialize a blank note on startup if no document is loaded
     if (!state.currentDocPath && (!state.pageInfos || state.pageInfos.length === 0)) {
-      createNewWhiteboard();
+      createNewWhiteboard({ skipDirtyCheck: true });
     }
   })();
 });

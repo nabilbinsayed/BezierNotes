@@ -60,6 +60,9 @@ jobs:
       - name: Module Boundaries
         run: node tools/lint_boundaries.js
 
+      - name: Frontend Core Unit Tests
+        run: node --test inkwell-app/tests/*.test.mjs
+
       - name: Desktop App Smoke Suite
         working-directory: inkwell-app
         run: python test_app_smoke.py
@@ -186,6 +189,9 @@ jobs:
 
       - name: Module Boundaries (Plan 093)
         run: node tools/lint_boundaries.js
+
+      - name: Frontend Core Unit Tests
+        run: node --test inkwell-app/tests/*.test.mjs
 
       - name: Linux Cargo Tests & Clippy
         env:

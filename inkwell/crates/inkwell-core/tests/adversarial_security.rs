@@ -1,6 +1,5 @@
 use inkwell_core::codec::{self, CodecError, MAGIC, VERSION};
 use inkwell_core::pdfobj::skip_value;
-use std::path::{PathBuf, Component};
 
 // ===========================================================================
 // 1. Adversarial Varints and Codec Bounds
@@ -153,125 +152,29 @@ fn test_pdfobj_skip_value_fuzzing_and_clamp() {
 }
 
 // ===========================================================================
-// 3. Path Traversal Validation Logic Oracle
+// 3. Corpus & Malformed Input Regression Tests (PdfFile::open, read_sidecar, Wal::replay)
 // ===========================================================================
-
-fn validate_save_path(p: &str) -> Result<PathBuf, String> {
-    let normalized = p.replace('\\', "/");
-    let path = PathBuf::from(&normalized);
-    if path.components().any(|c| c == Component::ParentDir) {
-        return Err("Path traversal components (..) are not permitted in save path".to_string());
-    }
-    let is_pdf = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("pdf"))
-        .unwrap_or(false);
-    if !is_pdf {
-        return Err("Invalid save path: destination file must have a .pdf extension".to_string());
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            return Err(format!("Parent directory does not exist: {parent:?}"));
-        }
-    }
-    Ok(PathBuf::from(p))
-}
 
 #[test]
-fn test_path_traversal_fuzzing_matrix() {
-    let rejection_cases = &[
-        "../../foo.pdf",
-        "../foo.pdf",
-        "foo/../../bar.pdf",
-        "C:\\..\\evil.pdf",
-        "..\\..\\payload.pdf",
-        "subdir/../../../secret.pdf",
-        ".",
-        "/",
-        "",
-        "foo",
-        "foo.txt",
-        "foo.pdf.exe",
-        "foo.pdf.png",
-        "foo.pdf.",
-        "C:\\non_existent_folder_987654321\\output.pdf",
-        "/non_existent_root_dir_12345/doc.pdf",
+fn hostile_fuzz_seeds_never_panic_core_parsers() {
+    let malformed: &[&[u8]] = &[
+        b"",
+        b"%PDF-1.7\n%%EOF\n",
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\nstartxref\n999999\n%%EOF\n",
+        b"%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /N 1000000 /First -5 /Length 4 >>\nstream\nabcd\nendstream\nendobj\nstartxref\n9\n%%EOF\n",
+        b"\x00\xFF\xFE\xFD%PDF-2.0\nxref\n0 999999999\n",
+        b"IWAL\x01\xFF\xFF\xFF\xFF\xFF",
     ];
-
-    for &bad_path in rejection_cases {
-        let res = validate_save_path(bad_path);
-        assert!(
-            res.is_err(),
-            "Expected bad path '{bad_path}' to be rejected, but got Ok({:?})",
-            res.ok()
-        );
+    for &seed in malformed {
+        let _ = inkwell_core::PdfFile::open(seed.to_vec());
+        let _ = inkwell_core::pdf::read_sidecar(seed);
     }
 
-    // Valid paths
-    let temp_dir = tempfile::tempdir().unwrap();
-    let valid_file = temp_dir.path().join("output.pdf");
-    assert!(validate_save_path(valid_file.to_str().unwrap()).is_ok());
-
-    let valid_file_upper = temp_dir.path().join("OUTPUT.PDF");
-    assert!(validate_save_path(valid_file_upper.to_str().unwrap()).is_ok());
-
-    let valid_file_mixed = temp_dir.path().join("Notes_2026.Pdf");
-    assert!(validate_save_path(valid_file_mixed.to_str().unwrap()).is_ok());
-}
-
-// ===========================================================================
-// 4. Dimension Bounds Validation Logic Oracle
-// ===========================================================================
-
-fn validate_dimensions(w: f64, h: f64) -> Result<(), String> {
-    if !w.is_finite() || !h.is_finite() || w < 72.0 || h < 72.0 || w > 14400.0 || h > 14400.0 {
-        return Err(format!("Invalid page dimensions: {w} x {h} pt (must be between 72 and 14400)"));
-    }
-    Ok(())
-}
-
-#[test]
-fn test_dimension_bounds_fuzzing_matrix() {
-    let invalid_dimensions: &[(f64, f64)] = &[
-        (f64::NAN, 500.0),
-        (500.0, f64::NAN),
-        (f64::INFINITY, 500.0),
-        (500.0, f64::INFINITY),
-        (f64::NEG_INFINITY, 500.0),
-        (500.0, f64::NEG_INFINITY),
-        (-100.0, 500.0),
-        (500.0, -100.0),
-        (-0.0, 500.0),
-        (0.0, 0.0),
-        (0.001, 500.0),
-        (71.9999, 500.0),
-        (500.0, 71.9999),
-        (14400.001, 500.0),
-        (500.0, 14400.001),
-        (1e9, 1e9),
-        (1e308, 1e308),
-    ];
-
-    for &(w, h) in invalid_dimensions {
-        assert!(
-            validate_dimensions(w, h).is_err(),
-            "Dimension ({w}, {h}) must be rejected"
-        );
-    }
-
-    let valid_dimensions: &[(f64, f64)] = &[
-        (72.0, 72.0),         // 1x1 inch minimum
-        (595.28, 841.89),     // A4 standard
-        (612.0, 792.0),       // US Letter standard
-        (14400.0, 14400.0),   // 200x200 inches maximum
-    ];
-
-    for &(w, h) in valid_dimensions {
-        assert!(
-            validate_dimensions(w, h).is_ok(),
-            "Valid dimension ({w}, {h}) must be accepted"
-        );
+    let dir = tempfile::tempdir().unwrap();
+    for (i, &seed) in malformed.iter().enumerate() {
+        let p = dir.path().join(format!("seed_{i}.wal"));
+        std::fs::write(&p, seed).unwrap();
+        let _ = inkwell_core::wal::Wal::replay(&p);
     }
 }
 

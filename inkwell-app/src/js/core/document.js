@@ -180,7 +180,7 @@ export function ensureImageElement(img, onLoaded) {
       if (typeof onLoaded === 'function') {
         onLoaded(img);
       } else {
-        import('../render/compositor.js').then(c => c.scheduleRedrawAll()).catch(() => {});
+        emit('requestRedraw', {});
       }
     };
     el.src = url;

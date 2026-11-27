@@ -6,9 +6,16 @@ use inkwell_pdf::Pdfium;
 /// Sheets backed by PDF pages. Canvas sheets (Plan 097) always come after
 /// them, so PDF page operations stay within `0..pdf_sheets`.
 fn pdf_sheet_count(state: &AppState) -> usize {
-    state.doc.lock().unwrap().as_ref().map_or(0, |d| {
+    lock_or_recover(&state.doc, "doc").as_ref().map_or(0, |d| {
         d.sheets.iter().filter(|s| s.kind != inkwell_core::SheetKind::FreeCanvas).count()
     })
+}
+
+pub(crate) fn validate_dimensions(w: f64, h: f64) -> Result<(), String> {
+    if !w.is_finite() || !h.is_finite() || w < 72.0 || h < 72.0 || w > 14400.0 || h > 14400.0 {
+        return Err(format!("Invalid page dimensions: {w} x {h} pt (must be between 72 and 14400)"));
+    }
+    Ok(())
 }
 
 fn refuse_canvas(state: &AppState, index: usize, what: &str) -> Result<(), String> {
@@ -198,7 +205,7 @@ pub(crate) fn add_canvas_page_inner(
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let (info, target, appended) = {
-        let mut g = state.doc.lock().unwrap();
+        let mut g = lock_or_recover(&state.doc, "doc");
         let doc = g.as_mut().ok_or("No document open")?;
         let pdf_count = doc
             .sheets
@@ -233,33 +240,29 @@ pub async fn add_canvas_page(
     add_canvas_page_inner(index, seq, state.inner())
 }
 
-#[tauri::command]
-pub async fn insert_blank_page(
+fn insert_blank_page_blocking(
+    state: &AppState,
     index: usize,
     width_pt: f64,
     height_pt: f64,
-    seq: Option<u64>,
-    state: State<'_, AppState>,
+    seq: u64,
 ) -> Result<PageInfo, String> {
-    let seq = journal_seq(state.inner(), seq);
-    if index > pdf_sheet_count(state.inner()) {
+    if index > pdf_sheet_count(state) {
         return Err("New pages go before the canvas pages; canvas pages always come last.".to_string());
     }
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
-    let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state.inner())?;
+    let _save_guard = lock_or_recover(&state.save_lock, "save_lock");
+    refuse_if_ink_locked(state)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    if !width_pt.is_finite() || !height_pt.is_finite() || width_pt < 72.0 || height_pt < 72.0 || width_pt > 14400.0 || height_pt > 14400.0 {
-        return Err(format!("Invalid page dimensions: {width_pt} x {height_pt} pt (must be between 72 and 14400)"));
-    }
+    validate_dimensions(width_pt, height_pt)?;
 
     // 1. Run fallible PDFium operation first
-    let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
+    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = state.pdfium.lock().unwrap();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard
             .as_ref()
             .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
@@ -269,13 +272,13 @@ pub async fn insert_blank_page(
     };
 
     // 2. Only mutate doc state after PDFium succeeds
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     doc.insert_sheet(index);
 
     if let Some(new_bytes) = maybe_new_bytes {
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
     }
 
     state.clear_page_caches();
@@ -283,7 +286,7 @@ pub async fn insert_blank_page(
         dims.clear();
     }
 
-    journal(state.inner(), WalEntry::PageInserted {
+    journal(state, WalEntry::PageInserted {
         index,
         width_pt,
         height_pt,
@@ -301,21 +304,33 @@ pub async fn insert_blank_page(
 }
 
 #[tauri::command]
-pub async fn delete_page(
+pub async fn insert_blank_page(
     index: usize,
+    width_pt: f64,
+    height_pt: f64,
     seq: Option<u64>,
-    state: State<'_, AppState>,
-) -> Result<bool, String> {
-    let seq = journal_seq(state.inner(), seq);
+    app: tauri::AppHandle,
+) -> Result<PageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let seq = journal_seq(state.inner(), seq);
+        insert_blank_page_blocking(state.inner(), index, width_pt, height_pt, seq)
+    })
+    .await
+    .map_err(|e| format!("Insert page task failed: {e}"))?
+}
+
+fn delete_page_blocking(state: &AppState, index: usize, seq: u64) -> Result<bool, String> {
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
-    let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state.inner())?;
+    let _save_guard = lock_or_recover(&state.save_lock, "save_lock");
+    refuse_if_ink_locked(state)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     {
-        let mut doc_guard = state.doc.lock().unwrap();
+        let mut doc_guard = lock_or_recover(&state.doc, "doc");
         let doc = doc_guard.as_mut().ok_or("No document open")?;
         if doc.sheets.len() <= 1 || index >= doc.sheets.len() {
             return Err(format!("Cannot delete page {index} (page out of bounds or only remaining page)"));
@@ -324,15 +339,15 @@ pub async fn delete_page(
         if doc.sheets[index].kind == inkwell_core::SheetKind::FreeCanvas {
             doc.sheets.remove(index);
             drop(doc_guard);
-            journal(state.inner(), WalEntry::CanvasRemoved { index }, seq);
+            journal(state, WalEntry::CanvasRemoved { index }, seq);
             state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
             return Ok(true);
         }
     }
 
-    let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
+    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = state.pdfium.lock().unwrap();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard
             .as_ref()
             .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
@@ -341,15 +356,15 @@ pub async fn delete_page(
         None
     };
 
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     if !doc.delete_sheet(index) {
         return Err(format!("Cannot delete page {index} (page out of bounds or only remaining page)"));
     }
 
     if let Some(new_bytes) = maybe_new_bytes {
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
     }
 
     state.clear_page_caches();
@@ -357,30 +372,40 @@ pub async fn delete_page(
         dims.clear();
     }
 
-    journal(state.inner(), WalEntry::PageDeleted { index }, seq);
+    journal(state, WalEntry::PageDeleted { index }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
 
 #[tauri::command]
-pub async fn duplicate_page(
+pub async fn delete_page(
     index: usize,
     seq: Option<u64>,
-    state: State<'_, AppState>,
-) -> Result<PageInfo, String> {
-    let seq = journal_seq(state.inner(), seq);
-    refuse_canvas(state.inner(), index, "duplicated")?;
+    app: tauri::AppHandle,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let seq = journal_seq(state.inner(), seq);
+        delete_page_blocking(state.inner(), index, seq)
+    })
+    .await
+    .map_err(|e| format!("Delete page task failed: {e}"))?
+}
+
+fn duplicate_page_blocking(state: &AppState, index: usize, seq: u64) -> Result<PageInfo, String> {
+    refuse_canvas(state, index, "duplicated")?;
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
-    let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state.inner())?;
+    let _save_guard = lock_or_recover(&state.save_lock, "save_lock");
+    refuse_if_ink_locked(state)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let target_idx = index + 1;
     {
-        let doc_guard = state.doc.lock().unwrap();
+        let doc_guard = lock_or_recover(&state.doc, "doc");
         let doc = doc_guard.as_ref().ok_or("No document open")?;
         if index >= doc.sheets.len() {
             return Err(format!("Page index {index} out of bounds"));
@@ -390,9 +415,9 @@ pub async fn duplicate_page(
     let mut out_w = 595.0;
     let mut out_h = 842.0;
 
-    let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
+    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = state.pdfium.lock().unwrap();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard
             .as_ref()
             .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
@@ -404,7 +429,7 @@ pub async fn duplicate_page(
         None
     };
 
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     doc.duplicate_sheet(index).ok_or_else(|| format!("Page index {index} out of bounds"))?;
 
@@ -415,8 +440,8 @@ pub async fn duplicate_page(
     drop(doc_guard);
 
     if let Some(new_bytes) = maybe_new_bytes {
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
     }
 
     state.clear_page_caches();
@@ -424,12 +449,12 @@ pub async fn duplicate_page(
         dims.clear();
     }
 
-    journal(state.inner(), WalEntry::PageDuplicated { index }, seq);
+    journal(state, WalEntry::PageDuplicated { index }, seq);
     for stroke in cloned_strokes {
-        journal(state.inner(), WalEntry::Added { sheet: target_idx, stroke }, seq);
+        journal(state, WalEntry::Added { sheet: target_idx, stroke }, seq);
     }
     for img in cloned_images {
-        journal(state.inner(), WalEntry::ImageAdded {
+        journal(state, WalEntry::ImageAdded {
             sheet: target_idx,
             id: img.id,
             x: img.x,
@@ -440,7 +465,7 @@ pub async fn duplicate_page(
         }, seq);
     }
     for txt in cloned_texts {
-        journal(state.inner(), WalEntry::TextUpsert {
+        journal(state, WalEntry::TextUpsert {
             sheet: target_idx,
             id: txt.id,
             x: txt.x,
@@ -466,27 +491,41 @@ pub async fn duplicate_page(
 }
 
 #[tauri::command]
-pub async fn rotate_page(
+pub async fn duplicate_page(
+    index: usize,
+    seq: Option<u64>,
+    app: tauri::AppHandle,
+) -> Result<PageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let seq = journal_seq(state.inner(), seq);
+        duplicate_page_blocking(state.inner(), index, seq)
+    })
+    .await
+    .map_err(|e| format!("Duplicate page task failed: {e}"))?
+}
+
+fn rotate_page_blocking(
+    state: &AppState,
     index: usize,
     clockwise: bool,
-    seq: Option<u64>,
-    state: State<'_, AppState>,
+    seq: u64,
 ) -> Result<PageInfo, String> {
-    let seq = journal_seq(state.inner(), seq);
-    refuse_canvas(state.inner(), index, "rotated")?;
+    refuse_canvas(state, index, "rotated")?;
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
-    let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state.inner())?;
+    let _save_guard = lock_or_recover(&state.save_lock, "save_lock");
+    refuse_if_ink_locked(state)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
+    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
     let mut orig_w = 595.0;
     let mut orig_h = 842.0;
 
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = state.pdfium.lock().unwrap();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard
             .as_ref()
             .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
@@ -499,14 +538,14 @@ pub async fn rotate_page(
     };
 
     if let Some(new_bytes) = maybe_new_bytes {
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
     }
 
     let out_w = orig_h;
     let out_h = orig_w;
 
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let rot_template = if let Some(doc) = doc_guard.as_mut() {
         if let Some(sheet) = doc.sheets.get_mut(index) {
             for l in &mut sheet.layers {
@@ -574,7 +613,7 @@ pub async fn rotate_page(
         dims.clear();
     }
 
-    journal(state.inner(), WalEntry::PageRotated { index, clockwise }, seq);
+    journal(state, WalEntry::PageRotated { index, clockwise }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
 
@@ -588,18 +627,33 @@ pub async fn rotate_page(
 }
 
 #[tauri::command]
-pub async fn reorder_page(
+pub async fn rotate_page(
+    index: usize,
+    clockwise: bool,
+    seq: Option<u64>,
+    app: tauri::AppHandle,
+) -> Result<PageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let seq = journal_seq(state.inner(), seq);
+        rotate_page_blocking(state.inner(), index, clockwise, seq)
+    })
+    .await
+    .map_err(|e| format!("Rotate page task failed: {e}"))?
+}
+
+fn reorder_page_blocking(
+    state: &AppState,
     from_index: usize,
     to_index: usize,
-    seq: Option<u64>,
-    state: State<'_, AppState>,
+    seq: u64,
 ) -> Result<bool, String> {
-    let seq = journal_seq(state.inner(), seq);
-    refuse_canvas(state.inner(), from_index.max(to_index), "moved")?;
+    refuse_canvas(state, from_index.max(to_index), "moved")?;
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
-    let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state.inner())?;
+    let _save_guard = lock_or_recover(&state.save_lock, "save_lock");
+    refuse_if_ink_locked(state)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -607,16 +661,16 @@ pub async fn reorder_page(
         return Ok(true);
     }
     {
-        let doc_guard = state.doc.lock().unwrap();
+        let doc_guard = lock_or_recover(&state.doc, "doc");
         let doc = doc_guard.as_ref().ok_or("No document open")?;
         if from_index >= doc.sheets.len() || to_index >= doc.sheets.len() {
             return Err("Page indices out of bounds".to_string());
         }
     }
 
-    let orig_bytes_opt = state.pdf_bytes.lock().unwrap().clone();
+    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = state.pdfium.lock().unwrap();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard
             .as_ref()
             .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
@@ -625,15 +679,15 @@ pub async fn reorder_page(
         None
     };
 
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     if !doc.reorder_sheet(from_index, to_index) {
         return Err("Page indices out of bounds".to_string());
     }
 
     if let Some(new_bytes) = maybe_new_bytes {
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes.clone()));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(new_bytes));
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
     }
 
     state.clear_page_caches();
@@ -641,10 +695,27 @@ pub async fn reorder_page(
         dims.clear();
     }
 
-    journal(state.inner(), WalEntry::PageReordered { from_index, to_index }, seq);
+    journal(state, WalEntry::PageReordered { from_index, to_index }, seq);
 
     state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
+}
+
+#[tauri::command]
+pub async fn reorder_page(
+    from_index: usize,
+    to_index: usize,
+    seq: Option<u64>,
+    app: tauri::AppHandle,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let seq = journal_seq(state.inner(), seq);
+        reorder_page_blocking(state.inner(), from_index, to_index, seq)
+    })
+    .await
+    .map_err(|e| format!("Reorder page task failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -736,5 +807,23 @@ mod tests {
         let w9_after_bytes = pdf_delete_page(&pdfium, &w9_bytes, 5).expect("delete trailing instruction page");
         let w9_after = PdfFile::open(w9_after_bytes).unwrap().form_fields();
         assert_eq!(w9_after.fields.len(), w9_before.fields.len());
+    }
+
+    #[test]
+    fn validate_dimensions_enforces_pdf_bounds() {
+        for &(w, h) in &[
+            (f64::NAN, 500.0),
+            (500.0, f64::INFINITY),
+            (-100.0, 500.0),
+            (0.0, 0.0),
+            (71.9999, 500.0),
+            (500.0, 14400.001),
+            (1e308, 1e308),
+        ] {
+            assert!(validate_dimensions(w, h).is_err(), "({w}, {h}) must be rejected");
+        }
+        for &(w, h) in &[(72.0, 72.0), (595.28, 841.89), (612.0, 792.0), (14400.0, 14400.0)] {
+            assert!(validate_dimensions(w, h).is_ok(), "({w}, {h}) must be accepted");
+        }
     }
 }

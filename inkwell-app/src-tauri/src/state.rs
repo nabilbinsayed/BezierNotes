@@ -77,16 +77,6 @@ impl PageBitmapLruCache {
     }
 }
 
-pub struct DocumentSession {
-    pub doc: Document,
-    pub pdf_path: Option<PathBuf>,
-    pub pdf_bytes: Option<Arc<Vec<u8>>>,
-    pub original_pdf_bytes: Option<Arc<Vec<u8>>>,
-    pub wal: Option<Sender<WalOp>>,
-    pub page_bitmap_cache: PageBitmapLruCache,
-    pub page_dimensions: HashMap<u32, (f64, f64)>,
-}
-
 pub struct AppState {
     pub doc: Mutex<Option<Document>>,
     pub pdf_path: Mutex<Option<PathBuf>>,
@@ -115,9 +105,6 @@ pub struct AppState {
     /// Snapshot of the on-disk (modified_time, file_len) of the open document.
     /// Used to detect changes made by cloud sync or other applications.
     pub doc_disk_stamp: Mutex<Option<(std::time::SystemTime, u64)>>,
-    /// Multi-document session map for tab switching and isolation
-    pub sessions: Mutex<HashMap<String, DocumentSession>>,
-    pub active_session_id: Mutex<Option<String>>,
     pub is_dirty: std::sync::atomic::AtomicBool,
     /// Incremented when a save starts. A save whose number is no longer the
     /// latest skips its disk write, so an older snapshot can never land on
@@ -213,8 +200,6 @@ impl Default for AppState {
             active_tile_renders: std::sync::atomic::AtomicUsize::new(0),
             page_dimensions: Mutex::new(HashMap::new()),
             doc_disk_stamp: Mutex::new(None),
-            sessions: Mutex::new(HashMap::new()),
-            active_session_id: Mutex::new(None),
             is_dirty: std::sync::atomic::AtomicBool::new(false),
             save_generation: std::sync::atomic::AtomicU64::new(0),
             save_lock: Mutex::new(()),

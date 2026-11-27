@@ -237,7 +237,7 @@ fn read_other(state: &AppState, other: &Path) -> Result<Document, String> {
         .map(|f| f.page_count())
         .map_err(|e| format!("Could not read {other:?}: {e}"))?;
     let mut doc = merge::document_for_merge(&bytes, pages).map_err(|e| e.to_string())?;
-    let me = state.device.lock().unwrap().clone();
+    let me = lock_or_recover(&state.device, "device").clone();
     doc.restamp(&me, now_s());
     Ok(doc)
 }
@@ -260,9 +260,9 @@ fn merged_with(state: &AppState, other: &Path, payload: Payload) -> Result<(merg
     let theirs = read_other(state, other)?;
     let (images, strokes, texts, bookmarks, shapes) = payload;
     apply_frontend_payload(state, images, strokes, texts, bookmarks, shapes)?;
-    let me = state.device.lock().unwrap().clone();
+    let me = lock_or_recover(&state.device, "device").clone();
     let ours = {
-        let mut g = state.doc.lock().unwrap();
+        let mut g = lock_or_recover(&state.doc, "doc");
         let d = g.as_mut().ok_or("No document open")?;
         d.restamp(&me, now_s());
         d.clone()
@@ -344,7 +344,7 @@ pub(crate) fn apply_merge_locked(
 ) -> Result<MergeApplied, String> {
     let (result, theirs) = merged_with(state, other, payload)?;
     // the session as merged: up to date with the frontend and stamped
-    let ours = state.doc.lock().unwrap().clone().ok_or("No document open")?;
+    let ours = lock_or_recover(&state.doc, "doc").clone().ok_or("No document open")?;
     let merge::MergeResult { mut doc, report } = result;
     // Conflicts the user resolved the other way. Only notes are switchable;
     // the chosen version gets a fresh clock at the next save.
@@ -373,7 +373,7 @@ pub(crate) fn apply_merge_locked(
         shapes: doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect(),
         incoming_stroke_ids,
     };
-    *state.doc.lock().unwrap() = Some(doc);
+    *lock_or_recover(&state.doc, "doc") = Some(doc);
     state.is_dirty.store(true, std::sync::atomic::Ordering::Release);
     Ok(applied)
 }

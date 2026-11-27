@@ -611,9 +611,11 @@ export function hideOpenProgress() {
   if (overlay) overlay.classList.add('hidden');
 }
 
-export async function createNewWhiteboard() {
-  const okToProceed = await confirmDiscardIfDirty('start a new whiteboard');
-  if (!okToProceed) return;
+export async function createNewWhiteboard({ skipDirtyCheck = false } = {}) {
+  if (!skipDirtyCheck) {
+    const okToProceed = await confirmDiscardIfDirty('start a new whiteboard');
+    if (!okToProceed) return;
+  }
   saveCurrentDocViewState();
   try {
     const res = await ipc.newWhiteboard();

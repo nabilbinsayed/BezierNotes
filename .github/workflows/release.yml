@@ -261,6 +261,9 @@ jobs:
           VERSION="${TAG#v}"
           if ls release-assets/*.sig >/dev/null 2>&1; then
             python3 scripts/make_latest_json.py release-assets "$VERSION" "https://github.com/${{ github.repository }}/releases/download/$TAG"
+          elif [ "${{ vars.REQUIRE_UPDATER_SIGNING }}" = "true" ]; then
+            echo "::error::REQUIRE_UPDATER_SIGNING is true but no .sig files were produced (missing TAURI_SIGNING_PRIVATE_KEY)."
+            exit 1
           else
             echo "::warning::No updater signatures (TAURI_SIGNING_PRIVATE_KEY not set): no latest.json, so installed copies won't auto-update."
           fi

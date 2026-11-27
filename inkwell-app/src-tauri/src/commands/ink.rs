@@ -30,7 +30,7 @@ pub async fn commit_stroke(
 ) -> Result<String, String> {
     check_sheet(sheet)?;
     let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
 
     let tool_kind = match tool.as_str() {
@@ -112,7 +112,7 @@ fn frontend_stroke_to_core(fs: &FrontendStroke) -> Option<Stroke> {
 pub async fn delete_stroke(stroke_id_str: String, seq: Option<u64>,
     state: State<'_, AppState>) -> Result<bool, String> {
     let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
 
     let id = parse_stroke_id(&stroke_id_str);
@@ -143,7 +143,7 @@ pub async fn journal_shape_mutation(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let entry = match op.as_str() {
         "upsert" | "add" => {
@@ -441,7 +441,7 @@ pub(super) fn apply_frontend_payload(
     // Validate sheet indices even if no document is open yet.
     validate_payload_sheets(&images, &strokes, &texts, &shapes)?;
 
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     if let Some(doc) = doc_guard.as_mut() {
         apply_frontend_payload_to_doc(doc, images, strokes, texts, bookmarks, shapes)?;
     }
@@ -459,7 +459,7 @@ pub async fn erase_strokes_near(
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
     let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let removed = doc.erase_strokes_near(sheet, px, py, radius);
     if !removed.is_empty() {
@@ -482,7 +482,7 @@ pub async fn erase_strokes_in_rect(
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
     let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = state.doc.lock().unwrap();
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let removed = doc.erase_strokes_in_rect(sheet, x0, y0, x1, y1);
     if !removed.is_empty() {

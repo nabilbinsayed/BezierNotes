@@ -13,16 +13,7 @@ const JS_ROOT = path.resolve(__dirname, '../inkwell-app/src/js');
 // Known violations (a ratchet, like KNOWN_FAILURES in the PDF conformance
 // tests): delete an entry when its import is removed. Adding to this list
 // needs a reviewer's sign-off. See plans/106, item B3.
-const KNOWN_DYNAMIC_IMPORTS = {
-  'core/clipboard.js': {
-    '../tools/tool-manager.js': 3,
-    '../ui/toolbar.js': 3,
-    '../render/compositor.js': 2,
-  },
-  'core/document.js': {
-    '../render/compositor.js': 1,
-  },
-};
+const KNOWN_DYNAMIC_IMPORTS = {};
 
 let violations = [];
 const seenDynamicCounts = new Map();

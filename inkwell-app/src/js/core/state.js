@@ -143,9 +143,7 @@ export const state = {
   holdSnappedShape: null,  // { kind, corners, anchor } while a snap preview is live
   preSnapRawPts: null,     // raw samples kept for Esc / continue-drawing revert
 
-  // Tabs & Multi-Document State
-  activeTabId: null,
-  tabs: [],              // [{id, title, pathStr, leftSheet, rightSheet, isDirty}]
+  // Document Navigation & Welcome State
   recentFiles: [],
   isWelcomeMode: true,
 

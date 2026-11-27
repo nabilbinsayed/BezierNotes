@@ -159,7 +159,7 @@ pub(super) fn replay_entries(
                 let working = current.as_deref().unwrap_or(file_bytes);
                 if !working.is_empty() {
                     let new_bytes = {
-                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
                         let Some(pdfium) = pdfium_guard.as_ref() else {
                             replayed.stopped = Some(
                                 "Crash recovery stopped at PageInserted: PDFium is unavailable."
@@ -196,7 +196,7 @@ pub(super) fn replay_entries(
                 let working = current.as_deref().unwrap_or(file_bytes);
                 if !working.is_empty() {
                     let new_bytes = {
-                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
                         let Some(pdfium) = pdfium_guard.as_ref() else {
                             replayed.stopped = Some(
                                 "Crash recovery stopped at PageDeleted: PDFium is unavailable."
@@ -231,7 +231,7 @@ pub(super) fn replay_entries(
                 let mut dup_dims = None;
                 if !working.is_empty() {
                     let (new_bytes, w, h) = {
-                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
                         let Some(pdfium) = pdfium_guard.as_ref() else {
                             replayed.stopped = Some(
                                 "Crash recovery stopped at PageDuplicated: PDFium is unavailable."
@@ -277,7 +277,7 @@ pub(super) fn replay_entries(
                 let working = current.as_deref().unwrap_or(file_bytes);
                 if !working.is_empty() {
                     let new_bytes = {
-                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
                         let Some(pdfium) = pdfium_guard.as_ref() else {
                             replayed.stopped = Some(
                                 "Crash recovery stopped at PageReordered: PDFium is unavailable."
@@ -313,7 +313,7 @@ pub(super) fn replay_entries(
                 let working = current.as_deref().unwrap_or(file_bytes);
                 let rotated_dims = if !working.is_empty() {
                     let (new_bytes, orig_w, orig_h) = {
-                        let pdfium_guard = state.pdfium.lock().unwrap();
+                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
                         let Some(pdfium) = pdfium_guard.as_ref() else {
                             replayed.stopped = Some(
                                 "Crash recovery stopped at PageRotated: PDFium is unavailable."
@@ -631,18 +631,18 @@ pub async fn open_pdf(
 
     let _switch_guard = begin_document_switch(state.inner())?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
-    *state.ink_locked.lock().unwrap() = locked_reason.clone();
+    *lock_or_recover(&state.ink_locked, "ink_locked") = locked_reason.clone();
     state.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
-    *state.pdf_password.lock().unwrap() = password;
-    *state.doc.lock().unwrap() = Some(doc);
-    *state.pdf_path.lock().unwrap() = Some(path.clone());
+    *lock_or_recover(&state.pdf_password, "pdf_password") = password;
+    *lock_or_recover(&state.doc, "doc") = Some(doc);
+    *lock_or_recover(&state.pdf_path, "pdf_path") = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
         let final_arc = Arc::new(new_bytes);
-        *state.pdf_bytes.lock().unwrap() = Some(final_arc.clone());
-        *state.original_pdf_bytes.lock().unwrap() = Some(final_arc);
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
     } else {
-        *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
-        *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
             arc_bytes.clone()
         } else {
             rebased_original(arc_bytes)
@@ -664,7 +664,7 @@ pub async fn open_pdf(
     match Wal::open(&wp) {
         Ok(wal) => {
             let tx = init_wal_worker(wal, state.journal_alarm.clone());
-            *state.wal.lock().unwrap() = Some(tx);
+            *lock_or_recover(&state.wal, "wal") = Some(tx);
             state.journal_alarm.clear();
         }
         Err(e) => {
@@ -712,7 +712,7 @@ pub async fn create_blank_document(
     }
 
     let pdf_bytes = {
-        let pdfium_guard = state.pdfium.lock().unwrap();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         if let Some(pdfium) = pdfium_guard.as_ref() {
             use pdfium_render::prelude::*;
             let mut doc = pdfium.create_new_pdf().map_err(|e| e.to_string())?;
@@ -877,18 +877,18 @@ pub(super) fn open_pdf_bytes_inner(
 
     let _switch_guard = begin_document_switch(state)?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
-    *state.ink_locked.lock().unwrap() = locked_reason.clone();
+    *lock_or_recover(&state.ink_locked, "ink_locked") = locked_reason.clone();
     state.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
-    *state.pdf_password.lock().unwrap() = password;
-    *state.doc.lock().unwrap() = Some(doc);
-    *state.pdf_path.lock().unwrap() = Some(path.clone());
+    *lock_or_recover(&state.pdf_password, "pdf_password") = password;
+    *lock_or_recover(&state.doc, "doc") = Some(doc);
+    *lock_or_recover(&state.pdf_path, "pdf_path") = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
         let final_arc = Arc::new(new_bytes);
-        *state.pdf_bytes.lock().unwrap() = Some(final_arc.clone());
-        *state.original_pdf_bytes.lock().unwrap() = Some(final_arc);
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
     } else {
-        *state.pdf_bytes.lock().unwrap() = Some(arc_bytes.clone());
-        *state.original_pdf_bytes.lock().unwrap() = Some(if locked_reason.is_some() {
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
             arc_bytes.clone()
         } else {
             rebased_original(arc_bytes)
@@ -909,7 +909,7 @@ pub(super) fn open_pdf_bytes_inner(
     match Wal::open(&wp) {
         Ok(wal) => {
             let tx = init_wal_worker(wal, state.journal_alarm.clone());
-            *state.wal.lock().unwrap() = Some(tx);
+            *lock_or_recover(&state.wal, "wal") = Some(tx);
             state.journal_alarm.clear();
         }
         Err(e) => {
@@ -943,13 +943,13 @@ pub async fn close_document(state: State<'_, AppState>) -> Result<(), String> {
     let _switch_guard = begin_document_switch(state.inner())?;
     state.close_wal_and_wait(std::time::Duration::from_millis(500));
     state.is_dirty.store(false, std::sync::atomic::Ordering::Release);
-    *state.ink_locked.lock().unwrap() = None;
+    *lock_or_recover(&state.ink_locked, "ink_locked") = None;
     state.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
-    *state.pdf_password.lock().unwrap() = None;
-    *state.doc.lock().unwrap() = None;
-    *state.pdf_path.lock().unwrap() = None;
-    *state.pdf_bytes.lock().unwrap() = None;
-    *state.original_pdf_bytes.lock().unwrap() = None;
+    *lock_or_recover(&state.pdf_password, "pdf_password") = None;
+    *lock_or_recover(&state.doc, "doc") = None;
+    *lock_or_recover(&state.pdf_path, "pdf_path") = None;
+    *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = None;
+    *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = None;
     state.clear_page_caches();
     state.clear_disk_stamp();
     if let Ok(mut dim_guard) = state.page_dimensions.lock() {

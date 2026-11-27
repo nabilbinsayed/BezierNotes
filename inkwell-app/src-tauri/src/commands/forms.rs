@@ -98,7 +98,10 @@ pub async fn get_form_fields(state: State<'_, AppState>) -> Result<FormDto, Stri
     let Some(bytes) = state.pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone() else {
         return Ok(FormDto::default());
     };
-    let pending = state.doc.lock().unwrap().as_ref().map(|d| d.form_values.clone()).unwrap_or_default();
+    let pending = lock_or_recover(&state.doc, "doc")
+        .as_ref()
+        .map(|d| d.form_values.clone())
+        .unwrap_or_default();
     Ok(form_dto(&bytes, &pending))
 }
 
@@ -110,7 +113,7 @@ pub async fn set_form_value(name: String, value: String, seq: Option<u64>, state
     }
     let seq = journal_seq(state.inner(), seq);
     {
-        let mut g = state.doc.lock().unwrap();
+        let mut g = lock_or_recover(&state.doc, "doc");
         let doc = g.as_mut().ok_or("No document open")?;
         doc.form_values.insert(name.clone(), value.clone());
     }

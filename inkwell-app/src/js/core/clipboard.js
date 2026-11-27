@@ -334,10 +334,8 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
   state.selectedImages = newImages;
   state.selectedTextObjects = newTexts;
 
-  import('../tools/tool-manager.js').then(tm => {
-    tm.setTool('lasso', { isUserSwitch: false });
-    import('../ui/toolbar.js').then(tb => tb.updateToolbarUI()).catch(() => {});
-  }).catch(() => {});
+  emit('requestToolSwitch', { tool: 'lasso', isUserSwitch: false });
+  emit('requestToolbarSync', {});
 
   emit('selectionChanged', { strokes: newStrokes, images: newImages, textObjects: newTexts });
   return true;
@@ -425,13 +423,11 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
   state.selectedImages = [newImage];
   state.selectedTextObjects = [];
 
-  import('../tools/tool-manager.js').then(tm => {
-    tm.setTool('lasso', { isUserSwitch: false });
-    import('../ui/toolbar.js').then(tb => tb.updateToolbarUI()).catch(() => {});
-  }).catch(() => {});
+  emit('requestToolSwitch', { tool: 'lasso', isUserSwitch: false });
+  emit('requestToolbarSync', {});
 
   emit('selectionChanged', { strokes: [], images: [newImage], textObjects: [] });
-  import('../render/compositor.js').then(c => c.scheduleRedrawAll()).catch(() => {});
+  emit('requestRedraw', {});
 
   return newImage;
 }
@@ -519,13 +515,11 @@ export async function pasteFromSystemClipboard(activeSheet = 0, targetPagePt = n
         state.selectedImages = [];
         state.selectedTextObjects = [newTextObj];
 
-        import('../tools/tool-manager.js').then(tm => {
-          tm.setTool('lasso', { isUserSwitch: false });
-          import('../ui/toolbar.js').then(tb => tb.updateToolbarUI()).catch(() => {});
-        }).catch(() => {});
+        emit('requestToolSwitch', { tool: 'lasso', isUserSwitch: false });
+        emit('requestToolbarSync', {});
 
         emit('selectionChanged', { strokes: [], images: [], textObjects: [newTextObj] });
-        import('../render/compositor.js').then(c => c.scheduleRedrawAll()).catch(() => {});
+        emit('requestRedraw', {});
         return true;
       }
     } catch (err) {

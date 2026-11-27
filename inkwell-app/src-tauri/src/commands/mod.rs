@@ -26,6 +26,18 @@ pub mod forms;
 use ink::{apply_frontend_payload, apply_frontend_payload_to_doc};
 use save::{open_writable_base, rebased_original};
 
+/// Lock a mutex, recovering from poisoning (and logging the event) instead of
+/// panicking and taking down subsequent ink/save/journal calls.
+pub(super) fn lock_or_recover<'a, T>(
+    mutex: &'a std::sync::Mutex<T>,
+    name: &str,
+) -> std::sync::MutexGuard<'a, T> {
+    mutex.lock().unwrap_or_else(|e| {
+        log::error!("Recovered poisoned mutex: {name}");
+        e.into_inner()
+    })
+}
+
 /// Refuse a write while the session is locked (see `AppState::ink_locked`).
 pub(super) fn refuse_if_ink_locked(state: &AppState) -> Result<(), String> {
     match state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.as_ref() {
@@ -551,7 +563,7 @@ pub(super) fn extract_pdf_meta_checked(
         PdfFile::open(bytes.to_vec()),
         Err(inkwell_core::pdfobj::Error::Encrypted)
     );
-    let pdfium_guard = state.pdfium.lock().unwrap();
+    let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
     if let Some(pdfium) = pdfium_guard.as_ref() {
         match pdfium.load_pdf_from_byte_slice(bytes, password) {
             Ok(doc) => {

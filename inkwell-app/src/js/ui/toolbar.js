@@ -373,10 +373,6 @@ function bindDockButtons() {
     syncQuickColorPresets();
   }
 
-  $('btnNewTab') && $('btnNewTab').addEventListener('click', () => {
-    commandsModule.commands.execute('file.newWhiteboard');
-  });
-
   // Legacy buttons if present
   $('btnPen') && $('btnPen').addEventListener('click', () => { toolManager.setTool('pen'); updateToolbarUI(); });
   $('btnHighlighter') && $('btnHighlighter').addEventListener('click', () => { toolManager.setTool('highlighter'); updateToolbarUI(); });

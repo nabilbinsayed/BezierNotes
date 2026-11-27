@@ -1,0 +1,33 @@
+[package]
+name = "inkwell-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+inkwell-core = { path = "../crates/inkwell-core" }
+
+[[bin]]
+name = "fuzz_pdf_open"
+path = "fuzz_targets/fuzz_pdf_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_read_sidecar"
+path = "fuzz_targets/fuzz_read_sidecar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_wal_replay"
+path = "fuzz_targets/fuzz_wal_replay.rs"
+test = false
+doc = false
+bench = false

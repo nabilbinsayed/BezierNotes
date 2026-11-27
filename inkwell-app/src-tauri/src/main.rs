@@ -251,8 +251,6 @@ fn main() {
             commands::text::get_page_text_data,
             commands::text::get_page_links,
             commands::text::get_pdf_outline,
-            commands::session::switch_document_session,
-            commands::session::close_document_session,
             commands::pages::delete_page,
             commands::pages::duplicate_page,
             commands::pages::rotate_page,

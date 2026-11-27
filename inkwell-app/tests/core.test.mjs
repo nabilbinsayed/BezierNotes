@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// Minimal DOM/browser shims for pure core module testing in Node.
+const _ls = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (_ls.has(k) ? _ls.get(k) : null),
+  setItem: (k, v) => _ls.set(k, String(v)),
+  removeItem: (k) => _ls.delete(k),
+  clear: () => _ls.clear(),
+};
+globalThis.window = globalThis;
+
+const { state } = await import('../src/js/core/state.js');
+const history = await import('../src/js/core/history.js');
+const { commands } = await import('../src/js/core/commands.js');
+const documentOps = await import('../src/js/core/document.js');
+const { JOURNAL_HANDLERS, journalDocumentChange } = await import('../src/js/app/journal-sync.js');
+
+test('history: push, undo, redo, depth cap, and clear', () => {
+  history.clearHistory();
+  assert.equal(history.canUndo(), false);
+  assert.equal(history.canRedo(), false);
+
+  history.pushTransaction({ type: 't1', value: 1 });
+  assert.equal(history.canUndo(), true);
+  assert.equal(history.peekUndo().value, 1);
+
+  const popped = history.popUndo();
+  assert.equal(popped.value, 1);
+  assert.equal(history.canUndo(), false);
+
+  history.pushRedo(popped);
+  assert.equal(history.canRedo(), true);
+  assert.equal(history.popRedo().value, 1);
+
+  // Pushing a new transaction clears redo and enforces MAX_HISTORY_DEPTH (100).
+  history.pushRedo({ type: 'stale' });
+  for (let i = 0; i < 110; i++) {
+    history.pushTransaction({ type: 'cap', idx: i });
+  }
+  assert.equal(history.canRedo(), false);
+  assert.equal(history.getHistoryLengths().undo, 100);
+
+  history.clearHistory();
+  assert.deepEqual(history.getHistoryLengths(), { undo: 0, redo: 0 });
+});
+
+test('commands: register, execute, conflict reassignment, reset, and matching', () => {
+  commands.resetKeybindings();
+  let ran = 0;
+  commands.register({
+    id: 'test.alpha',
+    title: 'Alpha',
+    shortcut: 'Ctrl+K',
+    execute: () => { ran += 1; return 'ok'; },
+  });
+  commands.register({
+    id: 'test.beta',
+    title: 'Beta',
+    shortcut: 'Ctrl+J',
+    execute: () => {},
+  });
+
+  assert.equal(commands.execute('test.alpha'), 'ok');
+  assert.equal(ran, 1);
+
+  const match = commands.findMatchingShortcut({ ctrlKey: true, altKey: false, shiftKey: false, key: 'k' });
+  assert.equal(match?.id, 'test.alpha');
+
+  // Reassigning Beta to Ctrl+K steals the shortcut from Alpha.
+  assert.equal(commands.setCommandShortcut('test.beta', 'Ctrl+K'), true);
+  assert.equal(commands.get('test.alpha').shortcut, null);
+  assert.equal(commands.get('test.beta').shortcut, 'Ctrl+K');
+
+  commands.resetKeybindings();
+  assert.equal(commands.get('test.alpha').shortcut, 'Ctrl+K');
+  assert.equal(commands.get('test.beta').shortcut, 'Ctrl+J');
+
+  commands.unregister('test.alpha');
+  commands.unregister('test.beta');
+});
+
+test('documentOps: addStroke, deleteStrokes, undo/redo invariants', () => {
+  documentOps.setDocument({
+    pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+    strokes: [],
+    images: [],
+    textObjects: [],
+  });
+  assert.equal(state.isDirty, false);
+
+  const s1 = {
+    id: 's_test_1',
+    sheet: 0,
+    kind: 'pen',
+    rgb: [0, 0, 0],
+    base_width: 2.0,
+    points: [{ x: 10, y: 10, p: 0.5, w: 2.0 }, { x: 20, y: 20, p: 0.5, w: 2.0 }],
+  };
+  documentOps.addStroke(s1);
+  assert.equal(state.isDirty, true);
+  assert.equal(documentOps.getStrokesForSheet(0).length, 1);
+
+  const undone = documentOps.performUndo();
+  assert.equal(undone, true);
+  assert.equal(documentOps.getStrokesForSheet(0).length, 0);
+
+  const redone = documentOps.performRedo();
+  assert.equal(redone, true);
+  assert.equal(documentOps.getStrokesForSheet(0).length, 1);
+
+  documentOps.deleteStrokes(['s_test_1']);
+  assert.equal(documentOps.getStrokesForSheet(0).length, 0);
+  assert.equal(documentOps.performUndo(), true);
+  assert.equal(documentOps.getStrokesForSheet(0).length, 1);
+});
+
+test('journal-sync: every handler dispatches expected IPC calls', () => {
+  const calls = [];
+  const fakeCtx = {
+    ipc: {
+      commitStroke: (...a) => { calls.push(['commitStroke', ...a]); return Promise.resolve(); },
+      deleteStroke: (id) => { calls.push(['deleteStroke', id]); return Promise.resolve(); },
+      journalImageMutation: (op, img) => { calls.push(['journalImage', op, img.id]); return Promise.resolve(); },
+      journalTextMutation: (op, txt) => { calls.push(['journalText', op, txt.id]); return Promise.resolve(); },
+      deletePage: (i) => { calls.push(['deletePage', i]); return Promise.resolve(); },
+      addCanvasPage: (i) => { calls.push(['addCanvasPage', i]); return Promise.resolve(); },
+      insertBlankPage: (i) => { calls.push(['insertBlankPage', i]); return Promise.resolve(); },
+      reorderPages: (a, b) => { calls.push(['reorderPages', a, b]); return Promise.resolve(); },
+      rotatePage: (i, cw) => { calls.push(['rotatePage', i, cw]); return Promise.resolve(); },
+      setDocumentDirty: (v) => { calls.push(['setDocumentDirty', v]); },
+    },
+    journaled: (p) => p,
+    forms: { applyValue: (n, v) => calls.push(['applyFormValue', n, v]) },
+    compositor: {
+      scheduleRedrawAll: () => calls.push(['scheduleRedrawAll']),
+      scheduleRedrawTiles: () => calls.push(['scheduleRedrawTiles']),
+      redrawAll: () => calls.push(['redrawAll']),
+    },
+    drawers: {
+      renderThumbnails: () => calls.push(['renderThumbnails']),
+      renderBookmarks: () => calls.push(['renderBookmarks']),
+    },
+    state: { pageInfos: [{ page_index: 0 }] },
+    viewport: { updateDocumentLayout: () => calls.push(['updateDocumentLayout']) },
+    growCanvasForBounds: () => calls.push(['growCanvasForBounds']),
+  };
+
+  assert.ok(Object.keys(JOURNAL_HANDLERS).length >= 25);
+
+  const sampleStroke = { id: 's1', sheet: 0, kind: 'pen', rgb: [0, 0, 0], base_width: 2, points: [] };
+  const sampleImg = { id: 'i1', sheet: 0 };
+  const sampleTxt = { id: 't1', sheet: 0 };
+
+  journalDocumentChange({ type: 'undo_add_stroke', payload: { stroke: sampleStroke } }, fakeCtx);
+  assert.deepEqual(calls.pop(), ['deleteStroke', 's1']);
+
+  journalDocumentChange({ type: 'redo_add_stroke', payload: { stroke: sampleStroke } }, fakeCtx);
+  assert.equal(calls.some(c => c[0] === 'commitStroke' && c[6] === 's1'), true);
+
+  calls.length = 0;
+  journalDocumentChange({
+    type: 'add_objects',
+    payload: { strokes: [sampleStroke], images: [sampleImg], textObjects: [sampleTxt] },
+  }, fakeCtx);
+  assert.deepEqual(calls.map(c => c[0]), ['commitStroke', 'journalImage', 'journalText']);
+
+  assert.equal(journalDocumentChange({ type: 'unknown_noop' }, fakeCtx), false);
+});

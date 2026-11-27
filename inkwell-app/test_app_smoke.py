@@ -975,7 +975,6 @@ with sync_playwright() as pw:
         ("#btnHeaderSave", ".header-icon-btn"),
         ("#btnHeaderPrevPage", ".nav-cluster-btn"),
         ("#btnZoomIn", ".zoom-dock-btn"),
-        ("#btnNewTab", ".tab-add-btn"),
         ("#btnCloseDrawer", ".drawer-close-btn"),
     ]
     all_pseudo_ok = True

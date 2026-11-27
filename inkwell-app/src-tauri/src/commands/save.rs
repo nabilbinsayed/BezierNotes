@@ -32,7 +32,7 @@ pub(super) fn open_writable_base(state: &AppState, bytes: &[u8]) -> Result<(Opti
         ),
         Err(e) => {
             eprintln!("[inkwell] Base PDF is damaged ({e}); repairing through PDFium");
-            let pdfium_guard = state.pdfium.lock().unwrap();
+            let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
             let pdfium = pdfium_guard
                 .as_ref()
                 .ok_or_else(|| format!("This PDF is damaged ({e}) and PDFium is unavailable to repair it."))?;
@@ -146,20 +146,22 @@ fn save_blocking(
     // that appeared, changed or vanished since the last load or save gets a
     // fresh Lamport value from this device (Plan 091).
     {
-        let me = state.device.lock().unwrap().clone();
+        let me = lock_or_recover(&state.device, "device").clone();
         let now_s = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or_default();
-        if let Some(doc) = state.doc.lock().unwrap().as_mut() {
+        if let Some(doc) = lock_or_recover(&state.doc, "doc").as_mut() {
             doc.restamp(&me, now_s);
         }
     }
 
     // Snapshot, then release the document so inking (commit_stroke) never
     // waits on PDF generation.
-    let doc = state.doc.lock().unwrap().clone().ok_or("No document open")?;
-    let original_bytes = state.original_pdf_bytes.lock().unwrap().clone().ok_or("No original PDF loaded")?;
+    let doc = lock_or_recover(&state.doc, "doc").clone().ok_or("No document open")?;
+    let original_bytes = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes")
+        .clone()
+        .ok_or("No original PDF loaded")?;
 
     // Open PDF and append vector ink layers, image annotations, and text annotations
     let (norm_bytes, mut pdf_file) = open_writable_base(state, &original_bytes)?;
@@ -196,19 +198,19 @@ fn save_blocking(
 
     // Update in-memory state with the written PDF bytes
     if let Some(nb) = norm_bytes {
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(nb));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(nb));
     }
-    *state.pdf_bytes.lock().unwrap() = Some(Arc::new(final_bytes));
+    *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(final_bytes));
 
     let is_save_as = {
-        let current_path = state.pdf_path.lock().unwrap();
+        let current_path = lock_or_recover(&state.pdf_path, "pdf_path");
         current_path.as_ref() != Some(&target_path)
     };
-    *state.pdf_path.lock().unwrap() = Some(target_path.clone());
+    *lock_or_recover(&state.pdf_path, "pdf_path") = Some(target_path.clone());
     state.clear_page_caches();
 
     if is_save_as {
-        if let Some(old_tx) = state.wal.lock().unwrap().take() {
+        if let Some(old_tx) = lock_or_recover(&state.wal, "wal").take() {
             let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
             let _ = old_tx.send(WalOp::Discard(Some(ack_tx)));
             let _ = ack_rx.recv_timeout(std::time::Duration::from_millis(500));
@@ -217,7 +219,7 @@ fn save_blocking(
         match Wal::open(&wp) {
             Ok(wal) => {
                 let tx = init_wal_worker(wal, state.journal_alarm.clone());
-                *state.wal.lock().unwrap() = Some(tx);
+                *lock_or_recover(&state.wal, "wal") = Some(tx);
                 state.journal_alarm.clear();
             }
             Err(e) => {
@@ -232,7 +234,7 @@ fn save_blocking(
     // ran stay in the journal, and the document stays dirty for them.
     let snapshot_seq = journal_seq.unwrap_or_else(|| state.journal_seq_hi.load(Ordering::Acquire));
     state.is_dirty.store(state.journal_seq_hi.load(Ordering::Acquire) > snapshot_seq, Ordering::Relaxed);
-    if let Some(tx) = state.wal.lock().unwrap().as_ref() {
+    if let Some(tx) = lock_or_recover(&state.wal, "wal").as_ref() {
         let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
         let op = match journal_seq {
             Some(s) => WalOp::TruncateThrough(s, Some(ack_tx)),
@@ -588,5 +590,33 @@ mod save_pipeline_tests {
     fn a_parent_directory_component_is_still_refused() {
         assert!(validate_save_path("subdir/../../secret.pdf").is_err());
         assert!(refuse_parent_dir(Path::new("a/../b.pdf"), "open path").is_err());
+    }
+
+    #[test]
+    fn validate_save_path_rejects_traversal_bad_ext_and_missing_parent() {
+        let rejection_cases = &[
+            "../../foo.pdf",
+            "../foo.pdf",
+            "foo/../../bar.pdf",
+            "subdir/../../../secret.pdf",
+            ".",
+            "/",
+            "",
+            "foo",
+            "foo.txt",
+            "foo.pdf.exe",
+            "foo.pdf.png",
+            "foo.pdf.",
+            "/non_existent_root_dir_12345/doc.pdf",
+        ];
+        for &bad in rejection_cases {
+            assert!(validate_save_path(bad).is_err(), "expected {bad:?} to be rejected");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["output.pdf", "OUTPUT.PDF", "Notes_2026.Pdf"] {
+            let p = dir.path().join(name);
+            assert!(validate_save_path(p.to_str().unwrap()).is_ok(), "expected {name} to succeed");
+        }
     }
 }

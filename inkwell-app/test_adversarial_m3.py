@@ -451,7 +451,6 @@ with sync_playwright() as pw:
         '#btnHeaderNextPage',
         '#btnZoomIn',
         '#btnZoomOut',
-        '#btnNewTab',
     ]
 
     all_boundary_hits_ok = True
@@ -484,7 +483,6 @@ with sync_playwright() as pw:
                         hitEl.classList.contains('header-icon-btn') ||
                         hitEl.classList.contains('zoom-dock-btn') ||
                         hitEl.classList.contains('nav-cluster-btn') ||
-                        hitEl.classList.contains('tab-add-btn') ||
                         hitEl.closest('.header-cluster') ||
                         hitEl.closest('.zoom-control-dock') ||
                         hitEl.closest('.top-header') ||
