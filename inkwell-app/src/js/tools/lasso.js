@@ -455,7 +455,7 @@ export function onLassoUp(e, viewport) {
 export function selectAllOnCurrentPage(viewport) {
   if (!viewport) return;
   const activeSheet = viewport.getActivePageInView(state.drawingPane || 'left');
-  state.selectedStrokes = (state.strokes || []).filter(s => !s.deleted && s.sheet === activeSheet);
+  state.selectedStrokes = (state.strokes || []).filter(s => s.sheet === activeSheet && documentOps.isStrokeInteractable(s));
   state.selectedImages = (state.images || []).filter(img => !img.deleted && img.sheet === activeSheet);
   state.selectedTextObjects = (state.textObjects || []).filter(t => !t.deleted && t.sheet === activeSheet);
 
@@ -481,7 +481,7 @@ function selectObjectsInPolygon(polygon, viewport) {
   }
 
   for (const s of (state.strokes || [])) {
-    if (s.deleted) continue;
+    if (!documentOps.isStrokeInteractable(s)) continue;
     const pl = viewport.getPageLayout(s.sheet || 0);
     if (!s.bbox && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
       s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
@@ -577,7 +577,7 @@ export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
   const py = wy - pl.y;
   for (let i = (state.strokes || []).length - 1; i >= 0; i--) {
     const s = state.strokes[i];
-    if (s.deleted || s.sheet !== targetSheet) continue;
+    if (s.sheet !== targetSheet || !documentOps.isStrokeInteractable(s)) continue;
     if (!s.bbox && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
       s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
     }

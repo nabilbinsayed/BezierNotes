@@ -192,6 +192,15 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   const isHighlighter = state.activeTool === 'highlighter';
   const pageCoord = viewport.worldToPage(ptWorld[0], ptWorld[1]);
   const activeSheet = pageCoord.sheet;
+  const activeLayer = documentOps.getActiveLayerIndex(activeSheet);
+  if (!documentOps.isLayerVisible(activeSheet, activeLayer)) {
+    emit('toast', { message: 'Active layer is hidden. Unhide or select another layer to draw.', type: 'warning' });
+    return;
+  }
+  if (documentOps.isLayerLocked(activeSheet, activeLayer)) {
+    emit('toast', { message: 'Active layer is locked. Unlock or select another layer to draw.', type: 'warning' });
+    return;
+  }
 
   const baseW = state.baseWidth || (isHighlighter ? 16.0 : 1.6);
   const strokeGamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
@@ -216,6 +225,7 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   state.cur.base_width = baseW;
   state.cur.gamma = strokeGamma;
   state.cur.sheet = activeSheet;
+  state.cur.layer = activeLayer;
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
   resetWetChunkLayer();
@@ -270,7 +280,7 @@ export function onPenUp(e, viewport) {
     documentOps.addStroke(stroke, { recordHistory: true });
 
     // Asynchronous WAL journal commit
-    ipc.commitStroke(stroke.sheet, stroke.kind, stroke.rgb, stroke.base_width, stroke.points, stroke.id, stroke.gamma)
+    ipc.commitStroke(stroke.sheet, stroke.kind, stroke.rgb, stroke.base_width, stroke.points, stroke.id, stroke.gamma, stroke.layer ?? 0)
       .then(serverId => { if (serverId) stroke.id = String(serverId); })
       .catch(err => {
         console.warn('[inkwell/pen] commitStroke WAL error:', err);

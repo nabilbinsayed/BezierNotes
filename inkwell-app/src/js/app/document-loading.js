@@ -404,6 +404,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   const liveImages = preserveAnnotations ? (state.images || []).slice() : null;
   const liveTexts = preserveAnnotations ? (state.textObjects || []).slice() : null;
   const liveBookmarks = preserveAnnotations ? (state.bookmarks || []).slice() : null;
+  const liveLayers = preserveAnnotations ? Object.keys(state.sheetLayers || {}).sort((a, b) => Number(a) - Number(b)).map(k => state.sheetLayers[k]) : null;
   const pageInfos = res.page_infos || (Array.isArray(res) ? res : []);
   // Plan 095: shapes live in the stroke list as shape strokes.
   const loadedStrokes = (res.loaded_strokes || []).concat((res.loaded_shapes || []).map(shapesModel.fromBackendShape));
@@ -439,6 +440,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     textObjects: liveTexts || loadedTexts,
     outline,
     bookmarks: liveBookmarks || bookmarks,
+    sheetLayers: liveLayers || res.layers || null,
   });
 
   const sidecarState = res.sidecar_state || 'ok';

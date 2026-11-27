@@ -25,6 +25,7 @@ pub async fn commit_stroke(
     samples: Vec<RawSampleInput>,
     client_id: Option<String>,
     gamma: Option<f64>,
+    layer: Option<usize>,
     seq: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -69,7 +70,7 @@ pub async fn commit_stroke(
     };
 
     doc.remove_stroke(stroke_id);
-    doc.push_stroke(sheet, stroke.clone());
+    doc.push_stroke_to_layer(sheet, layer.unwrap_or(0), stroke.clone());
 
     // Offload WAL append to background worker thread channel.
     journal(state.inner(), WalEntry::Added { sheet, stroke }, seq);
@@ -342,15 +343,16 @@ pub(super) fn apply_frontend_payload_to_doc(
                     while doc.sheets.len() <= fs.sheet {
                         doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
                     }
-                    if doc.sheets[fs.sheet].layers.is_empty() {
-                        doc.sheets[fs.sheet].layers.push(inkwell_core::doc::Layer::new("Ink"));
+                    while doc.sheets[fs.sheet].layers.len() <= fs.layer {
+                        let n = doc.sheets[fs.sheet].layers.len() + 1;
+                        doc.sheets[fs.sheet].layers.push(inkwell_core::doc::Layer::new(format!("Layer {n}")));
                     }
                     if let Some(ref mk) = fs.text_markup {
                         doc.sheets[fs.sheet]
                             .stroke_markups
                             .insert(core_stroke.id_hex(), mk.clone());
                     }
-                    doc.sheets[fs.sheet].layers[0].strokes.push(core_stroke);
+                    doc.sheets[fs.sheet].layers[fs.layer].strokes.push(core_stroke);
                 }
             }
         }
@@ -425,6 +427,106 @@ pub(super) fn apply_frontend_payload_to_doc(
         }
     }
 
+    Ok(())
+}
+
+pub(super) fn apply_frontend_layers_to_doc(
+    doc: &mut Document,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+) -> Result<(), String> {
+    let Some(sheet_layers) = layers else {
+        return Ok(());
+    };
+    if sheet_layers.len() > 10_000 {
+        return Err("Invalid layer payload length".to_string());
+    }
+    for (sheet_idx, fl_list) in sheet_layers.into_iter().enumerate() {
+        check_sheet(sheet_idx)?;
+        while doc.sheets.len() <= sheet_idx {
+            doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
+        }
+        let target = &mut doc.sheets[sheet_idx];
+        let mut rebuilt = Vec::with_capacity(fl_list.len().max(1));
+        if fl_list.is_empty() {
+            let mut l = target
+                .layers
+                .first()
+                .cloned()
+                .unwrap_or_else(|| inkwell_core::doc::Layer::new("Ink"));
+            l.name = "Ink".to_string();
+            rebuilt.push(l);
+        } else {
+            for (idx, fl) in fl_list.into_iter().enumerate() {
+                let strokes = target
+                    .layers
+                    .get_mut(idx)
+                    .map(|old| std::mem::take(&mut old.strokes))
+                    .unwrap_or_default();
+                let mut l = inkwell_core::doc::Layer::new(fl.name);
+                l.visible = fl.visible;
+                l.locked = fl.locked;
+                l.strokes = strokes;
+                rebuilt.push(l);
+            }
+        }
+        target.layers = rebuilt;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_frontend_layers(
+    state: &AppState,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+) -> Result<(), String> {
+    if layers.is_none() {
+        return Ok(());
+    }
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    if let Some(doc) = doc_guard.as_mut() {
+        apply_frontend_layers_to_doc(doc, layers)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_sheet_layers(
+    sheet: usize,
+    layers: Vec<FrontendLayer>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    check_sheet(sheet)?;
+    refuse_if_ink_locked(state.inner())?;
+    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let doc = doc_guard.as_mut().ok_or("No document open")?;
+    while doc.sheets.len() <= sheet {
+        doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
+    }
+    let target = &mut doc.sheets[sheet];
+    let mut rebuilt = Vec::with_capacity(layers.len().max(1));
+    if layers.is_empty() {
+        let mut l = target
+            .layers
+            .first()
+            .cloned()
+            .unwrap_or_else(|| inkwell_core::doc::Layer::new("Ink"));
+        l.name = "Ink".to_string();
+        rebuilt.push(l);
+    } else {
+        for (idx, fl) in layers.into_iter().enumerate() {
+            let strokes = target
+                .layers
+                .get_mut(idx)
+                .map(|old| std::mem::take(&mut old.strokes))
+                .unwrap_or_default();
+            let mut l = inkwell_core::doc::Layer::new(fl.name);
+            l.visible = fl.visible;
+            l.locked = fl.locked;
+            l.strokes = strokes;
+            rebuilt.push(l);
+        }
+    }
+    target.layers = rebuilt;
+    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 

@@ -93,6 +93,7 @@ export function buildSavePayload(strokes, images, texts) {
       gamma: s.gamma != null ? s.gamma : (s.kind === 'highlighter' ? 1.0 : (state.pressureGamma || 1.0)),
       sheet: s.sheet || 0,
       deleted: !!s.deleted,
+      layer: s.layer || 0,
       text_markup: s.textMarkup || s.text_markup || null,
       points: (s.points || []).map(p => ({
         x: p.x !== undefined ? p.x : (p[0] !== undefined ? p[0] : 0),
@@ -130,6 +131,19 @@ export function buildSavePayload(strokes, images, texts) {
       label: String(b.label || ''),
       created_at: Number(b.createdAt || b.created_at || 0),
     })),
+    layers: (() => {
+      const sheetCount = Math.max((state.pageInfos || []).length, 1);
+      return Array.from({ length: sheetCount }, (_, i) => {
+        const list = (state.sheetLayers && Array.isArray(state.sheetLayers[i]) && state.sheetLayers[i].length > 0)
+          ? state.sheetLayers[i]
+          : [{ name: 'Ink', visible: true, locked: false }];
+        return list.map(l => ({
+          name: String(l?.name || 'Ink'),
+          visible: l?.visible !== false,
+          locked: !!l?.locked,
+        }));
+      });
+    })(),
   };
   return payload;
 }
@@ -327,7 +341,7 @@ export async function prefetchPage(pageIndex, px) {
 
 // ---- Vector Stroke Persistence ----
 
-export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null) {
+export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null, layer = null) {
   // Shapes ride in the stroke list (Plan 095). Every path that commits a
   // stroke (create, transform, erase, undo, paste) commits a shape through
   // here too; journal it as the shape it is.
@@ -347,6 +361,9 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
     : (liveStroke && liveStroke.gamma != null
       ? liveStroke.gamma
       : (tool === 'highlighter' ? 1.0 : (state.pressureGamma || 1.0)));
+  const resolvedLayer = layer != null
+    ? Number(layer) || 0
+    : (liveStroke && liveStroke.layer != null ? Number(liveStroke.layer) || 0 : (state.activeLayerIndex || 0));
   const samplesPayload = (points || []).map(pt => ({
     x: pt.x !== undefined ? pt.x : pt[0],
     y: pt.y !== undefined ? pt.y : pt[1],
@@ -355,7 +372,7 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
   }));
 
   return await invokeTauri('commit_stroke', {
-      seq: nextJournalSeq(),
+    seq: nextJournalSeq(),
     sheet: sheet || 0,
     tool: tool || 'pen',
     rgb: rgb || [0.08, 0.09, 0.14],
@@ -363,6 +380,20 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
     samples: samplesPayload,
     clientId: clientId ? String(clientId) : null,
     gamma: resolvedGamma,
+    layer: resolvedLayer,
+  });
+}
+
+export async function setSheetLayers(sheet, layers) {
+  const payload = (Array.isArray(layers) && layers.length > 0 ? layers : [{ name: 'Ink', visible: true, locked: false }])
+    .map(l => ({
+      name: String(l?.name || 'Ink'),
+      visible: l?.visible !== false,
+      locked: !!l?.locked,
+    }));
+  return await invokeTauri('set_sheet_layers', {
+    sheet: sheet || 0,
+    layers: payload,
   });
 }
 

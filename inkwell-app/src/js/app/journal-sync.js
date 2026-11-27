@@ -13,6 +13,8 @@ function commitStrokeEntry(ipc, journaled, s, type) {
       s.base_width || s.baseWidth || 1.6,
       s.points,
       s.id,
+      s.gamma ?? null,
+      s.layer ?? 0,
     ),
     type,
   );

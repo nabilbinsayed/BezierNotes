@@ -158,23 +158,13 @@ pub(super) fn replay_entries(
             WalEntry::PageInserted { index, width_pt, height_pt } => {
                 let working = current.as_deref().unwrap_or(file_bytes);
                 if !working.is_empty() {
-                    let new_bytes = {
-                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-                        let Some(pdfium) = pdfium_guard.as_ref() else {
-                            replayed.stopped = Some(
-                                "Crash recovery stopped at PageInserted: PDFium is unavailable."
-                                    .to_string(),
-                            );
+                    let new_bytes = match super::pages::replay_insert_blank_page(&state.pdfium, working, index, width_pt, height_pt) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            replayed.stopped = Some(format!(
+                                "Crash recovery stopped at PageInserted ({index}): {e}"
+                            ));
                             break;
-                        };
-                        match super::pages::pdf_insert_blank_page(pdfium, working, index, width_pt, height_pt) {
-                            Ok(b) => b,
-                            Err(e) => {
-                                replayed.stopped = Some(format!(
-                                    "Crash recovery stopped at PageInserted ({index}): {e}"
-                                ));
-                                break;
-                            }
                         }
                     };
                     current = Some(new_bytes);
@@ -195,23 +185,13 @@ pub(super) fn replay_entries(
             WalEntry::PageDeleted { index } => {
                 let working = current.as_deref().unwrap_or(file_bytes);
                 if !working.is_empty() {
-                    let new_bytes = {
-                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-                        let Some(pdfium) = pdfium_guard.as_ref() else {
-                            replayed.stopped = Some(
-                                "Crash recovery stopped at PageDeleted: PDFium is unavailable."
-                                    .to_string(),
-                            );
+                    let new_bytes = match super::pages::replay_delete_page(&state.pdfium, working, index) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            replayed.stopped = Some(format!(
+                                "Crash recovery stopped at PageDeleted ({index}): {e}"
+                            ));
                             break;
-                        };
-                        match super::pages::pdf_delete_page(pdfium, working, index) {
-                            Ok(b) => b,
-                            Err(e) => {
-                                replayed.stopped = Some(format!(
-                                    "Crash recovery stopped at PageDeleted ({index}): {e}"
-                                ));
-                                break;
-                            }
                         }
                     };
                     current = Some(new_bytes);
@@ -230,23 +210,13 @@ pub(super) fn replay_entries(
                 let working = current.as_deref().unwrap_or(file_bytes);
                 let mut dup_dims = None;
                 if !working.is_empty() {
-                    let (new_bytes, w, h) = {
-                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-                        let Some(pdfium) = pdfium_guard.as_ref() else {
-                            replayed.stopped = Some(
-                                "Crash recovery stopped at PageDuplicated: PDFium is unavailable."
-                                    .to_string(),
-                            );
+                    let (new_bytes, w, h) = match super::pages::replay_duplicate_page(&state.pdfium, working, index) {
+                        Ok(res) => res,
+                        Err(e) => {
+                            replayed.stopped = Some(format!(
+                                "Crash recovery stopped at PageDuplicated ({index}): {e}"
+                            ));
                             break;
-                        };
-                        match super::pages::pdf_duplicate_page(pdfium, working, index) {
-                            Ok(res) => res,
-                            Err(e) => {
-                                replayed.stopped = Some(format!(
-                                    "Crash recovery stopped at PageDuplicated ({index}): {e}"
-                                ));
-                                break;
-                            }
                         }
                     };
                     current = Some(new_bytes);
@@ -276,23 +246,13 @@ pub(super) fn replay_entries(
             WalEntry::PageReordered { from_index, to_index } => {
                 let working = current.as_deref().unwrap_or(file_bytes);
                 if !working.is_empty() {
-                    let new_bytes = {
-                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-                        let Some(pdfium) = pdfium_guard.as_ref() else {
-                            replayed.stopped = Some(
-                                "Crash recovery stopped at PageReordered: PDFium is unavailable."
-                                    .to_string(),
-                            );
+                    let new_bytes = match super::pages::replay_reorder_page(&state.pdfium, working, from_index, to_index) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            replayed.stopped = Some(format!(
+                                "Crash recovery stopped at PageReordered ({from_index} -> {to_index}): {e}"
+                            ));
                             break;
-                        };
-                        match super::pages::pdf_reorder_page(pdfium, working, from_index, to_index) {
-                            Ok(b) => b,
-                            Err(e) => {
-                                replayed.stopped = Some(format!(
-                                    "Crash recovery stopped at PageReordered ({from_index} -> {to_index}): {e}"
-                                ));
-                                break;
-                            }
                         }
                     };
                     current = Some(new_bytes);
@@ -312,23 +272,13 @@ pub(super) fn replay_entries(
             WalEntry::PageRotated { index, clockwise } => {
                 let working = current.as_deref().unwrap_or(file_bytes);
                 let rotated_dims = if !working.is_empty() {
-                    let (new_bytes, orig_w, orig_h) = {
-                        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-                        let Some(pdfium) = pdfium_guard.as_ref() else {
-                            replayed.stopped = Some(
-                                "Crash recovery stopped at PageRotated: PDFium is unavailable."
-                                    .to_string(),
-                            );
+                    let (new_bytes, orig_w, orig_h) = match super::pages::replay_rotate_page(&state.pdfium, working, index, clockwise) {
+                        Ok(res) => res,
+                        Err(e) => {
+                            replayed.stopped = Some(format!(
+                                "Crash recovery stopped at PageRotated ({index}): {e}"
+                            ));
                             break;
-                        };
-                        match super::pages::pdf_rotate_page(pdfium, working, index, clockwise) {
-                            Ok(res) => res,
-                            Err(e) => {
-                                replayed.stopped = Some(format!(
-                                    "Crash recovery stopped at PageRotated ({index}): {e}"
-                                ));
-                                break;
-                            }
                         }
                     };
                     current = Some(new_bytes);
@@ -628,6 +578,7 @@ pub async fn open_pdf(
     let loaded_strokes = extract_frontend_strokes(&doc);
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
+    let loaded_layers = extract_frontend_layers(&doc);
 
     let _switch_guard = begin_document_switch(state.inner())?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
@@ -689,6 +640,7 @@ pub async fn open_pdf(
         sidecar_detail: locked_reason,
         recovery_warning: replayed.stopped,
         journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
+        layers: loaded_layers,
     })
 }
 
@@ -874,6 +826,7 @@ pub(super) fn open_pdf_bytes_inner(
     let loaded_strokes = extract_frontend_strokes(&doc);
     let loaded_shapes: Vec<inkwell_core::shape::ShapeObject> = doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect();
     let doc_bookmarks = doc.bookmarks.clone();
+    let loaded_layers = extract_frontend_layers(&doc);
 
     let _switch_guard = begin_document_switch(state)?;
     state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
@@ -934,6 +887,7 @@ pub(super) fn open_pdf_bytes_inner(
         sidecar_detail: locked_reason,
         recovery_warning: replayed.stopped,
         journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
+        layers: loaded_layers,
     })
 }
 
@@ -1248,15 +1202,13 @@ mod page_replay_tests {
         let s0 = stroke_on(ids.next_id());
         let s1 = stroke_on(ids.next_id());
 
+        // Native F2 succeeds on valid PDFs without PDFium, so use an impossible
+        // page op without PDFium fallback to verify replay stops cleanly.
         let replayed = replay_entries(
             &state,
             vec![
                 WalEntry::Added { sheet: 0, stroke: s0 },
-                WalEntry::PageInserted {
-                    index: 1,
-                    width_pt: 300.0,
-                    height_pt: 400.0,
-                },
+                WalEntry::PageDeleted { index: 99 },
                 WalEntry::Added { sheet: 1, stroke: s1 },
             ],
             &bytes,

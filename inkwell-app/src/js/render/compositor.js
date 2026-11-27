@@ -433,6 +433,7 @@ function drawPageContent(ctx, pl, pi) {
   // 2. Optical highlighter strokes (drawn below text and opaque ink with multiply)
   for (const s of sheetStrokes) {
     if (s.deleted || s.kind !== 'highlighter') continue;
+    if (!documentOps.isLayerVisible(pl.sheet, s.layer || 0)) continue;
     if (s.bbox) {
       const margin = s.base_width || 16;
       if (
@@ -476,6 +477,7 @@ function drawPageContent(ctx, pl, pi) {
   ctx.globalAlpha = 1.0;
   for (const s of sheetStrokes) {
     if (s.deleted || s.kind === 'highlighter') continue;
+    if (!documentOps.isLayerVisible(pl.sheet, s.layer || 0)) continue;
     if (s.bbox) {
       const margin = s.base_width || 4;
       if (

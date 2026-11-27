@@ -179,6 +179,179 @@ impl PdfFile {
         po::dict_inner(&self.view, bs)
     }
 
+    /// Look up an object's slice and inner dict range, preferring pending updates in `new_objs`.
+    fn latest_obj_dict(&self, num: u32) -> Result<(&[u8], (usize, usize))> {
+        if let Some(body) = self.new_objs.get(&num) {
+            let inner = po::dict_inner(body, 0)?;
+            Ok((body.as_slice(), inner))
+        } else {
+            let inner = self.obj_dict(num)?;
+            Ok((&self.view, inner))
+        }
+    }
+
+    fn root_pages_num(&self) -> Result<u32> {
+        let (buf, cat) = self.latest_obj_dict(self.root_num)?;
+        po::dict_get(buf, cat, "/Pages")
+            .and_then(|r| po::as_ref_num(buf, r))
+            .ok_or(Error::Malformed("catalog has no /Pages"))
+    }
+
+    /// Walk `/Parent` up from `obj_num` (including `obj_num` itself if `include_self`)
+    /// to find an inherited dict entry, returning its raw PDF token bytes.
+    fn resolve_inherited_raw(&self, obj_num: u32, key: &str, include_self: bool) -> Option<Vec<u8>> {
+        let mut cur_obj = obj_num;
+        for step in 0..32 {
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
+            if (step > 0 || include_self) && po::dict_get(buf, dict, key).is_some() {
+                let r = po::dict_get(buf, dict, key)?;
+                return Some(buf[r.0..r.1].to_vec());
+            }
+            let parent_ref = po::dict_get(buf, dict, "/Parent")?;
+            cur_obj = po::as_ref_num(buf, parent_ref)?;
+        }
+        None
+    }
+
+    /// Flatten `/Pages` so `pages_num` directly parents every page in `self.pages`,
+    /// materializing inherited `/MediaBox`, `/CropBox`, `/Resources`, `/Rotate` onto
+    /// any page whose `/Parent` was an intermediate `/Pages` node.
+    fn sync_root_pages_tree(&mut self) -> Result<u32> {
+        let pages_num = self.root_pages_num()?;
+        let current_pages = self.pages.clone();
+        for &pnum in &current_pages {
+            let Ok((buf, dict)) = self.latest_obj_dict(pnum) else { continue };
+            let parent_is_root = po::dict_get(buf, dict, "/Parent")
+                .and_then(|r| po::as_ref_num(buf, r))
+                == Some(pages_num);
+            if !parent_is_root {
+                let mut extra = Vec::new();
+                for key in ["/MediaBox", "/CropBox", "/Resources", "/Rotate"] {
+                    if po::dict_get(buf, dict, key).is_none() {
+                        if let Some(val) = self.resolve_inherited_raw(pnum, key, false) {
+                            extra.extend_from_slice(format!(" {key} ").as_bytes());
+                            extra.extend_from_slice(&val);
+                        }
+                    }
+                }
+                let mut body = b"<< ".to_vec();
+                body.extend_from_slice(&po::dict_without(buf, dict, &["/Parent"]));
+                body.extend_from_slice(&extra);
+                body.extend_from_slice(format!(" /Parent {pages_num} 0 R >>").as_bytes());
+                self.replace(pnum, body);
+            }
+        }
+
+        let (pbuf, pd) = self.latest_obj_dict(pages_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(pbuf, pd, &["/Type", "/Kids", "/Count"]));
+        body.extend_from_slice(b"/Type /Pages /Kids [");
+        for &n in &current_pages {
+            body.extend_from_slice(format!("{n} 0 R ").as_bytes());
+        }
+        body.extend_from_slice(format!("] /Count {} >>", current_pages.len()).as_bytes());
+        self.replace(pages_num, body);
+        Ok(pages_num)
+    }
+
+    /// Insert a blank page of `width_pt` x `height_pt` at `index` as an incremental update.
+    pub fn insert_blank_page(&mut self, index: usize, width_pt: f64, height_pt: f64) -> Result<()> {
+        if !width_pt.is_finite() || !height_pt.is_finite() || width_pt < 1.0 || height_pt < 1.0 {
+            return Err(Error::Malformed("invalid page dimensions"));
+        }
+        let pages_num = self.root_pages_num()?;
+        let insert_at = index.min(self.pages.len());
+        let new_page = self.add(
+            format!(
+                "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> >>",
+                fmt_coord(width_pt),
+                fmt_coord(height_pt)
+            )
+            .into_bytes(),
+        );
+        self.pages.insert(insert_at, new_page);
+        self.sync_root_pages_tree()?;
+        Ok(())
+    }
+
+    /// Delete page `index` as an incremental update (refuses deleting the last remaining page).
+    pub fn delete_page(&mut self, index: usize) -> Result<()> {
+        if self.pages.len() <= 1 || index >= self.pages.len() {
+            return Err(Error::Malformed("page index out of bounds or only remaining page"));
+        }
+        self.pages.remove(index);
+        self.sync_root_pages_tree()?;
+        Ok(())
+    }
+
+    /// Rotate page `index` by 90° clockwise (or counter-clockwise) incrementally.
+    /// Returns the page's displayed `(width, height)` BEFORE rotation.
+    pub fn rotate_page(&mut self, index: usize, clockwise: bool) -> Result<(f64, f64)> {
+        let &page_num = self
+            .pages
+            .get(index)
+            .ok_or(Error::Malformed("page index out of bounds"))?;
+        let (orig_w, orig_h) = self.page_size_displayed_at(index).unwrap_or((595.0, 842.0));
+        let cur_rot = self.page_rotate(page_num);
+        let next_rot = if clockwise {
+            (cur_rot + 90).rem_euclid(360)
+        } else {
+            (cur_rot - 90).rem_euclid(360)
+        };
+        let (buf, dict) = self.latest_obj_dict(page_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(buf, dict, &["/Rotate"]));
+        body.extend_from_slice(format!(" /Rotate {next_rot} >>").as_bytes());
+        self.replace(page_num, body);
+        Ok((orig_w, orig_h))
+    }
+
+    /// Reorder page `from_index` to `to_index` incrementally.
+    pub fn reorder_pages(&mut self, from_index: usize, to_index: usize) -> Result<()> {
+        if from_index >= self.pages.len() || to_index >= self.pages.len() {
+            return Err(Error::Malformed("page index out of bounds"));
+        }
+        if from_index == to_index {
+            return Ok(());
+        }
+        let page = self.pages.remove(from_index);
+        self.pages.insert(to_index, page);
+        self.sync_root_pages_tree()?;
+        Ok(())
+    }
+
+    /// Duplicate page `index` immediately after itself incrementally, copying
+    /// page geometry, `/Resources` and `/Contents` (never BezierNotes `/Annots`).
+    /// Returns the duplicated page's displayed `(width, height)`.
+    pub fn duplicate_page(&mut self, index: usize) -> Result<(f64, f64)> {
+        let &src_num = self
+            .pages
+            .get(index)
+            .ok_or(Error::Malformed("page index out of bounds"))?;
+        let (orig_w, orig_h) = self.page_size_displayed_at(index).unwrap_or((595.0, 842.0));
+        let pages_num = self.root_pages_num()?;
+        let (sbuf, sdict) = self.latest_obj_dict(src_num)?;
+        let mut body = b"<< /Type /Page /Parent ".to_vec();
+        body.extend_from_slice(format!("{pages_num} 0 R").as_bytes());
+        for key in ["/MediaBox", "/CropBox", "/Rotate", "/Resources"] {
+            if let Some(raw) = self.resolve_inherited_raw(src_num, key, true) {
+                body.extend_from_slice(format!(" {key} ").as_bytes());
+                body.extend_from_slice(&raw);
+            }
+        }
+        for key in ["/Contents", "/UserUnit"] {
+            if let Some(r) = po::dict_get(sbuf, sdict, key) {
+                body.extend_from_slice(format!(" {key} ").as_bytes());
+                body.extend_from_slice(&sbuf[r.0..r.1]);
+            }
+        }
+        body.extend_from_slice(b" >>");
+        let dup_num = self.add(body);
+        self.pages.insert(index + 1, dup_num);
+        self.sync_root_pages_tree()?;
+        Ok((orig_w, orig_h))
+    }
+
     fn collect_pages(&self) -> Result<Vec<u32>> {
         let cat = self.obj_dict(self.root_num)?;
         let pages_ref = po::dict_get(&self.view, cat, "/Pages")
@@ -251,12 +424,16 @@ impl PdfFile {
     }
 
     pub(crate) fn resolve_rectangle(&self, r: (usize, usize)) -> Option<[f64; 4]> {
-        let raw = if let Some(ref_num) = po::as_ref_num(&self.view, r) {
+        self.resolve_rectangle_in(&self.view, r)
+    }
+
+    pub(crate) fn resolve_rectangle_in(&self, buf: &[u8], r: (usize, usize)) -> Option<[f64; 4]> {
+        let raw = if let Some(ref_num) = po::as_ref_num(buf, r) {
             let (obj_start, _) = self.index.find(&self.view, ref_num)?;
             let end = po::skip_value(&self.view, obj_start);
             &self.view[obj_start..end]
         } else {
-            &self.view[r.0..r.1]
+            &buf[r.0..r.1]
         };
 
         let s = String::from_utf8_lossy(raw);
@@ -303,22 +480,22 @@ impl PdfFile {
         let mut cur_obj = page_obj;
 
         for _ in 0..32 {
-            let Ok(dict) = self.obj_dict(cur_obj) else { break };
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
             if crop.is_none() {
-                crop = po::dict_get(&self.view, dict, "/CropBox")
-                    .and_then(|r| self.resolve_rectangle(r))
+                crop = po::dict_get(buf, dict, "/CropBox")
+                    .and_then(|r| self.resolve_rectangle_in(buf, r))
                     .map(norm);
             }
             if media.is_none() {
-                media = po::dict_get(&self.view, dict, "/MediaBox")
-                    .and_then(|r| self.resolve_rectangle(r))
+                media = po::dict_get(buf, dict, "/MediaBox")
+                    .and_then(|r| self.resolve_rectangle_in(buf, r))
                     .map(norm);
             }
             if media.is_some() && crop.is_some() {
                 break;
             }
-            let Some(parent_ref) = po::dict_get(&self.view, dict, "/Parent") else { break };
-            let Some(parent_num) = po::as_ref_num(&self.view, parent_ref) else { break };
+            let Some(parent_ref) = po::dict_get(buf, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(buf, parent_ref) else { break };
             cur_obj = parent_num;
         }
 
@@ -336,18 +513,18 @@ impl PdfFile {
     pub fn page_rotate(&self, page_obj: u32) -> i32 {
         let mut cur_obj = page_obj;
         for _ in 0..32 {
-            let Ok(dict) = self.obj_dict(cur_obj) else { break };
-            if let Some(r) = po::dict_get(&self.view, dict, "/Rotate") {
-                let resolved = if let Some(ref_num) = po::as_ref_num(&self.view, r) {
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
+            if let Some(r) = po::dict_get(buf, dict, "/Rotate") {
+                let (rbuf, resolved) = if let Some(ref_num) = po::as_ref_num(buf, r) {
                     if let Some((start, _)) = self.index.find(&self.view, ref_num) {
-                        (start, po::skip_value(&self.view, start))
+                        (&self.view[..], (start, po::skip_value(&self.view, start)))
                     } else {
-                        r
+                        (buf, r)
                     }
                 } else {
-                    r
+                    (buf, r)
                 };
-                if let Some(deg) = po::as_int(&self.view, resolved) {
+                if let Some(deg) = po::as_int(rbuf, resolved) {
                     return match deg.rem_euclid(360) as i32 {
                         90 => 90,
                         180 => 180,
@@ -356,8 +533,8 @@ impl PdfFile {
                     };
                 }
             }
-            let Some(parent_ref) = po::dict_get(&self.view, dict, "/Parent") else { break };
-            let Some(parent_num) = po::as_ref_num(&self.view, parent_ref) else { break };
+            let Some(parent_ref) = po::dict_get(buf, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(buf, parent_ref) else { break };
             cur_obj = parent_num;
         }
         0
@@ -435,7 +612,12 @@ impl PdfFile {
             };
             let prot = self.page_rotate(page_num);
 
-            let strokes: Vec<&Stroke> = sheet.strokes().collect();
+            let strokes: Vec<&Stroke> = sheet
+                .layers
+                .iter()
+                .filter(|l| l.visible)
+                .flat_map(|l| l.strokes.iter())
+                .collect();
             let mut annots = Vec::new();
 
             // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack)
@@ -1172,11 +1354,11 @@ impl PdfFile {
         let pages_num = po::dict_get(&self.view, cat, "/Pages")
             .and_then(|r| po::as_ref_num(&self.view, r))
             .ok_or(Error::Malformed("catalog has no /Pages"))?;
-        let pd = self.obj_dict(pages_num)?;
-        let kids: Vec<u32> = po::dict_get(&self.view, pd, "/Kids").map(|r| refs_in_array(&self.view, r)).unwrap_or_default();
+        let (buf, pd) = self.latest_obj_dict(pages_num)?;
+        let kids: Vec<u32> = po::dict_get(buf, pd, "/Kids").map(|r| refs_in_array(buf, r)).unwrap_or_default();
         let kept: Vec<u32> = kids.iter().copied().filter(|k| !self.is_canvas_tile(*k)).collect();
         let removed = kids.len() - kept.len();
-        let count = po::dict_get(&self.view, pd, "/Count").and_then(|r| po::as_int(&self.view, r)).unwrap_or(kids.len() as i64);
+        let count = po::dict_get(buf, pd, "/Count").and_then(|r| po::as_int(buf, r)).unwrap_or(kids.len() as i64);
 
         let (tw, th) = CANVAS_TILE;
         let mut tiles = Vec::new();
@@ -1192,7 +1374,13 @@ impl PdfFile {
                     // the emitters map page (x, y) to (llx + x, ury - y); the
                     // outer bounds are wide so nothing is clamped (MediaBox clips)
                     let pbox = [-ox, -1.0e6, 1.0e6, th + oy];
-                    let strokes: Vec<&Stroke> = sheet.strokes().filter(|s| s.bbox().is_some_and(hit)).collect();
+                    let strokes: Vec<&Stroke> = sheet
+                        .layers
+                        .iter()
+                        .filter(|l| l.visible)
+                        .flat_map(|l| l.strokes.iter())
+                        .filter(|s| s.bbox().is_some_and(hit))
+                        .collect();
                     let mut annots = Vec::new();
                     for img in sheet
                         .images
@@ -1238,8 +1426,9 @@ impl PdfFile {
         if removed == 0 && tiles.is_empty() {
             return Ok(());
         }
+        let (pbuf, pd2) = self.latest_obj_dict(pages_num)?;
         let mut body = b"<< ".to_vec();
-        body.extend_from_slice(&po::dict_without(&self.view, pd, &["/Kids", "/Count"]));
+        body.extend_from_slice(&po::dict_without(pbuf, pd2, &["/Kids", "/Count"]));
         body.extend_from_slice(b"/Kids [");
         for n in kept.iter().chain(tiles.iter()) {
             body.extend_from_slice(format!("{n} 0 R ").as_bytes());
@@ -1252,16 +1441,17 @@ impl PdfFile {
     /// Replace the page's `/Annots`, dropping our own from the previous
     /// generation but preserving anyone else's (Acrobat comments, form fields).
     fn rewrite_page(&mut self, page_num: u32, annots: &[u32]) -> Result<()> {
-        let dict = self.obj_dict(page_num)?;
+        let (pbuf, dict) = self.latest_obj_dict(page_num)?;
         let mut kept: Vec<u32> = Vec::new();
-        if let Some(r) = po::dict_get(&self.view, dict, "/Annots") {
-            let annot_range = if let Some(ind_num) = po::as_ref_num(&self.view, r) {
+        if let Some(r) = po::dict_get(pbuf, dict, "/Annots") {
+            let annot_range = if let Some(ind_num) = po::as_ref_num(pbuf, r) {
                 self.index.find(&self.view, ind_num)
             } else {
                 Some(r)
             };
             if let Some(ar) = annot_range {
-                for n in refs_in_array(&self.view, ar) {
+                let abuf = if po::as_ref_num(pbuf, r).is_some() { &self.view } else { pbuf };
+                for n in refs_in_array(abuf, ar) {
                     let is_ours = self
                         .obj_dict(n)
                         .ok()
@@ -1279,8 +1469,9 @@ impl PdfFile {
                 }
             }
         }
+        let (pbuf, dict) = self.latest_obj_dict(page_num)?;
         let mut body = b"<< ".to_vec();
-        body.extend_from_slice(&po::dict_without(&self.view, dict, &["/Annots"]));
+        body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots"]));
         body.extend_from_slice(b"/Annots [");
         for n in kept.iter().chain(annots.iter()) {
             body.extend_from_slice(format!("{n} 0 R ").as_bytes());

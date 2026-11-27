@@ -223,6 +223,7 @@ fn main() {
             commands::render::render_tile,
             commands::render::prefetch_page,
             commands::ink::commit_stroke,
+            commands::ink::set_sheet_layers,
             commands::ink::delete_stroke,
             commands::ink::erase_strokes_near,
             commands::ink::erase_strokes_in_rect,

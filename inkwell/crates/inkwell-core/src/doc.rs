@@ -20,13 +20,15 @@ pub enum SheetKind {
 pub struct Layer {
     pub name: String,
     pub visible: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     #[serde(skip)]
     pub strokes: Vec<Stroke>,
 }
 
 impl Layer {
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), visible: true, strokes: Vec::new() }
+        Self { name: name.into(), visible: true, locked: false, strokes: Vec::new() }
     }
 }
 
@@ -372,6 +374,10 @@ impl Document {
     }
 
     pub fn push_stroke(&mut self, sheet: usize, stroke: Stroke) {
+        self.push_stroke_to_layer(sheet, 0, stroke);
+    }
+
+    pub fn push_stroke_to_layer(&mut self, sheet: usize, layer_idx: usize, stroke: Stroke) {
         while self.sheets.len() <= sheet {
             self.sheets.push(Sheet::bounded(self.sheets.len()));
         }
@@ -379,8 +385,68 @@ impl Document {
             if sh.layers.is_empty() {
                 sh.layers.push(Layer::new("Ink"));
             }
-            sh.layers[0].strokes.push(stroke);
+            while sh.layers.len() <= layer_idx {
+                let n = sh.layers.len() + 1;
+                sh.layers.push(Layer::new(format!("Layer {n}")));
+            }
+            sh.layers[layer_idx].strokes.push(stroke);
         }
+    }
+
+    pub fn add_layer(&mut self, sheet: usize, name: impl Into<String>) -> Option<usize> {
+        let sh = self.sheets.get_mut(sheet)?;
+        sh.layers.push(Layer::new(name));
+        Some(sh.layers.len() - 1)
+    }
+
+    pub fn rename_layer(&mut self, sheet: usize, layer_idx: usize, name: impl Into<String>) -> bool {
+        let Some(layer) = self.sheets.get_mut(sheet).and_then(|s| s.layers.get_mut(layer_idx)) else {
+            return false;
+        };
+        let n = name.into();
+        if n.trim().is_empty() {
+            return false;
+        }
+        layer.name = n;
+        true
+    }
+
+    pub fn set_layer_visible(&mut self, sheet: usize, layer_idx: usize, visible: bool) -> bool {
+        let Some(layer) = self.sheets.get_mut(sheet).and_then(|s| s.layers.get_mut(layer_idx)) else {
+            return false;
+        };
+        layer.visible = visible;
+        true
+    }
+
+    pub fn set_layer_locked(&mut self, sheet: usize, layer_idx: usize, locked: bool) -> bool {
+        let Some(layer) = self.sheets.get_mut(sheet).and_then(|s| s.layers.get_mut(layer_idx)) else {
+            return false;
+        };
+        layer.locked = locked;
+        true
+    }
+
+    pub fn reorder_layer(&mut self, sheet: usize, from: usize, to: usize) -> bool {
+        let Some(sh) = self.sheets.get_mut(sheet) else { return false };
+        if from >= sh.layers.len() || to >= sh.layers.len() {
+            return false;
+        }
+        if from == to {
+            return true;
+        }
+        let layer = sh.layers.remove(from);
+        sh.layers.insert(to, layer);
+        true
+    }
+
+    pub fn delete_layer(&mut self, sheet: usize, layer_idx: usize) -> bool {
+        let Some(sh) = self.sheets.get_mut(sheet) else { return false };
+        if sh.layers.len() <= 1 || layer_idx >= sh.layers.len() {
+            return false;
+        }
+        sh.layers.remove(layer_idx);
+        true
     }
 
 

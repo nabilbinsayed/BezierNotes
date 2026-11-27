@@ -1728,3 +1728,87 @@ fn writes_real_highlight_underline_strikeout_annotations_with_quadpoints() {
     };
     assert_eq!(reopened.sheets[0].stroke_markups.len(), 3);
 }
+
+#[test]
+fn native_incremental_page_edits_preserve_prefix_and_nested_inheritance() {
+    let orig = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/corpus/sample_multi_page.pdf"
+    ))
+    .expect("multi-page fixture");
+    let orig_count = PdfFile::open(orig.clone()).unwrap().page_count();
+    assert!(orig_count >= 2);
+
+    // 1. Insert blank page
+    let mut pf = PdfFile::open(orig.clone()).unwrap();
+    pf.insert_blank_page(1, 500.0, 700.0).unwrap();
+    let out_ins = pf.finish();
+    assert!(out_ins.starts_with(&orig), "insert must preserve original prefix");
+    let re_ins = PdfFile::open(out_ins.clone()).unwrap();
+    assert_eq!(re_ins.page_count(), orig_count + 1);
+    assert_eq!(re_ins.page_size_displayed_at(1), Some((500.0, 700.0)));
+
+    // 2. Rotate page 1
+    let mut pf_rot = PdfFile::open(out_ins.clone()).unwrap();
+    let (rw, rh) = pf_rot.rotate_page(1, true).unwrap();
+    assert_eq!((rw, rh), (500.0, 700.0));
+    let out_rot = pf_rot.finish();
+    assert!(out_rot.starts_with(&orig), "rotate must preserve original prefix");
+    let re_rot = PdfFile::open(out_rot.clone()).unwrap();
+    assert_eq!(re_rot.page_size_displayed_at(1), Some((700.0, 500.0)));
+
+    // 3. Duplicate page 0
+    let mut pf_dup = PdfFile::open(out_rot.clone()).unwrap();
+    pf_dup.duplicate_page(0).unwrap();
+    let out_dup = pf_dup.finish();
+    assert!(out_dup.starts_with(&orig));
+    assert_eq!(PdfFile::open(out_dup.clone()).unwrap().page_count(), orig_count + 2);
+
+    // 4. Reorder page 0 -> 2
+    let mut pf_reo = PdfFile::open(out_dup.clone()).unwrap();
+    pf_reo.reorder_pages(0, 2).unwrap();
+    let out_reo = pf_reo.finish();
+    assert!(out_reo.starts_with(&orig));
+    assert_eq!(PdfFile::open(out_reo.clone()).unwrap().page_count(), orig_count + 2);
+
+    // 5. Delete page 1
+    let mut pf_del = PdfFile::open(out_reo.clone()).unwrap();
+    pf_del.delete_page(1).unwrap();
+    let out_del = pf_del.finish();
+    assert!(out_del.starts_with(&orig));
+    assert_eq!(PdfFile::open(out_del).unwrap().page_count(), orig_count + 1);
+}
+
+#[test]
+fn hidden_layers_skip_visual_annots_but_preserve_sidecar_and_merge() {
+    let base = fixture();
+    let mut pf = PdfFile::open(base).unwrap();
+    let mut doc = Document::for_pdf(pf.page_count());
+    let l1 = doc.add_layer(0, "Overlay").unwrap();
+    doc.set_layer_visible(0, l1, false);
+    doc.set_layer_locked(0, l1, true);
+
+    let mut ids = IdGen::seeded(999);
+    let mut push = |layer_idx: usize, x: f64| {
+        let mut sb = StrokeBuilder::new(ids.next_id(), ToolKind::Pen, [0.1, 0.2, 0.8], Brush::default(), false);
+        sb.push(x, 50.0, 0.7, 0.0);
+        sb.push(x + 40.0, 80.0, 0.8, 10.0);
+        doc.push_stroke_to_layer(0, layer_idx, sb.finish(0.0));
+    };
+    push(0, 20.0);
+    push(l1, 100.0);
+
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let out = pf.finish();
+    let out_str = String::from_utf8_lossy(&out);
+    assert_eq!(out_str.matches("/Subtype /Ink").count(), 1, "hidden layer must not emit visual /Ink annot");
+
+    let SidecarStatus::Ok(reopened) = pdf::read_sidecar(&out).unwrap() else {
+        panic!("expected valid sidecar");
+    };
+    assert_eq!(reopened.sheets[0].layers.len(), 2);
+    assert_eq!(reopened.sheets[0].layers[1].name, "Overlay");
+    assert!(!reopened.sheets[0].layers[1].visible);
+    assert!(reopened.sheets[0].layers[1].locked);
+    assert_eq!(reopened.sheets[0].layers[1].strokes.len(), 1);
+}

@@ -289,6 +289,23 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
         match w.obj {
             ObjRef::Stroke(s) => {
                 let sh = &mut doc.sheets[pi.expect("a live object's page is live")];
+                let src_layers = match w.side {
+                    Side::Ours => ours.sheets.iter().find(|os| os.page_id == w.page).map(|os| &os.layers),
+                    Side::Theirs => theirs.sheets.iter().find(|ts| ts.page_id == w.page).map(|ts| &ts.layers),
+                };
+                if let Some(sl) = src_layers {
+                    while sh.layers.len() <= w.layer {
+                        let template = sl.get(sh.layers.len());
+                        let mut l = crate::doc::Layer::new(
+                            template.map(|t| t.name.clone()).unwrap_or_else(|| format!("Layer {}", sh.layers.len() + 1)),
+                        );
+                        if let Some(t) = template {
+                            l.visible = t.visible;
+                            l.locked = t.locked;
+                        }
+                        sh.layers.push(l);
+                    }
+                }
                 if sh.layers.is_empty() {
                     sh.layers.push(crate::doc::Layer::new("Ink"));
                 }

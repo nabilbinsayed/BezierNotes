@@ -139,6 +139,7 @@ fn export_blocking(
     state: &AppState,
     path: PathBuf,
     payload: ExportPayload,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: bool,
 ) -> Result<String, String> {
@@ -155,6 +156,7 @@ fn export_blocking(
         .ok_or("No original PDF loaded")?;
 
     let (images, strokes, texts, bookmarks, shapes) = payload;
+    apply_frontend_layers_to_doc(&mut export_doc, layers)?;
     apply_frontend_payload_to_doc(&mut export_doc, images, strokes, texts, bookmarks, shapes)?;
 
     // Resolve the requested page subset (0-based, deduplicated, order preserved).
@@ -233,6 +235,7 @@ pub async fn export_pdf_custom(
     texts: Option<Vec<FrontendText>>,
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     app: tauri::AppHandle,
@@ -243,7 +246,7 @@ pub async fn export_pdf_custom(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        export_blocking(&state, path, payload, selected_pages, do_flatten)
+        export_blocking(&state, path, payload, layers, selected_pages, do_flatten)
     })
     .await
     .map_err(|e| format!("Export task failed: {e}"))?
@@ -257,6 +260,7 @@ pub async fn export_pdf_custom_dialog(
     texts: Option<Vec<FrontendText>>,
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     window: tauri::Window,
@@ -294,7 +298,7 @@ pub async fn export_pdf_custom_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, selected_pages, flatten, app).await
+        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, layers, selected_pages, flatten, app).await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -637,6 +641,7 @@ mod export_pipeline_tests {
             text_markup: None,
             sheet: 0,
             deleted: false,
+            layer: 0,
             points: vec![
                 FrontendSample { x: 20.0, y: 20.0, w: 2.0, p: 0.7, t: 0.0 },
                 FrontendSample { x: 80.0, y: 50.0, w: 2.0, p: 0.8, t: 8.0 },
@@ -654,6 +659,7 @@ mod export_pipeline_tests {
             &state,
             out_path.clone(),
             (None, Some(vec![stroke]), None, Some(vec![bm]), None),
+            None,
             None,
             false,
         )

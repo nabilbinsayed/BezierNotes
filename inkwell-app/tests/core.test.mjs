@@ -177,3 +177,52 @@ test('journal-sync: every handler dispatches expected IPC calls', () => {
 
   assert.equal(journalDocumentChange({ type: 'unknown_noop' }, fakeCtx), false);
 });
+
+test('documentOps: layer CRUD, visibility, lock, reorder, delete, and page shifts', () => {
+  documentOps.setDocument({
+    pageInfos: [
+      { page_index: 0, width_pt: 595, height_pt: 842 },
+      { page_index: 1, width_pt: 595, height_pt: 842 },
+    ],
+    strokes: [],
+    images: [],
+    textObjects: [],
+    sheetLayers: [
+      [{ name: 'Base Ink', visible: true, locked: false }],
+      [{ name: 'Page 2 Ink', visible: true, locked: false }],
+    ],
+  });
+
+  assert.equal(documentOps.getLayersForSheet(0).length, 1);
+  assert.equal(documentOps.getLayersForSheet(0)[0].name, 'Base Ink');
+
+  const idx1 = documentOps.addLayer(0, 'Annotations');
+  assert.equal(idx1, 1);
+  assert.equal(state.activeLayerIndex, 1);
+
+  const sL0 = { id: 'l0', sheet: 0, layer: 0, kind: 'pen', rgb: [0, 0, 0], base_width: 2, points: [] };
+  const sL1 = { id: 'l1', sheet: 0, layer: 1, kind: 'pen', rgb: [1, 0, 0], base_width: 2, points: [] };
+  documentOps.addStroke(sL0, { recordHistory: false });
+  documentOps.addStroke(sL1, { recordHistory: false });
+
+  assert.equal(documentOps.isStrokeInteractable(sL1), true);
+  assert.equal(documentOps.toggleLayerLock(0, 1), true);
+  assert.equal(documentOps.isStrokeInteractable(sL1), false);
+  assert.equal(documentOps.toggleLayerVisibility(0, 1), false);
+  assert.equal(documentOps.isLayerVisible(0, 1), false);
+
+  assert.equal(documentOps.reorderLayer(0, 1, 0), true);
+  assert.equal(sL1.layer, 0);
+  assert.equal(sL0.layer, 1);
+  assert.equal(documentOps.getLayersForSheet(0)[0].name, 'Annotations');
+
+  // Insert blank page at index 1 shifts old page 1 layers to page 2.
+  documentOps.insertPageAtIndex(1, { width_pt: 595, height_pt: 842 }, { recordHistory: false });
+  assert.equal(documentOps.getLayersForSheet(2)[0].name, 'Page 2 Ink');
+
+  // Deleting layer 0 marks its stroke deleted and decrements remaining layer index.
+  assert.equal(documentOps.deleteLayer(0, 0), true);
+  assert.equal(sL1.deleted, true);
+  assert.equal(sL0.layer, 0);
+  assert.equal(documentOps.deleteLayer(0, 0), false); // cannot delete last layer
+});

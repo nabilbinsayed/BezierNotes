@@ -23,7 +23,7 @@ pub mod merge;
 pub mod forms;
 
 // Helpers shared between sibling modules.
-use ink::{apply_frontend_payload, apply_frontend_payload_to_doc};
+use ink::{apply_frontend_layers, apply_frontend_layers_to_doc, apply_frontend_payload, apply_frontend_payload_to_doc};
 use save::{open_writable_base, rebased_original};
 
 /// Lock a mutex, recovering from poisoning (and logging the event) instead of
@@ -409,6 +409,17 @@ pub struct FrontendStroke {
     pub points: Vec<FrontendSample>,
     pub sheet: usize,
     pub deleted: bool,
+    /// Layer index within the sheet (Plan 106 F5; defaults to 0).
+    #[serde(default)]
+    pub layer: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrontendLayer {
+    pub name: String,
+    pub visible: bool,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -468,6 +479,9 @@ pub struct OpenPdfResult {
     /// Highest journal sequence number observed so far, to re-seed the frontend (Plan 101).
     #[serde(default)]
     pub journal_seq_base: u64,
+    /// Per-sheet user-visible layers (Plan 106 F5).
+    #[serde(default)]
+    pub layers: Vec<Vec<FrontendLayer>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -481,32 +495,60 @@ pub struct RawSampleInput {
 fn extract_frontend_strokes(doc: &Document) -> Vec<FrontendStroke> {
     let mut out = Vec::new();
     for (sheet_idx, sheet) in doc.sheets.iter().enumerate() {
-        for stroke in sheet.strokes() {
-            let kind_str = match stroke.kind {
-                ToolKind::Highlighter => "highlighter",
-                ToolKind::Pen => "pen",
-            };
-            let points = stroke.samples.iter().map(|s| FrontendSample {
-                x: s.x,
-                y: s.y,
-                w: stroke.brush.width_for(s.p),
-                p: s.p,
-                t: s.t,
-            }).collect();
-            out.push(FrontendStroke {
-                id: stroke.id_hex(),
-                kind: kind_str.to_string(),
-                rgb: stroke.rgb,
-                base_width: stroke.brush.base_width,
-                gamma: Some(stroke.brush.gamma),
-                text_markup: sheet.stroke_markups.get(&stroke.id_hex()).cloned(),
-                points,
-                sheet: sheet_idx,
-                deleted: false,
-            });
+        for (layer_idx, layer) in sheet.layers.iter().enumerate() {
+            for stroke in &layer.strokes {
+                let kind_str = match stroke.kind {
+                    ToolKind::Highlighter => "highlighter",
+                    ToolKind::Pen => "pen",
+                };
+                let points = stroke.samples.iter().map(|s| FrontendSample {
+                    x: s.x,
+                    y: s.y,
+                    w: stroke.brush.width_for(s.p),
+                    p: s.p,
+                    t: s.t,
+                }).collect();
+                out.push(FrontendStroke {
+                    id: stroke.id_hex(),
+                    kind: kind_str.to_string(),
+                    rgb: stroke.rgb,
+                    base_width: stroke.brush.base_width,
+                    gamma: Some(stroke.brush.gamma),
+                    text_markup: sheet.stroke_markups.get(&stroke.id_hex()).cloned(),
+                    points,
+                    sheet: sheet_idx,
+                    deleted: false,
+                    layer: layer_idx,
+                });
+            }
         }
     }
     out
+}
+
+pub(super) fn extract_frontend_layers(doc: &Document) -> Vec<Vec<FrontendLayer>> {
+    doc.sheets
+        .iter()
+        .map(|sheet| {
+            if sheet.layers.is_empty() {
+                vec![FrontendLayer {
+                    name: "Ink".to_string(),
+                    visible: true,
+                    locked: false,
+                }]
+            } else {
+                sheet
+                    .layers
+                    .iter()
+                    .map(|l| FrontendLayer {
+                        name: l.name.clone(),
+                        visible: l.visible,
+                        locked: l.locked,
+                    })
+                    .collect()
+            }
+        })
+        .collect()
 }
 
 fn extract_frontend_images(doc: &Document) -> Vec<FrontendImage> {

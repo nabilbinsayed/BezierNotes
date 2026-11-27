@@ -305,3 +305,30 @@ fn pdf_output_conforms_across_fixture_corpus() {
     }
     assert!(report.is_empty(), "{report}");
 }
+
+#[test]
+fn native_incremental_page_ops_conform_to_qpdf_and_pdfium() {
+    let has_qpdf = tool_available("qpdf");
+    let pdfium = init_pdfium().ok();
+    if !has_qpdf || pdfium.is_none() {
+        assert!(!strict(), "BEZIER_CONFORMANCE_STRICT=1 requires qpdf and PDFium");
+        return;
+    }
+    let pdfium = pdfium.unwrap();
+    let orig = std::fs::read(fixtures_dir().join("corpus/sample_multi_page.pdf")).expect("multi-page fixture");
+    let orig_pages = page_count(Some(&pdfium), &orig).unwrap();
+
+    let mut pf = PdfFile::open(orig.clone()).unwrap();
+    pf.insert_blank_page(1, 500.0, 700.0).unwrap();
+    pf.rotate_page(1, true).unwrap();
+    pf.duplicate_page(0).unwrap();
+    pf.reorder_pages(0, 2).unwrap();
+    pf.delete_page(1).unwrap();
+    let edited = pf.finish();
+
+    assert!(edited.starts_with(&orig), "all native page ops must preserve original bytes as prefix");
+    if let Err(e) = qpdf_check(&edited) {
+        panic!("qpdf --check failed after native page ops: {e}");
+    }
+    assert_eq!(page_count(Some(&pdfium), &edited).unwrap(), orig_pages + 1);
+}

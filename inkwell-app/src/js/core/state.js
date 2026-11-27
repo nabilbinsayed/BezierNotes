@@ -90,6 +90,8 @@ export const state = {
   pageTextData: {},      // { [sheet: number]: { page_index, text, lines[], chars[], spans[] } }
   pageTextLoading: {},   // { [sheet: number]: Promise<any> }
   pageInfos: [],         // [{page_index, width_pt, height_pt, template?}, ...]
+  sheetLayers: {},       // { [sheet: number]: [{ name, visible, locked }] }
+  activeLayerIndex: 0,   // active layer index for newly drawn ink strokes
   outline: [],           // hierarchical outline [{ title, page_index, children }]
   bookmarks: [],         // [{ id, page, label, createdAt }]
 

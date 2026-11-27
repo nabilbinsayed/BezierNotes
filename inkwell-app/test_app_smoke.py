@@ -4807,7 +4807,33 @@ with sync_playwright() as pw:
       const reboundSave = commands.get('file.save')?.shortcut;
       commands.resetKeybindings();
 
+      // Wave C (F5 Layers UI & Save Payload)
+      const layersRailBtn = document.getElementById('btnRailLayers');
+      if (layersRailBtn) layersRailBtn.click();
+      const addLayerBtn = document.getElementById('btnAddLayer');
+      if (addLayerBtn) addLayerBtn.click();
+      const layerRowsAfterAdd = document.querySelectorAll('#layersList .layer-row').length;
+      const lockBtn1 = document.querySelector('#layersList .layer-lock-btn[data-layer-idx="1"]');
+      if (lockBtn1) lockBtn1.click();
+      const layer1Locked = documentOps.isLayerLocked(0, 1);
+      const visBtn1 = document.querySelector('#layersList .layer-vis-btn[data-layer-idx="1"]');
+      if (visBtn1) visBtn1.click();
+      const layer1Visible = documentOps.isLayerVisible(0, 1);
+      documentOps.addStroke({
+        id: 'layer_smoke_stk',
+        sheet: 0,
+        layer: 1,
+        kind: 'pen',
+        rgb: [0, 0, 0],
+        base_width: 2,
+        points: [{ x: 10, y: 10, p: 0.5, w: 2 }, { x: 30, y: 20, p: 0.5, w: 2 }],
+      }, { recordHistory: false });
+      const layerPayload = ipc.buildSavePayload(state.strokes, state.images, state.textObjects);
+      const payloadStrokeLayer = layerPayload.strokes.find(s => s.id === 'layer_smoke_stk')?.layer;
+      const payloadLayersCount = (layerPayload.layers && layerPayload.layers[0] ? layerPayload.layers[0].length : 0);
+
       // Reset clean single-page whiteboard state for T14
+      document.getElementById('btnCloseDrawer')?.click();
       localStorage.removeItem('inkwell.layoutMode');
       localStorage.removeItem('inkwell.tabletPaneLock');
       localStorage.removeItem('inkwell.recentFiles');
@@ -4842,6 +4868,12 @@ with sync_playwright() as pw:
         impKeymapExists: !!impKeymapBtn,
         keymapImported,
         reboundSave,
+        layersRailExists: !!layersRailBtn,
+        layerRowsAfterAdd,
+        layer1Locked,
+        layer1Visible,
+        payloadStrokeLayer,
+        payloadLayersCount,
       };
     })()""")
     check("F1 toast appears when ink strokes are recovered from /InkList without sidecar",
@@ -4871,6 +4903,11 @@ with sync_playwright() as pw:
           w4b_res["origBtnExists"] and w4b_res["origDialogCalled"] == 1
           and w4b_res["expKeymapExists"] and w4b_res["impKeymapExists"]
           and w4b_res["keymapImported"] and w4b_res["reboundSave"] == "Ctrl+Alt+S",
+          f"res={w4b_res}")
+    check("Wave C: F5 Layers drawer adds/toggles lock+visibility and serializes layer/layers payload",
+          w4b_res["layersRailExists"] and w4b_res["layerRowsAfterAdd"] == 2
+          and w4b_res["layer1Locked"] is True and w4b_res["layer1Visible"] is False
+          and w4b_res["payloadStrokeLayer"] == 1 and w4b_res["payloadLayersCount"] == 2,
           f"res={w4b_res}")
 
     # -------------------------------------------------------------

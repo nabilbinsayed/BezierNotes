@@ -3,7 +3,7 @@
  * Renders Thumbnails, Table of Contents, Bookmarks, and Search Panels.
  * ========================================================================== */
 
-import { state, $, escapeHtml, emit } from '../core/state.js';
+import { state, $, escapeHtml, emit, on, warnDurability } from '../core/state.js';
 import * as templates from '../render/templates.js';
 import * as ipc from '../core/ipc.js';
 import * as textSelection from '../workspace/text-selection.js';
@@ -28,6 +28,7 @@ export function initDrawers() {
   bindMoreMenu();
   bindSearchEvents();
   bindBookmarkEvents();
+  bindLayerEvents();
 }
 
 function bindRailButtons() {
@@ -36,6 +37,7 @@ function bindRailButtons() {
   $('btnRailSearch') && $('btnRailSearch').addEventListener('click', () => toggleDrawer('search'));
   $('btnRailBookmarks') && $('btnRailBookmarks').addEventListener('click', () => toggleDrawer('bookmarks'));
   $('btnRailAnnotations') && $('btnRailAnnotations').addEventListener('click', () => toggleDrawer('annotations'));
+  $('btnRailLayers') && $('btnRailLayers').addEventListener('click', () => toggleDrawer('layers'));
   $('btnRailDocInfo') && $('btnRailDocInfo').addEventListener('click', () => toggleDrawer('docinfo'));
   $('btnRailSettings') && $('btnRailSettings').addEventListener('click', () => {
     const modal = $('settingsModal');
@@ -132,6 +134,7 @@ export function openDrawer(drawerName) {
     search: $('btnRailSearch'),
     bookmarks: $('btnRailBookmarks'),
     annotations: $('btnRailAnnotations'),
+    layers: $('btnRailLayers'),
     docinfo: $('btnRailDocInfo'),
   };
 
@@ -153,6 +156,7 @@ export function openDrawer(drawerName) {
       bookmarks: 'Bookmarks',
       docinfo: 'Document Details',
       annotations: 'Annotations & Review',
+      layers: 'Layers',
       settings: 'Preferences',
     };
     titleEl.textContent = titles[drawerName] || drawerName;
@@ -163,6 +167,7 @@ export function openDrawer(drawerName) {
   else if (drawerName === 'bookmarks') renderBookmarks();
   else if (drawerName === 'docinfo') renderDocInfo();
   else if (drawerName === 'annotations') annotations.renderAnnotations();
+  else if (drawerName === 'layers') renderLayers();
 
   emit('drawerOpened', { drawer: drawerName });
 }
@@ -1423,5 +1428,114 @@ export function renderSearchResults(searchItems) {
         }
       }
     });
+  });
+}
+
+// ---- Layers Drawer (F5) ----
+
+function currentLayersSheet() {
+  return (state.splitMode && state.drawingPane === 'right') ? (state.rightSheet || 0) : (state.leftSheet || 0);
+}
+
+function syncLayersToBackendAndCanvas(sheet) {
+  const layers = documentOps.getLayersForSheet(sheet);
+  ipc.setSheetLayers(sheet, layers).catch(err => {
+    warnDurability('Layer sync error: ' + err);
+  });
+  compositor.invalidateDryPageCache(sheet);
+  compositor.scheduleRedrawAll();
+  renderLayers();
+}
+
+export function renderLayers() {
+  const listEl = $('layersList');
+  if (!listEl) return;
+  const sheet = currentLayersSheet();
+  const labelEl = $('layersSheetLabel');
+  if (labelEl) labelEl.textContent = `Page ${sheet + 1}`;
+
+  const layers = documentOps.getLayersForSheet(sheet);
+  const activeIdx = documentOps.getActiveLayerIndex(sheet);
+
+  listEl.innerHTML = layers.map((layer, idx) => {
+    const isActive = idx === activeIdx;
+    const visLabel = layer.visible ? 'Hide layer' : 'Show layer';
+    const lockLabel = layer.locked ? 'Unlock layer' : 'Lock layer';
+    const delDisabled = layers.length <= 1 ? ' disabled' : '';
+    return `
+      <div class="layer-row${isActive ? ' active' : ''}" data-layer-idx="${idx}" role="listitem">
+        <button type="button" class="layer-select-btn" data-layer-action="select" data-layer-idx="${idx}" aria-label="Select layer ${escapeHtml(layer.name)}">${escapeHtml(layer.name)}</button>
+        <button type="button" class="layer-action-btn layer-vis-btn" data-layer-action="toggle-vis" data-layer-idx="${idx}" aria-pressed="${!layer.visible}" title="${visLabel}" aria-label="${visLabel}">${layer.visible ? '👁' : '🚫'}</button>
+        <button type="button" class="layer-action-btn layer-lock-btn" data-layer-action="toggle-lock" data-layer-idx="${idx}" aria-pressed="${!!layer.locked}" title="${lockLabel}" aria-label="${lockLabel}">${layer.locked ? '🔒' : '🔓'}</button>
+        <button type="button" class="layer-action-btn layer-rename-btn" data-layer-action="rename" data-layer-idx="${idx}" title="Rename layer" aria-label="Rename layer ${escapeHtml(layer.name)}">✎</button>
+        <button type="button" class="layer-action-btn layer-del-btn" data-layer-action="delete" data-layer-idx="${idx}" title="Delete layer" aria-label="Delete layer ${escapeHtml(layer.name)}"${delDisabled}>✕</button>
+      </div>
+    `;
+  }).join('');
+
+  listEl.querySelectorAll('[data-layer-action]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.layerIdx);
+      const action = btn.dataset.layerAction;
+      if (action === 'select') {
+        documentOps.setActiveLayer(sheet, idx);
+        renderLayers();
+      } else if (action === 'toggle-vis') {
+        documentOps.toggleLayerVisibility(sheet, idx);
+        syncLayersToBackendAndCanvas(sheet);
+      } else if (action === 'toggle-lock') {
+        documentOps.toggleLayerLock(sheet, idx);
+        syncLayersToBackendAndCanvas(sheet);
+      } else if (action === 'rename') {
+        const row = btn.closest('.layer-row');
+        const selectBtn = row && row.querySelector('.layer-select-btn');
+        if (!selectBtn) return;
+        const currentName = layers[idx]?.name || `Layer ${idx + 1}`;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.value = currentName;
+        input.className = 'layer-select-btn';
+        input.setAttribute('aria-label', 'Layer name');
+        let finished = false;
+        const finish = commit => {
+          if (finished) return;
+          finished = true;
+          if (commit && documentOps.renameLayer(sheet, idx, input.value)) {
+            syncLayersToBackendAndCanvas(sheet);
+          } else {
+            renderLayers();
+          }
+        };
+        input.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter') finish(true);
+          else if (ev.key === 'Escape') finish(false);
+        });
+        input.addEventListener('blur', () => finish(true));
+        selectBtn.replaceWith(input);
+        input.focus();
+        input.select();
+      } else if (action === 'delete') {
+        if (documentOps.deleteLayer(sheet, idx)) {
+          syncLayersToBackendAndCanvas(sheet);
+        }
+      }
+    });
+  });
+}
+
+function bindLayerEvents() {
+  const addBtn = $('btnAddLayer');
+  if (addBtn) {
+    addBtn.addEventListener('click', () => {
+      const sheet = currentLayersSheet();
+      documentOps.addLayer(sheet);
+      syncLayersToBackendAndCanvas(sheet);
+    });
+  }
+  on('documentLoaded', () => {
+    if (state.activeDrawer === 'layers') renderLayers();
+  });
+  on('layersChanged', () => {
+    if (state.activeDrawer === 'layers') renderLayers();
   });
 }

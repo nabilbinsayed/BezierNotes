@@ -60,6 +60,7 @@ pub async fn save_pdf(
     texts: Option<Vec<FrontendText>>,
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -76,7 +77,7 @@ pub async fn save_pdf(
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        save_blocking(&state, generation, target_override, payload, journal_seq)
+        save_blocking_with_layers(&state, generation, target_override, payload, layers, journal_seq)
     })
     .await
     .map_err(|e| format!("Save task failed: {e}"))??;
@@ -119,11 +120,23 @@ fn validate_save_path(p: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+#[cfg(test)]
 fn save_blocking(
     state: &AppState,
     generation: u64,
     target_override: Option<PathBuf>,
     payload: SavePayload,
+    journal_seq: Option<u64>,
+) -> Result<SaveOutcome, String> {
+    save_blocking_with_layers(state, generation, target_override, payload, None, journal_seq)
+}
+
+fn save_blocking_with_layers(
+    state: &AppState,
+    generation: u64,
+    target_override: Option<PathBuf>,
+    payload: SavePayload,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
 ) -> Result<SaveOutcome, String> {
     use std::sync::atomic::Ordering;
@@ -141,6 +154,7 @@ fn save_blocking(
     }
 
     let (images, strokes, texts, bookmarks, shapes) = payload;
+    apply_frontend_layers(state, layers)?;
     apply_frontend_payload(state, images, strokes, texts, bookmarks, shapes)?;
     // Clocks are stamped here, at the persistence boundary: every object
     // that appeared, changed or vanished since the last load or save gets a
@@ -255,6 +269,7 @@ pub async fn save_pdf_dialog(
     texts: Option<Vec<FrontendText>>,
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
     default_name: Option<String>,
     window: tauri::Window,
@@ -275,7 +290,7 @@ pub async fn save_pdf_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        save_pdf(Some(path_str), images, strokes, texts, bookmarks, shapes, journal_seq, window, state).await
+        save_pdf(Some(path_str), images, strokes, texts, bookmarks, shapes, layers, journal_seq, window, state).await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -618,5 +633,65 @@ mod save_pipeline_tests {
             let p = dir.path().join(name);
             assert!(validate_save_path(p.to_str().unwrap()).is_ok(), "expected {name} to succeed");
         }
+    }
+
+    #[test]
+    fn layers_in_payload_preserve_visibility_lock_and_stroke_layer_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, target, _journal) = session(dir.path());
+        let layer0_stroke = FrontendStroke {
+            id: "101".into(),
+            kind: "pen".into(),
+            rgb: [0.0, 0.0, 0.0],
+            base_width: 2.0,
+            gamma: Some(1.0),
+            text_markup: None,
+            points: vec![
+                FrontendSample { x: 40.0, y: 50.0, w: 2.0, p: 0.5, t: 0.0 },
+                FrontendSample { x: 90.0, y: 70.0, w: 2.0, p: 0.5, t: 5.0 },
+            ],
+            sheet: 0,
+            deleted: false,
+            layer: 0,
+        };
+        let layer1_stroke = FrontendStroke {
+            id: "102".into(),
+            layer: 1,
+            ..layer0_stroke.clone()
+        };
+        let layers = vec![vec![
+            FrontendLayer { name: "Ink".into(), visible: true, locked: true },
+            FrontendLayer { name: "Sketch".into(), visible: false, locked: false },
+        ]];
+        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        save_blocking_with_layers(
+            &state,
+            generation,
+            None,
+            (None, Some(vec![layer0_stroke, layer1_stroke]), None, None, None),
+            Some(layers),
+            None,
+        )
+        .expect("save with layers");
+
+        let reopened = saved_doc(&target);
+        assert_eq!(reopened.sheets[0].layers.len(), 2);
+        assert_eq!(reopened.sheets[0].layers[0].name, "Ink");
+        assert!(reopened.sheets[0].layers[0].visible);
+        assert!(reopened.sheets[0].layers[0].locked);
+        assert_eq!(reopened.sheets[0].layers[0].strokes.len(), 1);
+        assert_eq!(reopened.sheets[0].layers[1].name, "Sketch");
+        assert!(!reopened.sheets[0].layers[1].visible);
+        assert!(!reopened.sheets[0].layers[1].locked);
+        assert_eq!(reopened.sheets[0].layers[1].strokes.len(), 1);
+
+        let extracted_layers = extract_frontend_layers(&reopened);
+        assert_eq!(extracted_layers[0].len(), 2);
+        assert!(extracted_layers[0][0].locked);
+        assert!(!extracted_layers[0][1].visible);
+
+        let extracted_strokes = extract_frontend_strokes(&reopened);
+        let layers_seen: Vec<usize> = extracted_strokes.iter().map(|s| s.layer).collect();
+        assert_eq!(layers_seen, vec![0, 1]);
     }
 }

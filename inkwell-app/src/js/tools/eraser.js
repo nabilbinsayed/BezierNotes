@@ -116,7 +116,7 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
   let splitAny = false;
 
   for (const s of sheetStrokes.slice()) {
-    if (s.deleted) continue;
+    if (!documentOps.isStrokeInteractable(s)) continue;
     const pl = viewport.getPageLayout(s.sheet || 0);
 
     // Fast AABB bounding box rejection

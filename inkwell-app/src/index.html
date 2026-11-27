@@ -46,6 +46,11 @@
         <span id="badgeAnnotations" class="rail-badge annotation-badge hidden">0</span>
       </button>
 
+      <!-- Layers drawer (F5) -->
+      <button id="btnRailLayers" class="rail-btn" title="Layers" aria-label="Layers drawer">
+        <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+      </button>
+
       <button id="btnRailSplit" class="rail-btn" title="Toggle Split View (Dual Pane)" aria-label="Toggle split view">
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
       </button>
@@ -319,6 +324,15 @@
           <span class="diag-badge green">Healthy (Fsynced)</span>
         </div>
       </div>
+    </div>
+
+    <!-- Layers Drawer View (F5) -->
+    <div id="drawerLayers" class="drawer-content hidden">
+      <div class="layers-toolbar">
+        <span id="layersSheetLabel" class="layers-sheet-label">Page 1</span>
+        <button type="button" id="btnAddLayer" class="btn-add-layer" aria-label="Add layer">+ Add Layer</button>
+      </div>
+      <div id="layersList" class="layers-list" role="list"></div>
     </div>
   </aside>
 

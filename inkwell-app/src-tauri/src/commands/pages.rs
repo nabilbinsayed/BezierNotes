@@ -192,6 +192,137 @@ pub(super) fn pdf_reorder_page(
         .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
 }
 
+type NativePageOpOutcome<T> = Result<Option<(Vec<u8>, Vec<u8>, T)>, String>;
+
+fn try_native_page_op<T>(
+    orig_opt: Option<Arc<Vec<u8>>>,
+    pdf_opt: Option<Arc<Vec<u8>>>,
+    pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
+    native_op: impl Fn(&mut PdfFile) -> inkwell_core::pdfobj::Result<T>,
+    pdfium_op: impl Fn(&Pdfium, &[u8]) -> Result<(Vec<u8>, T), String>,
+) -> NativePageOpOutcome<T> {
+    let Some(pdf_arc) = pdf_opt else {
+        return Ok(None);
+    };
+    let orig_arc = orig_opt.as_ref().unwrap_or(&pdf_arc);
+
+    let native_attempt = (|| -> inkwell_core::pdfobj::Result<(Vec<u8>, Vec<u8>, T)> {
+        let mut orig_pf = PdfFile::open(orig_arc.as_slice().to_vec())?;
+        let meta = native_op(&mut orig_pf)?;
+        let new_orig = orig_pf.finish();
+        let new_pdf = if Arc::ptr_eq(orig_arc, &pdf_arc) || orig_arc.as_slice() == pdf_arc.as_slice() {
+            new_orig.clone()
+        } else {
+            let mut render_pf = PdfFile::open(pdf_arc.as_slice().to_vec())?;
+            let _ = native_op(&mut render_pf)?;
+            render_pf.finish()
+        };
+        Ok((new_pdf, new_orig, meta))
+    })();
+
+    match native_attempt {
+        Ok(res) => Ok(Some(res)),
+        Err(e) => {
+            eprintln!("[inkwell] Native incremental page op unavailable ({e}); falling back to PDFium");
+            let pdfium_guard = lock_or_recover(pdfium_mutex, "pdfium");
+            let pdfium = pdfium_guard
+                .as_ref()
+                .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
+            let (new_pdf, meta) = pdfium_op(pdfium, &pdf_arc)?;
+            Ok(Some((new_pdf.clone(), new_pdf, meta)))
+        }
+    }
+}
+
+pub(super) fn replay_insert_blank_page(
+    pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
+    bytes: &[u8],
+    index: usize,
+    width_pt: f64,
+    height_pt: f64,
+) -> Result<Vec<u8>, String> {
+    if let Ok(mut pf) = PdfFile::open(bytes.to_vec()) {
+        if pf.insert_blank_page(index, width_pt, height_pt).is_ok() {
+            return Ok(pf.finish());
+        }
+    }
+    let pdfium_guard = lock_or_recover(pdfium_mutex, "pdfium");
+    let pdfium = pdfium_guard
+        .as_ref()
+        .ok_or_else(|| "Crash recovery stopped at PageInserted: PDFium is unavailable.".to_string())?;
+    pdf_insert_blank_page(pdfium, bytes, index, width_pt, height_pt)
+}
+
+pub(super) fn replay_delete_page(
+    pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
+    bytes: &[u8],
+    index: usize,
+) -> Result<Vec<u8>, String> {
+    if let Ok(mut pf) = PdfFile::open(bytes.to_vec()) {
+        if pf.delete_page(index).is_ok() {
+            return Ok(pf.finish());
+        }
+    }
+    let pdfium_guard = lock_or_recover(pdfium_mutex, "pdfium");
+    let pdfium = pdfium_guard
+        .as_ref()
+        .ok_or_else(|| "Crash recovery stopped at PageDeleted: PDFium is unavailable.".to_string())?;
+    pdf_delete_page(pdfium, bytes, index)
+}
+
+pub(super) fn replay_duplicate_page(
+    pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
+    bytes: &[u8],
+    index: usize,
+) -> Result<(Vec<u8>, f64, f64), String> {
+    if let Ok(mut pf) = PdfFile::open(bytes.to_vec()) {
+        if let Ok((w, h)) = pf.duplicate_page(index) {
+            return Ok((pf.finish(), w, h));
+        }
+    }
+    let pdfium_guard = lock_or_recover(pdfium_mutex, "pdfium");
+    let pdfium = pdfium_guard
+        .as_ref()
+        .ok_or_else(|| "Crash recovery stopped at PageDuplicated: PDFium is unavailable.".to_string())?;
+    pdf_duplicate_page(pdfium, bytes, index)
+}
+
+pub(super) fn replay_reorder_page(
+    pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
+    bytes: &[u8],
+    from_index: usize,
+    to_index: usize,
+) -> Result<Vec<u8>, String> {
+    if let Ok(mut pf) = PdfFile::open(bytes.to_vec()) {
+        if pf.reorder_pages(from_index, to_index).is_ok() {
+            return Ok(pf.finish());
+        }
+    }
+    let pdfium_guard = lock_or_recover(pdfium_mutex, "pdfium");
+    let pdfium = pdfium_guard
+        .as_ref()
+        .ok_or_else(|| "Crash recovery stopped at PageReordered: PDFium is unavailable.".to_string())?;
+    pdf_reorder_page(pdfium, bytes, from_index, to_index)
+}
+
+pub(super) fn replay_rotate_page(
+    pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
+    bytes: &[u8],
+    index: usize,
+    clockwise: bool,
+) -> Result<(Vec<u8>, f64, f64), String> {
+    if let Ok(mut pf) = PdfFile::open(bytes.to_vec()) {
+        if let Ok((orig_w, orig_h)) = pf.rotate_page(index, clockwise) {
+            return Ok((pf.finish(), orig_w, orig_h));
+        }
+    }
+    let pdfium_guard = lock_or_recover(pdfium_mutex, "pdfium");
+    let pdfium = pdfium_guard
+        .as_ref()
+        .ok_or_else(|| "Crash recovery stopped at PageRotated: PDFium is unavailable.".to_string())?;
+    pdf_rotate_page(pdfium, bytes, index, clockwise)
+}
+
 /// Append or insert an infinite canvas page (Plan 097 / Wave 0). Its content
 /// is tiled into ordinary pages when the document is saved.
 pub(crate) fn add_canvas_page_inner(
@@ -259,26 +390,25 @@ fn insert_blank_page_blocking(
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     validate_dimensions(width_pt, height_pt)?;
 
-    // 1. Run fallible PDFium operation first
-    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
-    let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard
-            .as_ref()
-            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
-        Some(pdf_insert_blank_page(pdfium, &bytes, index, width_pt, height_pt)?)
-    } else {
-        None
-    };
+    // 1. Run fallible incremental native / PDFium operation first
+    let orig_bytes_opt = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes").clone();
+    let pdf_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+    let maybe_new_bytes = try_native_page_op(
+        orig_bytes_opt,
+        pdf_bytes_opt,
+        &state.pdfium,
+        |pf| pf.insert_blank_page(index, width_pt, height_pt),
+        |pdfium, bytes| pdf_insert_blank_page(pdfium, bytes, index, width_pt, height_pt).map(|b| (b, ())),
+    )?;
 
-    // 2. Only mutate doc state after PDFium succeeds
+    // 2. Only mutate doc state after page operation succeeds
     let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     doc.insert_sheet(index);
 
-    if let Some(new_bytes) = maybe_new_bytes {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
+    if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
     }
 
     state.clear_page_caches();
@@ -345,16 +475,15 @@ fn delete_page_blocking(state: &AppState, index: usize, seq: u64) -> Result<bool
         }
     }
 
-    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
-    let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard
-            .as_ref()
-            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
-        Some(pdf_delete_page(pdfium, &bytes, index)?)
-    } else {
-        None
-    };
+    let orig_bytes_opt = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes").clone();
+    let pdf_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+    let maybe_new_bytes = try_native_page_op(
+        orig_bytes_opt,
+        pdf_bytes_opt,
+        &state.pdfium,
+        |pf| pf.delete_page(index),
+        |pdfium, bytes| pdf_delete_page(pdfium, bytes, index).map(|b| (b, ())),
+    )?;
 
     let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -362,9 +491,9 @@ fn delete_page_blocking(state: &AppState, index: usize, seq: u64) -> Result<bool
         return Err(format!("Cannot delete page {index} (page out of bounds or only remaining page)"));
     }
 
-    if let Some(new_bytes) = maybe_new_bytes {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
+    if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
     }
 
     state.clear_page_caches();
@@ -415,19 +544,18 @@ fn duplicate_page_blocking(state: &AppState, index: usize, seq: u64) -> Result<P
     let mut out_w = 595.0;
     let mut out_h = 842.0;
 
-    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
-    let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard
-            .as_ref()
-            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
-        let (new_bytes, w, h) = pdf_duplicate_page(pdfium, &bytes, index)?;
-        out_w = w;
-        out_h = h;
-        Some(new_bytes)
-    } else {
-        None
-    };
+    let orig_bytes_opt = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes").clone();
+    let pdf_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+    let maybe_new_bytes = try_native_page_op(
+        orig_bytes_opt,
+        pdf_bytes_opt,
+        &state.pdfium,
+        |pf| pf.duplicate_page(index),
+        |pdfium, bytes| {
+            let (b, w, h) = pdf_duplicate_page(pdfium, bytes, index)?;
+            Ok((b, (w, h)))
+        },
+    )?;
 
     let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -439,9 +567,11 @@ fn duplicate_page_blocking(state: &AppState, index: usize, seq: u64) -> Result<P
     let cloned_template = doc.sheets.get(target_idx).and_then(|s| s.template.clone());
     drop(doc_guard);
 
-    if let Some(new_bytes) = maybe_new_bytes {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
+    if let Some((new_pdf, new_orig, (w, h))) = maybe_new_bytes {
+        out_w = w;
+        out_h = h;
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
     }
 
     state.clear_page_caches();
@@ -520,26 +650,27 @@ fn rotate_page_blocking(
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+    let orig_bytes_opt = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes").clone();
+    let pdf_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
     let mut orig_w = 595.0;
     let mut orig_h = 842.0;
 
-    let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard
-            .as_ref()
-            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
-        let (new_bytes, w, h) = pdf_rotate_page(pdfium, &bytes, index, clockwise)?;
+    let maybe_new_bytes = try_native_page_op(
+        orig_bytes_opt,
+        pdf_bytes_opt,
+        &state.pdfium,
+        |pf| pf.rotate_page(index, clockwise),
+        |pdfium, bytes| {
+            let (b, w, h) = pdf_rotate_page(pdfium, bytes, index, clockwise)?;
+            Ok((b, (w, h)))
+        },
+    )?;
+
+    if let Some((new_pdf, new_orig, (w, h))) = maybe_new_bytes {
         orig_w = w;
         orig_h = h;
-        Some(new_bytes)
-    } else {
-        None
-    };
-
-    if let Some(new_bytes) = maybe_new_bytes {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
     }
 
     let out_w = orig_h;
@@ -668,16 +799,15 @@ fn reorder_page_blocking(
         }
     }
 
-    let orig_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
-    let maybe_new_bytes = if let Some(bytes) = orig_bytes_opt {
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard
-            .as_ref()
-            .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
-        Some(pdf_reorder_page(pdfium, &bytes, from_index, to_index)?)
-    } else {
-        None
-    };
+    let orig_bytes_opt = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes").clone();
+    let pdf_bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+    let maybe_new_bytes = try_native_page_op(
+        orig_bytes_opt,
+        pdf_bytes_opt,
+        &state.pdfium,
+        |pf| pf.reorder_pages(from_index, to_index),
+        |pdfium, bytes| pdf_reorder_page(pdfium, bytes, from_index, to_index).map(|b| (b, ())),
+    )?;
 
     let mut doc_guard = lock_or_recover(&state.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -685,9 +815,9 @@ fn reorder_page_blocking(
         return Err("Page indices out of bounds".to_string());
     }
 
-    if let Some(new_bytes) = maybe_new_bytes {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_bytes.clone()));
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_bytes));
+    if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
+        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
+        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
     }
 
     state.clear_page_caches();
@@ -825,5 +955,33 @@ mod tests {
         for &(w, h) in &[(72.0, 72.0), (595.28, 841.89), (612.0, 792.0), (14400.0, 14400.0)] {
             assert!(validate_dimensions(w, h).is_ok(), "({w}, {h}) must be accepted");
         }
+    }
+
+    #[test]
+    fn native_page_ops_preserve_original_pdf_prefix_in_app_state() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        );
+        let orig = std::fs::read(fixture).expect("multi-page fixture");
+        let pf = PdfFile::open(orig.clone()).expect("open fixture");
+        let start_pages = pf.page_count();
+        drop(pf);
+
+        let state = AppState::default();
+        *state.doc.lock().unwrap() = Some(inkwell_core::doc::Document::for_pdf(start_pages));
+        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
+        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
+
+        insert_blank_page_blocking(&state, 1, 595.0, 842.0, 1).expect("native insert");
+        let after_insert = state.original_pdf_bytes.lock().unwrap().as_ref().unwrap().clone();
+        assert!(after_insert.starts_with(&orig), "insert must preserve original PDF bytes as prefix");
+
+        rotate_page_blocking(&state, 0, true, 2).expect("native rotate");
+        let after_rotate = state.original_pdf_bytes.lock().unwrap().as_ref().unwrap().clone();
+        assert!(after_rotate.starts_with(after_insert.as_slice()), "rotate must append incrementally");
+
+        let reopened = PdfFile::open(after_rotate.as_slice().to_vec()).expect("reopen");
+        assert_eq!(reopened.page_count(), start_pages + 1);
     }
 }
