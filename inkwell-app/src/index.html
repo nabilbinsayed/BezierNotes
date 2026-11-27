@@ -1030,11 +1030,17 @@
             <span class="toggle-slider"></span>
           </div>
         </label>
-        <button id="exportConfirmBtn" type="button" class="btn-secondary export-confirm-btn"
-                aria-label="Export copy with selected options">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>Export Copy…</span>
-        </button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+          <button id="exportConfirmBtn" type="button" class="btn-secondary export-confirm-btn"
+                  aria-label="Export copy with selected options">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Export Copy…</span>
+          </button>
+          <button id="btnExportOriginalPdf" type="button" class="btn-secondary" style="min-height: 44px; padding: 0 14px;"
+                  aria-label="Export Original PDF (Unannotated)">
+            <span>Export Original PDF…</span>
+          </button>
+        </div>
       </div>
 
       <!-- Option 1: Direct Save Document -->
@@ -1729,9 +1735,14 @@
 
         <!-- Tab 5: Shortcuts & About -->
         <div id="tabShortcuts" data-panel="tabShortcuts" class="settings-tab-panel hidden">
-          <div class="settings-tab-heading" style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="settings-tab-heading" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <span>Keyboard Shortcuts</span>
-            <button id="btnResetShortcuts" class="btn-secondary" style="font-size: 12px; padding: 4px 10px; min-height: 28px;">Reset to Defaults</button>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <button id="btnExportKeymap" type="button" class="btn-secondary" style="font-size: 12px; padding: 0 12px; min-height: 44px;">Export Keymap…</button>
+              <button id="btnImportKeymap" type="button" class="btn-secondary" style="font-size: 12px; padding: 0 12px; min-height: 44px;">Import Keymap…</button>
+              <input type="file" id="keymapFileInput" accept=".json,application/json" style="display:none;">
+              <button id="btnResetShortcuts" type="button" class="btn-secondary" style="font-size: 12px; padding: 0 12px; min-height: 44px;">Reset to Defaults</button>
+            </div>
           </div>
 
           <div id="shortcutsEditorContainer" class="settings-shortcuts-table-wrap">

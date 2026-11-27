@@ -102,6 +102,30 @@ window.addEventListener('DOMContentLoaded', async () => {
   presentation.initPresentation();
 
   registerCoreCommands();
+  commandsModule.commands.setPersistenceHook(overrides => {
+    if (ipc.getInvoke()) {
+      ipc.saveKeymap(overrides).catch(err => console.warn('[inkwell] saveKeymap failed:', err));
+    }
+  });
+  if (ipc.getInvoke()) {
+    ipc.loadKeymap().then(raw => {
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            commandsModule.commands.applyKeymapOverrides(parsed);
+          }
+        } catch (err) {
+          console.warn('[inkwell] Failed to parse disk keymap.json:', err);
+        }
+      } else {
+        const existing = commandsModule.commands.exportKeymapOverrides();
+        if (Object.keys(existing).length > 0) {
+          ipc.saveKeymap(existing).catch(() => {});
+        }
+      }
+    }).catch(err => console.warn('[inkwell] loadKeymap failed:', err));
+  }
   toolbar.initToolbar(_viewport);
   scrollbar.initDocScrollbar(_viewport);
   radialMenu.initRadialMenu();

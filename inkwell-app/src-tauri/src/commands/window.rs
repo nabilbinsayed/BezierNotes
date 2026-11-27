@@ -135,6 +135,58 @@ pub fn check_pdfium_status(state: State<AppState>) -> bool {
     state.pdfium.lock().map(|guard| guard.is_some()).unwrap_or(false)
 }
 
+fn keymap_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path().app_config_dir().ok().map(|d| d.join("keymap.json"))
+}
+
+pub(crate) fn load_keymap_from_path(path: &Path) -> Result<Option<String>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read keymap ({path:?}): {e}"))?;
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid keymap JSON ({path:?}): {e}"))?;
+    if !val.is_object() {
+        return Err("Keymap JSON must be an object".to_string());
+    }
+    Ok(Some(raw))
+}
+
+pub(crate) fn save_keymap_to_path(path: &Path, keymap_json: &str) -> Result<bool, String> {
+    let val: serde_json::Value = serde_json::from_str(keymap_json)
+        .map_err(|e| format!("Invalid keymap JSON: {e}"))?;
+    if !val.is_object() {
+        return Err("Keymap JSON must be an object".to_string());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config directory ({parent:?}): {e}"))?;
+    }
+    let pretty = serde_json::to_string_pretty(&val)
+        .map_err(|e| format!("Failed to serialize keymap JSON: {e}"))?;
+    atomic_write(path, pretty.as_bytes())
+        .map_err(|e| format!("Failed to write keymap ({path:?}): {e}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn load_keymap(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let Some(path) = keymap_path(&app) else {
+        return Ok(None);
+    };
+    load_keymap_from_path(&path)
+}
+
+#[tauri::command]
+pub async fn save_keymap(keymap_json: String, app: tauri::AppHandle) -> Result<bool, String> {
+    let Some(path) = keymap_path(&app) else {
+        return Ok(false);
+    };
+    save_keymap_to_path(&path, &keymap_json)
+}
+
 /// One tick of the autosave scheduler (Plan 090). The frontend reports what
 /// it knows; `FlushPolicy` (SPEC §5: 20 s pen idle, focus loss, 3 min
 /// ceiling) decides. Returns the reason to save now, or None.
@@ -165,5 +217,18 @@ mod autosave_tick_tests {
         assert_eq!(autosave_tick(true, 20.0, 30.0, false).as_deref(), Some("idle"));
         assert_eq!(autosave_tick(true, 1.0, 180.0, false).as_deref(), Some("interval"));
         assert_eq!(autosave_tick(true, 1.0, 1.0, true).as_deref(), Some("focus"));
+    }
+
+    #[test]
+    fn keymap_persists_and_validates_object_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/keymap.json");
+        assert_eq!(super::load_keymap_from_path(&path).unwrap(), None);
+        assert!(super::save_keymap_to_path(&path, "[]").is_err());
+
+        super::save_keymap_to_path(&path, r#"{"file.save":"Ctrl+Shift+S"}"#).unwrap();
+        let loaded = super::load_keymap_from_path(&path).unwrap().expect("keymap present");
+        let parsed: serde_json::Value = serde_json::from_str(&loaded).unwrap();
+        assert_eq!(parsed["file.save"], "Ctrl+Shift+S");
     }
 }

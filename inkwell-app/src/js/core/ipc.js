@@ -241,6 +241,19 @@ export async function exportPdfCustom({ selectedPages = null, flatten = false, s
   });
 }
 
+export async function exportOriginalPdfDialog() {
+  return await invokeTauri('export_original_pdf_dialog', {});
+}
+
+export async function loadKeymap() {
+  return await invokeTauri('load_keymap', {});
+}
+
+export async function saveKeymap(keymapObj) {
+  if (!getInvoke()) return false;
+  return await invokeTauri('save_keymap', { keymapJson: JSON.stringify(keymapObj || {}) });
+}
+
 /**
  * Ask the backend whether the open PDF's backing file changed on disk
  * (cloud sync, external editor, git checkout).

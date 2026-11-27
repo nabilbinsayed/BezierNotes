@@ -147,16 +147,10 @@ fn export_blocking(
     // Snapshot under short, non-nested locks so exporting never holds `doc` or
     // `original_pdf_bytes` across PDFium subset building or file writes, and
     // never mutates the live session `Document`.
-    let mut export_doc = state
-        .doc
-        .lock()
-        .map_err(|e| format!("Lock error: {e}"))?
+    let mut export_doc = lock_or_recover(&state.doc, "doc")
         .clone()
         .ok_or("No document open")?;
-    let original_bytes = state
-        .original_pdf_bytes
-        .lock()
-        .map_err(|e| format!("Lock error: {e}"))?
+    let original_bytes = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes")
         .clone()
         .ok_or("No original PDF loaded")?;
 
@@ -190,7 +184,7 @@ fn export_blocking(
     let (base_bytes, final_doc): (Vec<u8>, Document) = match subset {
         Some(pages) => {
             let (bytes, remapped) = {
-                let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
+                let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
                 let pdfium = pdfium_guard
                     .as_ref()
                     .ok_or("PDFium is unavailable, so a custom page range cannot be exported")?;
@@ -301,6 +295,75 @@ pub async fn export_pdf_custom_dialog(
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
         export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, selected_pages, flatten, app).await
+    } else {
+        Err("CANCELLED".to_string())
+    }
+}
+
+/// Export the unannotated original base PDF bytes (Plan 106 F10) without
+/// mutating the live editing session.
+fn export_original_blocking(state: &AppState, path: PathBuf) -> Result<String, String> {
+    let bytes = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes")
+        .clone()
+        .or_else(|| lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone())
+        .ok_or("No PDF loaded")?;
+    let base = inkwell_core::pdf::writable_base(bytes.as_slice());
+    if base.is_empty() {
+        return Err("Original PDF bytes are empty".to_string());
+    }
+    atomic_write(&path, base)
+        .map_err(|e| format!("Failed atomic export of original PDF to {:?}: {e}", path))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn export_original_pdf(
+    out_path_str: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let path = validate_export_path(&out_path_str)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        export_original_blocking(&state, path)
+    })
+    .await
+    .map_err(|e| format!("Original PDF export task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn export_original_pdf_dialog(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let default_name = {
+        let current = lock_or_recover(&state.pdf_path, "pdf_path").clone();
+        let base = current
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "InkWell".to_string());
+        format!("{base} (original).pdf")
+    };
+    let app = {
+        use tauri::Manager;
+        window.app_handle().clone()
+    };
+    let file_option = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .add_filter("PDF Document", &["pdf"])
+            .set_file_name(&default_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(path) = file_option {
+        let path_buf = path.into_path().map_err(|e| e.to_string())?;
+        let path_str = path_buf.to_string_lossy().to_string();
+        export_original_pdf(path_str, app).await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -603,5 +666,40 @@ mod export_pipeline_tests {
         let live_doc = live.as_ref().unwrap();
         assert_eq!(live_doc.stroke_count(), 0, "live session strokes must remain unmutated");
         assert!(live_doc.bookmarks.is_empty(), "live session bookmarks must remain unmutated");
+    }
+
+    #[test]
+    fn export_original_recovers_pre_annotation_bytes() {
+        let orig_bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/lecture.pdf"
+        ))
+        .expect("fixture");
+        let mut doc = Document::for_pdf(PdfFile::open(orig_bytes.clone()).unwrap().page_count());
+        let mut s = inkwell_core::Stroke::new(
+            0xABCDEF01,
+            inkwell_core::ToolKind::Pen,
+            [0.2, 0.3, 0.4],
+            inkwell_core::Brush::default(),
+        );
+        s.samples.push(inkwell_core::Sample::new(10.0, 20.0, 0.7, 0.0));
+        s.samples.push(inkwell_core::Sample::new(60.0, 40.0, 0.8, 10.0));
+        doc.push_stroke(0, s);
+
+        let mut pdf = PdfFile::open(orig_bytes.clone()).unwrap();
+        pdf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
+        let annotated = pdf.finish();
+        assert_ne!(annotated.len(), orig_bytes.len());
+
+        let state = AppState::default();
+        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated.clone()));
+        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
+
+        let dir = tempfile::tempdir().unwrap();
+        let out_path = dir.path().join("unannotated.pdf");
+        export_original_blocking(&state, out_path.clone()).expect("export_original_blocking");
+
+        let recovered = std::fs::read(&out_path).unwrap();
+        assert_eq!(recovered, orig_bytes, "exported original must match pre-annotation bytes byte-for-byte");
     }
 }

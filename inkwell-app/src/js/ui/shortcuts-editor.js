@@ -88,3 +88,34 @@ export function renderShortcutsEditor() {
     });
   });
 }
+
+export function exportKeymapJson() {
+  const payload = JSON.stringify(commandsModule.commands.exportKeymapOverrides(), null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'beziernotes-keymap.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast.showToast('Exported keymap to beziernotes-keymap.json', 'success');
+}
+
+export function importKeymapFromText(rawJson) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(rawJson || ''));
+  } catch (e) {
+    toast.showToast('Invalid keymap JSON file', 'error');
+    return false;
+  }
+  if (!commandsModule.commands.applyKeymapOverrides(parsed)) {
+    toast.showToast('Keymap file must be a JSON object of commandId -> shortcut', 'error');
+    return false;
+  }
+  renderShortcutsEditor();
+  toast.showToast('Imported keymap overrides', 'success');
+  return true;
+}

@@ -4784,6 +4784,29 @@ with sync_playwright() as pw:
       const printBtnExists = !!document.getElementById('btnDocInfoPrint');
       const clearedPrintContainer = document.querySelectorAll('#printSheetContainer .print-page-wrapper').length === 0;
 
+      // 7. Wave B (F10 Export Original + F6 Keymap Import/Export)
+      const origBtn = document.getElementById('btnExportOriginalPdf');
+      const expKeymapBtn = document.getElementById('btnExportKeymap');
+      const impKeymapBtn = document.getElementById('btnImportKeymap');
+      let origDialogCalled = 0;
+      const origStub = window.__TAURI__.core.invoke;
+      window.__TAURI__.core.invoke = async (cmd, args) => {
+        if (cmd === 'export_original_pdf_dialog') {
+          origDialogCalled++;
+          return '/tmp/original.pdf';
+        }
+        return origStub(cmd, args);
+      };
+      try {
+        await commands.execute('file.exportOriginal');
+      } finally {
+        window.__TAURI__.core.invoke = origStub;
+      }
+      const { importKeymapFromText } = await import('./js/ui/shortcuts-editor.js');
+      const keymapImported = importKeymapFromText(JSON.stringify({ 'file.save': 'Ctrl+Alt+S' }));
+      const reboundSave = commands.get('file.save')?.shortcut;
+      commands.resetKeybindings();
+
       // Reset clean single-page whiteboard state for T14
       localStorage.removeItem('inkwell.layoutMode');
       localStorage.removeItem('inkwell.tabletPaneLock');
@@ -4813,6 +4836,12 @@ with sync_playwright() as pw:
         printPageCount,
         printBtnExists,
         clearedPrintContainer,
+        origBtnExists: !!origBtn,
+        origDialogCalled,
+        expKeymapExists: !!expKeymapBtn,
+        impKeymapExists: !!impKeymapBtn,
+        keymapImported,
+        reboundSave,
       };
     })()""")
     check("F1 toast appears when ink strokes are recovered from /InkList without sidecar",
@@ -4837,6 +4866,11 @@ with sync_playwright() as pw:
     check("doc.print populates #printSheetContainer with rendered page canvases and invokes window.print",
           w4b_res["nativePrintCalled"] == 1 and w4b_res["printPageCount"] == 3
           and w4b_res["printBtnExists"] and w4b_res["clearedPrintContainer"],
+          f"res={w4b_res}")
+    check("Wave B: F10 Export Original PDF and F6 Import/Export Keymap work cleanly",
+          w4b_res["origBtnExists"] and w4b_res["origDialogCalled"] == 1
+          and w4b_res["expKeymapExists"] and w4b_res["impKeymapExists"]
+          and w4b_res["keymapImported"] and w4b_res["reboundSave"] == "Ctrl+Alt+S",
           f"res={w4b_res}")
 
     # -------------------------------------------------------------

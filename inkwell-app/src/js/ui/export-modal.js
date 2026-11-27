@@ -150,3 +150,26 @@ export async function exportWithSelectedOptions() {
   $('exportModal') && $('exportModal').classList.add('hidden');
   return exportPdfWithDialog({ selectedPages, flatten });
 }
+
+/** Export the original pre-annotation PDF bytes without mutating the live session. */
+export async function exportOriginalPdfWithDialog() {
+  $('exportModal') && $('exportModal').classList.add('hidden');
+  try {
+    state.isSaving = true;
+    toolbar.updateSaveStatusUI('saving');
+    const outPath = await ipc.exportOriginalPdfDialog();
+    toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+    if (outPath) {
+      toast.showToast('Original PDF exported successfully', 'success');
+      return true;
+    }
+    return false;
+  } catch (e) {
+    const msg = friendlyError(e);
+    if (msg && msg !== 'CANCELLED') toast.showToast('Export failed: ' + msg, 'error');
+    toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+    return false;
+  } finally {
+    state.isSaving = false;
+  }
+}

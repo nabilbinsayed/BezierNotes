@@ -8,6 +8,32 @@ class CommandRegistry {
     this._commands = new Map();
     this._defaultShortcuts = new Map();
     this._keymapOverrides = this.loadCustomKeybindings();
+    this._persistenceHook = null;
+  }
+
+  setPersistenceHook(fn) {
+    this._persistenceHook = typeof fn === 'function' ? fn : null;
+  }
+
+  exportKeymapOverrides() {
+    return { ...(this._keymapOverrides || {}) };
+  }
+
+  applyKeymapOverrides(map) {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+    const cleaned = {};
+    for (const [id, shortcut] of Object.entries(map)) {
+      if (typeof id === 'string' && (shortcut === null || typeof shortcut === 'string' || Array.isArray(shortcut))) {
+        cleaned[id] = shortcut;
+      }
+    }
+    this._keymapOverrides = cleaned;
+    for (const [id, cmd] of this._commands.entries()) {
+      const def = this._defaultShortcuts.get(id) || null;
+      cmd.shortcut = Object.prototype.hasOwnProperty.call(cleaned, id) ? cleaned[id] : def;
+    }
+    this.saveCustomKeybindings();
+    return true;
   }
 
   loadCustomKeybindings() {
@@ -27,6 +53,13 @@ class CommandRegistry {
       localStorage.setItem('inkwell.keymap', JSON.stringify(this._keymapOverrides || {}));
     } catch (e) {
       console.warn('[inkwell/commands] Failed to save inkwell.keymap:', e);
+    }
+    if (this._persistenceHook) {
+      try {
+        this._persistenceHook(this.exportKeymapOverrides());
+      } catch (e) {
+        console.warn('[inkwell/commands] Persistence hook failed:', e);
+      }
     }
   }
 
@@ -92,6 +125,13 @@ class CommandRegistry {
     for (const [id, cmd] of this._commands.entries()) {
       const def = this._defaultShortcuts.get(id) || null;
       cmd.shortcut = def;
+    }
+    if (this._persistenceHook) {
+      try {
+        this._persistenceHook({});
+      } catch (e) {
+        console.warn('[inkwell/commands] Persistence hook failed on reset:', e);
+      }
     }
   }
 

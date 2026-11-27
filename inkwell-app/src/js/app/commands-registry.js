@@ -33,7 +33,7 @@ import {
   recordRecentFile,
 } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
-import { exportPdfWithDialog, prepareAllImagesForSave } from '../ui/export-modal.js';
+import { exportOriginalPdfWithDialog, exportPdfWithDialog, prepareAllImagesForSave } from '../ui/export-modal.js';
 import { openInsertPageModal } from '../ui/insert-page-modal.js';
 import { cycleReadingMode } from '../ui/reading-mode.js';
 import { hideExternalChangeBanner } from '../ui/external-change.js';
@@ -180,6 +180,13 @@ export function registerCoreCommands() {
     // Non-destructive: writes a copy through the export pipeline, so the live
     // document path, base bytes, WAL and dirty flag are left untouched.
     execute: () => exportPdfWithDialog({ selectedPages: null, flatten: false }),
+  });
+
+  reg.register({
+    id: 'file.exportOriginal',
+    title: 'Export Original PDF (Unannotated)...',
+    category: 'File',
+    execute: () => exportOriginalPdfWithDialog(),
   });
 
   reg.register({

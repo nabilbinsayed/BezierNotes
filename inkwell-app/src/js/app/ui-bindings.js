@@ -32,14 +32,14 @@ import {
   showOpenProgress,
 } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
-import { exportWithSelectedOptions, refreshExportModal, syncExportCustomInputVisibility } from '../ui/export-modal.js';
+import { exportOriginalPdfWithDialog, exportWithSelectedOptions, refreshExportModal, syncExportCustomInputVisibility } from '../ui/export-modal.js';
 import { checkForExternalChanges, keepMineExternal, mergeExternal, reloadExternalPdf, saveCopyExternal } from '../ui/external-change.js';
 import { bindMergeUi } from '../ui/merge.js';
 import { initModalFocusTrap } from '../ui/focus-trap.js';
 import { closeInsertPageModal, openInsertPageModal } from '../ui/insert-page-modal.js';
 import { initLassoSelectionPopover } from '../ui/popovers.js';
 import { cycleReadingMode, setReadingMode } from '../ui/reading-mode.js';
-import { renderShortcutsEditor } from '../ui/shortcuts-editor.js';
+import { exportKeymapJson, importKeymapFromText, renderShortcutsEditor } from '../ui/shortcuts-editor.js';
 import { setAutosaveEnabled } from './autosave.js';
 
 export function bindAllUIEvents() {
@@ -81,6 +81,27 @@ export function bindAllUIEvents() {
     renderShortcutsEditor();
     toast.showToast('Shortcuts reset to defaults', 'info');
   });
+  $('btnExportKeymap') && $('btnExportKeymap').addEventListener('click', () => {
+    exportKeymapJson();
+  });
+  const keymapInput = $('keymapFileInput');
+  $('btnImportKeymap') && $('btnImportKeymap').addEventListener('click', () => {
+    if (keymapInput) {
+      keymapInput.value = '';
+      keymapInput.click();
+    }
+  });
+  if (keymapInput) {
+    keymapInput.addEventListener('change', async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        importKeymapFromText(await file.text());
+      } catch (err) {
+        toast.showToast('Failed to read keymap file', 'error');
+      }
+    });
+  }
 
   // File Open triggers
   $('btnHeaderOpen') && $('btnHeaderOpen').addEventListener('click', openFileTrigger);
@@ -481,6 +502,10 @@ export function bindAllUIEvents() {
   const exportConfirmBtn = $('exportConfirmBtn');
   if (exportConfirmBtn) {
     exportConfirmBtn.addEventListener('click', () => { exportWithSelectedOptions(); });
+  }
+  const exportOrigBtn = $('btnExportOriginalPdf');
+  if (exportOrigBtn) {
+    exportOrigBtn.addEventListener('click', () => { exportOriginalPdfWithDialog(); });
   }
   $('btnHeaderExport') && $('btnHeaderExport').addEventListener('click', refreshExportModal);
   const exportRangeInput = $('exportCustomRangeInput');

@@ -244,6 +244,8 @@ fn main() {
             commands::save::save_pdf_dialog,
             commands::export::export_pdf_custom,
             commands::export::export_pdf_custom_dialog,
+            commands::export::export_original_pdf,
+            commands::export::export_original_pdf_dialog,
             commands::ink::get_document_info,
             commands::pages::insert_blank_page,
             commands::text::search_pdf,
@@ -270,6 +272,8 @@ fn main() {
             commands::window::open_external_url,
             commands::window::check_pdfium_status,
             commands::window::autosave_tick,
+            commands::window::load_keymap,
+            commands::window::save_keymap,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Inkwell");

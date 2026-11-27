@@ -77,6 +77,15 @@ test('commands: register, execute, conflict reassignment, reset, and matching', 
   assert.equal(commands.get('test.alpha').shortcut, 'Ctrl+K');
   assert.equal(commands.get('test.beta').shortcut, 'Ctrl+J');
 
+  let persisted = null;
+  commands.setPersistenceHook((map) => { persisted = map; });
+  assert.equal(commands.applyKeymapOverrides({ 'test.alpha': 'Ctrl+Shift+A' }), true);
+  assert.equal(commands.get('test.alpha').shortcut, 'Ctrl+Shift+A');
+  assert.deepEqual(commands.exportKeymapOverrides(), { 'test.alpha': 'Ctrl+Shift+A' });
+  assert.deepEqual(persisted, { 'test.alpha': 'Ctrl+Shift+A' });
+  commands.setPersistenceHook(null);
+  commands.resetKeybindings();
+
   commands.unregister('test.alpha');
   commands.unregister('test.beta');
 });
