@@ -18,6 +18,30 @@
 - **Planned at**: commit `0a8d6d0`, 2026-11-16
 - **Depends on**: none. Plans 099–105 are the fixes that should land first.
 
+### Execution Status Summary
+
+| Item | Summary | Status |
+|---|---|---|
+| F1 | Recover editable ink from `/InkList` without sidecar | DONE |
+| F2 | Native incremental PDF page insert/delete/rotate/reorder/duplicate | DONE |
+| F3 | Open drag-and-dropped / OS files by path via Tauri | DONE |
+| F4 | Headless CLI (`info`, `validate`, `export`, `merge`) | DONE |
+| F5 | User-visible layers (drawer UI, visibility/lock, PDF sidecar) | DONE |
+| F6 | File-backed keymap JSON persistence + Export/Import | DONE |
+| F7 | Per-user pressure sensitivity gamma curve | DONE |
+| F8 | Normalized tablet area-to-pane mapping (`F8`) | DONE |
+| F9 | Finish window tabs | SUPERSEDED by B1 (single-document window) |
+| F10 | Export Original unannotated base PDF | DONE |
+| B1 | Dead tab UI & session code cleanup | DONE |
+| B2 | New whiteboard dirty-check modal guard | DONE |
+| B3 | Unified `journal-sync.js` + `0` dynamic imports in `core/` | DONE |
+| B4 | Poison-safe `lock_or_recover` + `spawn_blocking` PDFium calls | DONE |
+| B5 | JS unit tests (`node:test`), cargo-fuzz targets & CI wiring | DONE |
+| B6 | Release devtools feature gate, strict CSP (`no unsafe-inline`), updater signing gate | DONE |
+| B7 | Documentation sync (`PROJECT.md`, `SPEC.md`, `AGENTS.md`, `Plan 106`) | DONE |
+| B8 | Large-PDF profiling & optimizations | DEFERRED (benchmark-first) |
+| B9 | Core CLI device-id fallback (`hostname` + `/etc/hostname`) | PARTIAL (hostname fallback done) |
+
 ---
 
 ## Part A — Features: where the product can go next

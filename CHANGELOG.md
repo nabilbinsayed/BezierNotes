@@ -2,10 +2,49 @@
 
 All notable changes, generated from commit messages by `scripts/changelog.py`.
 
-## 0.3.0 (unreleased)
+## 0.4.0 (unreleased)
 
 ### Features
 
+- **wave-c:** add native incremental page edits (F2) and user-visible layers (F5) (3675bdf)
+- **wave-b:** add export-original (F10), headless CLI subcommands (F4), and file-backed keymap (F6) (c09f04f)
+- **wave4b:** add PDF links, text markup annotations, page layouts, print view, F1/F8, and OS packaging (bba2871)
+- **wave4a:** daily-driver chrome, recents, password PDFs, F3 drop paths, F7 gamma, and lasso Shift (241b5c8)
+- **wave2b:** virtualize thumbnails, fix annotation filter+search, drag region, popovers, radial menu, and responsive CSS (e26c5d4)
+- **wave2a:** fix outline tree, wheel/zoom viewport, split-view locking, high-zoom tiles, and search (0df4546)
+
+### Fixes
+
+- harden Wave 1B security, reload, WAL, autosave and export isolation (b549827)
+- **core,app:** fix two-dot filenames, compact trailer /ID, shape ghosts, and atomic_write (Plan 104) (54b6fc3)
+- **app:** isolate saves, tiles, and text loads across document switches and surface open errors (Plan 103) (6cf8c07)
+- **core,app:** harden PDF parser and IPC sheet bounds against hostile inputs (Plan 102) (c54f178)
+- **core,app:** repair torn WAL tails on open and surface journal failures visibly (Plan 101) (457df74)
+- **core,app:** make page operations crash-consistent in WAL replay and PDFium rotation (Plan 100) (b42a150)
+- **core,app:** lock unreadable or newer sidecars read-only to prevent silent ink loss (Plan 099) (ebc5eed)
+- **app:** triage Plan 093 tests, add canvas export & shape tools, fix split forms and canvas undo (2d156da)
+
+### Refactoring
+
+- **wave-a:** harden locks/CSP/devtools, clean dead tabs, unify journal sync, and add JS unit tests (72dab8b)
+
+### Documentation
+
+- **plans:** import Plans 099-106 from Fable's audit worktree (04ae65a)
+
+### CI
+
+- track Cargo.lock, pin PDFium with SHA-256, run app crate & boundary gates (Plan 105) (f7fa667)
+
+### Other
+
+- Wave 3: Fix inking caps/highlighter WAL/z-order, CropBox+Rotate transforms, evdev poll, tools, Dark Mode & Presentation (8b65c84)
+
+## 0.3.0
+
+### Features
+
+- **release:** v0.3.0 release engineering: versioning, updater, signing, crash log, first run (Plan 098) (8383665)
 - infinite canvas pages materialised as ordinary PDF pages (Plan 097) (b2a581e)
 - fill PDF form fields (text, checkbox, radio, choice) (Plan 096) (0a25c2c)
 - parametric vector shapes as native PDF annotations (Plan 095) (35b6c7e)
@@ -29,6 +68,9 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 ### Fixes
 
+- **release:** the built binary is beziernotes, not inkwell-app (0a8d6d0)
+- **release:** drop the Linux-only tauri CLI package from devDependencies (7ba7564)
+- **release:** build outputs live in the root workspace target; pass tauri overrides as a file (327292c)
 - **build_omarchy:** install full icon set (512x512, scalable SVG) and update icon cache (e5fcb71)
 - **pdf:** enforce back-to-front annotation layering order so template backgrounds do not occlude ink (c036ee8)
 - **launcher:** resolve release and debug binaries across workspace targets (e602c28)

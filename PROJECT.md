@@ -6,20 +6,20 @@ Product name: BezierNotes (crate/folder names keep the `inkwell` prefix)
 InkWell is a high-performance, low-latency, PDF-native annotator and digital ink workspace.
 The architecture is partitioned into:
 1. **Core Rust Workspace (`inkwell/crates/`)**:
-   - `inkwell-core`: Document model, ink math (One-Euro filter, Streamline, RDP simplification, ribbon outline generation), Write-Ahead Log engine (`wal.rs`), spatial AABB bounding box indexing (`spatial.rs`), tile cache (`tiles.rs`), and binary `IWSC` codec.
-   - `inkwell-pdf`: Low-level PDF parser (`pdf.rs`), object structure (`pdfobj.rs`), PDFium dynamic normalisation engine (`pdfium.rs`, `text.rs`).
+   - `inkwell-core`: Document model (`doc.rs`), ink math (One-Euro filter, Streamline, RDP simplification, ribbon outline generation, `ink.rs`), Write-Ahead Log engine (`wal.rs`), spatial AABB indexing (`spatial.rs`), tile cache (`tiles.rs`), binary `IWSC` codec (`codec.rs`), byte-level PDF parser & xref/object-stream incremental writer (`pdf.rs`, `pdfobj.rs`, `xref.rs`), CRDT merge (`merge.rs`), AcroForm parser/filler (`forms.rs`), parametric shapes (`shape.rs`), and text-note glyph shaping (`text_shape.rs`).
+   - `inkwell-pdf`: PDFium integration, repair normalisation (`normalise.rs`), outline extraction (`outline.rs`), tile rasteriser (`rasterizer.rs`), and text/link extraction & search (`text.rs`).
 2. **Desktop Application Host (`inkwell-app/`)**:
    - `src-tauri/`: Tauri v2 IPC commands (`commands/`, one module per area), application state (`state.rs`), Linux evdev stylus thread (`stylus_linux.rs`), and entry point (`main.rs`).
    - `src/`: Web frontend UI:
      - `index.html`, `styles.css`
-     - `js/core/`: `state.js`, `document.js`, `ipc.js`, `commands.js`
+     - `js/core/`: `state.js`, `document.js`, `ipc.js`, `commands.js`, `history.js`, `clipboard.js`, `shapes-model.js`
      - `js/tools/`: `tool-manager.js`, `pen.js`, `eraser.js`, `lasso.js`, `shapes.js`, `text.js`, `laser.js`
      - `js/render/`: `compositor.js`, `tiles.js`, `overlays.js`, `templates.js`, `ink.js`
-     - `js/ui/`: `radial-menu.js`, `command-palette.js`, `context-menu.js`, `toast.js`, `dialogs.js`
-     - `js/workspace/`: `viewport.js`, `text-selection.js`, `search.js`, `outline.js`, `thumbnails.js`, `tabs.js`
+     - `js/ui/`: `toolbar.js`, `drawers.js`, `command-palette.js`, `context-menu.js`, `toast.js`, `export-modal.js`, `shortcuts-editor.js`, `signature.js`, `merge.js`, `external-change.js`, `reading-mode.js`, `layout-controls.js`, `welcome.js`
+     - `js/workspace/`: `viewport.js`, `text-selection.js`, `search.js`, `outline.js`, `thumbnails.js`, `bookmarks.js`, `annotations.js`, `forms.js`, `navigation.js`
      - `js/main.js`: Startup coordination only.
-     - `js/app/`: `commands-registry.js`, `ui-bindings.js`, `document-loading.js`, `viewport-ref.js`
-     - `js/input/`: `pointer-router.js` (pointer/pen/touch routing, panning), `keyboard.js` (shortcuts, spring keys)
+     - `js/app/`: `commands-registry.js`, `ui-bindings.js`, `document-loading.js`, `journal-sync.js`, `viewport-ref.js`, `updates.js`
+     - `js/input/`: `pointer-router.js` (pointer/pen/touch routing, panning, tablet pane mapping), `keyboard.js` (shortcuts, spring keys)
 
 ## Feature Inventory
 | # | Feature | Description | Milestone | Source |
@@ -40,7 +40,7 @@ The architecture is partitioned into:
 | F14 | Glassmorphic Toast & Focus Rings | Polished glassmorphic notifications, accessible `:focus-visible` rings, and zero UI regressions | M2 | Survey |
 | F15 | 60+ FPS Rendering & Inking Pipeline | Triple-canvas pipeline (`tiles`, `dry`, `wet`), Path2D caching, AABB viewport culling, One-Euro filtering | M2 | Survey |
 | F16 | Smoke Test Suite Expansion | Comprehensive test cases in `test_app_smoke.py` covering Spacebar toggle/pan, text selection, and context menu | M3 | Survey |
-| F17 | Rust Workspace Test Suite Verification | Full verification of 72 unit/integration tests with zero failures/panics | M3 | Survey |
+| F17 | Rust Workspace Test Suite Verification | Full verification of workspace unit/integration tests (`202` + `1` doc-test in `inkwell/`, `74` in `inkwell-app`) with zero failures/panics | M3, M8 | Survey |
 | F18 | Clippy & Static Analysis Cleanliness | Zero compiler warnings and clean static analysis across all crates | M3 | Survey |
 | F19 | Annotation Review Drawer | Page-grouped, filterable, searchable audit of all annotations with jump-to-selection, undoable delete and Markdown summary export | M4 | Plan 077 |
 | F20 | Signature & Stamp Studio | Draw/type signatures and eight professional stamp presets inserted as native PDF images with local recents | M4 | Plan 077 |
@@ -64,6 +64,7 @@ The architecture is partitioned into:
 | F38 | AcroForm Field Filling | Interactive text, checkbox, radio & choice field overlays across single and split views, persisted to PDF | M7 | Plan 096 |
 | F39 | Infinite Canvas Sheets | Unbounded dotted/ruled canvas sheets with undo/redo, page-subset export & PDF materialisation on save | M7 | Plan 097 |
 | F40 | Release Engineering & Diagnostics | Cross-platform bundles, diagnostics log export, auto-updater plumbing & first-run cards | M7 | Plan 098 |
+| F41 | Recovery, CLI, Layers & v0.4.0 Hardening | `/InkList` fallback recovery (F1), native incremental page edits (F2), dropped-file paths (F3), headless CLI subcommands (F4), user-visible layers (F5), file-backed keymap JSON (F6), pressure gamma curve (F7), pane-locked tablet mapping (F8), Export Original PDF (F10), lock/CSP/boundary hardening & doc sync (B1–B7) | M8 | Plans 099–106 |
 
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
@@ -75,6 +76,7 @@ The architecture is partitioned into:
 | M5 | Instant Document Loading | Profiled and removed PDF open-path stalls; first page + adjacent-page prefetch (F24) | M1-M4 | DONE |
 | M6 | Extreme Smoothness & Evolution | Non-blocking compositor with offscreen dry cache, incremental wet-stroke chunking, zero-copy tile/text pipeline, AABB hit-testing, hold-to-snap shapes, partial vector eraser, smart PDF export and an external-change guard (F25-F32) | M1-M5 | DONE |
 | M7 | Format Integrity, Multi-Device Merge & v1.0 | Wave 087–098 (see `plans/README.md`): conformance harness, native xref-stream saves with bounded growth, Unicode text notes, decomposition, spec autosave, CRDT sidecar and conflict-copy merge, latency gate, v1.0 release, parametric shapes, AcroForms, infinite canvas (F33-F40) | M1-M6 | DONE (087–098) |
+| M8 | Recovery, Hardening & v0.4.0 Release | Waves 099–105, 1B–4B & Plan 106 (F1–F8, F10, B1–B7): `/InkList` ink recovery, native incremental page ops, headless CLI, user-visible layers, file-backed keymap, pressure gamma, normalized tablet mapping, Export Original PDF, boundary/lock/CSP hardening & doc sync (F41) | M1-M7 | DONE |
 
 ## Interface Contracts
 ### `toolManager` ↔ `state`
