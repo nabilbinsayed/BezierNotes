@@ -24,6 +24,10 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 - **core,app:** lock unreadable or newer sidecars read-only to prevent silent ink loss (Plan 099) (ebc5eed)
 - **app:** triage Plan 093 tests, add canvas export & shape tools, fix split forms and canvas undo (2d156da)
 
+### Performance
+
+- **wave-e:** fix stylus thread lifecycle, O(1) commitStroke lookup, and tombstone commutativity (ebd1282)
+
 ### Refactoring
 
 - **wave-a:** harden locks/CSP/devtools, clean dead tabs, unify journal sync, and add JS unit tests (72dab8b)
@@ -31,6 +35,10 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 ### Documentation
 
 - **plans:** import Plans 099-106 from Fable's audit worktree (04ae65a)
+
+### Maintenance
+
+- **release:** sync docs and bump version to 0.4.0 (d327a24)
 
 ### CI
 
