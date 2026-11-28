@@ -40,7 +40,7 @@ The architecture is partitioned into:
 | F14 | Glassmorphic Toast & Focus Rings | Polished glassmorphic notifications, accessible `:focus-visible` rings, and zero UI regressions | M2 | Survey |
 | F15 | 60+ FPS Rendering & Inking Pipeline | Triple-canvas pipeline (`tiles`, `dry`, `wet`), Path2D caching, AABB viewport culling, One-Euro filtering | M2 | Survey |
 | F16 | Smoke Test Suite Expansion | Comprehensive test cases in `test_app_smoke.py` covering Spacebar toggle/pan, text selection, and context menu | M3 | Survey |
-| F17 | Rust Workspace Test Suite Verification | Full verification of workspace unit/integration tests (`202` + `1` doc-test in `inkwell/`, `74` in `inkwell-app`) with zero failures/panics | M3, M8 | Survey |
+| F17 | Rust Workspace Test Suite Verification | Full verification of workspace unit/integration tests (`203` + `1` doc-test in `inkwell/`, `74` in `inkwell-app`) with zero failures/panics | M3, M8 | Survey |
 | F18 | Clippy & Static Analysis Cleanliness | Zero compiler warnings and clean static analysis across all crates | M3 | Survey |
 | F19 | Annotation Review Drawer | Page-grouped, filterable, searchable audit of all annotations with jump-to-selection, undoable delete and Markdown summary export | M4 | Plan 077 |
 | F20 | Signature & Stamp Studio | Draw/type signatures and eight professional stamp presets inserted as native PDF images with local recents | M4 | Plan 077 |

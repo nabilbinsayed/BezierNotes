@@ -201,11 +201,11 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
     let va = collect(ours, Side::Ours)?;
     let vb = collect(theirs, Side::Theirs)?;
 
-    // newest tombstone per id
+    // newest tombstone per id (break equal-clock ties deterministically by unix_s for commutativity)
     let mut tombs: BTreeMap<ObjectId, Tombstone> = ours.tombstones.clone();
     for (id, t) in &theirs.tombstones {
         let e = tombs.entry(id.clone()).or_insert(*t);
-        if t.clock > e.clock {
+        if (t.clock, t.unix_s) > (e.clock, e.unix_s) {
             *e = *t;
         }
     }

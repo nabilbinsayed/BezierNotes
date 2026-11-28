@@ -135,6 +135,9 @@ pub struct AppState {
     pub close_prompt_open: std::sync::atomic::AtomicBool,
     /// Latest window size/position observed during the session; flushed on close.
     pub window_geometry: Mutex<Option<WindowGeometry>>,
+    /// Stop flag for the active Linux evdev stylus worker thread, so closing or
+    /// restarting stops the previous worker cleanly (B8).
+    pub stylus_stop: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -210,11 +213,20 @@ impl Default for AppState {
             journal_alarm: Arc::new(JournalAlarm::default()),
             close_prompt_open: std::sync::atomic::AtomicBool::new(false),
             window_geometry: Mutex::new(None),
+            stylus_stop: Mutex::new(None),
         }
     }
 }
 
 impl AppState {
+    /// Signal any running Linux stylus worker thread to exit cleanly.
+    pub fn stop_stylus_stream(&self) {
+        if let Ok(mut g) = self.stylus_stop.lock() {
+            if let Some(flag) = g.take() {
+                flag.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+    }
     /// Flush and close the active WAL worker (if any), waiting up to `timeout`
     /// for its file handle to be dropped.
     pub fn close_wal_and_wait(&self, timeout: std::time::Duration) {

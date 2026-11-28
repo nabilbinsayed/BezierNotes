@@ -407,4 +407,21 @@ fn copies_of_different_pdfs_are_refused() {
     assert!(matches!(merge::merge_files(&a, &b, &dev(1), 0), Err(MergeError::DifferentBase)));
 }
 
+#[test]
+fn equal_clock_tombstones_merge_commutatively_by_unix_s() {
+    use inkwell_core::clock::{Clock, Tombstone};
+    let mut a = base();
+    let mut b = base();
+    let id = ObjectId::Text("shared".into());
+    let clock = Clock { lamport: 42, device: dev(10).id };
+    a.tombstones.insert(id.clone(), Tombstone { clock, unix_s: 100 });
+    b.tombstones.insert(id.clone(), Tombstone { clock, unix_s: 250 });
+
+    let ab = merge::merge(&a, &b).unwrap().doc;
+    let ba = merge::merge(&b, &a).unwrap().doc;
+    assert_eq!(ab.tombstones.get(&id).map(|t| t.unix_s), Some(250));
+    assert_eq!(ba.tombstones.get(&id).map(|t| t.unix_s), Some(250));
+    assert_eq!(ab.tombstones, ba.tombstones);
+}
+
 

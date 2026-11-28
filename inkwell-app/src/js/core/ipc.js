@@ -345,17 +345,16 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
   // Shapes ride in the stroke list (Plan 095). Every path that commits a
   // stroke (create, transform, erase, undo, paste) commits a shape through
   // here too; journal it as the shape it is.
-  if (clientId !== null) {
-    const live = (state.strokes || []).find(s => String(s.id) === String(clientId));
-    if (isShape(live)) {
-      const shape = toBackendShape({ ...live, sheet: sheet || 0, rgb: rgb || live.rgb, base_width: baseWidth || live.base_width, points: points || live.points });
-      await journalShapeMutation('upsert', shape);
-      return String(clientId);
-    }
-  }
-  const liveStroke = clientId !== null
-    ? (state.strokes || []).find(s => String(s.id) === String(clientId))
+  const idKey = clientId !== null ? String(clientId) : null;
+  const cachedStroke = idKey !== null
+    ? (state._strokesById?.get(idKey) || (state.strokes || []).find(s => String(s.id) === idKey))
     : null;
+  if (cachedStroke && isShape(cachedStroke)) {
+    const shape = toBackendShape({ ...cachedStroke, sheet: sheet || 0, rgb: rgb || cachedStroke.rgb, base_width: baseWidth || cachedStroke.base_width, points: points || cachedStroke.points });
+    await journalShapeMutation('upsert', shape);
+    return idKey;
+  }
+  const liveStroke = cachedStroke;
   const resolvedGamma = gamma != null
     ? gamma
     : (liveStroke && liveStroke.gamma != null

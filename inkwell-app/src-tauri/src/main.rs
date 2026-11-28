@@ -207,6 +207,7 @@ fn main() {
                             });
                     } else {
                         commands::persist_window_geometry(window.app_handle(), app_state.inner());
+                        app_state.stop_stylus_stream();
                         app_state.close_wal_and_wait(std::time::Duration::from_millis(500));
                         window.app_handle().exit(0);
                     }
@@ -288,6 +289,7 @@ fn quit_without_saving(window: &tauri::Window) {
     use tauri::Manager;
     let state = window.state::<AppState>();
     commands::persist_window_geometry(window.app_handle(), state.inner());
+    state.stop_stylus_stream();
     if let Ok(mut g) = state.wal.lock() {
         if let Some(tx) = g.take() {
             let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);

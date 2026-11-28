@@ -36,7 +36,10 @@ function notifyMutation(type, payload) {
 
 export function rebuildStrokesBySheet() {
   const map = new Map();
+  const byId = new Map();
   for (const s of state.strokes || []) {
+    if (!s) continue;
+    if (s.id != null) byId.set(String(s.id), s);
     if (!s.deleted) {
       const sheet = s.sheet || 0;
       if (!map.has(sheet)) map.set(sheet, []);
@@ -44,6 +47,7 @@ export function rebuildStrokesBySheet() {
     }
   }
   state._strokesBySheet = map;
+  state._strokesById = byId;
 }
 
 export function getStrokesForSheet(sheetIndex) {
@@ -64,6 +68,9 @@ export function addStroke(stroke, { recordHistory = true } = {}) {
   const sheet = stroke.sheet || 0;
   if (!state._strokesBySheet.has(sheet)) state._strokesBySheet.set(sheet, []);
   state._strokesBySheet.get(sheet).push(stroke);
+
+  if (!state._strokesById) state._strokesById = new Map();
+  if (stroke.id != null) state._strokesById.set(String(stroke.id), stroke);
 
   if (recordHistory) {
     history.pushTransaction({

@@ -39,8 +39,8 @@
 | B5 | JS unit tests (`node:test`), cargo-fuzz targets & CI wiring | DONE |
 | B6 | Release devtools feature gate, strict CSP (`no unsafe-inline`), updater signing gate | DONE |
 | B7 | Documentation sync (`PROJECT.md`, `SPEC.md`, `AGENTS.md`, `Plan 106`) | DONE |
-| B8 | Large-PDF profiling & optimizations | DEFERRED (benchmark-first) |
-| B9 | Core CLI device-id fallback (`hostname` + `/etc/hostname`) | PARTIAL (hostname fallback done) |
+| B8 | Large-PDF profiling & quick wins (`stylus_stop`, O(1) `commitStroke` lookup) | PARTIAL (quick wins landed; deep profiling deferred) |
+| B9 | Core CLI device-id fallback & commutative tombstone merge | DONE |
 
 ---
 

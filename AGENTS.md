@@ -30,7 +30,7 @@ Read this before making changes to the InkWell codebase.
 |---|---|---|
 | Desktop App Smoke Test | `cd inkwell-app; py -3 test_app_smoke.py` | exit 0, all 240 checks pass |
 | Frontend JS Unit Tests | `node --test inkwell-app/tests/*.test.mjs` | exit 0, all 5 tests pass |
-| Rust Workspace Tests | `cd inkwell; cargo test --workspace -- --test-threads=1` | exit 0, all 202 tests (+ 1 doc-test) pass (incl. Plan 087 conformance, golden, round-trip property and render-diff suites, Plan 091 `sync_meta` with the pre-091 fixtures in `inkwell/fixtures/v1/`, Plan 092 `merge_prop`, F4 CLI, and F2/F5 core tests) |
+| Rust Workspace Tests | `cd inkwell; cargo test --workspace -- --test-threads=1` | exit 0, all 203 tests (+ 1 doc-test) pass (incl. Plan 087 conformance, golden, round-trip property and render-diff suites, Plan 091 `sync_meta` with the pre-091 fixtures in `inkwell/fixtures/v1/`, Plan 092 `merge_prop`, F4 CLI, F2/F5 core tests, and B9 tombstone commutativity) |
 | Rust Clippy | `cd inkwell; cargo clippy --all-targets -- -D warnings` | zero warnings |
 | App Crate Tests & Clippy | `cargo test -p inkwell-app; cargo clippy -p inkwell-app --all-targets -- -D warnings` (repo root) | 74 tests pass; zero warnings |
 | PDF Conformance (strict) | `cd inkwell; BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff` | exit 0; needs `qpdf`, `gs`, PDFium. Known defects live in `KNOWN_FAILURES` (a ratchet: delete an entry when its fix lands; empty since Plan 088) |

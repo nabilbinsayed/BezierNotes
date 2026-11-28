@@ -5,8 +5,13 @@ use super::*;
 #[tauri::command]
 pub async fn start_stylus_stream(
     channel: tauri::ipc::Channel<crate::stylus_linux::StylusMessage>,
+    state: State<'_, AppState>,
 ) -> Result<(), String> {
+    state.stop_stylus_stream();
     let is_running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    if let Ok(mut g) = state.stylus_stop.lock() {
+        *g = Some(is_running.clone());
+    }
     crate::stylus_linux::spawn_stylus_worker(channel, is_running);
     Ok(())
 }
@@ -14,6 +19,7 @@ pub async fn start_stylus_stream(
 #[tauri::command]
 pub async fn force_close_window(app_handle: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     persist_window_geometry(&app_handle, state.inner());
+    state.stop_stylus_stream();
     state.close_wal_and_wait(std::time::Duration::from_millis(500));
     app_handle.exit(0);
     Ok(())
