@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 
 // Minimal DOM/browser shims for pure core module testing in Node.
 const _ls = new Map();
-globalThis.localStorage = {
+globalThis.localStorage = /** @type {any} */ ({
   getItem: (k) => (_ls.has(k) ? _ls.get(k) : null),
   setItem: (k, v) => _ls.set(k, String(v)),
   removeItem: (k) => _ls.delete(k),
   clear: () => _ls.clear(),
-};
-globalThis.window = globalThis;
+});
+globalThis.window = /** @type {any} */ (globalThis);
 
 const { state } = await import('../src/js/core/state.js');
 const history = await import('../src/js/core/history.js');

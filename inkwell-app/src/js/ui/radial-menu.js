@@ -53,7 +53,7 @@ export function initRadialMenu() {
   });
 
   window.addEventListener('pointerdown', e => {
-    if (menu && !menu.contains(e.target) && !menu.classList.contains('hidden')) {
+    if (menu && !menu.contains(/** @type {Node | null} */ (e.target)) && !menu.classList.contains('hidden')) {
       hideRadialMenu();
     }
   });

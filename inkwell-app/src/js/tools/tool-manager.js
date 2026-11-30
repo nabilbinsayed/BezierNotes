@@ -598,10 +598,11 @@ export function setShapeKind(kind) {
 }
 
 export function handleSpaceKeyDown(e) {
-  const isTyping = typeof document !== 'undefined' && document.activeElement && (
-    document.activeElement.tagName === 'INPUT' ||
-    document.activeElement.tagName === 'TEXTAREA' ||
-    document.activeElement.isContentEditable
+  const activeEl = typeof document !== 'undefined' ? /** @type {HTMLElement | null} */ (document.activeElement) : null;
+  const isTyping = activeEl && (
+    activeEl.tagName === 'INPUT' ||
+    activeEl.tagName === 'TEXTAREA' ||
+    activeEl.isContentEditable
   );
   if (isTyping) return;
   if (state.isSpacePressed) {

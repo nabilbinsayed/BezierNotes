@@ -19,6 +19,7 @@ import * as toast from './toast.js';
 import * as commandsModule from '../core/commands.js';
 import * as shapesModel from '../core/shapes-model.js';
 import * as forms from '../workspace/forms.js';
+import { scheduleRedrawAll } from '../render/compositor.js';
 
 /** Incoming ink stays highlighted this long after a merge. */
 export const HIGHLIGHT_MS = 2000;
@@ -214,7 +215,7 @@ function overrides() {
   const takeTheirs = [];
   if (!_pending) return { takeOurs, takeTheirs };
   for (const c of _pending.preview.conflicts.filter(c => c.kind === 'note')) {
-    const picked = document.querySelector(`input[name="merge-${CSS.escape(c.id)}"]:checked`);
+    const picked = /** @type {HTMLInputElement | null} */ (document.querySelector(`input[name="merge-${CSS.escape(c.id)}"]:checked`));
     const side = picked ? picked.value : c.winner;
     if (side === c.winner) continue;
     (side === 'ours' ? takeOurs : takeTheirs).push(c.id);
@@ -263,10 +264,10 @@ export async function applyPendingMerge() {
 function highlightIncoming(ids) {
   if (!ids.length) return;
   state.mergeHighlight = { ids: new Set(ids.map(String)), until: Date.now() + HIGHLIGHT_MS };
-  window.scheduleRedrawAll && window.scheduleRedrawAll();
+  scheduleRedrawAll();
   setTimeout(() => {
     state.mergeHighlight = null;
-    window.scheduleRedrawAll && window.scheduleRedrawAll();
+    scheduleRedrawAll();
   }, HIGHLIGHT_MS);
 }
 

@@ -3,7 +3,7 @@
  * Handles page jumps, fit-to-width/panes, and breadcrumb navigation history.
  * ========================================================================== */
 
-import { state, emit } from '../core/state.js';
+import { state, emit, emitZoomChanged } from '../core/state.js';
 import * as compositor from '../render/compositor.js';
 import * as forms from './forms.js';
 
@@ -146,9 +146,7 @@ export function fitPageInPanes(viewport, stageRect, piLeft = state.pageInfos[sta
     viewport.panY = Math.round(-(rowBounds ? rowBounds.y : 0) * fitZoom + 30);
   }
 
-  if (typeof window !== 'undefined' && typeof window.emitZoomChanged === 'function') {
-    window.emitZoomChanged(viewport);
-  }
+  emitZoomChanged(viewport);
   forms.positionFormOverlays();
   compositor.scheduleRedrawTiles();
   compositor.redrawAll();

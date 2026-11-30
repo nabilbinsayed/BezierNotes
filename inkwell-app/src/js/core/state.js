@@ -3,6 +3,12 @@
  * ========================================================================== */
 
 export const $ = id => document.getElementById(id);
+/** @returns {HTMLInputElement | null} */
+export const $input = id => /** @type {HTMLInputElement | null} */ (document.getElementById(id));
+/** @returns {HTMLSelectElement | null} */
+export const $select = id => /** @type {HTMLSelectElement | null} */ (document.getElementById(id));
+/** @returns {HTMLCanvasElement | null} */
+export const $canvas = id => /** @type {HTMLCanvasElement | null} */ (document.getElementById(id));
 
 export function escapeHtml(str) {
   if (str == null) return '';
@@ -44,6 +50,12 @@ export function emit(event, data) {
       }
     }
   }
+}
+
+export function emitZoomChanged(vp) {
+  if (!vp) return;
+  const z = vp.splitMode && vp.activePane === 'right' ? vp.rightZoom : vp.zoom;
+  emit('zoomChanged', { zoom: z });
 }
 
 let _lastToastAt = 0;

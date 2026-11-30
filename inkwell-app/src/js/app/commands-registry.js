@@ -3,7 +3,8 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
-import { state, $, on, emit } from '../core/state.js';
+import { state, $, on, emit, emitZoomChanged } from '../core/state.js';
+import { updatePaneHighlights } from './ui-bindings.js';
 import * as history from '../core/history.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
@@ -421,7 +422,7 @@ export function registerCoreCommands() {
     shortcut: 'Ctrl+F',
     execute: () => {
       drawers.openDrawer('search');
-      const input = $('drawerSearchInput');
+      const input = /** @type {HTMLInputElement | null} */ ($('drawerSearchInput'));
       if (input) {
         requestAnimationFrame(() => {
           input.focus();
@@ -611,7 +612,7 @@ export function registerCoreCommands() {
         const pane = (getViewport().splitMode && (state.drawingPane || getViewport().activePane)) ? (state.drawingPane || getViewport().activePane) : 'left';
         const bounds = compositor.paneBounds(pane);
         getViewport().zoomIn([bounds.x + bounds.width / 2, bounds.y + bounds.height / 2], pane);
-        if (typeof window.emitZoomChanged === 'function') window.emitZoomChanged(getViewport());
+        emitZoomChanged(getViewport());
       }
     },
   });
@@ -626,7 +627,7 @@ export function registerCoreCommands() {
         const pane = (getViewport().splitMode && (state.drawingPane || getViewport().activePane)) ? (state.drawingPane || getViewport().activePane) : 'left';
         const bounds = compositor.paneBounds(pane);
         getViewport().zoomOut([bounds.x + bounds.width / 2, bounds.y + bounds.height / 2], pane);
-        if (typeof window.emitZoomChanged === 'function') window.emitZoomChanged(getViewport());
+        emitZoomChanged(getViewport());
       }
     },
   });
@@ -642,7 +643,7 @@ export function registerCoreCommands() {
         const curSheet = (pane === 'right' && getViewport().splitMode) ? (state.rightSheet || 0) : (state.leftSheet || 0);
         const pi = state.pageInfos[curSheet] || state.pageInfos[0];
         getViewport().fitPage(pi.width_pt, pi.height_pt, pane);
-        if (typeof window.emitZoomChanged === 'function') window.emitZoomChanged(getViewport());
+        emitZoomChanged(getViewport());
       }
     },
   });
@@ -658,7 +659,7 @@ export function registerCoreCommands() {
         const curSheet = (pane === 'right' && getViewport().splitMode) ? (state.rightSheet || 0) : (state.leftSheet || 0);
         const pi = state.pageInfos[curSheet] || state.pageInfos[0];
         getViewport().fitWidth(pi.width_pt, pane);
-        if (typeof window.emitZoomChanged === 'function') window.emitZoomChanged(getViewport());
+        emitZoomChanged(getViewport());
       }
     },
   });
@@ -746,7 +747,7 @@ export function registerCoreCommands() {
     category: 'Input',
     execute: () => {
       const next = toolManager.setTabletPaneLock(!state.tabletPaneLock);
-      const cb = $('cTabletPaneLock');
+      const cb = /** @type {HTMLInputElement | null} */ ($('cTabletPaneLock'));
       if (cb) cb.checked = next;
       toast.showToast(
         next

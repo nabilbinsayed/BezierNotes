@@ -3,7 +3,7 @@
  * Binds floating dock, tool switches, color pickers, width sliders, modals & zoom.
  * ========================================================================== */
 
-import { state, $, escapeHtml, emit, on } from '../core/state.js';
+import { state, $, $input, $select, $canvas, escapeHtml, emit, on } from '../core/state.js';
 import * as ipc from '../core/ipc.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as commandsModule from '../core/commands.js';
@@ -144,11 +144,12 @@ export function syncQuickColorPresets() {
     ? QUICK_COLOR_PRESETS.highlighter
     : QUICK_COLOR_PRESETS.pen;
   const activeHex = rgbToHex(state.color || [0.08, 0.09, 0.14]).toLowerCase();
-  wrap.querySelectorAll('.quick-color-chip').forEach((btn, idx) => {
+  wrap.querySelectorAll('.quick-color-chip').forEach((node, idx) => {
+    const btn = /** @type {HTMLElement} */ (node);
     const hex = palette[idx % palette.length];
     btn.setAttribute('data-color', hex);
     btn.title = state.activeTool === 'highlighter' ? `Highlighter ${hex}` : `Ink ${hex}`;
-    const dot = btn.querySelector('.quick-color-dot');
+    const dot = /** @type {HTMLElement | null} */ (btn.querySelector('.quick-color-dot'));
     if (dot) dot.style.background = hex;
     btn.classList.toggle('active', hex.toLowerCase() === activeHex);
   });
@@ -211,7 +212,8 @@ export function syncDocumentChrome() {
       tabList.querySelectorAll('.doc-tab[data-tab-id]').forEach(el => {
         const tid = el.getAttribute('data-tab-id');
         el.addEventListener('click', e => {
-          if (e.target.closest('[data-close-tab]') || e.target.closest('[data-split-tab]')) return;
+          const target = /** @type {HTMLElement | null} */ (e.target);
+          if (target?.closest('[data-close-tab]') || target?.closest('[data-split-tab]')) return;
           if (_tabHandlers.onSwitch) _tabHandlers.onSwitch(tid);
         });
       });
@@ -250,7 +252,7 @@ export function syncLayoutModeUI() {
     btn.title = labels[mode];
     btn.setAttribute('aria-label', labels[mode]);
   }
-  const sel = $('selectLayoutMode');
+  const sel = $select('selectLayoutMode');
   if (sel && sel.value !== mode) {
     sel.value = mode;
   }
@@ -283,10 +285,10 @@ export function updateSaveStatusUI(status) {
 }
 
 export function updateUndoRedoUI() {
-  const btnUndo = $('btnUndo');
-  const btnHeaderUndo = $('btnHeaderUndo');
-  const btnRedo = $('btnRedo');
-  const btnHeaderRedo = $('btnHeaderRedo');
+  const btnUndo = /** @type {HTMLButtonElement | null} */ ($('btnUndo'));
+  const btnHeaderUndo = /** @type {HTMLButtonElement | null} */ ($('btnHeaderUndo'));
+  const btnRedo = /** @type {HTMLButtonElement | null} */ ($('btnRedo'));
+  const btnHeaderRedo = /** @type {HTMLButtonElement | null} */ ($('btnHeaderRedo'));
 
   const canU = history.canUndo();
   const canR = history.canRedo();
@@ -412,7 +414,7 @@ function bindDockButtons() {
   const quickPresets = $('quickColorPresets');
   if (quickPresets) {
     quickPresets.addEventListener('click', e => {
-      const chip = e.target.closest('.quick-color-chip');
+      const chip = /** @type {HTMLElement | null} */ (e.target)?.closest('.quick-color-chip');
       if (!chip) return;
       const colorStr = chip.getAttribute('data-color');
       const rgb = colorStr ? hexToRgb(colorStr) : null;
@@ -472,19 +474,19 @@ function bindPropertyControls() {
 
   // Color inputs
   $('colorPicker') && $('colorPicker').addEventListener('input', e => {
-    const rgb = hexToRgb(e.target.value);
+    const rgb = hexToRgb(/** @type {HTMLInputElement} */ (e.target).value);
     if (rgb) toolManager.setColor(rgb);
   });
 
   $('popoverCustomColorPicker') && $('popoverCustomColorPicker').addEventListener('input', e => {
-    const rgb = hexToRgb(e.target.value);
+    const rgb = hexToRgb(/** @type {HTMLInputElement} */ (e.target).value);
     if (rgb) toolManager.setColor(rgb);
   });
 
   // Persist a hand-picked colour into the first free custom slot once the user
   // settles on a value (change fires on picker close, not on every drag frame).
   $('popoverCustomColorPicker') && $('popoverCustomColorPicker').addEventListener('change', e => {
-    const hex = String(e.target.value || '').toLowerCase();
+    const hex = String(/** @type {HTMLInputElement} */ (e.target).value || '').toLowerCase();
     if (!/^#[0-9a-f]{6}$/.test(hex)) return;
     const slots = loadCustomColors();
     if (slots.includes(hex)) return;
@@ -501,7 +503,7 @@ function bindPropertyControls() {
   sliders.forEach(slider => {
     if (slider) {
       slider.addEventListener('input', e => {
-        const w = parseFloat(e.target.value);
+        const w = parseFloat(/** @type {HTMLInputElement} */ (e.target).value);
         if (!isNaN(w)) {
           toolManager.setWidth(w);
           if ($('widthVal')) $('widthVal').textContent = w + ' pt';
@@ -517,7 +519,8 @@ function bindPropertyControls() {
       const w = parseFloat(btn.getAttribute('data-width'));
       if (!isNaN(w)) {
         toolManager.setWidth(w);
-        if ($('popoverWidthSlider')) $('popoverWidthSlider').value = String(w);
+        const popSlider = $input('popoverWidthSlider');
+        if (popSlider) popSlider.value = String(w);
         if ($('popoverWidthVal')) $('popoverWidthVal').textContent = w + ' pt';
         document.querySelectorAll('.btn-width-preset').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
@@ -668,7 +671,8 @@ function bindZoomControls() {
   });
 
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('#zoomMenuPopover') && !e.target.closest('#btnZoomMenu')) {
+    const target = /** @type {HTMLElement | null} */ (e.target);
+    if (!target?.closest('#zoomMenuPopover') && !target?.closest('#btnZoomMenu')) {
       closeZoomMenu();
     }
   });
@@ -750,11 +754,7 @@ function bindModals() {
     const triggerExport = () => {
       $('exportModal')?.classList.add('hidden');
       // Honour the range/flatten controls above the option cards.
-      if (typeof window.exportWithSelectedOptions === 'function') {
-        window.exportWithSelectedOptions();
-        return;
-      }
-      commandsModule.commands.execute('file.exportPdf');
+      emit('requestExportSelected');
     };
     btnExportNew.addEventListener('click', triggerExport);
     btnExportNew.addEventListener('keydown', (e) => {
@@ -768,9 +768,7 @@ function bindModals() {
 
 export function openSettingsModal() {
   $('settingsModal') && $('settingsModal').classList.remove('hidden');
-  if (typeof window.onSettingsModalOpened === 'function') {
-    window.onSettingsModalOpened();
-  }
+  emit('settingsModalOpened');
 }
 
 export function closeSettingsModal() {
@@ -786,14 +784,14 @@ export function switchSettingsTab(tabName) {
     panel.classList.toggle('active', isMatch);
     panel.classList.toggle('hidden', !isMatch);
   });
-  if (tabName === 'tabShortcuts' && typeof window.onSettingsModalOpened === 'function') {
-    window.onSettingsModalOpened();
+  if (tabName === 'tabShortcuts') {
+    emit('settingsModalOpened');
   }
 }
 
 export function openGoToPageModal() {
   $('goToPageModal') && $('goToPageModal').classList.remove('hidden');
-  const input = $('goToPageInput');
+  const input = $input('goToPageInput');
   const total = (state.pageInfos && state.pageInfos.length) ? state.pageInfos.length : 1;
   const totalEl = $('goToPageTotalDisplay');
   if (totalEl) totalEl.textContent = String(total);
@@ -826,7 +824,7 @@ export function rgbToHex(rgb) {
 }
 
 export function drawStrokePreview() {
-  const canvas = $('strokePreviewCanvas');
+  const canvas = $canvas('strokePreviewCanvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -896,7 +894,8 @@ export function persistCustomColors(slots) {
 
 export function renderCustomColorSwatches() {
   const slots = loadCustomColors();
-  document.querySelectorAll('.swatch-custom').forEach(btn => {
+  document.querySelectorAll('.swatch-custom').forEach(node => {
+    const btn = /** @type {HTMLElement} */ (node);
     const slot = Number(btn.getAttribute('data-slot'));
     const color = slots[slot];
     btn.classList.toggle('empty', !color);
@@ -916,11 +915,11 @@ export function renderCustomColorSwatches() {
   });
   // Re-apply the generic swatch click binding to freshly rendered contents by
   // delegating from the grid instead of binding per element.
-  const grid = $('customSwatchesGrid');
+  const grid = /** @type {any} */ ($('customSwatchesGrid'));
   if (grid && !grid._inkwellDelegated) {
     grid._inkwellDelegated = true;
     grid.addEventListener('click', e => {
-      const chip = e.target.closest('.swatch-custom.filled');
+      const chip = /** @type {HTMLElement | null} */ (e.target)?.closest('.swatch-custom.filled');
       if (!chip) return;
       const colorStr = chip.getAttribute('data-color');
       if (!colorStr) return;
@@ -938,11 +937,11 @@ export function syncColorUI(rgb) {
   const hex = rgbToHex(color);
 
   // 1. Sync custom color picker inputs
-  const customPicker = $('popoverCustomColorPicker');
+  const customPicker = $input('popoverCustomColorPicker');
   if (customPicker && customPicker.value.toLowerCase() !== hex.toLowerCase()) {
     customPicker.value = hex;
   }
-  const colorPicker = $('colorPicker');
+  const colorPicker = $input('colorPicker');
   if (colorPicker && colorPicker.value.toLowerCase() !== hex.toLowerCase()) {
     colorPicker.value = hex;
   }
@@ -957,11 +956,11 @@ export function syncColorUI(rgb) {
 
   // 3. Sync width sliders & labels
   const activeWidth = state.baseWidth || 1.6;
-  const popSlider = $('popoverWidthSlider');
+  const popSlider = $input('popoverWidthSlider');
   if (popSlider) popSlider.value = String(activeWidth);
-  const propSlider = $('propWidthSlider');
+  const propSlider = $input('propWidthSlider');
   if (propSlider) propSlider.value = String(activeWidth);
-  const mainSlider = $('widthSlider');
+  const mainSlider = $input('widthSlider');
   if (mainSlider) mainSlider.value = String(activeWidth);
 
   const popWidthVal = $('popoverWidthVal');

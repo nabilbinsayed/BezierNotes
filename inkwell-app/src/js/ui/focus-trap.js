@@ -69,12 +69,12 @@ export function initModalFocusTrap() {
             if (!modal.classList.contains('hidden')) {
               setTimeout(() => {
                 if (!modal.classList.contains('hidden') && !modal.contains(document.activeElement)) {
-                  const auto = modal.querySelector('[autofocus]');
+                  const auto = /** @type {HTMLElement | null} */ (modal.querySelector('[autofocus]'));
                   if (auto && typeof auto.focus === 'function') {
                     auto.focus();
                   } else {
                     const focusables = getFocusableElements(modal);
-                    if (focusables.length > 0) focusables[0].focus();
+                    if (focusables.length > 0) /** @type {HTMLElement} */ (focusables[0]).focus();
                   }
                 }
               }, 10);

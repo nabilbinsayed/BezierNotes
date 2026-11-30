@@ -60,7 +60,7 @@ export function startEditing(textObj, viewport, pane = 'left', options = {}) {
   _activeEditingObj = textObj;
   if (options && options.isNew !== undefined) _isNewNote = !!options.isNew;
   const editor = $('inlineTextEditor');
-  const textarea = $('inlineTextarea');
+  const textarea = /** @type {HTMLTextAreaElement | null} */ ($('inlineTextarea'));
   if (!editor || !textarea || !viewport) return;
 
   const pl = viewport.getPageLayout(textObj.sheet || 0);
@@ -105,7 +105,7 @@ export function startEditing(textObj, viewport, pane = 'left', options = {}) {
 
 export function commitEditing() {
   const editor = $('inlineTextEditor');
-  const textarea = $('inlineTextarea');
+  const textarea = /** @type {HTMLTextAreaElement | null} */ ($('inlineTextarea'));
   if (!editor || !textarea || !_activeEditingObj) return;
 
   const val = textarea.value.trim();

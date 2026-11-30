@@ -3,7 +3,7 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
-import { state, $, on, emit } from '../core/state.js';
+import { state, $, $input, $select, $canvas, on, emit, emitZoomChanged } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as sessions from '../core/sessions.js';
@@ -45,6 +45,39 @@ import { cycleReadingMode, setReadingMode } from '../ui/reading-mode.js';
 import { exportKeymapJson, importKeymapFromText, renderShortcutsEditor } from '../ui/shortcuts-editor.js';
 import { setAutosaveEnabled } from './autosave.js';
 
+export function updatePaneHighlights() {
+  const hlLeft = $('paneHighlightLeft');
+  const hlRight = $('paneHighlightRight');
+  if (!hlLeft || !hlRight) return;
+  if (!getViewport() || !getViewport().splitMode) {
+    hlLeft.classList.add('hidden');
+    hlRight.classList.add('hidden');
+    hlLeft.classList.remove('pane-active');
+    hlRight.classList.remove('pane-active');
+    return;
+  }
+  hlLeft.classList.remove('hidden');
+  hlRight.classList.remove('hidden');
+  const ratio = getViewport().splitRatio || 0.5;
+  hlLeft.style.left = '0%';
+  hlLeft.style.width = `${(ratio * 100).toFixed(2)}%`;
+  hlRight.style.left = `${(ratio * 100).toFixed(2)}%`;
+  hlRight.style.width = `${((1 - ratio) * 100).toFixed(2)}%`;
+
+  const active = state.drawingPane || 'left';
+  hlLeft.classList.toggle('pane-active', active === 'left');
+  hlRight.classList.toggle('pane-active', active === 'right');
+
+  const cluster = $('splitPageNavCluster');
+  if (cluster) {
+    const subclusters = cluster.querySelectorAll('.pane-nav-subcluster');
+    if (subclusters.length >= 2) {
+      subclusters[0].classList.toggle('active', active === 'left');
+      subclusters[1].classList.toggle('active', active === 'right');
+    }
+  }
+}
+
 export function bindAllUIEvents() {
   // Reading mode triggers
   $('btnMorePresentation') && $('btnMorePresentation').addEventListener('click', () => {
@@ -57,13 +90,13 @@ export function bindAllUIEvents() {
     cycleReadingMode();
   });
   $('selectReadingMode') && $('selectReadingMode').addEventListener('change', e => {
-    setReadingMode(e.target.value);
+    setReadingMode(/** @type {HTMLSelectElement} */ (e.target).value);
   });
-  const selectLayoutMode = $('selectLayoutMode');
+  const selectLayoutMode = $select('selectLayoutMode');
   if (selectLayoutMode) {
     selectLayoutMode.value = state.layoutMode || 'continuous';
     selectLayoutMode.addEventListener('change', e => {
-      const val = e.target.value;
+      const val = /** @type {HTMLSelectElement} */ (e.target).value;
       const cmdMap = {
         continuous: 'view.layoutContinuous',
         single: 'view.layoutSingle',
@@ -72,21 +105,21 @@ export function bindAllUIEvents() {
       commandsModule.commands.execute(cmdMap[val] || 'view.layoutContinuous');
     });
   }
-  const tabletPaneLockToggle = $('cTabletPaneLock');
+  const tabletPaneLockToggle = $input('cTabletPaneLock');
   if (tabletPaneLockToggle) {
     tabletPaneLockToggle.checked = !!state.tabletPaneLock;
     tabletPaneLockToggle.addEventListener('change', () => {
       toolManager.setTabletPaneLock(tabletPaneLockToggle.checked);
     });
   }
-  const selectStylusBtn1 = $('selectStylusBtn1');
+  const selectStylusBtn1 = $select('selectStylusBtn1');
   if (selectStylusBtn1) {
     selectStylusBtn1.value = state.stylusButton1Action || 'eraser';
     selectStylusBtn1.addEventListener('change', () => {
       toolManager.setStylusButtonAction(1, selectStylusBtn1.value);
     });
   }
-  const selectStylusBtn2 = $('selectStylusBtn2');
+  const selectStylusBtn2 = $select('selectStylusBtn2');
   if (selectStylusBtn2) {
     selectStylusBtn2.value = state.stylusButton2Action || 'lasso';
     selectStylusBtn2.addEventListener('change', () => {
@@ -101,7 +134,7 @@ export function bindAllUIEvents() {
   $('btnExportKeymap') && $('btnExportKeymap').addEventListener('click', () => {
     exportKeymapJson();
   });
-  const keymapInput = $('keymapFileInput');
+  const keymapInput = $input('keymapFileInput');
   $('btnImportKeymap') && $('btnImportKeymap').addEventListener('click', () => {
     if (keymapInput) {
       keymapInput.value = '';
@@ -110,7 +143,7 @@ export function bindAllUIEvents() {
   });
   if (keymapInput) {
     keymapInput.addEventListener('change', async e => {
-      const file = e.target.files && e.target.files[0];
+      const file = /** @type {HTMLInputElement} */ (e.target).files?.[0];
       if (!file) return;
       try {
         importKeymapFromText(await file.text());
@@ -126,25 +159,25 @@ export function bindAllUIEvents() {
   $('btnOpen') && $('btnOpen').addEventListener('click', openFileTrigger);
 
   // File New triggers
-  $('btnHeaderNewNote') && $('btnHeaderNewNote').addEventListener('click', createNewWhiteboard);
-  $('btnWelcomeNewNote') && $('btnWelcomeNewNote').addEventListener('click', createNewWhiteboard);
+  $('btnHeaderNewNote') && $('btnHeaderNewNote').addEventListener('click', () => createNewWhiteboard());
+  $('btnWelcomeNewNote') && $('btnWelcomeNewNote').addEventListener('click', () => createNewWhiteboard());
   $('btnMoreNewNote') && $('btnMoreNewNote').addEventListener('click', () => {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
     createNewWhiteboard();
   });
   $('btnMoreInsertImage') && $('btnMoreInsertImage').addEventListener('click', () => {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
-    const input = $('imageFileInput');
+    const input = $input('imageFileInput');
     if (input) {
       input.value = '';
       input.click();
     }
   });
 
-  const imageFileInput = $('imageFileInput');
+  const imageFileInput = $input('imageFileInput');
   if (imageFileInput) {
     imageFileInput.addEventListener('change', async e => {
-      const file = e.target.files && e.target.files[0];
+      const file = /** @type {HTMLInputElement} */ (e.target).files?.[0];
       if (!file) return;
       try {
         const activeSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
@@ -198,10 +231,10 @@ export function bindAllUIEvents() {
   }
 
   // File Input handler
-  const fileInput = $('pdfFileInput');
+  const fileInput = $input('pdfFileInput');
   if (fileInput) {
     fileInput.addEventListener('change', async e => {
-      const file = e.target.files && e.target.files[0];
+      const file = /** @type {HTMLInputElement} */ (e.target).files?.[0];
       if (!file) return;
       try {
         await openPickedOrDroppedPdf(file, 'Failed to open PDF');
@@ -217,38 +250,6 @@ export function bindAllUIEvents() {
   $('btnSplit') && $('btnSplit').addEventListener('click', onSplitToggle);
   $('btnZoomSplit') && $('btnZoomSplit').addEventListener('click', onSplitToggle);
 
-  function updatePaneHighlights() {
-    const hlLeft = $('paneHighlightLeft');
-    const hlRight = $('paneHighlightRight');
-    if (!hlLeft || !hlRight) return;
-    if (!getViewport() || !getViewport().splitMode) {
-      hlLeft.classList.add('hidden');
-      hlRight.classList.add('hidden');
-      hlLeft.classList.remove('pane-active');
-      hlRight.classList.remove('pane-active');
-      return;
-    }
-    hlLeft.classList.remove('hidden');
-    hlRight.classList.remove('hidden');
-    const ratio = getViewport().splitRatio || 0.5;
-    hlLeft.style.left = '0%';
-    hlLeft.style.width = `${(ratio * 100).toFixed(2)}%`;
-    hlRight.style.left = `${(ratio * 100).toFixed(2)}%`;
-    hlRight.style.width = `${((1 - ratio) * 100).toFixed(2)}%`;
-
-    const active = state.drawingPane || 'left';
-    hlLeft.classList.toggle('pane-active', active === 'left');
-    hlRight.classList.toggle('pane-active', active === 'right');
-
-    const cluster = $('splitPageNavCluster');
-    if (cluster) {
-      const subclusters = cluster.querySelectorAll('.pane-nav-subcluster');
-      if (subclusters.length >= 2) {
-        subclusters[0].classList.toggle('active', active === 'left');
-        subclusters[1].classList.toggle('active', active === 'right');
-      }
-    }
-  }
   window.updatePaneHighlights = updatePaneHighlights;
 
   // Split Divider Dragging and Double-Click Reset
@@ -382,7 +383,7 @@ export function bindAllUIEvents() {
     const subclusters = splitClusterEl.querySelectorAll('.pane-nav-subcluster');
     if (subclusters[0]) {
       subclusters[0].addEventListener('click', e => {
-        if (e.target.closest('button')) return;
+        if (/** @type {HTMLElement | null} */ (e.target)?.closest('button')) return;
         state.activePane = 'left';
         state.drawingPane = 'left';
         if (getViewport()) getViewport().activePane = 'left';
@@ -391,7 +392,7 @@ export function bindAllUIEvents() {
     }
     if (subclusters[1]) {
       subclusters[1].addEventListener('click', e => {
-        if (e.target.closest('button')) return;
+        if (/** @type {HTMLElement | null} */ (e.target)?.closest('button')) return;
         state.activePane = 'right';
         state.drawingPane = 'right';
         if (getViewport()) getViewport().activePane = 'right';
@@ -404,7 +405,7 @@ export function bindAllUIEvents() {
 
   // Custom Zoom
   const applyCustomZoom = () => {
-    const input = $('inputCustomZoom');
+    const input = $input('inputCustomZoom');
     if (!input || !getViewport()) return;
     const val = parseFloat(input.value);
     if (!isNaN(val) && val > 0) {
@@ -412,7 +413,7 @@ export function bindAllUIEvents() {
       const pane = (getViewport().splitMode && getViewport().activePane) ? getViewport().activePane : 'left';
       const bounds = compositor.paneBounds(pane);
       getViewport().setZoom(targetZoom, [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2], pane);
-      if (typeof window.emitZoomChanged === 'function') window.emitZoomChanged(getViewport());
+      emitZoomChanged(getViewport());
       toolbar.closeZoomMenu();
     }
   };
@@ -422,7 +423,7 @@ export function bindAllUIEvents() {
   });
 
   // Smart Ink: hold-to-snap shape recognition
-  const smartShapeToggle = $('cSmartShapeHold');
+  const smartShapeToggle = $input('cSmartShapeHold');
   if (smartShapeToggle) {
     smartShapeToggle.checked = state.smartShapeHoldEnabled !== false;
     smartShapeToggle.addEventListener('change', () => {
@@ -434,9 +435,9 @@ export function bindAllUIEvents() {
   }
 
   // Pressure Response Curve (Plan 106 F7)
-  const gammaSlider = $('pressureGammaSlider');
+  const gammaSlider = $input('pressureGammaSlider');
   const gammaValLabel = $('pressureGammaVal');
-  const gammaCanvas = $('pressureCurvePreview');
+  const gammaCanvas = $canvas('pressureCurvePreview');
   const renderGammaUI = (gamma) => {
     const g = Math.max(0.4, Math.min(2.4, Number(gamma) || 1.0));
     if (gammaSlider) gammaSlider.value = g.toFixed(2);
@@ -492,7 +493,7 @@ export function bindAllUIEvents() {
   }
 
   // Reopen last document at startup (#cRestoreSession) & Recent files clear
-  const restoreToggle = $('cRestoreSession');
+  const restoreToggle = $input('cRestoreSession');
   if (restoreToggle) {
     try { restoreToggle.checked = localStorage.getItem('inkwell.reopenLast') === '1'; } catch (_) {}
     restoreToggle.addEventListener('change', () => {
@@ -508,11 +509,11 @@ export function bindAllUIEvents() {
   }
 
   // Smart PDF export controls (range filter + flatten)
-  const exportRangeMode = $('exportRangeMode');
+  const exportRangeMode = $select('exportRangeMode');
   if (exportRangeMode) {
     exportRangeMode.addEventListener('change', () => {
       syncExportCustomInputVisibility();
-      const input = $('exportCustomRangeInput');
+      const input = $input('exportCustomRangeInput');
       if (input && exportRangeMode.value === 'custom') input.focus();
     });
   }
@@ -586,7 +587,7 @@ export function bindAllUIEvents() {
   }
 
   // Autosave on/off (Plan 090: timing comes from the backend FlushPolicy)
-  const selAutosave = $('selectAutosaveDelay');
+  const selAutosave = $select('selectAutosaveDelay');
   if (selAutosave) {
     selAutosave.value = state.autosaveEnabled ? 'on' : 'off';
     selAutosave.addEventListener('change', () => {
@@ -622,7 +623,7 @@ export function bindAllUIEvents() {
   $('insertPaperSizeSelect') && $('insertPaperSizeSelect').addEventListener('change', e => {
     const customRow = $('customDimRow');
     if (customRow) {
-      if (e.target.value === 'custom') {
+      if (/** @type {HTMLSelectElement} */ (e.target).value === 'custom') {
         customRow.classList.remove('hidden');
       } else {
         customRow.classList.add('hidden');
@@ -640,7 +641,7 @@ export function bindAllUIEvents() {
       const curPageInfo = (state.pageInfos && state.pageInfos[curSheet]) || { width_pt: 595.0, height_pt: 842.0 };
 
       // 1. Resolve base width and height in points
-      const sizePreset = $('insertPaperSizeSelect') ? $('insertPaperSizeSelect').value : 'match_current';
+      const sizePreset = $select('insertPaperSizeSelect') ? $select('insertPaperSizeSelect').value : 'match_current';
       if (sizePreset === 'canvas') {
         await addCanvasPage();
         return;
@@ -669,8 +670,8 @@ export function bindAllUIEvents() {
           width = 960.0; height = 540.0;
           break;
         case 'custom': {
-          const wInput = parseFloat($('customPageWidth') ? $('customPageWidth').value : '595');
-          const hInput = parseFloat($('customPageHeight') ? $('customPageHeight').value : '842');
+          const wInput = parseFloat($input('customPageWidth') ? $input('customPageWidth').value : '595');
+          const hInput = parseFloat($input('customPageHeight') ? $input('customPageHeight').value : '842');
           width = !isNaN(wInput) && wInput >= 72 ? wInput : 595.0;
           height = !isNaN(hInput) && hInput >= 72 ? hInput : 842.0;
           break;
@@ -678,7 +679,8 @@ export function bindAllUIEvents() {
       }
 
       // 2. Resolve orientation
-      const orientation = document.querySelector('input[name="pageOrientation"]:checked')?.value || 'portrait';
+      const orientationEl = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="pageOrientation"]:checked'));
+      const orientation = orientationEl?.value || 'portrait';
       if (orientation === 'landscape' && width < height) {
         const tmp = width; width = height; height = tmp;
       } else if (orientation === 'portrait' && width > height) {
@@ -686,10 +688,12 @@ export function bindAllUIEvents() {
       }
 
       // 3. Resolve template
-      const template = $('insertTemplateSelect') ? $('insertTemplateSelect').value : 'blank';
+      const templateSel = $select('insertTemplateSelect');
+      const template = templateSel ? templateSel.value : 'blank';
 
       // 4. Resolve target insertion index
-      const posChoice = $('insertPositionSelect') ? $('insertPositionSelect').value : 'after_current';
+      const posSel = $select('insertPositionSelect');
+      const posChoice = posSel ? posSel.value : 'after_current';
       let targetIndex = curSheet + 1;
       if (posChoice === 'before_current') {
         targetIndex = curSheet;
@@ -715,8 +719,8 @@ export function bindAllUIEvents() {
       drawers.renderThumbnails();
       compositor.redrawAll();
 
-      const templateName = $('insertTemplateSelect') && $('insertTemplateSelect').selectedOptions[0]
-        ? $('insertTemplateSelect').selectedOptions[0].textContent
+      const templateName = templateSel && templateSel.selectedOptions[0]
+        ? templateSel.selectedOptions[0].textContent
         : template;
       toast.showToast(`Inserted page ${targetIndex + 1} (${templateName})`, 'success');
     } catch (err) {
@@ -729,7 +733,7 @@ export function bindAllUIEvents() {
   $('goToPageForm') && $('goToPageForm').addEventListener('submit', e => {
     e.preventDefault();
     toolbar.closeGoToPageModal();
-    const input = $('goToPageInput');
+    const input = $input('goToPageInput');
     const val = input ? parseInt(input.value, 10) : 1;
     if (!isNaN(val) && val >= 1) {
       navigation.goToPage(val - 1, navigation.getTargetPane(getViewport()), getViewport());

@@ -61,12 +61,14 @@ export function showToast(message, type = 'info', { actions = [], duration = nul
 
   // Coalesce an identical toast that is still on screen instead of stacking
   // three copies of "Colour saved" when the user clicks a few slots quickly.
-  const existing = actions.length ? null : Array.from(container.children).find(t => t.dataset.message === text);
+  const existing = actions.length ? null : /** @type {HTMLElement | undefined} */ (
+    Array.from(container.children).find(t => /** @type {HTMLElement} */ (t).dataset.message === text)
+  );
   if (existing) {
     existing.classList.remove('toast-leaving');
     existing.classList.add('show');
     armDismiss(existing, effectiveDuration);
-    const bar = existing.querySelector('.toast-life');
+    const bar = /** @type {HTMLElement | null} */ (existing.querySelector('.toast-life'));
     if (bar) {
       bar.style.animation = 'none';
       void bar.offsetWidth;

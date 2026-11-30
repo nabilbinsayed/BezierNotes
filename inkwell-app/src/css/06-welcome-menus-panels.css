@@ -1,0 +1,890 @@
+/* ============================================================================
+ * Welcome & Clean Start Mode (Hide in-document HUDs on Welcome Screen)
+ * ========================================================================== */
+body.welcome-active #floatingDock,
+body.welcome-active #zoomControl,
+body.welcome-active #zoomMenuPopover,
+body.welcome-active #pageNavCluster,
+body.welcome-active #splitPageNavCluster,
+body.welcome-active #pageNav,
+body.welcome-active #docScrollbar,
+body.welcome-active #btnScrollTop,
+body.welcome-active .canvas-edge-nav-btn,
+body.welcome-active #sidebar,
+body.welcome-active #docStatusBadge,
+body.welcome-active #quickColorPresets,
+body.welcome-active #btnHeaderUndo,
+body.welcome-active #btnHeaderRedo,
+body.welcome-active #btnHeaderSave,
+body.welcome-active #btnHeaderExport,
+body.welcome-active #btnHeaderLayout,
+body.welcome-active #btnHeaderFind {
+  display: none !important;
+}
+
+body.welcome-active .top-header {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+
+/* Welcome & Drag-and-Drop CTA Overlay */
+.welcome-dropzone {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 30%, rgba(30, 41, 59, 0.45), rgba(12, 13, 16, 0.96) 75%);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  transition: opacity 0.25s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.welcome-dropzone.hidden { display: none !important; }
+
+.welcome-card {
+  text-align: center;
+  background: rgba(20, 24, 36, 0.94);
+  backdrop-filter: blur(32px);
+  -webkit-backdrop-filter: blur(32px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 24px;
+  padding: 40px 48px;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  max-width: 560px;
+  width: 90%;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+.welcome-card.drag-over {
+  border-color: #3b82f6;
+  background: rgba(37, 99, 235, 0.12);
+  transform: scale(1.02);
+  box-shadow: 0 32px 80px rgba(37, 99, 235, 0.25);
+}
+
+.welcome-brand-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+  padding: 4px 12px;
+  margin-bottom: 14px;
+}
+.welcome-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+.welcome-version-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #38bdf8;
+}
+
+.welcome-card h2 {
+  font-size: 24px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  color: #f9fafb;
+  letter-spacing: -0.025em;
+}
+.welcome-card p {
+  font-size: 13.5px;
+  color: #9ca3af;
+  margin-bottom: 22px;
+  line-height: 1.6;
+}
+.welcome-buttons-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.btn-hero {
+  padding: 11px 22px;
+  font-size: 13.5px;
+  font-weight: 600;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1), background 0.16s ease, box-shadow 0.16s ease;
+}
+.btn-hero:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.btn-hero:active {
+  transform: scale(0.97);
+}
+
+.welcome-drop-hint {
+  font-size: 12px;
+  color: #6b7280;
+  padding: 6px 0 10px;
+}
+
+/* Save & Export Progress Indicator */
+.save-progress-overlay {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-progress, 600);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  animation: saveOverlayPop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.save-progress-overlay.hidden {
+  display: none !important;
+}
+
+@keyframes saveOverlayPop {
+  from { opacity: 0; transform: translate(-50%, 16px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.save-progress-card {
+  background: rgba(22, 24, 34, 0.95);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(37, 99, 235, 0.4);
+  border-radius: 14px;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.save-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid rgba(37, 99, 235, 0.25);
+  border-top-color: #3b82f6;
+  border-radius: 50%;
+  animation: saveSpin 0.75s linear infinite;
+}
+
+@keyframes saveSpin {
+  to { transform: rotate(360deg); }
+}
+
+.save-progress-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.save-progress-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3f4f6;
+  letter-spacing: -0.01em;
+}
+
+.save-progress-msg {
+  font-size: 11.5px;
+  color: #9ca3af;
+  letter-spacing: 0.01em;
+}
+
+.btn-share-pill.is-saving {
+  opacity: 0.85;
+  pointer-events: none;
+  cursor: wait;
+}
+
+.btn-share-pill.is-saving .export-icon {
+  display: none;
+}
+
+.btn-share-pill.is-saving .btn-spinner {
+  display: inline-block !important;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: saveSpin 0.75s linear infinite;
+  margin-right: 4px;
+}
+
+.doc-status-badge.saving {
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.doc-status-badge.saving .status-indicator-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+  animation: pulseSaving 1s ease-in-out infinite;
+}
+
+.doc-status-badge.dirty {
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
+.doc-status-badge.dirty .status-indicator-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
+
+@keyframes pulseSaving {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+/* ============================================================================
+ * 12. More Options Quick Context Menu
+ * ========================================================================== */
+.more-options-menu {
+  position: absolute;
+  top: 155px;
+  left: 60px;
+  width: 240px;
+  background: rgba(18, 20, 28, 0.94);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 8px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: popInMenu 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes popInMenu {
+  from { opacity: 0; transform: scale(0.94) translateX(-8px); }
+  to   { opacity: 1; transform: scale(1) translateX(0); }
+}
+
+.more-menu-header {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 6px 10px 4px;
+}
+
+.more-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.12s ease;
+  width: 100%;
+}
+
+.more-menu-item svg {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.more-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.more-menu-item:hover svg {
+  color: var(--primary-accent);
+}
+
+.more-shortcut {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.more-menu-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 0;
+}
+
+/* ============================================================================
+ * 13. Redesigned Document Info Dashboard
+ * ========================================================================== */
+.doc-info-card {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+
+.doc-card-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.doc-file-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.15);
+  border: 1px solid rgba(37, 99, 235, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.doc-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.doc-title-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-format-pill {
+  font-size: 10px;
+  font-weight: 600;
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+  padding: 1px 6px;
+  border-radius: 4px;
+  width: fit-content;
+}
+
+.doc-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.doc-stat-item {
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.stat-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.doc-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.btn-doc-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-doc-action:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-1px);
+}
+
+.btn-doc-action.primary {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: rgba(37, 99, 235, 0.5);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
+}
+
+.btn-doc-action.primary:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
+}
+
+.btn-doc-action.danger {
+  color: #f87171;
+}
+
+.btn-doc-action.danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.diagnostics-card {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diag-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.diag-key {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.diag-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.diag-badge.green {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.15);
+}
+
+/* ============================================================================
+ * 14. Interactive Floating Text Notes
+ * ========================================================================== */
+.text-notes-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.floating-text-box {
+  position: absolute;
+  pointer-events: auto;
+  min-width: 180px;
+  max-width: 320px;
+  background: rgba(254, 240, 138, 0.95); /* Post-it yellow translucent */
+  color: #1c1917;
+  border: 1px solid rgba(234, 179, 8, 0.5);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: popInText 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: top left;
+}
+
+@keyframes popInText {
+  from { opacity: 0; transform: scale(0.9); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.floating-text-input {
+  width: 100%;
+  min-height: 54px;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #1c1917;
+  resize: vertical;
+}
+
+.floating-text-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  padding-top: 6px;
+}
+
+.btn-text-save {
+  padding: 3px 10px;
+  background: #1c1917;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-text-delete {
+  padding: 3px 6px;
+  background: transparent;
+  color: #78716c;
+  border: none;
+  border-radius: 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.btn-text-delete:hover {
+  color: #dc2626;
+}
+
+.welcome-buttons-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+/* ==========================================================================
+ * Document Outline / TOC Drawer Styles
+ * ========================================================================== */
+.outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 6px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.outline-item {
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.outline-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #d1d5db;
+  font-size: 12.5px;
+  line-height: 1.35;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.outline-header:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f9fafb;
+}
+
+.outline-item.active > .outline-header {
+  background: rgba(37, 99, 235, 0.18);
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.outline-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: #9ca3af;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.outline-toggle:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.outline-toggle.collapsed svg {
+  transform: rotate(-90deg);
+}
+
+.outline-toggle.leaf {
+  visibility: hidden;
+}
+
+.outline-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-page-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #9ca3af;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.outline-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 16px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  margin-left: 9px;
+}
+
+.outline-children.hidden {
+  display: none;
+}
+
+/* ==========================================================================
+ * Floating Right Document Scrollbar
+ * ========================================================================== */
+.doc-scrollbar {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  bottom: 12px;
+  width: 14px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  opacity: 0.45;
+  transition: opacity 0.2s ease, width 0.15s ease;
+}
+
+.doc-scrollbar:hover,
+.doc-scrollbar.dragging {
+  opacity: 1;
+  width: 18px;
+}
+
+.doc-scrollbar-track {
+  width: 6px;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-radius: 10px;
+  position: relative;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  transition: width 0.15s ease;
+}
+
+.doc-scrollbar:hover .doc-scrollbar-track,
+.doc-scrollbar.dragging .doc-scrollbar-track {
+  width: 8px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.doc-scrollbar-thumb {
+  position: absolute;
+  left: 0;
+  right: 0;
+  min-height: 28px;
+  background: #2563eb;
+  border-radius: 10px;
+  cursor: grab;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  transition: background 0.15s ease;
+}
+
+.doc-scrollbar-thumb:hover {
+  background: #3b82f6;
+}
+
+.doc-scrollbar-thumb:active,
+.doc-scrollbar.dragging .doc-scrollbar-thumb {
+  cursor: grabbing;
+  background: #60a5fa;
+}
+
+.doc-scrollbar-tooltip {
+  position: absolute;
+  right: 26px;
+  background: rgba(17, 24, 39, 0.92);
+  color: #ffffff;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+  transform: translateY(-50%);
+  z-index: 50;
+}
+
+/* ==========================================================================
+ * Floating Selection Action Toolbar
+ * ========================================================================== */
+.selection-toolbar {
+  position: absolute;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: rgba(17, 24, 39, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(37, 99, 235, 0.25);
+  animation: popInSel 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: auto;
+}
+
+@keyframes popInSel {
+  from { opacity: 0; transform: translateY(4px) scale(0.95); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.sel-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  background: transparent;
+  color: #e5e7eb;
+  border: none;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.sel-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.sel-tool-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.sel-tool-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 0 2px;
+}
+
+/* ==========================================================================
+ * Right-Click Context Menu
+ * ========================================================================== */
+.canvas-context-menu {
+  position: fixed;
+  z-index: var(--z-context-menu, 350);
+  min-width: 170px;
+  background: rgba(17, 24, 39, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popInCtx 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+}
+
+@keyframes popInCtx {
+  from { opacity: 0; transform: scale(0.95); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: #e5e7eb;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ctx-menu-item:hover {
+  background: rgba(37, 99, 235, 0.2);
+  color: #ffffff;
+}
+
+.ctx-menu-item.disabled {
+  opacity: 0.38;
+  pointer-events: none;
+  cursor: default;
+}
+
+.ctx-menu-item.danger:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+.ctx-menu-item kbd {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: #9ca3af;
+  font-family: inherit;
+}
+
+.ctx-menu-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 4px 2px;
+}
+

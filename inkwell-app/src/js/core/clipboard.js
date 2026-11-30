@@ -250,6 +250,7 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
       ...(p.sk ? { sk: p.sk } : {}),
     }));
     const baseW = s.base_width || s.baseWidth || 1.6;
+    /** @type {StrokeRecord} */
     const clone = {
       id: 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       sheet: activeSheet,
@@ -350,11 +351,11 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
 
   // 1. Decode HTMLImageElement to obtain natural dimensions
   const imgEl = new Image();
-  await new Promise((resolve, reject) => {
+  await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
     imgEl.onload = () => resolve();
     imgEl.onerror = err => reject(new Error('Failed to load image data URL: ' + err));
     imgEl.src = dataUrl;
-  });
+  }));
 
   const naturalW = imgEl.naturalWidth || imgEl.width || 320;
   const naturalH = imgEl.naturalHeight || imgEl.height || 240;

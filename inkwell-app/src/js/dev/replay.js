@@ -36,11 +36,11 @@ function pointerEvent(type, x, y, p, buttons) {
   });
 }
 
-const yieldNow = () => new Promise(r => {
+const yieldNow = () => /** @type {Promise<void>} */ (new Promise(r => {
   const ch = new MessageChannel();
   ch.port1.onmessage = () => r();
   ch.port2.postMessage(0);
-});
+}));
 
 /** Wait until `due`: sleep through long waits, yield-spin only the last 2 ms. */
 async function waitUntil(due) {

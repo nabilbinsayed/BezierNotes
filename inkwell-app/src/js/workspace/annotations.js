@@ -239,7 +239,7 @@ export function resetAnnotationsView() {
   _query = '';
   _renderLimit = RENDER_CHUNK;
   _renderedSignature = '';
-  const search = $('annotationSearchInput');
+  const search = /** @type {HTMLInputElement | null} */ ($('annotationSearchInput'));
   if (search) search.value = '';
   document.querySelectorAll('#annotationFilterChips .annotation-filter-chip').forEach(chip => {
     const active = chip.getAttribute('data-filter') === 'all';
@@ -516,14 +516,15 @@ export function initAnnotations(viewport) {
   const list = $('annotationList');
   if (list) {
     list.addEventListener('click', e => {
-      const loadMore = e.target.closest('.annotation-load-more');
+      const target = /** @type {HTMLElement | null} */ (e.target);
+      const loadMore = target?.closest('.annotation-load-more');
       if (loadMore) {
         _renderLimit += RENDER_CHUNK;
         renderAnnotations({ preserveScroll: true });
         return;
       }
-      const action = e.target.closest('.annotation-action-btn');
-      const card = e.target.closest('.annotation-card');
+      const action = target?.closest('.annotation-action-btn');
+      const card = target?.closest('.annotation-card');
       if (!card) return;
       const id = card.getAttribute('data-annotation-id');
       if (!id) return;
@@ -545,7 +546,7 @@ export function initAnnotations(viewport) {
     });
     list.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      const card = e.target.closest('.annotation-card');
+      const card = /** @type {HTMLElement | null} */ (e.target)?.closest('.annotation-card');
       if (!card) return;
       e.preventDefault();
       const id = card.getAttribute('data-annotation-id');
@@ -556,7 +557,7 @@ export function initAnnotations(viewport) {
   const chips = $('annotationFilterChips');
   if (chips) {
     chips.addEventListener('click', e => {
-      const chip = e.target.closest('.annotation-filter-chip');
+      const chip = /** @type {HTMLElement | null} */ (e.target)?.closest('.annotation-filter-chip');
       if (!chip) return;
       setFilter(chip.getAttribute('data-filter'));
     });
@@ -565,7 +566,7 @@ export function initAnnotations(viewport) {
   const summaryBtn = $('btnAnnotationSummary');
   if (summaryBtn) summaryBtn.addEventListener('click', copyAnnotationSummary);
 
-  const search = $('annotationSearchInput');
+  const search = /** @type {HTMLInputElement | null} */ ($('annotationSearchInput'));
   if (search) {
     let timer = null;
     search.addEventListener('input', () => {

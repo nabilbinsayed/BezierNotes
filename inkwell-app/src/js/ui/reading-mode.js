@@ -27,7 +27,7 @@ export function setReadingMode(mode) {
     }
   }
 
-  const select = $('selectReadingMode');
+  const select = /** @type {HTMLSelectElement | null} */ ($('selectReadingMode'));
   if (select) select.value = effectiveMode;
 
   const btnLabel = $('btnMoreReadingModeLabel');

@@ -96,8 +96,9 @@ export function cloneShape(d) {
 /**
  * Build a parametric shape stroke from recognized geometry (`{ kind, corners, points }`)
  * and control/outline samples (`pts`). Reused by hold-to-snap and Convert to Shape.
+ * @param {{ id?: string, sheet?: number, rgb?: number[], width?: number, opacity?: number, pts: any[], recognized: any }} opts
  */
-export function recognizedToShapeStroke({ id, sheet = 0, rgb = [0.08, 0.09, 0.14], width = 1.6, opacity = 1, pts, recognized }) {
+export function recognizedToShapeStroke({ id = undefined, sheet = 0, rgb = [0.08, 0.09, 0.14], width = 1.6, opacity = 1, pts, recognized }) {
   if (!recognized || !Array.isArray(pts) || pts.length < 2) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of pts) {

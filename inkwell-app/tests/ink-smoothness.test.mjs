@@ -2,21 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const _ls = new Map();
-globalThis.localStorage = {
+globalThis.localStorage = /** @type {any} */ ({
   getItem: (k) => (_ls.has(k) ? _ls.get(k) : null),
   setItem: (k, v) => _ls.set(k, String(v)),
   removeItem: (k) => _ls.delete(k),
   clear: () => _ls.clear(),
-};
-globalThis.window = globalThis;
-globalThis.document = globalThis.document || {
+});
+globalThis.window = /** @type {any} */ (globalThis);
+globalThis.document = globalThis.document || /** @type {any} */ ({
   getElementById: () => null,
   querySelectorAll: () => [],
-};
+});
 globalThis.requestAnimationFrame = globalThis.requestAnimationFrame || ((cb) => setTimeout(cb, 0));
 
+// @ts-ignore — ink.js is a classic global script loaded for side effects
 await import('../src/js/ink.js');
-const { Ink } = globalThis;
+const { Ink } = /** @type {any} */ (globalThis);
 const { buildNativeBridgeSamples } = await import('../src/js/tools/tool-manager.js');
 
 test('OneEuro preserves >= 90% amplitude on 8 Hz handwriting loop while damping 60 Hz tremor', () => {

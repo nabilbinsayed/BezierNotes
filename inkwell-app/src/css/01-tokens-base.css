@@ -1,0 +1,107 @@
+/* ============================================================================
+ * Inkwell Styles — Dark-first, modern document-focused chrome
+ * Model UI layout matching Figma/production specs
+ * ========================================================================== */
+
+/* Inter Variable Webfont (High-DPI crisp typography across Linux/Windows/macOS) */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/InterVariable.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Caveat';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../fonts/Caveat-Variable.woff2') format('woff2');
+}
+
+/* Bangla for text notes; the PDF writer draws saved notes from the same font. */
+@font-face {
+  font-family: 'Noto Sans Bengali';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/NotoSansBengali-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Noto Sans Bengali';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/NotoSansBengali-Bold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/InterVariable-Italic.woff2') format('woff2');
+}
+
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Adwaita Sans', sans-serif;
+  --font-mono: 'JetBrainsMono Nerd Font', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --bg-app: #0c0d10;
+  --bg-rail: #111317;
+  --bg-drawer: #15171c;
+  --bg-header: #14161b;
+  --bg-stage: #0c0d10;
+  --bg-panel: rgba(21, 23, 29, 0.94);
+  --bg-dock: rgba(19, 21, 27, 0.94);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --accent: #2563eb;
+  --accent-hover: #3b82f6;
+  --accent-active: #1d4ed8;
+  --accent-blue: #2563eb;
+  --accent-blue-hover: #1d4ed8;
+  --primary-accent: #2563eb;
+  --surface-raised: #1e222d;
+  --border-color: rgba(255, 255, 255, 0.12);
+  --text-main: #f3f4f6;
+  --text-secondary: #cbd5e1;
+  --text-dim: #94a3b8;
+  --text-muted: #94a3b8;
+  --paper-bg: #ffffff;
+  /* Strict stacking scale */
+  --z-canvas: 1;
+  --z-drawer: 25;
+  --z-header: 30;
+  --z-stage-ui: 60;
+  --z-popover: 200;
+  --z-context-menu: 350;
+  --z-modal: 500;
+  --z-progress: 600;
+  --z-toast: 700;
+  --z-hud: 900;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+}
+
+#app-container {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+  overflow: hidden;
+}
+

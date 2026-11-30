@@ -10,6 +10,7 @@ import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 import { latency, recordDraw } from '../dev/latency.js';
 import * as shapesModel from '../core/shapes-model.js';
+import { resolvePressure, resetPressureDynamics, isNativeStylusDown } from './tool-manager.js';
 
 // ---- Incremental wet-stroke geometry -------------------------------------
 // Freezing the completed prefix of a long stroke into Path2D chunks means each
@@ -242,9 +243,7 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   state.drawingPane = pane;
   state.penWarmup = 0;
   state.streamline = null;
-  if (typeof window !== 'undefined' && window.resetPressureDynamics) {
-    window.resetPressureDynamics();
-  }
+  resetPressureDynamics();
 
   consumeSample(e, ptWorld, pane, viewport, true, e);
 }
@@ -254,7 +253,7 @@ export function onPenMove(e, ptWorld, pane, viewport, options = {}) {
   const rawBtns = (options.rawEvent && typeof options.rawEvent.buttons === 'number')
     ? options.rawEvent.buttons
     : (e ? e.buttons : undefined);
-  const nativeDown = typeof window !== 'undefined' && typeof window.isNativeStylusDown === 'function' && window.isNativeStylusDown();
+  const nativeDown = isNativeStylusDown();
   if (e && e.buttons === 0 && !rawBtns && !nativeDown) {
     onPenUp(e, viewport);
     return;
@@ -335,9 +334,7 @@ function consumeSample(e, ptWorld, pane, viewport, shouldRender = true, rawEvent
   const py = pl ? (ptWorld[1] - pl.y) : ptWorld[1];
 
   state.penWarmup = (state.penWarmup || 0) + 1;
-  let p = typeof window.resolvePressure === 'function'
-    ? window.resolvePressure(e)
-    : (e.pressure !== undefined && e.pressure > 0 ? e.pressure : 0.5);
+  let p = resolvePressure(e);
   // Suppress isolated single-sample entry spike without crushing gentle strokes.
   if (state.penWarmup === 1 && p > 0.85) {
     p = 0.55;

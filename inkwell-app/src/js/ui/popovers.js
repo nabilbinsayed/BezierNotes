@@ -146,9 +146,9 @@ function updateShapeStyleControls() {
     b.classList.toggle('hidden', !st[key].show);
     b.setAttribute('aria-pressed', st[key].on ? 'true' : 'false');
   }
-  const strokeInp = $('inputShapeStrokeColor');
+  const strokeInp = /** @type {HTMLInputElement | null} */ ($('inputShapeStrokeColor'));
   if (strokeInp) strokeInp.value = rgbToHex(shapes[0].rgb);
-  const fillInp = $('inputShapeFillColor');
+  const fillInp = /** @type {HTMLInputElement | null} */ ($('inputShapeFillColor'));
   if (fillInp) {
     fillInp.classList.toggle('hidden', !st.fill.show);
     const fillRgb = st.closed[0]?.shape.fill || shapes[0].rgb.map(c => +(c * 0.25 + 0.75).toFixed(3));
@@ -205,14 +205,14 @@ export function initLassoSelectionPopover() {
     const b = $(id);
     if (b) b.addEventListener('click', () => toggleShapeStyle(key));
   }
-  const strokeInp = $('inputShapeStrokeColor');
+  const strokeInp = /** @type {HTMLInputElement | null} */ ($('inputShapeStrokeColor'));
   if (strokeInp) {
     strokeInp.addEventListener('change', () => {
       const rgb = hexToRgb(strokeInp.value);
       if (rgb) restyle(selectedShapes(), style => { style.rgb = rgb; });
     });
   }
-  const fillInp = $('inputShapeFillColor');
+  const fillInp = /** @type {HTMLInputElement | null} */ ($('inputShapeFillColor'));
   if (fillInp) {
     fillInp.addEventListener('change', () => {
       const rgb = hexToRgb(fillInp.value);

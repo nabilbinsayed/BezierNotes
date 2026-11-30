@@ -11,7 +11,7 @@ let _currentMatches = [];
 
 export function openCommandPalette() {
   const modal = $('cmdPaletteModal');
-  const input = $('cmdPaletteInput');
+  const input = /** @type {HTMLInputElement | null} */ ($('cmdPaletteInput'));
   if (!modal || !input) return;
 
   modal.classList.remove('hidden');
@@ -28,7 +28,7 @@ export function closeCommandPalette() {
 
 export function initCommandPalette() {
   const modal = $('cmdPaletteModal');
-  const input = $('cmdPaletteInput');
+  const input = /** @type {HTMLInputElement | null} */ ($('cmdPaletteInput'));
   const backdrop = $('cmdPaletteBackdrop') || modal;
   if (!modal || !input) return;
 
@@ -42,7 +42,7 @@ export function initCommandPalette() {
 
   input.addEventListener('input', e => {
     _selectedIndex = 0;
-    filterCommands(e.target.value);
+    filterCommands(/** @type {HTMLInputElement} */ (e.target).value);
   });
 
   input.addEventListener('keydown', e => {

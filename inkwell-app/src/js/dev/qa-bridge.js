@@ -5,6 +5,12 @@
  * an external QA socket request. Normal runs never load this file.
  */
 
+import { state } from '../core/state.js';
+import { getViewport } from '../app/viewport-ref.js';
+import { commands } from '../core/commands.js';
+import * as toolManager from '../tools/tool-manager.js';
+import * as compositor from '../render/compositor.js';
+
 function tauriInvoke(cmd, args) {
   const inv =
     (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
@@ -13,17 +19,17 @@ function tauriInvoke(cmd, args) {
   return inv(cmd, args);
 }
 
-const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+const nextFrame = () => /** @type {Promise<void>} */ (new Promise(r => requestAnimationFrame(() => r())));
 
 function activeStrokes() {
-  return (window.state && window.state.strokes ? window.state.strokes : []).filter(s => s && !s.deleted);
+  return (state.strokes || []).filter(s => s && !s.deleted);
 }
 
 function getStatePayload() {
-  const st = window.state;
-  const vp = typeof window.getViewport === 'function' ? window.getViewport() : null;
+  const st = state;
+  const vp = getViewport();
   const logs = window.__bezierQaLogs || [];
-  if (!st || !window.commands || !vp) {
+  if (!st || !commands || !vp) {
     return { ready: false, errorCount: logs.length };
   }
   const active = activeStrokes();
@@ -58,7 +64,7 @@ async function dispatchQaMethod(method, params = {}) {
       return getStatePayload();
 
     case 'list_commands': {
-      const reg = window.commands && window.commands.commands;
+      const reg = commands && commands._commands;
       if (!reg) return [];
       return Array.from(reg.values()).map(c => ({
         id: c.id,
@@ -71,8 +77,8 @@ async function dispatchQaMethod(method, params = {}) {
     case 'execute_command': {
       const id = String(params.id || '');
       if (!id) throw new Error('execute_command requires params.id');
-      if (!window.commands) throw new Error('CommandRegistry not initialized');
-      const result = await window.commands.execute(id);
+      if (!commands) throw new Error('CommandRegistry not initialized');
+      const result = await commands.execute(id);
       await nextFrame();
       return { executed: id, result: result === undefined ? null : result };
     }
@@ -88,17 +94,17 @@ async function dispatchQaMethod(method, params = {}) {
       await new Promise(r => setTimeout(r, 80));
       return {
         opened: !!opened,
-        pageCount: (window.state?.pageInfos || []).length,
-        docPath: window.state?.currentDocPath || null,
-        docTitle: window.state?.currentDocTitle || null,
+        pageCount: (state.pageInfos || []).length,
+        docPath: state.currentDocPath || null,
+        docTitle: state.currentDocTitle || null,
       };
     }
 
     case 'save_pdf': {
-      const outPath = params.out_path ? String(params.out_path) : (window.state?.currentDocPath || null);
+      const outPath = params.out_path ? String(params.out_path) : (state.currentDocPath || null);
       if (!outPath) throw new Error('No open file path and no out_path provided');
       const ipc = await import('../core/ipc.js');
-      const st = window.state;
+      const st = state;
       const savedPath = await ipc.savePdf(outPath, st.strokes, st.images, st.textObjects);
       return { savedPath };
     }
@@ -111,8 +117,8 @@ async function dispatchQaMethod(method, params = {}) {
       if (!strokes || !strokes.length) {
         throw new Error('replay_stroke requires params.points or params.strokes');
       }
-      if (params.tool && window.toolManager) {
-        window.toolManager.setTool(String(params.tool), { isUserSwitch: true });
+      if (params.tool && toolManager) {
+        toolManager.setTool(String(params.tool), { isUserSwitch: true });
       }
       if (typeof window.__bezierReplay !== 'function') {
         throw new Error('window.__bezierReplay unavailable');
@@ -128,7 +134,7 @@ async function dispatchQaMethod(method, params = {}) {
       const action = String(params.action || 'query');
       const selector = String(params.selector || '');
       if (!selector) throw new Error('dom_action requires params.selector');
-      const el = document.querySelector(selector);
+      const el = /** @type {HTMLElement | null} */ (document.querySelector(selector));
       if (!el) {
         if (action === 'click') throw new Error(`Element not found: ${selector}`);
         return { exists: false };
@@ -152,13 +158,13 @@ async function dispatchQaMethod(method, params = {}) {
     }
 
     case 'capture_stage': {
-      if (window.compositor && typeof window.compositor.redrawAll === 'function') {
-        window.compositor.redrawAll();
+      if (compositor && typeof compositor.redrawAll === 'function') {
+        compositor.redrawAll();
       }
       await nextFrame();
-      const tilesEl = document.getElementById('tiles');
-      const dryEl = document.getElementById('dry');
-      const wetEl = document.getElementById('wet');
+      const tilesEl = /** @type {HTMLCanvasElement | null} */ (document.getElementById('tiles'));
+      const dryEl = /** @type {HTMLCanvasElement | null} */ (document.getElementById('dry'));
+      const wetEl = /** @type {HTMLCanvasElement | null} */ (document.getElementById('wet'));
       const base = tilesEl || dryEl || wetEl;
       if (!base || !base.width || !base.height) {
         throw new Error('Stage canvases are not initialized or have zero size');

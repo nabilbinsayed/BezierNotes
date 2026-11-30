@@ -3,7 +3,7 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
-import { state, $, escapeHtml, on } from '../core/state.js';
+import { state, $, escapeHtml, on, emitZoomChanged } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
@@ -101,20 +101,21 @@ export function renderRecentFiles() {
     </div>
   `).join('');
 
-  if (!listEl._inkwellRecentsBound) {
-    listEl._inkwellRecentsBound = true;
+  const recentsEl = /** @type {any} */ (listEl);
+  if (!recentsEl._inkwellRecentsBound) {
+    recentsEl._inkwellRecentsBound = true;
     const activateItem = async (el) => {
       const p = el.getAttribute('data-path');
       if (!p) return;
       await openPdfWithPasswordFlow(p);
     };
     listEl.addEventListener('click', e => {
-      const item = e.target.closest('.recent-file-item');
+      const item = /** @type {HTMLElement | null} */ (e.target)?.closest('.recent-file-item');
       if (item) activateItem(item);
     });
     listEl.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      const item = e.target.closest('.recent-file-item');
+      const item = /** @type {HTMLElement | null} */ (e.target)?.closest('.recent-file-item');
       if (item) {
         e.preventDefault();
         activateItem(item);
@@ -221,7 +222,7 @@ export function confirmDiscardIfDirty(actionLabel = 'continue') {
 export function promptPdfPassword(displayName, isRetry = false, { title = 'Password Required', subtitle = null, submitText = 'Unlock PDF' } = {}) {
   const modal = $('passwordModal');
   const form = $('passwordForm');
-  const input = $('passwordInput');
+  const input = /** @type {HTMLInputElement | null} */ ($('passwordInput'));
   const titleEl = $('passwordModalTitle');
   const submitEl = $('btnSubmitPassword');
   const docEl = $('passwordModalDocName');
@@ -299,9 +300,7 @@ function refreshUiAfterTabActivation(tab) {
   const pageBadge = $('badgeThumbnails');
   if (pageBadge) pageBadge.textContent = String((state.pageInfos && state.pageInfos.length) || 1);
   annotations.scheduleAnnotationRefresh();
-  if (typeof window.emitZoomChanged === 'function' && vp) {
-    window.emitZoomChanged(vp);
-  }
+  if (vp) emitZoomChanged(vp);
   if (vp) links.prefetchVisiblePageLinks(vp);
   if (tab && tab.path) forms.loadForm();
   else forms.clearForm();
@@ -676,9 +675,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   const pageBadge = $('badgeThumbnails');
   if (pageBadge) pageBadge.textContent = String(pageInfos.length || 1);
   annotations.scheduleAnnotationRefresh();
-  if (typeof window.emitZoomChanged === 'function' && getViewport()) {
-    window.emitZoomChanged(getViewport());
-  }
+  if (getViewport()) emitZoomChanged(getViewport());
 
   const totalRecovered = (res.recovered_strokes || 0) + (res.recovered_images || 0) + (res.recovered_texts || 0);
   if (totalRecovered > 0) {

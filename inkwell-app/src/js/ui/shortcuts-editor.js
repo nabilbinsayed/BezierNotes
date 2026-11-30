@@ -41,12 +41,12 @@ export function renderShortcutsEditor() {
 
       if (activeRecordingBtn) {
         activeRecordingBtn.classList.remove('recording');
-        activeRecordingBtn.textContent = activeRecordingBtn._prevText;
+        activeRecordingBtn.textContent = /** @type {any} */ (activeRecordingBtn)._prevText;
         if (keydownHandler) window.removeEventListener('keydown', keydownHandler, true);
       }
 
       activeRecordingBtn = badge;
-      badge._prevText = badge.textContent.trim();
+      /** @type {any} */ (badge)._prevText = badge.textContent.trim();
       badge.textContent = 'Press keys...';
       badge.classList.add('recording');
 
@@ -56,7 +56,7 @@ export function renderShortcutsEditor() {
 
         if (ev.key === 'Escape') {
           badge.classList.remove('recording');
-          badge.textContent = badge._prevText;
+          badge.textContent = /** @type {any} */ (badge)._prevText;
           window.removeEventListener('keydown', keydownHandler, true);
           activeRecordingBtn = null;
           return;

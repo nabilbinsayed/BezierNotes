@@ -33,8 +33,9 @@ export async function invokeTauri(command, args = {}) {
 // ---- Document File Operations ----
 
 /**
- * @param {{restoreShelved?: boolean}} [opts] restoreShelved brings back the
- *   changes set aside by "Don't Save" on the last quit (Plan 090).
+ * @param {string} pathStr
+ * @param {{restoreShelved?: boolean, password?: string | null, newSession?: boolean, docId?: string | null}} [options]
+ *   restoreShelved brings back the changes set aside by "Don't Save" on the last quit (Plan 090).
  */
 export async function openPdf(pathStr, { restoreShelved = false, password = null, newSession = false, docId = null } = {}) {
   return await invokeTauri('open_pdf', { pathStr, restoreShelved, password, newSession, docId });
@@ -183,6 +184,18 @@ export async function unlockEncryptedDocument(docId = null) {
   });
 }
 
+/**
+ * @param {{
+ *   outPathStr?: string | null,
+ *   userPassword: string,
+ *   ownerPassword?: string | null,
+ *   strokes: any[],
+ *   images: any[],
+ *   texts: any[],
+ *   defaultName?: string | null,
+ *   docId?: string | null,
+ * }} options
+ */
 export async function saveReencryptedPdf({
   outPathStr = null,
   userPassword,
@@ -192,7 +205,7 @@ export async function saveReencryptedPdf({
   texts,
   defaultName = null,
   docId = null,
-} = {}) {
+}) {
   const payload = buildSavePayload(strokes, images, texts);
   return await invokeTauri('save_reencrypted_pdf', {
     outPathStr,
@@ -598,9 +611,9 @@ export async function checkPdfiumStatus() {
   return res === true;
 }
 
-export function setDocumentDirty(dirty) {
+export function setDocumentDirty(dirty, docId = null) {
   if (!getInvoke()) return Promise.resolve(false);
-  return invokeTauri('set_document_dirty', { dirty: !!dirty }).catch(err => {
+  return invokeTauri('set_document_dirty', { dirty: !!dirty, docId: docId || state.activeSessionId || null }).catch(err => {
     console.warn('[inkwell/ipc] set_document_dirty failed:', err);
     return false;
   });

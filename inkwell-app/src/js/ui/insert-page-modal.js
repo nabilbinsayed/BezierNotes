@@ -11,22 +11,22 @@ export function openInsertPageModal() {
   if (!modal) return;
   const curSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
 
-  const posSel = $('insertPositionSelect');
+  const posSel = /** @type {HTMLSelectElement | null} */ ($('insertPositionSelect'));
   if (posSel) {
     if (posSel.options[0]) posSel.options[0].textContent = `After Current Page (${curSheet + 1})`;
     if (posSel.options[1]) posSel.options[1].textContent = `Before Current Page (${curSheet + 1})`;
     posSel.value = 'after_current';
   }
 
-  const sizeSel = $('insertPaperSizeSelect');
+  const sizeSel = /** @type {HTMLSelectElement | null} */ ($('insertPaperSizeSelect'));
   if (sizeSel) sizeSel.value = 'match_current';
   const customRow = $('customDimRow');
   if (customRow) customRow.classList.add('hidden');
 
-  const portraitRadio = document.querySelector('input[name="pageOrientation"][value="portrait"]');
+  const portraitRadio = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="pageOrientation"][value="portrait"]'));
   if (portraitRadio) portraitRadio.checked = true;
 
-  const templateSel = $('insertTemplateSelect');
+  const templateSel = /** @type {HTMLSelectElement | null} */ ($('insertTemplateSelect'));
   if (templateSel) templateSel.value = 'blank';
 
   modal.classList.remove('hidden');

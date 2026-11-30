@@ -46,7 +46,7 @@ export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) 
     redrawAll();
   });
 
-  on('documentChanged', ({ type } = {}) => {
+  on('documentChanged', (/** @type {{ type?: string }} */ { type } = {}) => {
     // Every stroke/image/text/page mutation invalidates the cached #dry page
     // bitmaps; pure pan/scroll/pinch frames reuse them untouched.
     invalidateDryPageCache();

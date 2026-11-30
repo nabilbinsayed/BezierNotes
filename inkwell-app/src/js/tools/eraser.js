@@ -207,7 +207,7 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
  * the disc. Each crossing gets an exact circle/segment intersection so the
  * fragment caps sit precisely on the eraser edge.
  *
- * @param {object} stroke stroke record with page-local `points`
+ * @param {StrokeRecord} stroke stroke record with page-local `points`
  * @param {number} cx eraser centre X (page-local)
  * @param {number} cy eraser centre Y (page-local)
  * @param {number} r  eraser radius (page-local)

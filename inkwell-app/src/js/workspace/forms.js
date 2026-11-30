@@ -184,7 +184,7 @@ function makeControl(f, w) {
     return s;
   }
   const t = document.createElement(f.multiline ? 'textarea' : 'input');
-  if (!f.multiline) t.type = 'text';
+  if (!f.multiline) /** @type {HTMLInputElement} */ (t).type = 'text';
   t.className = 'form-text';
   t.setAttribute('aria-label', f.name);
   t.readOnly = f.read_only;
@@ -205,7 +205,7 @@ function makeControl(f, w) {
     commit(f, from, t.value);
   });
   t.addEventListener('keydown', e => {
-    if (e.key === 'Escape') t.blur();
+    if (/** @type {KeyboardEvent} */ (e).key === 'Escape') t.blur();
     e.stopPropagation();
   });
   return t;

@@ -938,7 +938,7 @@ function quadraticAt(p0, control, p1, t) {
 /**
  * Build a plain, renderable stroke record from raw points (used by the partial
  * eraser when splitting one stroke into surviving fragments).
- * @param {Array<{x:number,y:number}>} points page-local points
+ * @param {Array<InkPoint>} points page-local points
  * @param {number[]} rgb 0..1 colour triple
  * @param {number} baseWidth stroke base width in points
  * @param {number} sheet page index
@@ -1235,13 +1235,15 @@ function hitPoints(stroke) {
   return out;
 }
 
+let _shapeContainsCtx = null;
+
 /** Whether (x, y) (page space) is inside a filled shape's area. */
 function shapeContains(stroke, x, y) {
   if (!stroke || !stroke.shape || !Array.isArray(stroke.shape.fill)) return false;
   const s = shapeOf(stroke);
   if (s.kind !== 'rect' && s.kind !== 'ellipse' && s.kind !== 'polygon') return false;
   if (typeof document === 'undefined') return false;
-  const ctx = shapeContains._ctx || (shapeContains._ctx = document.createElement('canvas').getContext('2d'));
+  const ctx = _shapeContainsCtx || (_shapeContainsCtx = document.createElement('canvas').getContext('2d'));
   return ctx.isPointInPath(shapePath2D(s), x, y);
 }
 

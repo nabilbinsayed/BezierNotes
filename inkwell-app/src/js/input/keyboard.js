@@ -89,10 +89,11 @@ export function attachKeyboardShortcuts() {
       }
     }
 
-    const isTyping = document.activeElement && (
-      document.activeElement.tagName === 'INPUT' ||
-      document.activeElement.tagName === 'TEXTAREA' ||
-      document.activeElement.isContentEditable
+    const activeEl = /** @type {HTMLElement | null} */ (document.activeElement);
+    const isTyping = activeEl && (
+      activeEl.tagName === 'INPUT' ||
+      activeEl.tagName === 'TEXTAREA' ||
+      activeEl.isContentEditable
     );
     if (isTyping) return;
 
@@ -147,10 +148,11 @@ export function attachKeyboardShortcuts() {
   });
 
   window.addEventListener('paste', async e => {
-    const isTyping = document.activeElement && (
-      document.activeElement.tagName === 'INPUT' ||
-      document.activeElement.tagName === 'TEXTAREA' ||
-      document.activeElement.isContentEditable
+    const activeEl = /** @type {HTMLElement | null} */ (document.activeElement);
+    const isTyping = activeEl && (
+      activeEl.tagName === 'INPUT' ||
+      activeEl.tagName === 'TEXTAREA' ||
+      activeEl.isContentEditable
     );
     if (isTyping) return;
 

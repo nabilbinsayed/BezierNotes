@@ -6,8 +6,11 @@
  * blank-screen cut, and restores the exact zoom/pan/tool when you exit.
  * ========================================================================== */
 
-import { state, $ } from '../core/state.js';
+import { state, $, emitZoomChanged } from '../core/state.js';
 import { commands } from '../core/commands.js';
+import { getViewport } from '../app/viewport-ref.js';
+import { closeDrawer } from './drawers.js';
+import { hidePropPopover } from './toolbar.js';
 import * as navigation from '../workspace/navigation.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as compositor from '../render/compositor.js';
@@ -15,7 +18,7 @@ import * as compositor from '../render/compositor.js';
 let _active = false;
 let _blank = false;
 let _prevTool = 'pen';
-let _prevZoom = { zoom: 1, panX: 0, panY: 0, splitMode: false, page: 0 };
+let _prevZoom = { zoom: 1, panX: 0, panY: 0, splitMode: false, rightZoom: 1, rightPanX: 0, rightPanY: 0, page: 0 };
 let _hudTimer = null;
 let _initialized = false;
 
@@ -24,7 +27,7 @@ export function isPresentationActive() {
 }
 
 function viewport() {
-  return typeof window.getViewport === 'function' ? window.getViewport() : null;
+  return getViewport();
 }
 
 function currentPageInfo() {
@@ -53,7 +56,7 @@ function fitCurrentPage() {
   vp.panX = Math.round(bounds.width / 2 - centerX * zoom);
   vp.panY = Math.round(bounds.height / 2 - centerY * zoom);
   if (typeof vp.onChange === 'function') vp.onChange();
-  if (typeof window.emitZoomChanged === 'function') window.emitZoomChanged(vp);
+  emitZoomChanged(vp);
   compositor.scheduleRedrawTiles();
   compositor.scheduleRedrawAll();
 }
@@ -131,15 +134,11 @@ export function enterPresentation() {
     };
   }
 
-  if (typeof window.drawers !== 'undefined' && window.drawers.closeDrawer) {
-    window.drawers.closeDrawer();
-  }
+  closeDrawer();
   // Starting a presentation should clear transient dialogs rather than leave a
   // settings or signature window floating over the stage.
   document.querySelectorAll('.modal-overlay, .modal-backdrop').forEach(m => m.classList.add('hidden'));
-  if (typeof window.toolbar !== 'undefined' && window.toolbar.hidePropPopover) {
-    window.toolbar.hidePropPopover();
-  }
+  hidePropPopover();
 
   // Presentation is single-page by definition; leave split view temporarily.
   if (vp && vp.splitMode) {

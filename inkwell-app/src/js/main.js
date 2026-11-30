@@ -3,7 +3,7 @@
  * Pure lifecycle orchestrator: connects UI controls, commands, viewport & tools.
  * ========================================================================== */
 
-import { state, $, on, emit, warnDurability } from './core/state.js';
+import { state, $, on, emit, emitZoomChanged, warnDurability } from './core/state.js';
 import * as commandsModule from './core/commands.js';
 import * as documentOps from './core/document.js';
 import * as ipc from './core/ipc.js';
@@ -40,7 +40,7 @@ import {
   openPdfWithPasswordFlow,
   renderRecentFiles,
 } from './app/document-loading.js';
-import { bindAllUIEvents, growCanvasForBounds } from './app/ui-bindings.js';
+import { bindAllUIEvents, growCanvasForBounds, updatePaneHighlights } from './app/ui-bindings.js';
 import { attachKeyboardShortcuts } from './input/keyboard.js';
 import { attachPointerHandlers } from './input/pointer-router.js';
 import { exportPdfWithDialog, exportWithSelectedOptions, parsePageRangeSpec } from './ui/export-modal.js';
@@ -134,6 +134,8 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   bindAllUIEvents();
   initReadingMode();
+  on('settingsModalOpened', () => renderShortcutsEditor());
+  on('requestExportSelected', () => exportWithSelectedOptions());
   window.onSettingsModalOpened = () => renderShortcutsEditor();
   attachPointerHandlers(wetCanvas);
   attachKeyboardShortcuts();
@@ -221,9 +223,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (pageDisplay) pageDisplay.textContent = `${activeSheet + 1}`;
     const hudPageEl = $('pageNum');
     if (hudPageEl) hudPageEl.textContent = `${activeSheet + 1}`;
-    if (typeof window.emitZoomChanged === 'function' && _viewport) {
-      window.emitZoomChanged(_viewport);
-    }
+    emitZoomChanged(_viewport);
     if (state.activeDrawer === 'thumbnails') {
       drawers.updateThumbnailActiveCards();
     } else if (state.activeDrawer === 'docinfo') {
@@ -342,12 +342,12 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.overlays = overlays;
   window.lassoTool = lassoTool;
   window.penTool = penTool;
-  window.toolbar = toolbar;
+  (/** @type {any} */ (window)).toolbar = toolbar;
   window.drawers = drawers;
   window.annotationsPanel = annotations;
   window.signatureStudio = signature;
   window.presentation = presentation;
-  window.navigation = navigation;
+  (/** @type {any} */ (window)).navigation = navigation;
   window.emit = emit;
   window.getViewport = getViewport;
   window.undo = () => commandsModule.commands.execute('edit.undo');
@@ -364,28 +364,25 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.scheduleRedrawTiles = compositor.scheduleRedrawTiles;
   window.scheduleRedrawAll = compositor.scheduleRedrawAll;
   window.redrawAll = compositor.redrawAll;
-  window.emitZoomChanged = (vp) => {
-    if (!vp) return;
-    const z = vp.splitMode && vp.activePane === 'right' ? vp.rightZoom : vp.zoom;
-    emit('zoomChanged', { zoom: z });
-  };
+  window.emitZoomChanged = emitZoomChanged;
   window.cycleReadingMode = cycleReadingMode;
   window.setReadingMode = setReadingMode;
 
   window.addEventListener('pointerdown', e => {
+    const target = /** @type {Node | null} */ (e.target);
     const ctxM = $('canvasContextMenu');
-    if (ctxM && !ctxM.contains(e.target) && !ctxM.classList.contains('hidden')) {
+    if (ctxM && !ctxM.contains(target) && !ctxM.classList.contains('hidden')) {
       contextMenu.hideContextMenu();
     }
     const propPop = $('propPopover');
     const dockBtn = $('btnDockAddPreset');
     const penBtn = $('btnDockPen');
     const hiBtn = $('btnDockHighlighter');
-    const isToggleBtn = (dockBtn && dockBtn.contains(e.target))
-      || (penBtn && penBtn.contains(e.target) && state.activeTool === 'pen')
-      || (hiBtn && hiBtn.contains(e.target) && state.activeTool === 'highlighter');
+    const isToggleBtn = (dockBtn && dockBtn.contains(target))
+      || (penBtn && penBtn.contains(target) && state.activeTool === 'pen')
+      || (hiBtn && hiBtn.contains(target) && state.activeTool === 'highlighter');
     if (propPop && !propPop.classList.contains('hidden')) {
-      if (!propPop.contains(e.target) && !isToggleBtn) {
+      if (!propPop.contains(target) && !isToggleBtn) {
         toolbar.hidePropPopover();
       }
     }

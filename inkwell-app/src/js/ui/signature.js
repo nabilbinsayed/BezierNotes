@@ -11,7 +11,8 @@
  * every third-party PDF reader. Saved signatures are kept locally as data URLs.
  * ========================================================================== */
 
-import { state, $, emit } from '../core/state.js';
+import { state, $, $input, $canvas, emit } from '../core/state.js';
+import { getViewport } from '../app/viewport-ref.js';
 import * as clipboard from '../core/clipboard.js';
 import * as compositor from '../render/compositor.js';
 
@@ -127,7 +128,7 @@ function drawSmoothStroke(ctx, stroke) {
 }
 
 function renderPad() {
-  const canvas = $('signaturePad');
+  const canvas = $canvas('signaturePad');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -199,8 +200,8 @@ function trimCanvas(sourceCanvas, padding = 14) {
 // ---- Typed signature --------------------------------------------------------
 
 function renderTypedSignature({ forInsert = false } = {}) {
-  const canvas = $('sigTypePreview');
-  const input = $('sigTypeInput');
+  const canvas = $canvas('sigTypePreview');
+  const input = $input('sigTypeInput');
   if (!canvas) return null;
   const text = (input ? input.value : '').trim();
   const ctx = canvas.getContext('2d');
@@ -322,7 +323,7 @@ function renderStampGrid() {
   }).join('');
 
   grid.onclick = e => {
-    const card = e.target.closest('.sig-stamp-card');
+    const card = /** @type {HTMLElement | null} */ (e.target)?.closest('.sig-stamp-card');
     if (!card) return;
     _selectedStampId = card.getAttribute('data-stamp-id');
     _activeSaved = null;
@@ -372,7 +373,7 @@ function renderRecents() {
     });
   };
   list.onclick = e => {
-    const card = e.target.closest('.sig-recent-card');
+    const card = /** @type {HTMLElement | null} */ (e.target)?.closest('.sig-recent-card');
     if (!card) return;
     const id = card.getAttribute('data-recent-id');
     _activeSaved = _recents.find(r => r.id === id) || null;
@@ -468,14 +469,15 @@ async function insertCurrent() {
     }
     dataUrl = trimmed.dataUrl;
     aspect = trimmed.aspect;
-    label = ($('sigTypeInput') && $('sigTypeInput').value.trim()) || 'Signature';
+    const typeInp = $input('sigTypeInput');
+    label = (typeInp && typeInp.value.trim()) || 'Signature';
     widthPt = 190;
   } else {
     if (!_strokes.length) {
       emit('toast', { message: 'Draw your signature before inserting', type: 'info' });
       return false;
     }
-    const canvas = $('signaturePad');
+    const canvas = $canvas('signaturePad');
     const trimmed = canvas ? trimCanvas(canvas, 16) : null;
     if (!trimmed) {
       emit('toast', { message: 'The signature pad is empty', type: 'info' });
@@ -491,7 +493,7 @@ async function insertCurrent() {
     return false;
   }
 
-  const viewport = typeof window.getViewport === 'function' ? window.getViewport() : null;
+  const viewport = getViewport();
   const pane = state.drawingPane || 'left';
   const sheet = viewport && typeof viewport.getActivePageInView === 'function'
     ? viewport.getActivePageInView(pane)
@@ -638,7 +640,7 @@ function bindControls() {
   });
 
   $('sigPenWidth') && $('sigPenWidth').addEventListener('input', e => {
-    _width = Number(e.target.value) || 3;
+    _width = Number(/** @type {HTMLInputElement} */ (e.target).value) || 3;
   });
 
   $('sigTypeInput') && $('sigTypeInput').addEventListener('input', () => {

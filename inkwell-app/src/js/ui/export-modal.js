@@ -69,8 +69,8 @@ export function computeAnnotatedPages() {
 }
 
 export function syncExportCustomInputVisibility() {
-  const sel = $('exportRangeMode');
-  const input = $('exportCustomRangeInput');
+  const sel = /** @type {HTMLSelectElement | null} */ ($('exportRangeMode'));
+  const input = /** @type {HTMLInputElement | null} */ ($('exportCustomRangeInput'));
   if (!sel || !input) return;
   input.classList.toggle('hidden', sel.value !== 'custom');
   if (sel.value === 'custom') {
@@ -130,7 +130,8 @@ export async function exportPdfWithDialog({ selectedPages = null, flatten = fals
 /** Apply the smart-export controls and dispatch the export. */
 export async function exportWithSelectedOptions() {
   const totalPages = (state.pageInfos || []).length || 1;
-  const mode = $('exportRangeMode') ? $('exportRangeMode').value : 'all';
+  const rangeEl = /** @type {HTMLSelectElement | null} */ ($('exportRangeMode'));
+  const mode = rangeEl ? rangeEl.value : 'all';
   let selectedPages = null;
 
   if (mode === 'current') {
@@ -138,7 +139,8 @@ export async function exportWithSelectedOptions() {
   } else if (mode === 'annotated') {
     selectedPages = computeAnnotatedPages();
   } else if (mode === 'custom') {
-    selectedPages = parsePageRangeSpec($('exportCustomRangeInput') ? $('exportCustomRangeInput').value : '', totalPages);
+    const customInput = /** @type {HTMLInputElement | null} */ ($('exportCustomRangeInput'));
+    selectedPages = parsePageRangeSpec(customInput ? customInput.value : '', totalPages);
   }
 
   if (Array.isArray(selectedPages) && selectedPages.length === 0) {
@@ -146,7 +148,8 @@ export async function exportWithSelectedOptions() {
     return false;
   }
 
-  const flatten = !!($('exportFlattenCheckbox') && $('exportFlattenCheckbox').checked);
+  const flattenCb = /** @type {HTMLInputElement | null} */ ($('exportFlattenCheckbox'));
+  const flatten = !!(flattenCb && flattenCb.checked);
   $('exportModal') && $('exportModal').classList.add('hidden');
   return exportPdfWithDialog({ selectedPages, flatten });
 }
