@@ -70,9 +70,9 @@ export const state = {
   highlighterColor: [0.99, 0.93, 0.28],
   textColor: '#141724',
   shapesColor: [0.08, 0.09, 0.14],
-  penWidth: 1.6,
+  penWidth: 3.0,
   highlighterWidth: 16.0,
-  baseWidth: 1.6,
+  baseWidth: 3.0,
   pressureGamma: (() => {
     try {
       const v = parseFloat(localStorage.getItem('inkwell.pressureGamma'));

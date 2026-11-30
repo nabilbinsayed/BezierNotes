@@ -8,11 +8,23 @@ export const TOOL_NAMES = [
 ];
 
 // ---- Native Linux Evdev Hardware Stylus State ----
+const NATIVE_RING_MAX = 96;
+const _nativeRing = [];
+
 let liveNativePressure = 0.0;
 let liveNativeDown = false;
 let liveNativeTool = 'pen';
 let lastNativeSampleTime = 0;
+let lastActiveNativePressure = 0.0;
+let lastActiveNativeTime = 0;
 let lastNativeCoord = null; // { xNorm, yNorm, t }
+let _clockOffsetMs = null;
+
+// Self-calibrating browser <-> native evdev bridge state (WebKitGTK 60Hz -> 233Hz recovery)
+let _bridgePrevAnchor = null;
+let _bridgeScaleX = null;
+let _bridgeScaleY = null;
+let _bridgeScaleSamples = 0;
 
 let lastPointerTime = 0;
 let lastPointerX = 0;
@@ -83,6 +95,176 @@ export function getLiveNativeTool() {
   return null;
 }
 
+export function isNativeStylusDown() {
+  return liveNativeDown && (performance.now() - lastNativeSampleTime) < 120;
+}
+
+function findNearestRingSample(tMs, maxDeltaMs = 35) {
+  let best = null;
+  let bestDt = maxDeltaMs;
+  for (let i = _nativeRing.length - 1; i >= 0; i--) {
+    const s = _nativeRing[i];
+    if (typeof s.xNorm !== 'number' || typeof s.yNorm !== 'number') continue;
+    const dt = Math.abs(s.tMs - tMs);
+    if (dt <= bestDt) {
+      bestDt = dt;
+      best = s;
+    } else if (s.tMs < tMs - maxDeltaMs) {
+      break;
+    }
+  }
+  return best;
+}
+
+export function resetNativeBridge() {
+  _bridgePrevAnchor = null;
+}
+
+function updateBridgeScale(prev, cur) {
+  if (!prev || !cur || prev.xNorm == null || cur.xNorm == null || prev.yNorm == null || cur.yNorm == null) {
+    return;
+  }
+  const dxN = cur.xNorm - prev.xNorm;
+  const dyN = cur.yNorm - prev.yNorm;
+  const dxC = cur.clientX - prev.clientX;
+  const dyC = cur.clientY - prev.clientY;
+  let updated = false;
+  if (Math.abs(dxN) > 0.004) {
+    const sx = dxC / dxN;
+    if (Number.isFinite(sx) && sx >= 200 && sx <= 10000) {
+      _bridgeScaleX = _bridgeScaleX == null ? sx : (_bridgeScaleX * 0.75 + sx * 0.25);
+      updated = true;
+    }
+  }
+  if (Math.abs(dyN) > 0.004) {
+    const sy = dyC / dyN;
+    if (Number.isFinite(sy) && sy >= 200 && sy <= 10000) {
+      _bridgeScaleY = _bridgeScaleY == null ? sy : (_bridgeScaleY * 0.75 + sy * 0.25);
+      updated = true;
+    }
+  }
+  if (updated && _bridgeScaleX != null && _bridgeScaleY != null) {
+    _bridgeScaleSamples++;
+  }
+}
+
+export function recordBridgeAnchor(clientX, clientY, tMs) {
+  const nearest = findNearestRingSample(tMs);
+  const anchor = {
+    clientX,
+    clientY,
+    tMs,
+    xNorm: nearest ? nearest.xNorm : null,
+    yNorm: nearest ? nearest.yNorm : null,
+  };
+  if (_bridgePrevAnchor) {
+    updateBridgeScale(_bridgePrevAnchor, anchor);
+  }
+  _bridgePrevAnchor = anchor;
+  return anchor;
+}
+
+/**
+ * Project native evdev ring samples falling strictly between `prev` and `cur`
+ * into browser client coordinates with endpoint-anchored residual correction.
+ */
+export function buildNativeBridgeSamples(ring, prev, cur, scale) {
+  if (!Array.isArray(ring) || !ring.length || !prev || !cur || !scale) return [];
+  if (!(scale.count >= 3) || !(scale.scaleX > 0) || !(scale.scaleY > 0)) return [];
+
+  const dt = cur.tMs - prev.tMs;
+  if (!Number.isFinite(dt) || dt < 6 || dt > 45) return [];
+
+  const pickEndpointNorm = (anchor) => {
+    if (typeof anchor.xNorm === 'number' && typeof anchor.yNorm === 'number') {
+      return { xNorm: anchor.xNorm, yNorm: anchor.yNorm };
+    }
+    let best = null;
+    let bestDt = 25;
+    for (let i = 0; i < ring.length; i++) {
+      const s = ring[i];
+      if (typeof s.xNorm !== 'number' || typeof s.yNorm !== 'number') continue;
+      const d = Math.abs(s.tMs - anchor.tMs);
+      if (d <= bestDt) {
+        bestDt = d;
+        best = s;
+      }
+    }
+    return best ? { xNorm: best.xNorm, yNorm: best.yNorm } : null;
+  };
+
+  const pNorm = pickEndpointNorm(prev);
+  const cNorm = pickEndpointNorm(cur);
+  if (!pNorm || !cNorm) return [];
+
+  const predDx = (cNorm.xNorm - pNorm.xNorm) * scale.scaleX;
+  const predDy = (cNorm.yNorm - pNorm.yNorm) * scale.scaleY;
+  const actDx = cur.clientX - prev.clientX;
+  const actDy = cur.clientY - prev.clientY;
+  const resX = actDx - predDx;
+  const resY = actDy - predDy;
+  if (Math.hypot(resX, resY) > 40) return [];
+
+  const segDist = Math.hypot(actDx, actDy);
+  const maxDev = Math.max(24, 1.5 * segDist);
+  const segLen2 = actDx * actDx + actDy * actDy;
+
+  const out = [];
+  for (let i = 0; i < ring.length; i++) {
+    const s = ring[i];
+    if (!s || !s.down || typeof s.xNorm !== 'number' || typeof s.yNorm !== 'number') continue;
+    if (s.tMs <= prev.tMs + 1.5 || s.tMs >= cur.tMs - 1.5) continue;
+
+    const u = (s.tMs - prev.tMs) / dt;
+    const x = prev.clientX + (s.xNorm - pNorm.xNorm) * scale.scaleX + u * resX;
+    const y = prev.clientY + (s.yNorm - pNorm.yNorm) * scale.scaleY + u * resY;
+
+    let distToSeg;
+    if (segLen2 < 1e-6) {
+      distToSeg = Math.hypot(x - prev.clientX, y - prev.clientY);
+    } else {
+      const proj = Math.max(0, Math.min(1, ((x - prev.clientX) * actDx + (y - prev.clientY) * actDy) / segLen2));
+      distToSeg = Math.hypot(x - (prev.clientX + proj * actDx), y - (prev.clientY + proj * actDy));
+    }
+    if (distToSeg > maxDev) return [];
+
+    const p = typeof s.pressure === 'number' ? Math.max(0.04, Math.min(1.0, s.pressure)) : 0.5;
+    out.push({
+      clientX: x,
+      clientY: y,
+      pressure: p,
+      timeStamp: s.tMs,
+      pointerType: 'pen',
+      buttons: 1,
+    });
+  }
+  return out;
+}
+
+export function drainNativeSubSamples(prevAnchor, curClientX, curClientY, curTMs) {
+  const prev = prevAnchor || _bridgePrevAnchor;
+  const nearest = findNearestRingSample(curTMs);
+  const cur = {
+    clientX: curClientX,
+    clientY: curClientY,
+    tMs: curTMs,
+    xNorm: nearest ? nearest.xNorm : null,
+    yNorm: nearest ? nearest.yNorm : null,
+  };
+  if (prev) {
+    updateBridgeScale(prev, cur);
+  }
+  const subSamples = prev
+    ? buildNativeBridgeSamples(_nativeRing, prev, cur, {
+      scaleX: _bridgeScaleX,
+      scaleY: _bridgeScaleY,
+      count: _bridgeScaleSamples,
+    })
+    : [];
+  _bridgePrevAnchor = cur;
+  return subSamples;
+}
+
 export function resetPressureDynamics() {
   lastPointerTime = 0;
   smoothedVelocityPressure = 0.5;
@@ -115,12 +297,39 @@ export function initStylusIntegration() {
     } else if (type === 'sample') {
       const s = payload;
       if (!s) return;
+      const nowMs = performance.now();
+      let tMs = nowMs;
+      if (typeof s.event_us === 'number' && s.event_us > 0) {
+        const rawOffset = nowMs - s.event_us / 1000;
+        if (_clockOffsetMs === null || rawOffset < _clockOffsetMs) {
+          _clockOffsetMs = rawOffset;
+        } else {
+          _clockOffsetMs = _clockOffsetMs * 0.995 + rawOffset * 0.005;
+        }
+        tMs = s.event_us / 1000 + _clockOffsetMs;
+      }
       liveNativePressure = typeof s.pressure === 'number' ? s.pressure : 0.0;
       liveNativeDown = !!s.down;
       liveNativeTool = s.tool === 2 ? 'eraser' : 'pen';
-      lastNativeSampleTime = performance.now();
+      lastNativeSampleTime = nowMs;
+      if (liveNativeDown && liveNativePressure > 0.001) {
+        lastActiveNativePressure = liveNativePressure;
+        lastActiveNativeTime = nowMs;
+      }
       if (typeof s.x_norm === 'number' && typeof s.y_norm === 'number') {
-        lastNativeCoord = { xNorm: s.x_norm, yNorm: s.y_norm, t: lastNativeSampleTime };
+        lastNativeCoord = { xNorm: s.x_norm, yNorm: s.y_norm, t: nowMs };
+      }
+      _nativeRing.push({
+        tMs,
+        eventUs: typeof s.event_us === 'number' ? s.event_us : 0,
+        xNorm: typeof s.x_norm === 'number' ? s.x_norm : null,
+        yNorm: typeof s.y_norm === 'number' ? s.y_norm : null,
+        pressure: liveNativePressure,
+        down: liveNativeDown,
+        tool: liveNativeTool,
+      });
+      if (_nativeRing.length > NATIVE_RING_MAX) {
+        _nativeRing.shift();
       }
       if (latency.enabled) recordNative(s.kernel_to_emit_us);
     }
@@ -151,12 +360,21 @@ export function resolvePressure(e) {
   // ABS_PRESSURE — e.g. a Synaptics touchpad — can never hijack mouse pressure.
   const pointerType = e && e.pointerType;
   const nativeApplies = !pointerType || pointerType === 'pen' || liveNativeDown;
-  if (isNativeRecent && nativeApplies && (liveNativeDown || liveNativePressure > 0.001)) {
-    state.pressureSource = 'native';
-    state.lastPointerType = liveNativeTool;
-    const p = Math.max(0.04, Math.min(1.0, liveNativePressure));
-    scheduleDiagnostics(liveNativeTool, 'native', p);
-    return p;
+  if (isNativeRecent && nativeApplies) {
+    if (liveNativeDown || liveNativePressure > 0.001) {
+      state.pressureSource = 'native';
+      state.lastPointerType = liveNativeTool;
+      const p = Math.max(0.04, Math.min(1.0, liveNativePressure));
+      scheduleDiagnostics(liveNativeTool, 'native', p);
+      return p;
+    }
+    if (state.cur && (now - lastActiveNativeTime) < 90) {
+      state.pressureSource = 'native';
+      state.lastPointerType = liveNativeTool;
+      const p = Math.max(0.04, Math.min(1.0, lastActiveNativePressure * 0.85));
+      scheduleDiagnostics(liveNativeTool, 'native', p);
+      return p;
+    }
   }
 
   // 2. Browser hardware stylus PointerEvent
@@ -216,6 +434,7 @@ if (typeof window !== 'undefined') {
   window.resolvePressure = resolvePressure;
   window.resetPressureDynamics = resetPressureDynamics;
   window.getLiveNativeTool = getLiveNativeTool;
+  window.isNativeStylusDown = isNativeStylusDown;
 }
 
 export function getActiveTool() {
@@ -280,7 +499,7 @@ export function setTool(toolName, { isUserSwitch = true } = {}) {
     state.color = activeColor;
     state.penColor = activeColor;
     state.shapesColor = activeColor;
-    state.baseWidth = state.penWidth || state.baseWidth || 1.6;
+    state.baseWidth = state.penWidth || state.baseWidth || 3.0;
   }
 
   const wet = typeof document !== 'undefined' ? document.getElementById('wet') : null;
@@ -308,7 +527,7 @@ export function setColor(rgbArray) {
 }
 
 export function setWidth(widthPt) {
-  const w = Math.max(0.2, Math.min(64, parseFloat(widthPt) || 1.6));
+  const w = Math.max(0.2, Math.min(64, parseFloat(widthPt) || 3.0));
   state.baseWidth = w;
   if (state.activeTool === 'highlighter') {
     state.highlighterWidth = w;

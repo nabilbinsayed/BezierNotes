@@ -202,14 +202,19 @@ export function onPenDown(e, ptWorld, pane, viewport) {
     return;
   }
 
-  const baseW = state.baseWidth || (isHighlighter ? 16.0 : 1.6);
+  const baseW = state.baseWidth || (isHighlighter ? 16.0 : 3.0);
   const strokeGamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
+  const zDown = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
+  const zoomScale = Math.max(0.5, Math.min(3.0, zDown || 1.0));
   if (window.Ink && typeof window.Ink.Stroke === 'function') {
     state.cur = new window.Ink.Stroke({
       kind: isHighlighter ? 'highlighter' : 'pen',
       rgb: state.color,
       baseWidth: baseW,
       gamma: strokeGamma,
+      minCutoff: 12.0,
+      beta: 0.22 / zoomScale,
+      dCutoff: 16.0,
     });
   } else {
     state.cur = {
@@ -228,6 +233,7 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   state.cur.layer = activeLayer;
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
+  state.cur._pSmooth = null;
   resetWetChunkLayer();
   // Pre-warm the frozen-prefix layer on pen-down so chunk #1 never stalls a pointermove.
   const { wctx } = compositor.getContexts();
@@ -235,9 +241,7 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   resetHoldSnapState();
   state.drawingPane = pane;
   state.penWarmup = 0;
-  if (window.Ink && typeof window.Ink.Streamline === 'function') {
-    state.streamline = new window.Ink.Streamline(0.72, 0.35);
-  }
+  state.streamline = null;
   if (typeof window !== 'undefined' && window.resetPressureDynamics) {
     window.resetPressureDynamics();
   }
@@ -247,7 +251,11 @@ export function onPenDown(e, ptWorld, pane, viewport) {
 
 export function onPenMove(e, ptWorld, pane, viewport, options = {}) {
   if (!state.cur) return;
-  if (e && e.buttons === 0) {
+  const rawBtns = (options.rawEvent && typeof options.rawEvent.buttons === 'number')
+    ? options.rawEvent.buttons
+    : (e ? e.buttons : undefined);
+  const nativeDown = typeof window !== 'undefined' && typeof window.isNativeStylusDown === 'function' && window.isNativeStylusDown();
+  if (e && e.buttons === 0 && !rawBtns && !nativeDown) {
     onPenUp(e, viewport);
     return;
   }
@@ -304,7 +312,7 @@ function snappedToShape(stroke, snapped) {
     id: stroke.id,
     sheet: stroke.sheet || 0,
     rgb: stroke.rgb,
-    width: stroke.base_width || 1.6,
+    width: stroke.base_width || 3.0,
     opacity: stroke.kind === 'highlighter' ? 0.42 : 1,
     pts: stroke.points,
     recognized: snapped,
@@ -330,54 +338,62 @@ function consumeSample(e, ptWorld, pane, viewport, shouldRender = true, rawEvent
   let p = typeof window.resolvePressure === 'function'
     ? window.resolvePressure(e)
     : (e.pressure !== undefined && e.pressure > 0 ? e.pressure : 0.5);
-  // Clamping initial 2 samples suppresses pen-down hardware pressure spike blobs
-  if (state.penWarmup <= 2) {
-    p = Math.min(p, 0.35);
+  // Suppress isolated single-sample entry spike without crushing gentle strokes.
+  if (state.penWarmup === 1 && p > 0.85) {
+    p = 0.55;
   }
+  const prevP = state.cur._pSmooth;
+  if (prevP == null) {
+    state.cur._pSmooth = p;
+  } else {
+    const pAlpha = p >= prevP ? 0.55 : 0.35;
+    state.cur._pSmooth = prevP + pAlpha * (p - prevP);
+  }
+  p = state.cur._pSmooth;
+
   const t = e.timeStamp || performance.now();
   const z = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
+  const zoomScale = Math.max(0.5, Math.min(3.0, z || 1.0));
 
   let sx = px;
   let sy = py;
   if (state.cur && state.cur._fx && state.cur._fy) {
+    state.cur._fx.beta = 0.22 / zoomScale;
+    state.cur._fy.beta = 0.22 / zoomScale;
     sx = state.cur._fx.filter(px, t);
     sy = state.cur._fy.filter(py, t);
   }
 
-  if (state.streamline) {
-    const smoothed = state.streamline.filter(sx, sy, p, z);
-    consumeFilteredPoint(smoothed.x, smoothed.y, smoothed.p, t, pane, viewport, shouldRender, rawEvent);
-  } else {
-    consumeFilteredPoint(sx, sy, p, t, pane, viewport, shouldRender, rawEvent);
-  }
+  consumeFilteredPoint(sx, sy, p, t, pane, viewport, shouldRender, rawEvent, z);
 }
 
-function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true, rawEvent = null) {
+function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true, rawEvent = null, zoom = null) {
   if (!state.cur) return;
 
-  const activeBaseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 1.6;
+  const activeBaseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 3.0;
   if (state.holdSnappedShape && handleSnappedMove(px, py, activeBaseW, pane, viewport)) {
     return;
   }
 
   const pts = state.cur.points;
   const lastPt = pts && pts.length > 0 ? pts[pts.length - 1] : null;
-  // Deduplicate redundant events within 0.05pt to match inkwell-core precision while eliminating identical jitter
-  if (lastPt && Math.hypot(px - lastPt.x, py - lastPt.y) < 0.05) {
+  const z = zoom || (pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom) || 1.0;
+  const zoomScale = Math.max(0.5, Math.min(3.0, z));
+  const minStep = Math.max(0.10, Math.min(0.30, 0.22 / zoomScale));
+  if (lastPt && Math.hypot(px - lastPt.x, py - lastPt.y) < minStep) {
     return;
   }
 
   const isHighlighter = state.cur.kind === 'highlighter';
-  const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 1.6;
+  const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 3.0;
   const gamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
   const c = Math.pow(Math.max(0, Math.min(1, p)), gamma);
-  const w = isHighlighter ? baseW : baseW * (0.22 + 0.78 * c);
+  const w = isHighlighter ? baseW : baseW * (0.30 + 0.70 * c);
   const pt = { x: px, y: py, p, w, t };
   if (!state.cur.points) state.cur.points = [];
   state.cur.points.push(pt);
 
-  // Incremental online tail smoothing: smooth pts[pts.length - 2] in-place
-  // so live wet stroke and final committed stroke are identical with zero commit snap
+  // Smooth continuous corner-preserving tail fairing on pts[pts.length - 2]
   if (state.cur.points.length >= 3) {
     const curPts = state.cur.points;
     const p0 = curPts[curPts.length - 3];
@@ -386,12 +402,16 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
     const v0x = p1.x - p0.x, v0y = p1.y - p0.y;
     const v1x = p2.x - p1.x, v1y = p2.y - p1.y;
     const l0 = Math.hypot(v0x, v0y), l1 = Math.hypot(v1x, v1y);
-    const isCorner = (l0 > 0.1 && l1 > 0.1) && ((v0x * v1x + v0y * v1y) / (l0 * l1) < 0.25);
-    if (!isCorner) {
-      p1.x = 0.25 * p0.x + 0.5 * p1.x + 0.25 * p2.x;
-      p1.y = 0.25 * p0.y + 0.5 * p1.y + 0.25 * p2.y;
-      const w0 = p0.w || 2.0, w1 = p1.w || 2.0, w2 = p2.w || 2.0;
-      p1.w = 0.25 * w0 + 0.5 * w1 + 0.25 * w2;
+    const cosAngle = (l0 > 0.1 && l1 > 0.1) ? ((v0x * v1x + v0y * v1y) / (l0 * l1)) : 1.0;
+    const turnWeight = Math.max(0, Math.min(1, (cosAngle - 0.1) / 0.7));
+    if (turnWeight > 0.01) {
+      const fairAlpha = 0.72 * turnWeight;
+      const fx = 0.25 * p0.x + 0.5 * p1.x + 0.25 * p2.x;
+      const fy = 0.25 * p0.y + 0.5 * p1.y + 0.25 * p2.y;
+      p1.x += (fx - p1.x) * fairAlpha;
+      p1.y += (fy - p1.y) * fairAlpha;
+      const w0 = p0.w || baseW, w1 = p1.w || baseW, w2 = p2.w || baseW;
+      p1.w = 0.2 * w0 + 0.6 * w1 + 0.2 * w2;
     }
   }
 
@@ -435,7 +455,7 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
   if (!rawPts || rawPts.length === 0) return;
 
   const isHighlighter = state.cur.kind === 'highlighter';
-  const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 1.6;
+  const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 3.0;
   const pl = viewport.getPageLayout(state.cur.sheet || 0);
   const [psx, psy] = viewport.worldToScreen(pl.x, pl.y, pane);
   const z = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
@@ -493,8 +513,8 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
     // Freeze every fully-settled 32-point prefix segment into a reusable Path2D.
     while (rawPts.length - WET_TAIL_KEEP - chunkedIndex >= WET_CHUNK_POINTS) {
       const end = chunkedIndex + WET_CHUNK_POINTS;
-      // One point of back-overlap keeps the tangent continuous across the seam.
-      const chunkPts = rawPts.slice(Math.max(0, chunkedIndex - 1), end);
+      // Two points of back-overlap preserve the exact seam tangent across chunks.
+      const chunkPts = rawPts.slice(Math.max(0, chunkedIndex - 2), end);
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (let i = 0; i < chunkPts.length; i++) {
         const pt = chunkPts[i];
@@ -589,8 +609,8 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
       }
     }
 
-    // Live tail only: the last frozen point plus every unfrozen/predicted point.
-    const tailStart = Math.max(0, chunkedIndex - 1);
+    // Live tail only: 2-point back-overlap with the last frozen chunk plus unfrozen/predicted points.
+    const tailStart = Math.max(0, chunkedIndex - 2);
     const tailPts = rawPts.slice(tailStart);
     if (predictedPts && predictedPts.length) {
       for (let i = 0; i < predictedPts.length; i++) tailPts.push(predictedPts[i]);

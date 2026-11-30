@@ -312,7 +312,7 @@ let _dryRenderCount = 0;
 
 const DRY_CACHE_MAX_PAGES = 12;
 const DRY_CACHE_MAX_BYTES = 96 * 1024 * 1024;
-const DRY_CACHE_MAX_SCALE = 2.25; // device pixels per layout point
+const DRY_CACHE_MAX_SCALE = 3.0; // device pixels per layout point
 const _lastPaneRenderScale = { left: 0, right: 0 };
 
 /**

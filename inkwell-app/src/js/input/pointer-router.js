@@ -32,6 +32,7 @@ export let _panState = {
 
 let _activeGesturePane = null;
 let _activeGesturePointerId = null;
+let _prevPenMove = null;
 
 export function cancelPendingTouchStroke() {
   if (typeof penTool.onPenCancel === 'function') {
@@ -292,6 +293,16 @@ export function attachPointerHandlers(wetCanvas) {
         clickedLink: hitLink,
       };
     } else if (effectiveTool === 'pen' || effectiveTool === 'highlighter') {
+      if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
+      if (e.pointerType === 'pen') {
+        const downT = e.timeStamp || performance.now();
+        if (typeof toolManager.recordBridgeAnchor === 'function') {
+          toolManager.recordBridgeAnchor(e.clientX, e.clientY, downT);
+        }
+        _prevPenMove = { clientX: e.clientX, clientY: e.clientY, tMs: downT };
+      } else {
+        _prevPenMove = null;
+      }
       penTool.onPenDown(e, ptWorld, pane, getViewport());
     } else if (effectiveTool === 'eraser') {
       eraserTool.onEraserDown(e, ptWorld, pane, getViewport());
@@ -392,14 +403,35 @@ export function attachPointerHandlers(wetCanvas) {
           }
         }
       } else if (tool === 'pen' || tool === 'highlighter') {
-        if (subEvt.buttons === 0) {
+        const nativeDown = typeof toolManager.isNativeStylusDown === 'function' && toolManager.isNativeStylusDown();
+        if (e.buttons === 0 && subEvt.buttons === 0 && !nativeDown) {
           if (state.cur) {
+            _prevPenMove = null;
+            if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
             penTool.onPenUp(subEvt, getViewport());
           }
           continue;
         }
+        const curTMs = subEvt.timeStamp || performance.now();
+        if (
+          state.cur &&
+          e.pointerType === 'pen' &&
+          events.length === 1 &&
+          _prevPenMove &&
+          typeof toolManager.drainNativeSubSamples === 'function'
+        ) {
+          const subSamples = toolManager.drainNativeSubSamples(_prevPenMove, subEvt.clientX, subEvt.clientY, curTMs);
+          for (let k = 0; k < subSamples.length; k++) {
+            const subS = subSamples[k];
+            const subLoc = localXY(subS, _activeGesturePane);
+            penTool.onPenMove(subS, subLoc.ptWorld, subLoc.pane, getViewport(), { render: false, rawEvent: e });
+          }
+        }
         const isLastInBatch = (i === events.length - 1);
         penTool.onPenMove(subEvt, ptWorld, pane, getViewport(), { render: isLastInBatch, rawEvent: e });
+        if (e.pointerType === 'pen') {
+          _prevPenMove = { clientX: subEvt.clientX, clientY: subEvt.clientY, tMs: curTMs };
+        }
       } else if (tool === 'eraser') {
         eraserTool.onEraserMove(subEvt, ptWorld, pane, getViewport());
       } else if (tool === 'lasso') {
@@ -486,6 +518,27 @@ export function attachPointerHandlers(wetCanvas) {
         updateLinkHover(e);
       }
     } else if (tool === 'pen' || tool === 'highlighter') {
+      if (
+        state.cur &&
+        typeof e.clientX === 'number' &&
+        typeof e.clientY === 'number' &&
+        _prevPenMove &&
+        Math.hypot(e.clientX - _prevPenMove.clientX, e.clientY - _prevPenMove.clientY) > 1.0
+      ) {
+        const { ptWorld: upWorld, pane: upPane } = localXY(e, _activeGesturePane);
+        const lastPt = state.cur.points && state.cur.points.length ? state.cur.points[state.cur.points.length - 1] : null;
+        const tailEvt = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          pointerType: e.pointerType || 'pen',
+          pressure: (typeof e.pressure === 'number' && e.pressure > 0) ? e.pressure : (lastPt ? lastPt.p : 0.2),
+          timeStamp: e.timeStamp || performance.now(),
+          buttons: 1,
+        };
+        penTool.onPenMove(tailEvt, upWorld, upPane, getViewport(), { render: false, rawEvent: e });
+      }
+      _prevPenMove = null;
+      if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
       penTool.onPenUp(e, getViewport());
     } else if (tool === 'eraser') {
       if (!state.isErasing) eraserTool.onEraserUp();
@@ -536,6 +589,8 @@ export function attachPointerHandlers(wetCanvas) {
     _panState.isDown = false;
     _activeGesturePane = null;
     _activeGesturePointerId = null;
+    _prevPenMove = null;
+    if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
     penTool.onPenCancel();
     eraserTool.onEraserUp();
     lassoTool.onLassoUp(e, getViewport());
@@ -559,6 +614,8 @@ export function attachPointerHandlers(wetCanvas) {
     if (e.pointerType === 'pen') {
       state.isStylusActive = false;
     }
+    _prevPenMove = null;
+    if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
     if (state.cur) {
       penTool.onPenUp(e, getViewport());
     }
@@ -573,6 +630,8 @@ export function attachPointerHandlers(wetCanvas) {
 
   window.addEventListener('pointercancel', () => {
     state.isStylusActive = false;
+    _prevPenMove = null;
+    if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
     if (state.cur) {
       penTool.onPenCancel();
     }

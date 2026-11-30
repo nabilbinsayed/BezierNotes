@@ -175,6 +175,10 @@ pub enum StylusMessage {
         device_path: String,
         pressure_min: i32,
         pressure_max: i32,
+        x_min: i32,
+        x_max: i32,
+        y_min: i32,
+        y_max: i32,
     },
     #[serde(rename = "sample")]
     Sample(NativeStylusSample),
@@ -201,6 +205,42 @@ pub(crate) fn normalize_abs_coord(val: i32, min: i32, max: i32) -> Option<f64> {
     let span = (max as i64 - min as i64) as f64;
     let rel = (val as i64 - min as i64) as f64;
     Some((rel / span).clamp(0.0, 1.0))
+}
+
+/// Normalize and apply hardware-specific pressure calibration.
+/// Huion H640P (and its OpenTabletDriver Virtual Artist Tablet bridge) has a
+/// light spring activation curve where normal handwriting sits at 15-35% raw
+/// force; applying a 0.8% deadzone, 88% full-press ceiling, and soft-lift
+/// exponent makes light strokes legible while retaining full dynamic range.
+pub(crate) fn calibrate_tablet_pressure(
+    raw: i32,
+    min_p: i32,
+    max_p: i32,
+    is_touch_down: bool,
+    device_name: &str,
+) -> f32 {
+    if raw <= min_p {
+        return if is_touch_down { 0.08 } else { 0.0 };
+    }
+    let raw_clamped = raw.clamp(min_p, max_p);
+    let range = (max_p - min_p).max(1) as f32;
+    let u = (raw_clamped - min_p) as f32 / range;
+    let name_lower = device_name.to_lowercase();
+    let is_huion_or_otd = name_lower.contains("huion")
+        || name_lower.contains("256c:006d")
+        || name_lower.contains("opentabletdriver")
+        || name_lower.contains("virtual artist");
+    if is_huion_or_otd {
+        let adj = ((u - 0.008) / (0.88 - 0.008)).clamp(0.0, 1.0);
+        let lifted = adj.powf(0.72);
+        if is_touch_down {
+            lifted.max(0.06)
+        } else {
+            lifted
+        }
+    } else {
+        u
+    }
 }
 
 /// Device names that are never a pressure-sensitive pen tablet, even though
@@ -377,6 +417,10 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                             device_path: dev.path.clone(),
                             pressure_min: dev.min_pressure,
                             pressure_max: dev.max_pressure,
+                            x_min: dev.min_x,
+                            x_max: dev.max_x,
+                            y_min: dev.min_y,
+                            y_max: dev.max_y,
                         };
                         let _ = channel.send(handshake);
                     } else {
@@ -431,7 +475,8 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                 let _ = unsafe { ioctl(fd, EVIOCSCLOCKID, &clock_id) };
 
                 let mut reader = file;
-                let mut event_buf = [0u8; std::mem::size_of::<InputEvent>()];
+                let event_size = std::mem::size_of::<InputEvent>();
+                let mut raw_buf = [0u8; 64 * std::mem::size_of::<InputEvent>()];
 
                 let mut cur_raw_pressure = 0i32;
                 let mut cur_x = 0i32;
@@ -442,6 +487,7 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                 let mut stylus2_active = false;
                 let mut cur_tool = 1u8; // 1 = pen, 2 = eraser
                 let mut state_changed = false;
+                let mut pos_changed = false;
 
                 let mut last_sent_pressure = -1.0f32;
                 let mut last_sent_down = false;
@@ -463,126 +509,151 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                         active_device = None;
                         break;
                     }
-                    match reader.read_exact(&mut event_buf) {
-                        Ok(()) => {
-                            let ev: InputEvent = unsafe { std::ptr::read_unaligned(event_buf.as_ptr() as *const InputEvent) };
 
-                            match ev.type_ {
-                                EV_ABS => match ev.code {
-                                    ABS_PRESSURE => {
-                                        cur_raw_pressure = ev.value.max(0);
-                                        state_changed = true;
-                                    }
-                                    ABS_X => {
-                                        cur_x = ev.value;
-                                    }
-                                    ABS_Y => {
-                                        cur_y = ev.value;
-                                    }
-                                    _ => {}
-                                },
-                                    EV_KEY => match ev.code {
-                                        BTN_TOUCH => {
-                                            is_touch_down = ev.value != 0;
-                                            state_changed = true;
-                                        }
-                                        BTN_TOOL_RUBBER => {
-                                            rubber_active = ev.value != 0;
-                                            cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
-                                            state_changed = true;
-                                        }
-                                        BTN_STYLUS => {
-                                            stylus1_active = ev.value != 0;
-                                            cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
-                                            state_changed = true;
-                                        }
-                                        BTN_STYLUS2 => {
-                                            stylus2_active = ev.value != 0;
-                                            cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
-                                            state_changed = true;
-                                        }
-                                        BTN_TOOL_PEN => {
-                                            if ev.value != 0 {
-                                                rubber_active = false;
-                                                cur_tool = resolve_stylus_tool(false, stylus1_active, stylus2_active);
-                                            }
-                                            state_changed = true;
-                                        }
-                                    _ => {}
-                                },
-                                EV_SYN if ev.code == SYN_DROPPED => {
-                                    // Evdev queue overflowed: clear latched contact & button flags cleanly.
-                                    is_touch_down = false;
-                                    rubber_active = false;
-                                    stylus1_active = false;
-                                    stylus2_active = false;
-                                    cur_raw_pressure = 0;
-                                    cur_tool = 1;
-                                    state_changed = true;
-                                }
-                                EV_SYN if ev.code == SYN_REPORT && state_changed => {
-                                    let is_now_down = is_touch_down || (cur_raw_pressure > dev.min_pressure);
-
-                                    let norm_p = if cur_raw_pressure > dev.min_pressure {
-                                        let raw_clamped = cur_raw_pressure.clamp(dev.min_pressure, dev.max_pressure);
-                                        let range = (dev.max_pressure - dev.min_pressure).max(1) as f32;
-                                        (raw_clamped - dev.min_pressure) as f32 / range
-                                    } else if is_touch_down {
-                                        0.1f32
-                                    } else {
-                                        0.0f32
+                    let mut read_error = false;
+                    loop {
+                        match reader.read(&mut raw_buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                let count = n / event_size;
+                                for idx in 0..count {
+                                    let offset = idx * event_size;
+                                    let ev: InputEvent = unsafe {
+                                        std::ptr::read_unaligned(raw_buf.as_ptr().add(offset) as *const InputEvent)
                                     };
 
-                                    let down_changed = is_now_down != last_sent_down;
-                                    let tool_changed = cur_tool != last_sent_tool;
-                                    let pressure_changed = (norm_p - last_sent_pressure).abs() >= 0.003;
-                                    let heartbeat_needed = is_now_down && last_sent_time.elapsed() >= Duration::from_millis(16);
-
-                                    if down_changed || tool_changed || pressure_changed || heartbeat_needed {
-                                        let ts_us = get_kernel_monotonic_us();
-                                        let event_us = ev.tv_sec.saturating_mul(1_000_000).saturating_add(ev.tv_usec);
-                                        let kernel_to_emit_us = ts_us
-                                            .checked_sub(event_us)
-                                            .filter(|d| *d < 10_000_000)
-                                            .unwrap_or(0);
-
-                                        let sample = NativeStylusSample {
-                                            timestamp_us: ts_us,
-                                            event_us,
-                                            kernel_to_emit_us,
-                                            pressure: norm_p,
-                                            x: cur_x,
-                                            y: cur_y,
-                                            x_norm: normalize_abs_coord(cur_x, dev.min_x, dev.max_x),
-                                            y_norm: normalize_abs_coord(cur_y, dev.min_y, dev.max_y),
-                                            down: is_now_down,
-                                            tool: cur_tool,
-                                            device_name: dev.name.clone(),
-                                            device_path: dev.path.clone(),
-                                        };
-
-                                        if channel.send(StylusMessage::Sample(sample)).is_err() {
-                                            eprintln!("[inkwell/stylus] Channel closed by frontend. Exiting stream thread.");
-                                            return;
+                                    match ev.type_ {
+                                        EV_ABS => match ev.code {
+                                            ABS_PRESSURE => {
+                                                cur_raw_pressure = ev.value.max(0);
+                                                state_changed = true;
+                                            }
+                                            ABS_X if ev.value != cur_x => {
+                                                cur_x = ev.value;
+                                                pos_changed = true;
+                                                if is_touch_down || cur_raw_pressure > dev.min_pressure {
+                                                    state_changed = true;
+                                                }
+                                            }
+                                            ABS_Y if ev.value != cur_y => {
+                                                cur_y = ev.value;
+                                                pos_changed = true;
+                                                if is_touch_down || cur_raw_pressure > dev.min_pressure {
+                                                    state_changed = true;
+                                                }
+                                            }
+                                            _ => {}
+                                        },
+                                        EV_KEY => match ev.code {
+                                            BTN_TOUCH => {
+                                                is_touch_down = ev.value != 0;
+                                                state_changed = true;
+                                            }
+                                            BTN_TOOL_RUBBER => {
+                                                rubber_active = ev.value != 0;
+                                                cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
+                                                state_changed = true;
+                                            }
+                                            BTN_STYLUS => {
+                                                stylus1_active = ev.value != 0;
+                                                cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
+                                                state_changed = true;
+                                            }
+                                            BTN_STYLUS2 => {
+                                                stylus2_active = ev.value != 0;
+                                                cur_tool = resolve_stylus_tool(rubber_active, stylus1_active, stylus2_active);
+                                                state_changed = true;
+                                            }
+                                            BTN_TOOL_PEN => {
+                                                if ev.value != 0 {
+                                                    rubber_active = false;
+                                                    cur_tool = resolve_stylus_tool(false, stylus1_active, stylus2_active);
+                                                }
+                                                state_changed = true;
+                                            }
+                                            _ => {}
+                                        },
+                                        EV_SYN if ev.code == SYN_DROPPED => {
+                                            // Evdev queue overflowed: clear latched contact & button flags cleanly.
+                                            is_touch_down = false;
+                                            rubber_active = false;
+                                            stylus1_active = false;
+                                            stylus2_active = false;
+                                            cur_raw_pressure = 0;
+                                            cur_tool = 1;
+                                            state_changed = true;
+                                            pos_changed = false;
                                         }
+                                        EV_SYN if ev.code == SYN_REPORT && state_changed => {
+                                            let is_now_down = is_touch_down || (cur_raw_pressure > dev.min_pressure);
+                                            let norm_p = calibrate_tablet_pressure(
+                                                cur_raw_pressure,
+                                                dev.min_pressure,
+                                                dev.max_pressure,
+                                                is_touch_down,
+                                                &dev.name,
+                                            );
 
-                                        last_sent_pressure = norm_p;
-                                        last_sent_down = is_now_down;
-                                        last_sent_tool = cur_tool;
-                                        last_sent_time = std::time::Instant::now();
+                                            let down_changed = is_now_down != last_sent_down;
+                                            let tool_changed = cur_tool != last_sent_tool;
+                                            let pressure_changed = (norm_p - last_sent_pressure).abs() >= 0.003;
+                                            let motion_due = is_now_down
+                                                && pos_changed
+                                                && last_sent_time.elapsed() >= Duration::from_micros(3000);
+                                            let heartbeat_needed = is_now_down && last_sent_time.elapsed() >= Duration::from_millis(16);
+
+                                            if down_changed || tool_changed || pressure_changed || motion_due || heartbeat_needed {
+                                                let ts_us = get_kernel_monotonic_us();
+                                                let event_us = ev.tv_sec.saturating_mul(1_000_000).saturating_add(ev.tv_usec);
+                                                let kernel_to_emit_us = ts_us
+                                                    .checked_sub(event_us)
+                                                    .filter(|d| *d < 10_000_000)
+                                                    .unwrap_or(0);
+
+                                                let sample = NativeStylusSample {
+                                                    timestamp_us: ts_us,
+                                                    event_us,
+                                                    kernel_to_emit_us,
+                                                    pressure: norm_p,
+                                                    x: cur_x,
+                                                    y: cur_y,
+                                                    x_norm: normalize_abs_coord(cur_x, dev.min_x, dev.max_x),
+                                                    y_norm: normalize_abs_coord(cur_y, dev.min_y, dev.max_y),
+                                                    down: is_now_down,
+                                                    tool: cur_tool,
+                                                    device_name: dev.name.clone(),
+                                                    device_path: dev.path.clone(),
+                                                };
+
+                                                if channel.send(StylusMessage::Sample(sample)).is_err() {
+                                                    eprintln!("[inkwell/stylus] Channel closed by frontend. Exiting stream thread.");
+                                                    return;
+                                                }
+
+                                                last_sent_pressure = norm_p;
+                                                last_sent_down = is_now_down;
+                                                last_sent_tool = cur_tool;
+                                                last_sent_time = std::time::Instant::now();
+                                            }
+
+                                            state_changed = false;
+                                            pos_changed = false;
+                                        }
+                                        _ => {}
                                     }
-
-                                    state_changed = false;
                                 }
-                                _ => {}
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(e) => {
+                                eprintln!("[inkwell/stylus] Read error on {}: {e}. Rescanning devices...", dev.path);
+                                active_device = None;
+                                read_error = true;
+                                break;
                             }
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-                        Err(e) => {
-                            eprintln!("[inkwell/stylus] Read error on {}: {e}. Rescanning devices...", dev.path);
-                            active_device = None;
-                            break;
-                        }
+                    }
+                    if read_error {
+                        break;
                     }
                 }
             }
@@ -663,5 +734,23 @@ mod tests {
         assert_eq!(normalize_abs_coord(-50, 0, 100), Some(0.0));
         assert_eq!(normalize_abs_coord(200, 0, 100), Some(1.0));
         assert_eq!(normalize_abs_coord(10, 10, 10), None);
+    }
+
+    #[test]
+    fn huion_and_otd_pressure_calibration_lifts_light_strokes_monotonically() {
+        let dev = "OpenTabletDriver Virtual Artist Tablet";
+        assert_eq!(calibrate_tablet_pressure(0, 0, 65535, false, dev), 0.0);
+        assert!((calibrate_tablet_pressure(0, 0, 65535, true, dev) - 0.08).abs() < 1e-6);
+
+        let light = calibrate_tablet_pressure((65535.0 * 0.20) as i32, 0, 65535, true, dev);
+        let mid = calibrate_tablet_pressure((65535.0 * 0.50) as i32, 0, 65535, true, dev);
+        let ceiling = calibrate_tablet_pressure((65535.0 * 0.88) as i32, 0, 65535, true, dev);
+        assert!(light > 0.30 && light < mid, "expected light pressure lift > 0.30, got {light}");
+        assert!(mid < ceiling, "expected monotonic curve, mid={mid} ceiling={ceiling}");
+        assert!((ceiling - 1.0).abs() < 1e-3, "expected 0.88 raw ceiling -> 1.0, got {ceiling}");
+
+        // Non-Huion/OTD tablets keep linear mapping.
+        let wacom = calibrate_tablet_pressure(16384, 0, 65535, true, "Wacom Intuos Pro M Pen");
+        assert!((wacom - (16384.0 / 65535.0)).abs() < 1e-5);
     }
 }

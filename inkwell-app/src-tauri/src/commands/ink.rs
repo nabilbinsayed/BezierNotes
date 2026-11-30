@@ -6,7 +6,7 @@ use super::*;
 pub(crate) fn stroke_brush(kind: ToolKind, base_width: f64, gamma: Option<f64>) -> Brush {
     Brush {
         base_width,
-        min_ratio: if kind == ToolKind::Highlighter { 1.0 } else { 0.22 },
+        min_ratio: if kind == ToolKind::Highlighter { 1.0 } else { 0.30 },
         gamma: if kind == ToolKind::Highlighter {
             1.0
         } else {
@@ -56,7 +56,7 @@ pub async fn commit_stroke(
         .collect();
 
     let pts = if raw_pts.len() > 3 {
-        inkwell_core::ink::simplify(&raw_pts, 0.10)
+        inkwell_core::ink::simplify(&raw_pts, 0.06)
     } else {
         raw_pts
     };
@@ -79,13 +79,18 @@ pub async fn commit_stroke(
     Ok(client_id.unwrap_or_else(|| stroke_id.to_string()))
 }
 
-fn frontend_stroke_to_core(fs: &FrontendStroke) -> Option<Stroke> {
+fn frontend_stroke_to_core(fs: &FrontendStroke, existing_min_ratio: Option<f64>) -> Option<Stroke> {
     let id = parse_stroke_id(&fs.id);
     let kind = match fs.kind.as_str() {
         "highlighter" => ToolKind::Highlighter,
         _ => ToolKind::Pen,
     };
-    let brush = stroke_brush(kind, fs.base_width, fs.gamma);
+    let mut brush = stroke_brush(kind, fs.base_width, fs.gamma);
+    if kind == ToolKind::Pen {
+        if let Some(mr) = existing_min_ratio {
+            brush.min_ratio = mr;
+        }
+    }
     let raw_samples: Vec<Sample> = fs.points.iter().map(|p| Sample {
         x: p.x,
         y: p.y,
@@ -95,7 +100,7 @@ fn frontend_stroke_to_core(fs: &FrontendStroke) -> Option<Stroke> {
 
     let is_rect = inkwell_core::ink::is_axis_aligned_rect(&raw_samples).is_some();
     let samples = if !is_rect && raw_samples.len() > 3 {
-        inkwell_core::ink::simplify(&raw_samples, 0.10)
+        inkwell_core::ink::simplify(&raw_samples, 0.06)
     } else {
         raw_samples
     };
@@ -331,6 +336,14 @@ pub(super) fn apply_frontend_payload_to_doc(
 
     // If frontend provided the active stroke list, sync doc state completely
     if let Some(ref stroke_list) = strokes {
+        let mut existing_min_ratios = std::collections::HashMap::new();
+        for sheet in &doc.sheets {
+            for layer in &sheet.layers {
+                for s in &layer.strokes {
+                    existing_min_ratios.insert(s.id, s.brush.min_ratio);
+                }
+            }
+        }
         for sheet in &mut doc.sheets {
             for layer in &mut sheet.layers {
                 layer.strokes.clear();
@@ -339,7 +352,8 @@ pub(super) fn apply_frontend_payload_to_doc(
         }
         for fs in stroke_list {
             if !fs.deleted {
-                if let Some(core_stroke) = frontend_stroke_to_core(fs) {
+                let id = parse_stroke_id(&fs.id);
+                if let Some(core_stroke) = frontend_stroke_to_core(fs, existing_min_ratios.get(&id).copied()) {
                     while doc.sheets.len() <= fs.sheet {
                         doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
                     }
@@ -689,7 +703,7 @@ mod tests {
         assert_eq!(hl.base_width, 16.0);
 
         let pen = stroke_brush(ToolKind::Pen, 2.0, None);
-        assert_eq!(pen.min_ratio, 0.22);
+        assert_eq!(pen.min_ratio, 0.30);
         assert_eq!(pen.gamma, 1.0);
         assert_eq!(pen.base_width, 2.0);
     }

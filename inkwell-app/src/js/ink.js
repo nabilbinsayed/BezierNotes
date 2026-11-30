@@ -15,7 +15,7 @@ class LowPass {
 }
 
 class OneEuro {
-  constructor(minCutoff = 1.1, beta = 0.006, dCutoff = 1.0) {
+  constructor(minCutoff = 12.0, beta = 0.22, dCutoff = 16.0) {
     this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
     this.x = new LowPass(); this.dx = new LowPass(); this.tPrev = null;
   }
@@ -410,10 +410,11 @@ class Stroke {
     this.cssColor = `rgb(${this.rgb.map(v => Math.round(v * 255)).join(',')})`;
     this.samples = [];
     this._pts = [];            // {x, y, w} in CSS px, post-filter
-    const minCut = opts.minCutoff !== undefined ? opts.minCutoff : 1.1;
-    const bCut = opts.beta !== undefined ? opts.beta : 0.006;
-    this._fx = new OneEuro(minCut, bCut);
-    this._fy = new OneEuro(minCut, bCut);
+    const minCut = opts.minCutoff !== undefined ? opts.minCutoff : 12.0;
+    const bCut = opts.beta !== undefined ? opts.beta : 0.22;
+    const dCut = opts.dCutoff !== undefined ? opts.dCutoff : 16.0;
+    this._fx = new OneEuro(minCut, bCut, dCut);
+    this._fy = new OneEuro(minCut, bCut, dCut);
     this._p = null;
     this._gamma = opts.gamma || 1.0;
     this._smoothing = opts.smoothing !== false;
@@ -424,13 +425,13 @@ class Stroke {
 
   widthFor(p) {
     const c = Math.pow(Math.max(0, Math.min(1, p)), this._gamma);
-    return this.base_width * (0.22 + 0.78 * c);
+    return this.base_width * (0.30 + 0.70 * c);
   }
 
   push(x, y, pressure, tMs) {
     this._warmup++;
     let p = pressure;
-    if (this._warmup <= 2) p = Math.min(p, 0.35);
+    if (this._warmup === 1 && p > 0.85) p = 0.55;
 
     const fx = this._smoothing ? this._fx.filter(x, tMs) : x;
     const fy = this._smoothing ? this._fy.filter(y, tMs) : y;
@@ -651,40 +652,39 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
     }
   }
 
+  const joinNormal = (n0, n1) => {
+    const dot = n0.nx * n1.nx + n0.ny * n1.ny;
+    const nx = n0.nx + n1.nx;
+    const ny = n0.ny + n1.ny;
+    const l = Math.hypot(nx, ny);
+    if (l < 1e-4 || dot < -0.55) {
+      return n0;
+    }
+    const miter = Math.min(1.18, 1.0 / Math.max(0.65, l * 0.5));
+    const bx = (nx / l) * miter;
+    const by = (ny / l) * miter;
+    if (dot < -0.25) {
+      const blend = Math.min(1, (-0.25 - dot) / 0.30);
+      return {
+        nx: bx * (1 - blend) + n0.nx * blend,
+        ny: by * (1 - blend) + n0.ny * blend,
+      };
+    }
+    return { nx: bx, ny: by };
+  };
+
   const left = [];
   const right = [];
   for (let i = 0; i < n; i++) {
     let norm;
     if (isClosed) {
-      const n0 = segNormals[(i + n - 1) % n];
-      const n1 = segNormals[i];
-      const dot = n0.nx * n1.nx + n0.ny * n1.ny;
-      const nx = n0.nx + n1.nx;
-      const ny = n0.ny + n1.ny;
-      const l = Math.hypot(nx, ny);
-      if (l < 1e-4 || dot < -0.35) {
-        norm = n0;
-      } else {
-        const miter = Math.min(1.6, 1.0 / Math.max(0.5, l * 0.5));
-        norm = { nx: (nx / l) * miter, ny: (ny / l) * miter };
-      }
+      norm = joinNormal(segNormals[(i + n - 1) % n], segNormals[i]);
     } else if (i === 0) {
       norm = segNormals[0];
     } else if (i === n - 1) {
       norm = segNormals[n - 2];
     } else {
-      const n0 = segNormals[i - 1];
-      const n1 = segNormals[i];
-      const dot = n0.nx * n1.nx + n0.ny * n1.ny;
-      const nx = n0.nx + n1.nx;
-      const ny = n0.ny + n1.ny;
-      const l = Math.hypot(nx, ny);
-      if (l < 1e-4 || dot < -0.35) {
-        norm = n0;
-      } else {
-        const miter = Math.min(1.6, 1.0 / Math.max(0.5, l * 0.5));
-        norm = { nx: (nx / l) * miter, ny: (ny / l) * miter };
-      }
+      norm = joinNormal(segNormals[i - 1], segNormals[i]);
     }
 
     const w = (rawPts[i].w !== undefined && !isNaN(rawPts[i].w))
@@ -848,15 +848,33 @@ function openPolylineToCubics(p) {
   const cubics = [];
   for (let i = 0; i < n - 1; i++) {
     const dt = t[i + 1] - t[i];
+    const segLen = Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y);
+    const maxHandle = segLen * 0.45;
+    let h1x = (m[i].x * dt) / 3;
+    let h1y = (m[i].y * dt) / 3;
+    const h1Len = Math.hypot(h1x, h1y);
+    if (h1Len > maxHandle && h1Len > 1e-9) {
+      const s = maxHandle / h1Len;
+      h1x *= s;
+      h1y *= s;
+    }
+    let h2x = (m[i + 1].x * dt) / 3;
+    let h2y = (m[i + 1].y * dt) / 3;
+    const h2Len = Math.hypot(h2x, h2y);
+    if (h2Len > maxHandle && h2Len > 1e-9) {
+      const s = maxHandle / h2Len;
+      h2x *= s;
+      h2y *= s;
+    }
     const pw = p[i].w !== undefined ? p[i].w : 2.0;
     const c1 = {
-      x: p[i].x + (m[i].x * dt) / 3,
-      y: p[i].y + (m[i].y * dt) / 3,
+      x: p[i].x + h1x,
+      y: p[i].y + h1y,
       w: pw + (m[i].w * dt) / 3,
     };
     const c2 = {
-      x: p[i + 1].x - (m[i + 1].x * dt) / 3,
-      y: p[i + 1].y - (m[i + 1].y * dt) / 3,
+      x: p[i + 1].x - h2x,
+      y: p[i + 1].y - h2y,
       w: (p[i + 1].w !== undefined ? p[i + 1].w : 2.0) - (m[i + 1].w * dt) / 3,
     };
     cubics.push([c1, c2, p[i + 1]]);
