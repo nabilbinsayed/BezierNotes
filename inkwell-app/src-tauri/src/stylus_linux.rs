@@ -90,6 +90,10 @@ const EVIOCSCLOCKID: std::os::raw::c_ulong = 0x400445a0; // Set evdev clock doma
 const EVIOCGABS_X: std::os::raw::c_ulong = 0x80184540;
 #[cfg(target_os = "linux")]
 const EVIOCGABS_Y: std::os::raw::c_ulong = 0x80184541;
+#[cfg(target_os = "linux")]
+const EVIOCGABS_TILT_X: std::os::raw::c_ulong = 0x8018455a; // 0x40 + ABS_TILT_X (0x1a)
+#[cfg(target_os = "linux")]
+const EVIOCGABS_TILT_Y: std::os::raw::c_ulong = 0x8018455b; // 0x40 + ABS_TILT_Y (0x1b)
 
 #[cfg(target_os = "linux")]
 const CLOCK_MONOTONIC: i32 = 1;
@@ -129,6 +133,10 @@ const ABS_X: u16 = 0x00;
 const ABS_Y: u16 = 0x01;
 #[cfg(target_os = "linux")]
 const ABS_PRESSURE: u16 = 0x18;
+#[cfg(target_os = "linux")]
+const ABS_TILT_X: u16 = 0x1a;
+#[cfg(target_os = "linux")]
+const ABS_TILT_Y: u16 = 0x1b;
 
 #[cfg(target_os = "linux")]
 const BTN_TOOL_PEN: u16 = 0x140;
@@ -140,6 +148,11 @@ const BTN_TOUCH: u16 = 0x14a;
 const BTN_STYLUS: u16 = 0x14b;
 #[cfg(target_os = "linux")]
 const BTN_STYLUS2: u16 = 0x14c;
+
+/// Encode pressed barrel buttons into a compact bitmask (bit 0 = BTN_STYLUS, bit 1 = BTN_STYLUS2).
+pub(crate) fn barrel_button_mask(stylus1_active: bool, stylus2_active: bool) -> u8 {
+    (if stylus1_active { 1 } else { 0 }) | (if stylus2_active { 2 } else { 0 })
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NativeStylusSample {
@@ -158,6 +171,9 @@ pub struct NativeStylusSample {
     pub x_norm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y_norm: Option<f64>,
+    pub tilt_x: f32,
+    pub tilt_y: f32,
+    pub barrel_buttons: u8,
     pub down: bool,
     pub tool: u8, // 1 = pen, 2 = eraser
     pub device_name: String,
@@ -196,6 +212,12 @@ struct TargetDevice {
     max_x: i32,
     min_y: i32,
     max_y: i32,
+    min_tilt_x: i32,
+    max_tilt_x: i32,
+    res_tilt_x: i32,
+    min_tilt_y: i32,
+    max_tilt_y: i32,
+    res_tilt_y: i32,
 }
 
 pub(crate) fn normalize_abs_coord(val: i32, min: i32, max: i32) -> Option<f64> {
@@ -205,6 +227,23 @@ pub(crate) fn normalize_abs_coord(val: i32, min: i32, max: i32) -> Option<f64> {
     let span = (max as i64 - min as i64) as f64;
     let rel = (val as i64 - min as i64) as f64;
     Some((rel / span).clamp(0.0, 1.0))
+}
+
+/// Normalize raw `ABS_TILT_X` / `ABS_TILT_Y` to tilt degrees in `[-90, 90]`.
+/// Uses kernel `resolution` (units per radian) when provided, otherwise maps
+/// `[min, max]` symmetrically onto `[-60, 60]` degrees (matching Huion H640P).
+pub(crate) fn normalize_tilt_deg(raw: i32, min: i32, max: i32, resolution: i32) -> f32 {
+    if max <= min {
+        return 0.0;
+    }
+    let deg = if resolution > 0 {
+        (raw as f32) / (resolution as f32) * (180.0 / std::f32::consts::PI)
+    } else {
+        let mid = (min as f32 + max as f32) * 0.5;
+        let half_span = ((max as f32 - min as f32) * 0.5).max(1.0);
+        ((raw as f32 - mid) / half_span) * 60.0
+    };
+    deg.clamp(-90.0, 90.0)
 }
 
 /// Normalize and apply hardware-specific pressure calibration.
@@ -358,6 +397,10 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
         let _ = unsafe { ioctl(fd, EVIOCGABS_X, &mut abs_x) };
         let mut abs_y = InputAbsInfo::default();
         let _ = unsafe { ioctl(fd, EVIOCGABS_Y, &mut abs_y) };
+        let mut abs_tilt_x = InputAbsInfo::default();
+        let _ = unsafe { ioctl(fd, EVIOCGABS_TILT_X, &mut abs_tilt_x) };
+        let mut abs_tilt_y = InputAbsInfo::default();
+        let _ = unsafe { ioctl(fd, EVIOCGABS_TILT_Y, &mut abs_tilt_y) };
 
         // 4. Reject non-stylus hardware outright and score the rest
         let name_lower = name.to_lowercase();
@@ -387,6 +430,12 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
             max_x: abs_x.maximum,
             min_y: abs_y.minimum,
             max_y: abs_y.maximum,
+            min_tilt_x: abs_tilt_x.minimum,
+            max_tilt_x: abs_tilt_x.maximum,
+            res_tilt_x: abs_tilt_x.resolution,
+            min_tilt_y: abs_tilt_y.minimum,
+            max_tilt_y: abs_tilt_y.maximum,
+            res_tilt_y: abs_tilt_y.resolution,
         });
     }
 
@@ -481,6 +530,8 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                 let mut cur_raw_pressure = 0i32;
                 let mut cur_x = 0i32;
                 let mut cur_y = 0i32;
+                let mut cur_tilt_x = 0i32;
+                let mut cur_tilt_y = 0i32;
                 let mut is_touch_down = false;
                 let mut rubber_active = false;
                 let mut stylus1_active = false;
@@ -488,10 +539,12 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                 let mut cur_tool = 1u8; // 1 = pen, 2 = eraser
                 let mut state_changed = false;
                 let mut pos_changed = false;
+                let mut tilt_changed = false;
 
                 let mut last_sent_pressure = -1.0f32;
                 let mut last_sent_down = false;
                 let mut last_sent_tool = 1u8;
+                let mut last_sent_barrel = 0u8;
                 let mut last_sent_time = std::time::Instant::now();
 
                 while is_running.load(Ordering::Relaxed) {
@@ -542,6 +595,16 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                                     state_changed = true;
                                                 }
                                             }
+                                            ABS_TILT_X if ev.value != cur_tilt_x => {
+                                                cur_tilt_x = ev.value;
+                                                tilt_changed = true;
+                                                state_changed = true;
+                                            }
+                                            ABS_TILT_Y if ev.value != cur_tilt_y => {
+                                                cur_tilt_y = ev.value;
+                                                tilt_changed = true;
+                                                state_changed = true;
+                                            }
                                             _ => {}
                                         },
                                         EV_KEY => match ev.code {
@@ -574,18 +637,22 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                             _ => {}
                                         },
                                         EV_SYN if ev.code == SYN_DROPPED => {
-                                            // Evdev queue overflowed: clear latched contact & button flags cleanly.
+                                            // Evdev queue overflowed: clear latched contact, tilt & button flags cleanly.
                                             is_touch_down = false;
                                             rubber_active = false;
                                             stylus1_active = false;
                                             stylus2_active = false;
                                             cur_raw_pressure = 0;
+                                            cur_tilt_x = 0;
+                                            cur_tilt_y = 0;
                                             cur_tool = 1;
                                             state_changed = true;
                                             pos_changed = false;
+                                            tilt_changed = false;
                                         }
                                         EV_SYN if ev.code == SYN_REPORT && state_changed => {
                                             let is_now_down = is_touch_down || (cur_raw_pressure > dev.min_pressure);
+                                            let cur_barrel = barrel_button_mask(stylus1_active, stylus2_active);
                                             let norm_p = calibrate_tablet_pressure(
                                                 cur_raw_pressure,
                                                 dev.min_pressure,
@@ -596,13 +663,15 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
 
                                             let down_changed = is_now_down != last_sent_down;
                                             let tool_changed = cur_tool != last_sent_tool;
+                                            let barrel_changed = cur_barrel != last_sent_barrel;
                                             let pressure_changed = (norm_p - last_sent_pressure).abs() >= 0.003;
                                             let motion_due = is_now_down
                                                 && pos_changed
                                                 && last_sent_time.elapsed() >= Duration::from_micros(3000);
+                                            let tilt_due = tilt_changed && last_sent_time.elapsed() >= Duration::from_millis(16);
                                             let heartbeat_needed = is_now_down && last_sent_time.elapsed() >= Duration::from_millis(16);
 
-                                            if down_changed || tool_changed || pressure_changed || motion_due || heartbeat_needed {
+                                            if down_changed || tool_changed || barrel_changed || pressure_changed || motion_due || tilt_due || heartbeat_needed {
                                                 let ts_us = get_kernel_monotonic_us();
                                                 let event_us = ev.tv_sec.saturating_mul(1_000_000).saturating_add(ev.tv_usec);
                                                 let kernel_to_emit_us = ts_us
@@ -619,6 +688,9 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                                     y: cur_y,
                                                     x_norm: normalize_abs_coord(cur_x, dev.min_x, dev.max_x),
                                                     y_norm: normalize_abs_coord(cur_y, dev.min_y, dev.max_y),
+                                                    tilt_x: normalize_tilt_deg(cur_tilt_x, dev.min_tilt_x, dev.max_tilt_x, dev.res_tilt_x),
+                                                    tilt_y: normalize_tilt_deg(cur_tilt_y, dev.min_tilt_y, dev.max_tilt_y, dev.res_tilt_y),
+                                                    barrel_buttons: cur_barrel,
                                                     down: is_now_down,
                                                     tool: cur_tool,
                                                     device_name: dev.name.clone(),
@@ -633,7 +705,9 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                                 last_sent_pressure = norm_p;
                                                 last_sent_down = is_now_down;
                                                 last_sent_tool = cur_tool;
+                                                last_sent_barrel = cur_barrel;
                                                 last_sent_time = std::time::Instant::now();
+                                                tilt_changed = false;
                                             }
 
                                             state_changed = false;
@@ -752,5 +826,21 @@ mod tests {
         // Non-Huion/OTD tablets keep linear mapping.
         let wacom = calibrate_tablet_pressure(16384, 0, 65535, true, "Wacom Intuos Pro M Pen");
         assert!((wacom - (16384.0 / 65535.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tilt_deg_and_barrel_mask_normalize_cleanly() {
+        assert_eq!(normalize_tilt_deg(0, -60, 60, 0), 0.0);
+        assert_eq!(normalize_tilt_deg(-60, -60, 60, 0), -60.0);
+        assert_eq!(normalize_tilt_deg(60, -60, 60, 0), 60.0);
+        assert_eq!(normalize_tilt_deg(10, 0, 0, 0), 0.0);
+
+        let wacom_tilt = normalize_tilt_deg(28, -60, 60, 57);
+        assert!((wacom_tilt - 28.1458).abs() < 0.05);
+
+        assert_eq!(barrel_button_mask(false, false), 0);
+        assert_eq!(barrel_button_mask(true, false), 1);
+        assert_eq!(barrel_button_mask(false, true), 2);
+        assert_eq!(barrel_button_mask(true, true), 3);
     }
 }

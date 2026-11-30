@@ -36,8 +36,8 @@ export async function invokeTauri(command, args = {}) {
  * @param {{restoreShelved?: boolean}} [opts] restoreShelved brings back the
  *   changes set aside by "Don't Save" on the last quit (Plan 090).
  */
-export async function openPdf(pathStr, { restoreShelved = false, password = null } = {}) {
-  return await invokeTauri('open_pdf', { pathStr, restoreShelved, password });
+export async function openPdf(pathStr, { restoreShelved = false, password = null, newSession = false, docId = null } = {}) {
+  return await invokeTauri('open_pdf', { pathStr, restoreShelved, password, newSession, docId });
 }
 
 // ---- Journal sequence numbers (Plan 090) ----
@@ -64,20 +64,35 @@ export function seedJournalSeq(base) {
   }
 }
 
-export async function openPdfDialog() {
-  return await invokeTauri('open_pdf_dialog');
+export async function openPdfDialog({ newSession = false, docId = null } = {}) {
+  return await invokeTauri('open_pdf_dialog', { newSession, docId });
 }
 
-export async function openPdfBytes(name, bytes, password = null) {
-  return await invokeTauri('open_pdf_bytes', { name, bytes, password });
+export async function openPdfBytes(name, bytes, password = null, { newSession = false, docId = null } = {}) {
+  return await invokeTauri('open_pdf_bytes', { name, bytes, password, newSession, docId });
 }
 
-export async function closeDocument() {
-  return await invokeTauri('close_document', {});
+export async function closeDocument(docId = null) {
+  return await invokeTauri('close_document', { docId });
 }
 
-export async function getDocumentInfo() {
-  return await invokeTauri('get_document_info', {});
+export async function setActiveSession(docId) {
+  if (!docId || !getInvoke()) return docId;
+  return await invokeTauri('set_active_session', { docId });
+}
+
+export async function closeSession(docId) {
+  if (!docId || !getInvoke()) return null;
+  return await invokeTauri('close_session', { docId });
+}
+
+export async function listSessions() {
+  if (!getInvoke()) return { active: 'primary', sessions: ['primary'] };
+  return await invokeTauri('list_sessions', {});
+}
+
+export async function getDocumentInfo(docId = null) {
+  return await invokeTauri('get_document_info', { docId });
 }
 
 export function buildSavePayload(strokes, images, texts) {
@@ -152,13 +167,46 @@ export function buildSavePayload(strokes, images, texts) {
  * Save the session. `journalSeq` must be read when the payload is built
  * (it is, synchronously, below). `defaultName` prefills the Save As dialog.
  */
-export async function savePdf(pathStr, strokes, images, texts, { defaultName = null } = {}) {
+export async function savePdf(pathStr, strokes, images, texts, { defaultName = null, docId = null } = {}) {
   const payload = buildSavePayload(strokes, images, texts);
   payload.journalSeq = journalSeq;
+  payload.docId = docId || state.activeSessionId || null;
   if (!pathStr) {
     return await invokeTauri('save_pdf_dialog', { ...payload, defaultName });
   }
   return await invokeTauri('save_pdf', { outPathStr: pathStr, ...payload });
+}
+
+export async function unlockEncryptedDocument(docId = null) {
+  return await invokeTauri('unlock_encrypted_document', {
+    docId: docId || state.activeSessionId || null,
+  });
+}
+
+export async function saveReencryptedPdf({
+  outPathStr = null,
+  userPassword,
+  ownerPassword = null,
+  strokes,
+  images,
+  texts,
+  defaultName = null,
+  docId = null,
+} = {}) {
+  const payload = buildSavePayload(strokes, images, texts);
+  return await invokeTauri('save_reencrypted_pdf', {
+    outPathStr,
+    userPassword,
+    ownerPassword,
+    images: payload.images,
+    strokes: payload.strokes,
+    texts: payload.texts,
+    bookmarks: payload.bookmarks,
+    shapes: payload.shapes,
+    layers: payload.layers,
+    defaultName,
+    docId: docId || state.activeSessionId || null,
+  });
 }
 
 /** Conflict copies of the open file left by sync clients (Plan 092), newest first. */
@@ -284,22 +332,22 @@ export async function checkExternalFileChange() {
   }
 }
 
-export async function newWhiteboard() {
-  return await invokeTauri('create_blank_document');
+export async function newWhiteboard({ newSession = false, docId = null } = {}) {
+  return await invokeTauri('create_blank_document', { newSession, docId });
 }
 
 export async function insertBlankPage(afterIndex = 0, widthPt = 595.0, heightPt = 842.0) {
-  return await invokeTauri('insert_blank_page', { index: afterIndex, widthPt, heightPt, seq: nextJournalSeq() });
+  return await invokeTauri('insert_blank_page', { index: afterIndex, widthPt, heightPt, seq: nextJournalSeq(), docId: state.activeSessionId || null });
 }
 
-export async function extractOutline() {
-  return await invokeTauri('get_pdf_outline');
+export async function extractOutline(docId = null) {
+  return await invokeTauri('get_pdf_outline', { docId: docId || state.activeSessionId || null });
 }
 
-export async function getPageLinks(pageIndex) {
+export async function getPageLinks(pageIndex, docId = null) {
   if (!getInvoke()) return [];
   try {
-    const links = await invokeTauri('get_page_links', { pageIndex });
+    const links = await invokeTauri('get_page_links', { pageIndex, docId: docId || state.activeSessionId || null });
     return Array.isArray(links) ? links : [];
   } catch (e) {
     const msg = e && e.message ? String(e.message) : String(e || '');
@@ -327,16 +375,16 @@ export async function openExternalUrl(url) {
 
 // ---- LOD Tile Rasterization ----
 
-export async function fetchTile(pageIndex, rect, px) {
-  return await invokeTauri('render_tile', { page: pageIndex, rect, px });
+export async function fetchTile(pageIndex, rect, px, docId = null) {
+  return await invokeTauri('render_tile', { page: pageIndex, rect, px, docId: docId || state.activeSessionId || null });
 }
 
 /**
  * Warm the backend full-page bitmap cache without transferring pixels.
  * Used for idle prefetch of the next page so scrolling lands on ready tiles.
  */
-export async function prefetchPage(pageIndex, px) {
-  return await invokeTauri('prefetch_page', { page: pageIndex, px });
+export async function prefetchPage(pageIndex, px, docId = null) {
+  return await invokeTauri('prefetch_page', { page: pageIndex, px, docId: docId || state.activeSessionId || null });
 }
 
 // ---- Vector Stroke Persistence ----

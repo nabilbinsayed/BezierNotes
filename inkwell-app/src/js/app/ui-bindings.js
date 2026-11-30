@@ -6,6 +6,7 @@
 import { state, $, on, emit } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
+import * as sessions from '../core/sessions.js';
 import * as clipboard from '../core/clipboard.js';
 import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
@@ -29,7 +30,9 @@ import {
   openPdfBytesWithFlow,
   openPdfWithPasswordFlow,
   saveCurrentDocViewState,
+  saveActiveProtectedCopy,
   showOpenProgress,
+  unlockActiveEncryptedDocument,
 } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { exportOriginalPdfWithDialog, exportWithSelectedOptions, refreshExportModal, syncExportCustomInputVisibility } from '../ui/export-modal.js';
@@ -74,6 +77,20 @@ export function bindAllUIEvents() {
     tabletPaneLockToggle.checked = !!state.tabletPaneLock;
     tabletPaneLockToggle.addEventListener('change', () => {
       toolManager.setTabletPaneLock(tabletPaneLockToggle.checked);
+    });
+  }
+  const selectStylusBtn1 = $('selectStylusBtn1');
+  if (selectStylusBtn1) {
+    selectStylusBtn1.value = state.stylusButton1Action || 'eraser';
+    selectStylusBtn1.addEventListener('change', () => {
+      toolManager.setStylusButtonAction(1, selectStylusBtn1.value);
+    });
+  }
+  const selectStylusBtn2 = $('selectStylusBtn2');
+  if (selectStylusBtn2) {
+    selectStylusBtn2.value = state.stylusButton2Action || 'lasso';
+    selectStylusBtn2.addEventListener('change', () => {
+      toolManager.setStylusButtonAction(2, selectStylusBtn2.value);
     });
   }
   $('btnResetShortcuts') && $('btnResetShortcuts').addEventListener('click', () => {
@@ -538,6 +555,26 @@ export function bindAllUIEvents() {
   if (saveCopyBtn) {
     saveCopyBtn.addEventListener('click', () => { saveCopyExternal(); });
   }
+  const btnUnlockEncryptedPdf = $('btnUnlockEncryptedPdf');
+  if (btnUnlockEncryptedPdf) {
+    btnUnlockEncryptedPdf.addEventListener('click', () => { unlockActiveEncryptedDocument(); });
+  }
+  const btnSaveProtectedPdf = $('btnSaveProtectedPdf');
+  if (btnSaveProtectedPdf) {
+    btnSaveProtectedPdf.addEventListener('click', () => { saveActiveProtectedCopy(); });
+  }
+  const btnDismissEncryptedBanner = $('btnDismissEncryptedBanner');
+  if (btnDismissEncryptedBanner) {
+    btnDismissEncryptedBanner.addEventListener('click', () => {
+      const b = $('encryptedPdfBanner');
+      if (b) b.classList.add('hidden');
+    });
+  }
+  on('tabsChanged', () => {
+    const tab = sessions.getActiveTab();
+    const b = $('encryptedPdfBanner');
+    if (b) b.classList.toggle('hidden', !(tab && tab.sidecarState === 'locked_encrypted' && state.inkLocked));
+  });
   window.addEventListener('focus', () => { checkForExternalChanges(); });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) checkForExternalChanges();

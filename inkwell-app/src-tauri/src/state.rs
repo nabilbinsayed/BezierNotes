@@ -77,7 +77,7 @@ impl PageBitmapLruCache {
     }
 }
 
-pub struct AppState {
+pub struct DocSession {
     pub doc: Mutex<Option<Document>>,
     pub pdf_path: Mutex<Option<PathBuf>>,
     pub pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
@@ -88,9 +88,6 @@ pub struct AppState {
     /// duplicate image objects across repeated saves.
     pub original_pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
     pub wal: Mutex<Option<Sender<WalOp>>>,
-    /// Cached PDFium instance — initialized once at startup.
-    /// All commands borrow this instead of calling init_pdfium() per call.
-    pub pdfium: Mutex<Option<Pdfium>>,
     /// Multi-page in-memory LRU cache for rendered full-page PDFium bitmaps
     /// to avoid redundant page rasterization across tiles on active/split/adjacent pages.
     pub page_bitmap_cache: Mutex<PageBitmapLruCache>,
@@ -116,17 +113,108 @@ pub struct AppState {
     /// Highest frontend journal sequence number seen. A save leaves the
     /// document dirty when this has moved past its snapshot.
     pub journal_seq_hi: std::sync::atomic::AtomicU64,
-    /// This installation, for the clocks a save stamps (Plan 091). Loaded
-    /// from the config dir at startup; a per-launch one until then.
-    pub device: Mutex<inkwell_core::clock::DeviceIdentity>,
     /// Set when the open file carries BezierNotes ink this build could not
     /// read (newer format, or a damaged sidecar). While set, nothing may be
     /// written to the document: a save would replace ink we never loaded.
     /// The string is the user-facing reason.
     pub ink_locked: Mutex<Option<String>>,
-    /// Set when fallback `/InkList` recovery imported third-party `/Ink` annotations
-    /// lacking `/Inkw_Sid`, so tile rendering and saves replace them cleanly without duplication.
+    /// Set when fallback recovery imported third-party annotations lacking
+    /// `/Inkw_Sid`, so tile rendering and saves replace them cleanly without duplication.
     pub replace_imported_ink: std::sync::atomic::AtomicBool,
+}
+
+impl Default for DocSession {
+    fn default() -> Self {
+        Self {
+            doc: Mutex::new(None),
+            pdf_path: Mutex::new(None),
+            pdf_bytes: Mutex::new(None),
+            pdf_password: Mutex::new(None),
+            original_pdf_bytes: Mutex::new(None),
+            wal: Mutex::new(None),
+            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(16)),
+            page_text_cache: Mutex::new(HashMap::new()),
+            active_tile_renders: std::sync::atomic::AtomicUsize::new(0),
+            page_dimensions: Mutex::new(HashMap::new()),
+            doc_disk_stamp: Mutex::new(None),
+            is_dirty: std::sync::atomic::AtomicBool::new(false),
+            save_generation: std::sync::atomic::AtomicU64::new(0),
+            save_lock: Mutex::new(()),
+            journal_seq_hi: std::sync::atomic::AtomicU64::new(0),
+            ink_locked: Mutex::new(None),
+            replace_imported_ink: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl DocSession {
+    /// Flush and close the active WAL worker (if any), waiting up to `timeout`
+    /// for its file handle to be dropped.
+    pub fn close_wal_and_wait(&self, timeout: std::time::Duration) {
+        if let Ok(mut g) = self.wal.lock() {
+            if let Some(tx) = g.take() {
+                let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+                if tx.send(WalOp::Close(Some(ack_tx))).is_ok() {
+                    let _ = ack_rx.recv_timeout(timeout);
+                }
+            }
+        }
+    }
+
+    /// Close and shelve the session WAL ("Don't Save" on quit), waiting up to `timeout`.
+    pub fn shelve_wal_and_wait(&self, timeout: std::time::Duration) {
+        if let Ok(mut g) = self.wal.lock() {
+            if let Some(tx) = g.take() {
+                let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+                if tx.send(WalOp::Shelve(Some(ack_tx))).is_ok() {
+                    let _ = ack_rx.recv_timeout(timeout);
+                }
+            }
+        }
+    }
+
+    /// Remember the current on-disk stamp for `path` so our own save/load can
+    /// never be reported back to the user as an external modification.
+    pub fn record_disk_stamp(&self, path: &std::path::Path) {
+        let stamp = disk_stamp_for(path);
+        if let Ok(mut guard) = self.doc_disk_stamp.lock() {
+            *guard = stamp;
+        }
+    }
+
+    /// Clear the tracked disk stamp (no document open).
+    pub fn clear_disk_stamp(&self) {
+        if let Ok(mut guard) = self.doc_disk_stamp.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Drop every derived per-page cache (rasterized bitmaps + extracted text).
+    /// Must be called on document load, page insertion/deletion/rotation and
+    /// session switches so no stale page content can ever be served.
+    pub fn clear_page_caches(&self) {
+        if let Ok(mut cache) = self.page_bitmap_cache.lock() {
+            cache.clear();
+        }
+        if let Ok(mut cache) = self.page_text_cache.lock() {
+            cache.clear();
+        }
+    }
+}
+
+pub struct AppState {
+    /// Open document sessions keyed by opaque session id (`"primary"`, `"doc-2"`, ...).
+    pub sessions: Mutex<HashMap<String, Arc<DocSession>>>,
+    /// Currently active foreground session id.
+    pub active_session_id: Mutex<String>,
+    /// Monotonic counter for generating unique session ids.
+    pub next_session_nonce: std::sync::atomic::AtomicU64,
+    /// Cached PDFium instance — initialized once at startup.
+    /// All commands borrow this instead of calling init_pdfium() per call.
+    pub pdfium: Mutex<Option<Pdfium>>,
+    /// This installation, for the clocks a save stamps (Plan 091). Loaded
+    /// from the config dir at startup; a per-launch one until then.
+    pub device: Mutex<inkwell_core::clock::DeviceIdentity>,
     /// Signals journal open/append/trim/shelve failures to the frontend once
     /// per incident (Plan 101).
     pub journal_alarm: Arc<JournalAlarm>,
@@ -190,26 +278,14 @@ impl JournalAlarm {
 
 impl Default for AppState {
     fn default() -> Self {
+        let mut sessions = HashMap::new();
+        sessions.insert("primary".to_string(), Arc::new(DocSession::default()));
         Self {
-            doc: Mutex::new(None),
-            pdf_path: Mutex::new(None),
-            pdf_bytes: Mutex::new(None),
-            pdf_password: Mutex::new(None),
-            original_pdf_bytes: Mutex::new(None),
-            wal: Mutex::new(None),
+            sessions: Mutex::new(sessions),
+            active_session_id: Mutex::new("primary".to_string()),
+            next_session_nonce: std::sync::atomic::AtomicU64::new(2),
             pdfium: Mutex::new(None),
-            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(16)),
-            page_text_cache: Mutex::new(HashMap::new()),
-            active_tile_renders: std::sync::atomic::AtomicUsize::new(0),
-            page_dimensions: Mutex::new(HashMap::new()),
-            doc_disk_stamp: Mutex::new(None),
-            is_dirty: std::sync::atomic::AtomicBool::new(false),
-            save_generation: std::sync::atomic::AtomicU64::new(0),
-            save_lock: Mutex::new(()),
-            journal_seq_hi: std::sync::atomic::AtomicU64::new(0),
             device: Mutex::new(crate::device::generate()),
-            ink_locked: Mutex::new(None),
-            replace_imported_ink: std::sync::atomic::AtomicBool::new(false),
             journal_alarm: Arc::new(JournalAlarm::default()),
             close_prompt_open: std::sync::atomic::AtomicBool::new(false),
             window_geometry: Mutex::new(None),
@@ -219,6 +295,112 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Return the active foreground session id.
+    pub fn active_session_id(&self) -> String {
+        self.active_session_id
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    /// Lookup `doc_id` if provided, otherwise return (or lazily create) the
+    /// active foreground session.
+    pub fn session(&self, doc_id: Option<&str>) -> Arc<DocSession> {
+        let target_id = doc_id
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.active_session_id());
+        let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(target_id)
+            .or_insert_with(|| Arc::new(DocSession::default()))
+            .clone()
+    }
+
+    /// Return the active foreground session.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn active_session(&self) -> Arc<DocSession> {
+        self.session(None)
+    }
+
+    /// Allocate and activate a fresh `DocSession`, returning `(session_id, session)`.
+    pub fn create_session(&self) -> (String, Arc<DocSession>) {
+        let nonce = self.next_session_nonce.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let id = format!("doc-{nonce}");
+        let sess = Arc::new(DocSession::default());
+        {
+            let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(id.clone(), sess.clone());
+        }
+        {
+            let mut active = self.active_session_id.lock().unwrap_or_else(|e| e.into_inner());
+            *active = id.clone();
+        }
+        (id, sess)
+    }
+
+    /// Switch the active foreground session to an existing `id`.
+    pub fn activate_session(&self, id: &str) -> Result<Arc<DocSession>, String> {
+        let sess = {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.get(id).cloned().ok_or_else(|| format!("Unknown session: {id}"))?
+        };
+        let mut active = self.active_session_id.lock().unwrap_or_else(|e| e.into_inner());
+        *active = id.to_string();
+        Ok(sess)
+    }
+
+    /// Close a specific session, shutting down its WAL and clearing caches.
+    pub fn close_session(&self, id: &str, timeout: std::time::Duration) -> bool {
+        let removed = {
+            let mut map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = map.remove(id);
+            if map.is_empty() {
+                map.insert("primary".to_string(), Arc::new(DocSession::default()));
+            }
+            entry
+        };
+        let remaining_id = {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if map.contains_key(&self.active_session_id()) {
+                None
+            } else {
+                map.keys().next().cloned()
+            }
+        };
+        if let Some(next_id) = remaining_id {
+            let mut active = self.active_session_id.lock().unwrap_or_else(|e| e.into_inner());
+            *active = next_id;
+        }
+        if let Some(sess) = removed {
+            sess.close_wal_and_wait(timeout);
+            sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+            sess.clear_page_caches();
+            sess.clear_disk_stamp();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Snapshot all currently tracked session ids.
+    pub fn list_session_ids(&self) -> Vec<String> {
+        let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let mut keys: Vec<String> = map.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// True if any open session has unsaved changes.
+    pub fn any_session_dirty(&self) -> bool {
+        let sessions: Vec<Arc<DocSession>> = {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.values().cloned().collect()
+        };
+        sessions
+            .iter()
+            .any(|s| s.is_dirty.load(std::sync::atomic::Ordering::Acquire))
+    }
+
     /// Signal any running Linux stylus worker thread to exit cleanly.
     pub fn stop_stylus_stream(&self) {
         if let Ok(mut g) = self.stylus_stop.lock() {
@@ -227,43 +409,26 @@ impl AppState {
             }
         }
     }
-    /// Flush and close the active WAL worker (if any), waiting up to `timeout`
-    /// for its file handle to be dropped.
+
+    /// Flush and close the WAL workers across all open sessions.
     pub fn close_wal_and_wait(&self, timeout: std::time::Duration) {
-        if let Ok(mut g) = self.wal.lock() {
-            if let Some(tx) = g.take() {
-                let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
-                if tx.send(WalOp::Close(Some(ack_tx))).is_ok() {
-                    let _ = ack_rx.recv_timeout(timeout);
-                }
-            }
-        }
-    }
-    /// Remember the current on-disk stamp for `path` so our own save/load can
-    /// never be reported back to the user as an external modification.
-    pub fn record_disk_stamp(&self, path: &std::path::Path) {
-        let stamp = disk_stamp_for(path);
-        if let Ok(mut guard) = self.doc_disk_stamp.lock() {
-            *guard = stamp;
+        let sessions: Vec<Arc<DocSession>> = {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.values().cloned().collect()
+        };
+        for sess in sessions {
+            sess.close_wal_and_wait(timeout);
         }
     }
 
-    /// Clear the tracked disk stamp (no document open).
-    pub fn clear_disk_stamp(&self) {
-        if let Ok(mut guard) = self.doc_disk_stamp.lock() {
-            *guard = None;
-        }
-    }
-
-    /// Drop every derived per-page cache (rasterized bitmaps + extracted text).
-    /// Must be called on document load, page insertion/deletion/rotation and
-    /// session switches so no stale page content can ever be served.
-    pub fn clear_page_caches(&self) {
-        if let Ok(mut cache) = self.page_bitmap_cache.lock() {
-            cache.clear();
-        }
-        if let Ok(mut cache) = self.page_text_cache.lock() {
-            cache.clear();
+    /// Close and shelve all dirty/active session WALs ("Don't Save" on quit).
+    pub fn shelve_all_wals_and_wait(&self, timeout: std::time::Duration) {
+        let sessions: Vec<Arc<DocSession>> = {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.values().cloned().collect()
+        };
+        for sess in sessions {
+            sess.shelve_wal_and_wait(timeout);
         }
     }
 }

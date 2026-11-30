@@ -8,6 +8,12 @@ import * as ipc from '../core/ipc.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as commandsModule from '../core/commands.js';
 import * as history from '../core/history.js';
+import * as sessions from '../core/sessions.js';
+
+let _tabHandlers = { onSwitch: null, onClose: null, onPinRight: null };
+export function setTabHandlers(handlers = {}) {
+  _tabHandlers = { ..._tabHandlers, ...handlers };
+}
 
 let _viewport = null;
 
@@ -159,9 +165,13 @@ export function syncDocumentChrome() {
 
   const tabList = $('tabList');
   if (tabList) {
-    if (!hasDoc) {
+    const tabs = sessions.listTabs();
+    const activeTabId = sessions.getActiveTabId();
+    const splitTabs = sessions.getSplitPaneTabIds();
+    const multiTab = tabs.length > 1;
+    if (!hasDoc && tabs.length === 0) {
       tabList.innerHTML = '';
-    } else {
+    } else if (tabs.length === 0) {
       const fullTitle = state.currentDocPath || rawName;
       tabList.innerHTML = `
         <div class="active-doc-pill" title="${escapeHtml(fullTitle)}">
@@ -176,6 +186,50 @@ export function syncDocumentChrome() {
           commandsModule.commands.execute('file.close');
         });
       }
+    } else {
+      tabList.innerHTML = tabs.map(t => {
+        const isActive = t.id === activeTabId;
+        const tDirty = isActive ? !!state.isDirty : !!t.isDirty;
+        const tMark = tDirty ? '* ' : '';
+        const tName = t.title || (t.path ? t.path.split(/[\\/]/).pop() : 'Untitled.pdf');
+        const tFull = t.path || tName;
+        const isPinnedRight = !!(_viewport && _viewport.splitMode && splitTabs.right === t.id);
+        const cls = isActive ? 'active-doc-pill doc-tab active' : 'doc-tab';
+        const closeId = isActive ? 'id="btnActiveTabClose"' : '';
+        const splitBtnHtml = multiTab
+          ? `<button type="button" class="doc-tab-split${isPinnedRight ? ' pinned' : ''}" data-split-tab="${escapeHtml(t.id)}" title="${isPinnedRight ? 'Unpin from Right Split Pane' : 'Open Side-by-Side in Right Split Pane'}" aria-label="Split right pane">◫</button>`
+          : '';
+        return `
+          <div class="${cls}" data-tab-id="${escapeHtml(t.id)}" title="${escapeHtml(tFull)}">
+            <span class="${isActive ? 'active-doc-pill-title' : 'doc-tab-title'}">${escapeHtml(tMark + tName)}</span>
+            ${splitBtnHtml}
+            <button type="button" ${closeId} class="active-doc-pill-close doc-tab-close" data-close-tab="${escapeHtml(t.id)}" title="Close Tab (Ctrl+W)" aria-label="Close tab">✕</button>
+          </div>
+        `;
+      }).join('');
+
+      tabList.querySelectorAll('.doc-tab[data-tab-id]').forEach(el => {
+        const tid = el.getAttribute('data-tab-id');
+        el.addEventListener('click', e => {
+          if (e.target.closest('[data-close-tab]') || e.target.closest('[data-split-tab]')) return;
+          if (_tabHandlers.onSwitch) _tabHandlers.onSwitch(tid);
+        });
+      });
+      tabList.querySelectorAll('[data-split-tab]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const tid = btn.getAttribute('data-split-tab');
+          if (_tabHandlers.onPinRight) _tabHandlers.onPinRight(tid);
+        });
+      });
+      tabList.querySelectorAll('[data-close-tab]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const tid = btn.getAttribute('data-close-tab');
+          if (_tabHandlers.onClose) _tabHandlers.onClose(tid);
+          else commandsModule.commands.execute('file.close');
+        });
+      });
     }
   }
 }

@@ -1,0 +1,251 @@
+//! Incremental page tree editing and infinite-canvas tile generation.
+
+use super::{
+    canvas_bounds, fmt_coord, is_template_bg_image, refs_in_array, text_bounds, PdfFile,
+    CANVAS_TILE,
+};
+use crate::doc;
+use crate::ink::Stroke;
+use crate::pdfobj::{self as po, Error, Result};
+
+impl PdfFile {
+    /// Flatten `/Pages` so `pages_num` directly parents every page in `self.pages`,
+    /// materializing inherited `/MediaBox`, `/CropBox`, `/Resources`, `/Rotate` onto
+    /// any page whose `/Parent` was an intermediate `/Pages` node.
+    fn sync_root_pages_tree(&mut self) -> Result<u32> {
+        let pages_num = self.root_pages_num()?;
+        let current_pages = self.pages.clone();
+        for &pnum in &current_pages {
+            let Ok((buf, dict)) = self.latest_obj_dict(pnum) else { continue };
+            let parent_is_root = po::dict_get(buf, dict, "/Parent")
+                .and_then(|r| po::as_ref_num(buf, r))
+                == Some(pages_num);
+            if !parent_is_root {
+                let mut extra = Vec::new();
+                for key in ["/MediaBox", "/CropBox", "/Resources", "/Rotate"] {
+                    if po::dict_get(buf, dict, key).is_none() {
+                        if let Some(val) = self.resolve_inherited_raw(pnum, key, false) {
+                            extra.extend_from_slice(format!(" {key} ").as_bytes());
+                            extra.extend_from_slice(&val);
+                        }
+                    }
+                }
+                let mut body = b"<< ".to_vec();
+                body.extend_from_slice(&po::dict_without(buf, dict, &["/Parent"]));
+                body.extend_from_slice(&extra);
+                body.extend_from_slice(format!(" /Parent {pages_num} 0 R >>").as_bytes());
+                self.replace(pnum, body);
+            }
+        }
+
+        let (pbuf, pd) = self.latest_obj_dict(pages_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(pbuf, pd, &["/Type", "/Kids", "/Count"]));
+        body.extend_from_slice(b"/Type /Pages /Kids [");
+        for &n in &current_pages {
+            body.extend_from_slice(format!("{n} 0 R ").as_bytes());
+        }
+        body.extend_from_slice(format!("] /Count {} >>", current_pages.len()).as_bytes());
+        self.replace(pages_num, body);
+        Ok(pages_num)
+    }
+
+    /// Insert a blank page of `width_pt` x `height_pt` at `index` as an incremental update.
+    pub fn insert_blank_page(&mut self, index: usize, width_pt: f64, height_pt: f64) -> Result<()> {
+        if !width_pt.is_finite() || !height_pt.is_finite() || width_pt < 1.0 || height_pt < 1.0 {
+            return Err(Error::Malformed("invalid page dimensions"));
+        }
+        let pages_num = self.root_pages_num()?;
+        let insert_at = index.min(self.pages.len());
+        let new_page = self.add(
+            format!(
+                "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> >>",
+                fmt_coord(width_pt),
+                fmt_coord(height_pt)
+            )
+            .into_bytes(),
+        );
+        self.pages.insert(insert_at, new_page);
+        self.sync_root_pages_tree()?;
+        Ok(())
+    }
+
+    /// Delete page `index` as an incremental update (refuses deleting the last remaining page).
+    pub fn delete_page(&mut self, index: usize) -> Result<()> {
+        if self.pages.len() <= 1 || index >= self.pages.len() {
+            return Err(Error::Malformed("page index out of bounds or only remaining page"));
+        }
+        self.pages.remove(index);
+        self.sync_root_pages_tree()?;
+        Ok(())
+    }
+
+    /// Rotate page `index` by 90° clockwise (or counter-clockwise) incrementally.
+    /// Returns the page's displayed `(width, height)` BEFORE rotation.
+    pub fn rotate_page(&mut self, index: usize, clockwise: bool) -> Result<(f64, f64)> {
+        let &page_num = self
+            .pages
+            .get(index)
+            .ok_or(Error::Malformed("page index out of bounds"))?;
+        let (orig_w, orig_h) = self.page_size_displayed_at(index).unwrap_or((595.0, 842.0));
+        let cur_rot = self.page_rotate(page_num);
+        let next_rot = if clockwise {
+            (cur_rot + 90).rem_euclid(360)
+        } else {
+            (cur_rot - 90).rem_euclid(360)
+        };
+        let (buf, dict) = self.latest_obj_dict(page_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(buf, dict, &["/Rotate"]));
+        body.extend_from_slice(format!(" /Rotate {next_rot} >>").as_bytes());
+        self.replace(page_num, body);
+        Ok((orig_w, orig_h))
+    }
+
+    /// Reorder page `from_index` to `to_index` incrementally.
+    pub fn reorder_pages(&mut self, from_index: usize, to_index: usize) -> Result<()> {
+        if from_index >= self.pages.len() || to_index >= self.pages.len() {
+            return Err(Error::Malformed("page index out of bounds"));
+        }
+        if from_index == to_index {
+            return Ok(());
+        }
+        let page = self.pages.remove(from_index);
+        self.pages.insert(to_index, page);
+        self.sync_root_pages_tree()?;
+        Ok(())
+    }
+
+    /// Duplicate page `index` immediately after itself incrementally, copying
+    /// page geometry, `/Resources` and `/Contents` (never BezierNotes `/Annots`).
+    /// Returns the duplicated page's displayed `(width, height)`.
+    pub fn duplicate_page(&mut self, index: usize) -> Result<(f64, f64)> {
+        let &src_num = self
+            .pages
+            .get(index)
+            .ok_or(Error::Malformed("page index out of bounds"))?;
+        let (orig_w, orig_h) = self.page_size_displayed_at(index).unwrap_or((595.0, 842.0));
+        let pages_num = self.root_pages_num()?;
+        let (sbuf, sdict) = self.latest_obj_dict(src_num)?;
+        let mut body = b"<< /Type /Page /Parent ".to_vec();
+        body.extend_from_slice(format!("{pages_num} 0 R").as_bytes());
+        for key in ["/MediaBox", "/CropBox", "/Rotate", "/Resources"] {
+            if let Some(raw) = self.resolve_inherited_raw(src_num, key, true) {
+                body.extend_from_slice(format!(" {key} ").as_bytes());
+                body.extend_from_slice(&raw);
+            }
+        }
+        for key in ["/Contents", "/UserUnit"] {
+            if let Some(r) = po::dict_get(sbuf, sdict, key) {
+                body.extend_from_slice(format!(" {key} ").as_bytes());
+                body.extend_from_slice(&sbuf[r.0..r.1]);
+            }
+        }
+        body.extend_from_slice(b" >>");
+        let dup_num = self.add(body);
+        self.pages.insert(index + 1, dup_num);
+        self.sync_root_pages_tree()?;
+        Ok((orig_w, orig_h))
+    }
+
+    /// Whether the page object is a tile we generated from a canvas sheet.
+    pub(super) fn is_canvas_tile(&self, page: u32) -> bool {
+        self.obj_dict(page).is_ok_and(|d| po::dict_get(&self.view, d, "/Inkw_CanvasTile").is_some())
+    }
+
+    /// Pages that belong to the document itself: everything except canvas
+    /// tiles (which are regenerated from the sidecar on every save).
+    pub fn real_page_count(&self) -> usize {
+        self.pages.iter().filter(|p| !self.is_canvas_tile(**p)).count()
+    }
+
+    /// Plan 097: tile each canvas sheet's content into `CANVAS_TILE`-sized
+    /// pages appended to the root page node, each marked
+    /// `/Inkw_CanvasTile [(page id) row col]`.
+    pub(super) fn materialise_canvases(&mut self, canvases: &[&doc::Sheet], group: usize) -> Result<()> {
+        let cat = self.obj_dict(self.root_num)?;
+        let pages_num = po::dict_get(&self.view, cat, "/Pages")
+            .and_then(|r| po::as_ref_num(&self.view, r))
+            .ok_or(Error::Malformed("catalog has no /Pages"))?;
+        let (buf, pd) = self.latest_obj_dict(pages_num)?;
+        let kids: Vec<u32> = po::dict_get(buf, pd, "/Kids").map(|r| refs_in_array(buf, r)).unwrap_or_default();
+        let kept: Vec<u32> = kids.iter().copied().filter(|k| !self.is_canvas_tile(*k)).collect();
+        let removed = kids.len() - kept.len();
+        let count = po::dict_get(buf, pd, "/Count").and_then(|r| po::as_int(buf, r)).unwrap_or(kids.len() as i64);
+
+        let (tw, th) = CANVAS_TILE;
+        let mut tiles = Vec::new();
+        for sheet in canvases {
+            let Some(b) = canvas_bounds(sheet) else { continue };
+            let (c0, c1) = ((b[0] / tw).floor() as i64, ((b[2] - 1e-6) / tw).floor() as i64);
+            let (r0, r1) = ((b[1] / th).floor() as i64, ((b[3] - 1e-6) / th).floor() as i64);
+            for row in r0..=r1 {
+                for col in c0..=c1 {
+                    let (ox, oy) = (col as f64 * tw, row as f64 * th);
+                    let tile = [ox, oy, ox + tw, oy + th];
+                    let hit = |bb: [f64; 4]| bb[0] < tile[2] && bb[2] > tile[0] && bb[1] < tile[3] && bb[3] > tile[1];
+                    let pbox = [-ox, -1.0e6, 1.0e6, th + oy];
+                    let strokes: Vec<&Stroke> = sheet
+                        .layers
+                        .iter()
+                        .filter(|l| l.visible)
+                        .flat_map(|l| l.strokes.iter())
+                        .filter(|s| s.bbox().is_some_and(hit))
+                        .collect();
+                    let mut annots = Vec::new();
+                    for img in sheet
+                        .images
+                        .iter()
+                        .filter(|i| !is_template_bg_image(&i.id) && hit([i.x, i.y, i.x + i.width, i.y + i.height]))
+                    {
+                        if let Some(a) = self.emit_image_annot(img, pbox, 0) {
+                            annots.push(a);
+                        }
+                    }
+                    for chunk in strokes.chunks(group) {
+                        if let Some(a) = self.emit_group(chunk, pbox, 0) {
+                            annots.push(a);
+                        }
+                    }
+                    for s in sheet.shapes.iter().filter(|s| hit(s.bbox())) {
+                        if let Some(a) = self.emit_shape_annot(s, pbox, 0) {
+                            annots.push(a);
+                        }
+                    }
+                    for t in sheet.text_objects.iter().filter(|t| !t.text.trim().is_empty() && hit(text_bounds(t))) {
+                        if let Some(a) = self.emit_text_annot(t, pbox, 0) {
+                            annots.push(a);
+                        }
+                    }
+                    if annots.is_empty() {
+                        continue;
+                    }
+                    let refs = annots.iter().map(|a| format!("{a} 0 R")).collect::<Vec<_>>().join(" ");
+                    let page = self.add(
+                        format!(
+                            "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> /Annots [{refs}] /Inkw_CanvasTile [<{:032x}> {row} {col}] >>",
+                            fmt_coord(tw),
+                            fmt_coord(th),
+                            sheet.page_id
+                        )
+                        .into_bytes(),
+                    );
+                    tiles.push(page);
+                }
+            }
+        }
+        if removed == 0 && tiles.is_empty() {
+            return Ok(());
+        }
+        let (pbuf, pd2) = self.latest_obj_dict(pages_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(pbuf, pd2, &["/Kids", "/Count"]));
+        body.extend_from_slice(b"/Kids [");
+        for n in kept.iter().chain(tiles.iter()) {
+            body.extend_from_slice(format!("{n} 0 R ").as_bytes());
+        }
+        body.extend_from_slice(format!("] /Count {} >>", count - removed as i64 + tiles.len() as i64).as_bytes());
+        self.replace(pages_num, body);
+        Ok(())
+    }
+}

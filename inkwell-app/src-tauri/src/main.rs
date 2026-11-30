@@ -21,6 +21,7 @@ macro_rules! app_invoke_handler {
             commands::open::open_pdf_bytes,
             commands::open::create_blank_document,
             commands::open::close_document,
+            commands::open::unlock_encrypted_document,
             commands::render::render_tile,
             commands::render::prefetch_page,
             commands::ink::commit_stroke,
@@ -29,7 +30,11 @@ macro_rules! app_invoke_handler {
             commands::ink::erase_strokes_near,
             commands::ink::erase_strokes_in_rect,
             commands::session::check_external_file_change,
+            commands::session::set_active_session,
+            commands::session::close_session,
+            commands::session::list_sessions,
             commands::save::save_pdf,
+            commands::save::save_reencrypted_pdf,
             commands::merge::find_conflict_siblings,
             commands::ink::journal_shape_mutation,
             commands::forms::get_form_fields,
@@ -245,7 +250,7 @@ fn main() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     use std::sync::atomic::Ordering;
                     let app_state = window.state::<AppState>();
-                    let is_dirty = app_state.is_dirty.load(Ordering::Relaxed);
+                    let is_dirty = app_state.any_session_dirty();
                     if is_dirty {
                         use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
                         api.prevent_close();
@@ -311,12 +316,6 @@ fn quit_without_saving(window: &tauri::Window) {
     let state = window.state::<AppState>();
     commands::persist_window_geometry(window.app_handle(), state.inner());
     state.stop_stylus_stream();
-    if let Ok(mut g) = state.wal.lock() {
-        if let Some(tx) = g.take() {
-            let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
-            let _ = tx.send(crate::state::WalOp::Shelve(Some(ack_tx)));
-            let _ = ack_rx.recv_timeout(std::time::Duration::from_secs(2));
-        }
-    }
+    state.shelve_all_wals_and_wait(std::time::Duration::from_secs(2));
     window.app_handle().exit(0);
 }

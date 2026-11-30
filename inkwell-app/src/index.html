@@ -316,6 +316,10 @@
           <span id="diagLivePressure" class="diag-badge green">0.00</span>
         </div>
         <div class="diag-row">
+          <span class="diag-key">Pen Tilt (X, Y)</span>
+          <span id="stylusTiltReadout" class="diag-badge">0°, 0°</span>
+        </div>
+        <div class="diag-row">
           <span class="diag-key">Sample Age</span>
           <span id="diagSampleAge" class="diag-badge">--</span>
         </div>
@@ -536,6 +540,19 @@
         <span class="external-change-actions">
           <button id="btnMergeConflictCopy" type="button" class="btn-primary external-change-action" title="Bring the other copy's work into this notebook">Merge</button>
           <button id="btnDismissConflictCopy" type="button" class="btn-secondary external-change-action" title="Leave the other copy alone for now">Not now</button>
+        </span>
+      </div>
+
+      <div id="encryptedPdfBanner" class="external-change-banner hidden" role="status" aria-live="polite">
+        <span class="external-change-icon" aria-hidden="true">🔒</span>
+        <span class="external-change-text">
+          <strong>Encrypted PDF (Read-Only)</strong>
+          <span>Unlock an editable copy for annotating without overwriting the original, or export a password-protected copy.</span>
+        </span>
+        <span class="external-change-actions">
+          <button id="btnUnlockEncryptedPdf" type="button" class="btn-primary external-change-action" style="min-height: 44px; min-width: 44px;">Unlock &amp; Edit Copy</button>
+          <button id="btnSaveProtectedPdf" type="button" class="btn-secondary external-change-action" style="min-height: 44px; min-width: 44px;">Save Password-Protected Copy</button>
+          <button id="btnDismissEncryptedBanner" type="button" class="btn-secondary external-change-action" style="min-height: 44px; min-width: 44px;">Keep Read-Only</button>
         </span>
       </div>
 
@@ -1594,6 +1611,32 @@
                   <span class="toggle-slider"></span>
                 </div>
               </label>
+            </div>
+            <div class="settings-card">
+              <div class="setting-toggle-row">
+                <div class="toggle-text">
+                  <span class="setting-title">Stylus Barrel Button 1 (Primary)</span>
+                  <span class="setting-desc">Hold lower pen button to temporarily switch tool</span>
+                </div>
+                <select id="selectStylusBtn1" class="custom-select settings-select" aria-label="Stylus Barrel Button 1 Action">
+                  <option value="eraser">Eraser</option>
+                  <option value="lasso">Lasso Select</option>
+                  <option value="pan">Pan / Hand</option>
+                  <option value="none">Disabled</option>
+                </select>
+              </div>
+              <div class="setting-toggle-row" style="margin-top: 10px;">
+                <div class="toggle-text">
+                  <span class="setting-title">Stylus Barrel Button 2 (Upper)</span>
+                  <span class="setting-desc">Hold upper pen button to temporarily switch tool</span>
+                </div>
+                <select id="selectStylusBtn2" class="custom-select settings-select" aria-label="Stylus Barrel Button 2 Action">
+                  <option value="lasso">Lasso Select</option>
+                  <option value="eraser">Eraser</option>
+                  <option value="pan">Pan / Hand</option>
+                  <option value="none">Disabled</option>
+                </select>
+              </div>
             </div>
 
             <div class="settings-card">

@@ -574,9 +574,22 @@ pub fn open_polyline_to_cubics(p: &[(f64, f64)]) -> Vec<Cubic> {
     (0..n - 1)
         .map(|i| {
             let dt = t[i + 1] - t[i];
+            let seg_len = (p[i + 1].0 - p[i].0).hypot(p[i + 1].1 - p[i].1);
+            let max_handle = seg_len * 0.45;
+            let clamp_handle = |hx: f64, hy: f64| -> (f64, f64) {
+                let len = hx.hypot(hy);
+                if len > max_handle && len > 1e-9 {
+                    let scale = max_handle / len;
+                    (hx * scale, hy * scale)
+                } else {
+                    (hx, hy)
+                }
+            };
+            let (h1x, h1y) = clamp_handle(m[i].0 * dt / 3.0, m[i].1 * dt / 3.0);
+            let (h2x, h2y) = clamp_handle(m[i + 1].0 * dt / 3.0, m[i + 1].1 * dt / 3.0);
             [
-                (p[i].0 + m[i].0 * dt / 3.0, p[i].1 + m[i].1 * dt / 3.0),
-                (p[i + 1].0 - m[i + 1].0 * dt / 3.0, p[i + 1].1 - m[i + 1].1 * dt / 3.0),
+                (p[i].0 + h1x, p[i].1 + h1y),
+                (p[i + 1].0 - h2x, p[i + 1].1 - h2y),
                 p[i + 1],
             ]
         })
@@ -739,40 +752,37 @@ pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
         }
     }
 
+    let join_normal = |n0: (f64, f64), n1: (f64, f64)| -> (f64, f64) {
+        let dot = n0.0 * n1.0 + n0.1 * n1.1;
+        let nx = n0.0 + n1.0;
+        let ny = n0.1 + n1.1;
+        let l = nx.hypot(ny);
+        if l < 1e-4 || dot < -0.55 {
+            return n0;
+        }
+        let miter = (1.0 / (l * 0.5).max(0.65)).min(1.18);
+        let bx = nx / l * miter;
+        let by = ny / l * miter;
+        if dot < -0.25 {
+            let blend = ((-0.25 - dot) / 0.30).min(1.0);
+            (bx * (1.0 - blend) + n0.0 * blend, by * (1.0 - blend) + n0.1 * blend)
+        } else {
+            (bx, by)
+        }
+    };
+
     let mut left = Vec::with_capacity(n);
     let mut right = Vec::with_capacity(n);
 
     for i in 0..n {
         let norm = if is_closed {
-            let n0 = seg_normals[(i + n - 1) % n];
-            let n1 = seg_normals[i];
-            let dot = n0.0 * n1.0 + n0.1 * n1.1;
-            let nx = n0.0 + n1.0;
-            let ny = n0.1 + n1.1;
-            let l = nx.hypot(ny);
-            if l < 1e-4 || dot < -0.35 {
-                n0
-            } else {
-                let miter = (1.0 / (l * 0.5).max(0.5)).min(1.6);
-                (nx / l * miter, ny / l * miter)
-            }
+            join_normal(seg_normals[(i + n - 1) % n], seg_normals[i])
         } else if i == 0 {
             seg_normals[0]
         } else if i == n - 1 {
             seg_normals[n - 2]
         } else {
-            let n0 = seg_normals[i - 1];
-            let n1 = seg_normals[i];
-            let dot = n0.0 * n1.0 + n0.1 * n1.1;
-            let nx = n0.0 + n1.0;
-            let ny = n0.1 + n1.1;
-            let l = nx.hypot(ny);
-            if l < 1e-4 || dot < -0.35 {
-                n0
-            } else {
-                let miter = (1.0 / (l * 0.5).max(0.5)).min(1.6);
-                (nx / l * miter, ny / l * miter)
-            }
+            join_normal(seg_normals[i - 1], seg_normals[i])
         };
 
         let h = s.brush.width_for(pts[i].p) / 2.0;

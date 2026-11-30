@@ -9,6 +9,7 @@ import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as clipboard from '../core/clipboard.js';
 import * as ipc from '../core/ipc.js';
+import * as sessions from '../core/sessions.js';
 import * as compositor from '../render/compositor.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as lassoTool from '../tools/lasso.js';
@@ -87,6 +88,8 @@ export function registerCoreCommands() {
         state.lastSaveReason = reason;
         noteFlushed(reason);
         recordRecentFile(savedPath, state.currentDocTitle);
+        sessions.syncActiveTabFromState(getViewport());
+        toolbar.syncDocumentChrome();
         emit('documentSaved', { path: savedPath, reason });
         toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
         if (!silent) toast.showToast('Document saved successfully', 'success');
@@ -460,6 +463,9 @@ export function registerCoreCommands() {
           state.rightSheet = targetRightSheet;
         } else {
           state.drawingPane = 'left';
+          sessions.setSplitPaneTab('left', null, getViewport());
+          sessions.setSplitPaneTab('right', null, getViewport());
+          getViewport().clearRightDocumentLayout();
         }
         getViewport().toggleSplitMode();
         state.splitMode = getViewport().splitMode;
@@ -470,11 +476,16 @@ export function registerCoreCommands() {
         const stageR = compositor.getStageRect();
         if (typeof navigation !== 'undefined' && navigation.fitPageInPanes) {
           if (getViewport().splitMode) {
+            const leftTab = sessions.getTabForPane('left');
+            const rightTab = sessions.getTabForPane('right');
+            const leftInfos = (leftTab && leftTab.pageInfos) || state.pageInfos;
+            const rightInfos = (rightTab && rightTab.pageInfos) || state.pageInfos;
+            const rightIdx = (rightTab && leftTab && rightTab.id !== leftTab.id) ? 0 : targetRightSheet;
             navigation.fitPageInPanes(
               getViewport(),
               stageR,
-              state.pageInfos ? state.pageInfos[state.leftSheet || 0] : null,
-              state.pageInfos ? state.pageInfos[targetRightSheet] : null
+              leftInfos ? leftInfos[state.leftSheet || 0] : null,
+              rightInfos ? rightInfos[rightIdx] : null
             );
           } else {
             navigation.fitPageInPanes(
@@ -485,6 +496,7 @@ export function registerCoreCommands() {
             );
           }
         }
+        toolbar.syncDocumentChrome();
         if (typeof navigation !== 'undefined' && navigation.syncActivePagesFromViewport) {
           navigation.syncActivePagesFromViewport(getViewport());
         }

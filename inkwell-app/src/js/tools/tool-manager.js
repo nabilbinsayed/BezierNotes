@@ -14,6 +14,9 @@ const _nativeRing = [];
 let liveNativePressure = 0.0;
 let liveNativeDown = false;
 let liveNativeTool = 'pen';
+let liveNativeBarrelButtons = 0;
+let liveNativeTiltX = 0;
+let liveNativeTiltY = 0;
 let lastNativeSampleTime = 0;
 let lastActiveNativePressure = 0.0;
 let lastActiveNativeTime = 0;
@@ -87,10 +90,44 @@ export function setTabletPaneLock(enabled) {
   return next;
 }
 
+const VALID_BARREL_ACTIONS = new Set(['eraser', 'lasso', 'pan', 'none']);
+
+export function setStylusButtonAction(buttonIndex, action) {
+  const normalized = VALID_BARREL_ACTIONS.has(action) ? action : (buttonIndex === 2 ? 'lasso' : 'eraser');
+  const key = buttonIndex === 2 ? 'stylusButton2Action' : 'stylusButton1Action';
+  const storageKey = buttonIndex === 2 ? 'inkwell.stylusBtn2' : 'inkwell.stylusBtn1';
+  state[key] = normalized;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem(storageKey, normalized);
+    }
+  } catch (_) {}
+  emit('stylusButtonMappingChanged', { buttonIndex, action: normalized });
+  return normalized;
+}
+
+export function getLiveNativeAction() {
+  const now = performance.now();
+  if ((now - lastNativeSampleTime) >= 350) {
+    return null;
+  }
+  if ((liveNativeBarrelButtons & 2) !== 0) {
+    return state.stylusButton2Action || 'lasso';
+  }
+  if ((liveNativeBarrelButtons & 1) !== 0) {
+    return state.stylusButton1Action || 'eraser';
+  }
+  if (liveNativeTool === 'eraser') {
+    return 'eraser';
+  }
+  return null;
+}
+
 export function getLiveNativeTool() {
   const now = performance.now();
   if ((now - lastNativeSampleTime) < 350) {
-    return liveNativeTool;
+    const action = getLiveNativeAction();
+    return action && action !== 'none' ? action : liveNativeTool;
   }
   return null;
 }
@@ -292,6 +329,8 @@ export function initStylusIntegration() {
           pointerType: state.lastPointerType || 'pen',
           pressureSource: state.pressureSource || 'native',
           pressure: liveNativePressure,
+          tiltX: liveNativeTiltX,
+          tiltY: liveNativeTiltY,
         });
       }
     } else if (type === 'sample') {
@@ -311,6 +350,14 @@ export function initStylusIntegration() {
       liveNativePressure = typeof s.pressure === 'number' ? s.pressure : 0.0;
       liveNativeDown = !!s.down;
       liveNativeTool = s.tool === 2 ? 'eraser' : 'pen';
+      liveNativeBarrelButtons = Number(s.barrel_buttons) || 0;
+      const tiltX = Number.isFinite(Number(s.tilt_x)) ? Number(s.tilt_x) : 0;
+      const tiltY = Number.isFinite(Number(s.tilt_y)) ? Number(s.tilt_y) : 0;
+      const tiltMoved = Math.abs(tiltX - liveNativeTiltX) >= 1 || Math.abs(tiltY - liveNativeTiltY) >= 1;
+      liveNativeTiltX = tiltX;
+      liveNativeTiltY = tiltY;
+      state.stylusTiltX = tiltX;
+      state.stylusTiltY = tiltY;
       lastNativeSampleTime = nowMs;
       if (liveNativeDown && liveNativePressure > 0.001) {
         lastActiveNativePressure = liveNativePressure;
@@ -318,6 +365,9 @@ export function initStylusIntegration() {
       }
       if (typeof s.x_norm === 'number' && typeof s.y_norm === 'number') {
         lastNativeCoord = { xNorm: s.x_norm, yNorm: s.y_norm, t: nowMs };
+      }
+      if (tiltMoved && !liveNativeDown) {
+        scheduleDiagnostics(liveNativeTool, 'native', liveNativePressure);
       }
       _nativeRing.push({
         tMs,
@@ -347,6 +397,8 @@ function scheduleDiagnostics(pointerType, source, pressure) {
       pointerType,
       pressureSource: source,
       pressure,
+      tiltX: liveNativeTiltX,
+      tiltY: liveNativeTiltY,
     });
   });
 }

@@ -103,8 +103,8 @@ export function fitPageInPanes(viewport, stageRect, piLeft = state.pageInfos[sta
     const fitZoomLeft = Math.max(0.2, Math.min(4.0, Math.min(availLeftW / leftPageW, availH / (piLeft.height_pt || 842.0))));
     const fitZoomRight = Math.max(0.2, Math.min(4.0, Math.min(availRightW / rightPageW, availH / (piRight.height_pt || 842.0))));
 
-    const layoutLeft = viewport.getPageLayout(state.leftSheet || 0);
-    const layoutRight = viewport.getPageLayout(state.rightSheet || 0);
+    const layoutLeft = viewport.getPageLayout(state.leftSheet || 0, 'left');
+    const layoutRight = viewport.getPageLayout(state.rightSheet || 0, 'right');
     const centerPanX = (paneOffset, paneW, layout, fallbackW, z) => {
       const lx = layout ? layout.x : 0;
       const lw = layout ? layout.width : fallbackW;

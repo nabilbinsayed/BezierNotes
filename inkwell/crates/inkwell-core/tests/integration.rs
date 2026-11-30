@@ -1812,3 +1812,181 @@ fn hidden_layers_skip_visual_annots_but_preserve_sidecar_and_merge() {
     assert!(reopened.sheets[0].layers[1].locked);
     assert_eq!(reopened.sheets[0].layers[1].strokes.len(), 1);
 }
+
+#[test]
+fn ping_pong_reconciles_external_deletes_edits_and_foreign_annotations() {
+    let base = fixture();
+    let mut pf = PdfFile::open(base).unwrap();
+    let mut doc = Document::for_pdf(pf.page_count());
+    let mut ids = IdGen::seeded(4242);
+
+    let mut mk_stroke = |y: f64| {
+        let mut sb = StrokeBuilder::new(ids.next_id(), ToolKind::Pen, [0.1, 0.2, 0.7], Brush::default(), false);
+        sb.push(60.0, y, 0.2, 0.0);
+        sb.push(100.0, y + 3.0, 0.4, 8.0);
+        sb.push(140.0, y + 6.0, 0.7, 16.0);
+        sb.push(180.0, y + 10.0, 0.9, 24.0);
+        sb.finish(0.0)
+    };
+    let s1 = mk_stroke(100.0);
+    let s2 = mk_stroke(200.0);
+    let s1_id = s1.id;
+    let s2_id = s2.id;
+    doc.push_stroke(0, s1);
+    doc.push_stroke(0, s2);
+    doc.upsert_text(
+        0,
+        inkwell_core::doc::TextObject {
+            id: "txt_note1".into(),
+            sheet: 0,
+            x: 70.0,
+            y: 300.0,
+            text: "Before Drawboard".into(),
+            font_size: 14.0,
+            color: "#141724".into(),
+            bold: false,
+            italic: false,
+            width: 140.0,
+            height: 24.0,
+        },
+    );
+
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let gen1 = pf.finish();
+
+    // Verify DEFAULT_GROUP = 1 wrote separate /Ink annotations for s1 and s2
+    let gen1_str = String::from_utf8_lossy(&gen1);
+    assert!(gen1_str.contains(&format!("/Inkw_Sid ({:032x})", s1_id)));
+    assert!(gen1_str.contains(&format!("/Inkw_Sid ({:032x})", s2_id)));
+
+    // Simulate an external editor (e.g. Drawboard PDF) modifying gen1:
+    // - removes stroke s1's /Ink annot from the latest page /Annots
+    // - edits txt_note1's /Contents in place to (Edited in Drawboard)
+    // - appends foreign /Ink, /FreeText, /Highlight, /Square objects and a preserved /Link
+    let mut sim = gen1.clone();
+    let latest_annots_start = gen1_str.rfind("/Annots [").expect("latest /Annots");
+    let latest_annots_end = latest_annots_start + gen1_str[latest_annots_start..].find(']').unwrap() + 1;
+    let annots_slice = &gen1_str[latest_annots_start..latest_annots_end];
+    let obj_refs: Vec<&str> = annots_slice
+        .trim_start_matches("/Annots [")
+        .trim_end_matches(']')
+        .split_whitespace()
+        .collect();
+    // Filter out the /Inkw_Sid (s1) object ref
+    let s1_marker = format!("/Inkw_Sid ({:032x})", s1_id);
+    let mut kept_refs = Vec::new();
+    for chunk in obj_refs.chunks(3) {
+        if chunk.len() == 3 {
+            let num: usize = chunk[0].parse().unwrap();
+            let obj_hdr = format!("\n{num} 0 obj\n");
+            let pos = gen1_str.rfind(&obj_hdr).unwrap_or(0);
+            let end = gen1_str[pos..].find("\nendobj").map(|e| pos + e).unwrap_or(gen1_str.len());
+            if !gen1_str[pos..end].contains(&s1_marker) {
+                kept_refs.push(format!("{} 0 R", chunk[0]));
+            }
+        }
+    }
+    assert_eq!(kept_refs.len(), 2, "s2 and txt_note1 must remain: {kept_refs:?}");
+
+    // Parse index to append incremental external edit (prev xref)
+    let prev_xref = inkwell_core::pdfobj::last_startxref(&gen1).unwrap();
+    let idx = inkwell_core::xref::ObjIndex::build(&mut sim).unwrap();
+    let root_num = idx.trailer.root.unwrap();
+    let page_num = PdfFile::open(gen1.clone()).unwrap().page_box_at(0).map(|_| 4u32).unwrap_or(4);
+    let next_num = idx.trailer.size.max(idx.max_obj + 1);
+    drop(sim);
+
+    // Find actual page 0 object number & text annot object number via String search
+    let f_probe = PdfFile::open(gen1.clone()).unwrap();
+    let pbox = f_probe.page_box_at(0).unwrap();
+    let page0_line = gen1_str.rfind("/Annots [").unwrap();
+    let page0_obj_hdr = gen1_str[..page0_line].rfind(" 0 obj\n").unwrap();
+    let page0_num_start = gen1_str[..page0_obj_hdr].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let actual_page0_num: u32 = gen1_str[page0_num_start..page0_obj_hdr].trim().parse().unwrap();
+    let _ = page_num;
+    let _ = (root_num, pbox);
+
+    // Find txt_note1 annot object number and build updated dict with /Contents (Edited in Drawboard)
+    let txt_pos = gen1_str.rfind("/Inkw_Sid (txt_note1)").unwrap();
+    let txt_hdr = gen1_str[..txt_pos].rfind(" 0 obj\n").unwrap();
+    let txt_num_start = gen1_str[..txt_hdr].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let txt_obj_num: u32 = gen1_str[txt_num_start..txt_hdr].trim().parse().unwrap();
+
+    let o_link = next_num;
+    let o_f_ink = next_num + 1;
+    let o_f_ft = next_num + 2;
+    let o_f_hl = next_num + 3;
+    let o_f_sq = next_num + 4;
+
+    let orig_page_dict_end = gen1_str[page0_line..].find("\nendobj").unwrap() + page0_line;
+    let new_annots = format!(
+        "/Annots [{} {o_link} 0 R {o_f_ink} 0 R {o_f_ft} 0 R {o_f_hl} 0 R {o_f_sq} 0 R]",
+        kept_refs.join(" ")
+    );
+    let mut new_page_dict = gen1_str[page0_obj_hdr + 7..orig_page_dict_end].to_string();
+    new_page_dict = new_page_dict.replacen(annots_slice, &new_annots, 1);
+
+    let orig_txt_end = gen1_str[txt_hdr..].find("\nendobj").unwrap() + txt_hdr;
+    let new_txt_dict = gen1_str[txt_hdr + 7..orig_txt_end]
+        .replacen("/Contents (Before Drawboard)", "/Contents (Edited in Drawboard)", 1);
+
+    let mut ext = gen1.clone();
+    if !ext.ends_with(b"\n") {
+        ext.push(b'\n');
+    }
+    let mut app_objs: Vec<(u32, Vec<u8>)> = vec![
+        (actual_page0_num, new_page_dict.into_bytes()),
+        (txt_obj_num, new_txt_dict.into_bytes()),
+        (o_link, b"<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /A << /S /URI /URI (https://drawboard.com) >> >>".to_vec()),
+        (o_f_ink, b"<< /Type /Annot /Subtype /Ink /Rect [40 40 160 160] /InkList [[50 500 150 520]] /C [0.8 0.1 0.1] /BS << /W 3.0 >> >>".to_vec()),
+        (o_f_ft, b"<< /Type /Annot /Subtype /FreeText /Rect [200 600 340 630] /Contents (Drawboard Note) /DA (/Helv 14 Tf 0 0 1 rg) >>".to_vec()),
+        (o_f_hl, b"<< /Type /Annot /Subtype /Highlight /Rect [100 700 220 715] /QuadPoints [100 715 220 715 100 700 220 700] /C [1 1 0] >>".to_vec()),
+        (o_f_sq, b"<< /Type /Annot /Subtype /Square /Rect [300 400 380 460] /C [0 0.6 0] /BS << /W 2.5 >> >>".to_vec()),
+    ];
+    let mut offs = Vec::new();
+    for (num, body) in &mut app_objs {
+        offs.push((*num, ext.len()));
+        ext.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        ext.extend_from_slice(body);
+        ext.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_pos = ext.len();
+    ext.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
+    for (num, off) in &offs {
+        ext.extend_from_slice(format!("{num} 1\n{off:010} 00000 n \n").as_bytes());
+    }
+    ext.extend_from_slice(format!("trailer\n<< /Size {} /Root {root_num} 0 R /Prev {prev_xref} >>\nstartxref\n{xref_pos}\n%%EOF\n", o_f_sq + 1).as_bytes());
+
+    // Reopen in BezierNotes with reconcile_with_live_annots
+    let sidecar_doc = match pdf::read_sidecar(&ext).unwrap() {
+        SidecarStatus::Ok(d) | SidecarStatus::Stale(d) => Some(d),
+        other => panic!("expected readable sidecar, got {}", status_name(&other)),
+    };
+    let mut reopened_pf = PdfFile::open(ext.clone()).unwrap();
+    let (reconciled, report) = reopened_pf.reconcile_with_live_annots(sidecar_doc);
+    assert!(report.imported_foreign_any, "foreign Drawboard annots must be imported");
+    assert_eq!(report.pruned_strokes, 1, "externally deleted stroke s1 must be pruned");
+    assert!(reconciled.sheets[0].strokes().all(|s| s.id != s1_id), "s1 must stay deleted");
+    let kept_s2 = reconciled.sheets[0].strokes().find(|s| s.id == s2_id).expect("s2 preserved");
+    assert_ne!(kept_s2.samples[0].p, kept_s2.samples.last().unwrap().p, "s2 must keep 10-bit pressure data");
+
+    // Edited own FreeText + imported foreign Ink, Markup, FreeText, Square
+    assert!(reconciled.sheets[0].text_objects.iter().any(|t| t.id == "txt_note1" && t.text == "Edited in Drawboard"));
+    assert!(reconciled.sheets[0].text_objects.iter().any(|t| t.text == "Drawboard Note"));
+    assert!(reconciled.sheets[0].shapes.iter().any(|sh| sh.kind == inkwell_core::shape::ShapeKind::Rect));
+    assert!(!reconciled.sheets[0].stroke_markups.is_empty(), "foreign /Highlight imported as TextMarkup");
+    assert_eq!(reconciled.sheets[0].strokes().count(), 3, "s2 + foreign ink + foreign highlight");
+
+    // Re-saving in BezierNotes must replace imported foreign annots cleanly without duplicating and preserve /Link
+    reopened_pf.set_replace_imported_ink(true);
+    reopened_pf.write_document(&reconciled, pdf::DEFAULT_GROUP).unwrap();
+    let gen2 = reopened_pf.finish();
+    let gen2_str = String::from_utf8_lossy(&gen2);
+    assert!(gen2_str.contains("https://drawboard.com"), "/Link must survive re-save");
+    let latest_annots_start2 = gen2_str.rfind("/Annots [").unwrap();
+    let latest_annots_end2 = latest_annots_start2 + gen2_str[latest_annots_start2..].find(']').unwrap() + 1;
+    let link_ref = format!("{o_link} 0 R");
+    assert!(gen2_str[latest_annots_start2..latest_annots_end2].contains(&link_ref));
+    let f_sq_ref = format!("{o_f_sq} 0 R");
+    assert!(!gen2_str[latest_annots_start2..latest_annots_end2].contains(&f_sq_ref), "old foreign /Square replaced cleanly");
+}

@@ -1135,9 +1135,9 @@ html, body {
 .doc-tab {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 6px 0 10px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1146,7 +1146,44 @@ html, body {
   color: var(--text-muted);
   cursor: pointer;
   transition: all 0.15s ease;
-  max-width: 220px;
+  max-width: 240px;
+  -webkit-app-region: no-drag;
+}
+
+.doc-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tab-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.doc-tab-split::before {
+  content: '';
+  position: absolute;
+  inset: -11px;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.doc-tab-split:hover,
+.doc-tab-split.pinned {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
 }
 
 .doc-tab:hover {

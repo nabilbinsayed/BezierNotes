@@ -41,8 +41,22 @@ fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_i
     let annot_count = page_obj.annotations().len();
     for i in (0..annot_count).rev() {
         let should_strip = if let Ok(annot) = page_obj.annotations().get(i) {
-            annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c))
-                || (replace_imported_ink && annot.annotation_type() == PdfPageAnnotationType::Ink)
+            let own_author = annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c));
+            let imported_editable = replace_imported_ink
+                && matches!(
+                    annot.annotation_type(),
+                    PdfPageAnnotationType::Ink
+                        | PdfPageAnnotationType::FreeText
+                        | PdfPageAnnotationType::Highlight
+                        | PdfPageAnnotationType::Underline
+                        | PdfPageAnnotationType::Strikeout
+                        | PdfPageAnnotationType::Square
+                        | PdfPageAnnotationType::Circle
+                        | PdfPageAnnotationType::Line
+                        | PdfPageAnnotationType::Polygon
+                        | PdfPageAnnotationType::Polyline
+                );
+            own_author || imported_editable
         } else {
             false
         };
@@ -60,10 +74,11 @@ fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_i
 /// Callers must not hold any state lock when invoking it.
 fn page_bitmap_for_scale(
     state: &AppState,
+    sess: &DocSession,
     page: u32,
     scale: f64,
 ) -> Result<(Arc<Vec<u8>>, u32, u32), String> {
-    let arc_bytes = state
+    let arc_bytes = sess
         .pdf_bytes
         .lock()
         .map_err(|e| format!("Lock error: {e}"))?
@@ -71,7 +86,7 @@ fn page_bitmap_for_scale(
         .ok_or("No PDF loaded")?;
 
     let (page_w, page_h) = {
-        let dim_guard = state.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+        let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
         dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
     };
 
@@ -79,18 +94,18 @@ fn page_bitmap_for_scale(
     let target_h = ((page_h * scale).round().max(1.0) as i32).min(4096);
 
     let cached = {
-        let mut cache_guard = state.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
+        let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
         cache_guard.get(page, target_w, target_h)
     };
     if let Some(cached_data) = cached {
         return Ok(cached_data);
     }
 
-    let ink_locked = state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
-    let replace_imported = state.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
+    let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
+    let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let cached_inside = {
-        let mut cache_guard = state.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
+        let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
         cache_guard.get(page, target_w, target_h)
     };
     if let Some(cached_data) = cached_inside {
@@ -103,7 +118,7 @@ fn page_bitmap_for_scale(
     })?;
 
     let started = Instant::now();
-    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, state)
+    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, sess)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut page_obj = doc.pages_mut().get(page as i32).map_err(|e| format!("PDFium page error: {e:?}"))?;
@@ -133,7 +148,7 @@ fn page_bitmap_for_scale(
     let bw = bitmap.width() as u32;
     let bh = bitmap.height() as u32;
 
-    let mut cache_guard = state.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
+    let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
     cache_guard.put(CachedPageBitmap {
         page,
         target_w,
@@ -143,7 +158,7 @@ fn page_bitmap_for_scale(
         bitmap_h: bh,
     });
 
-    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+    if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.insert(page, (actual_w, actual_h));
     }
 
@@ -159,20 +174,21 @@ fn page_bitmap_for_scale(
 /// sharp and alignment exact without multi-hundred-MB full-page allocations.
 fn render_subrect_at_scale(
     state: &AppState,
+    sess: &DocSession,
     page: u32,
     rect: [f64; 4],
     scale: f64,
     out_w: u32,
     out_h: u32,
 ) -> Result<Vec<u8>, String> {
-    let arc_bytes = state
+    let arc_bytes = sess
         .pdf_bytes
         .lock()
         .map_err(|e| format!("Lock error: {e}"))?
         .clone()
         .ok_or("No PDF loaded")?;
-    let ink_locked = state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
-    let replace_imported = state.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
+    let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
+    let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
 
     let expected_len = (out_w as usize)
         .checked_mul(out_h as usize)
@@ -186,7 +202,7 @@ fn render_subrect_at_scale(
          PDF tiles cannot be rendered.".to_string()
     })?;
 
-    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, state)
+    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, sess)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
     let mut page_obj = doc
         .pages_mut()
@@ -196,7 +212,7 @@ fn render_subrect_at_scale(
 
     let actual_w = page_obj.width().value as f64;
     let actual_h = page_obj.height().value as f64;
-    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+    if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.insert(page, (actual_w, actual_h));
     }
 
@@ -230,6 +246,7 @@ fn render_subrect_at_scale(
 
 fn render_tile_blocking(
     state: &AppState,
+    sess: &DocSession,
     page: u32,
     rect: [f64; 4],
     px: u32,
@@ -244,30 +261,30 @@ fn render_tile_blocking(
     let out_h = (rh * scale).round().max(1.0) as u32;
 
     let (page_w, page_h) = {
-        let dim_guard = state.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+        let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
         dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
     };
 
     // Track that a user-visible tile is waiting so the idle prefetcher can yield
     // instead of holding the PDFium lock for an off-screen page.
-    state
+    sess
         .active_tile_renders
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let _guard = ActiveTileRenderGuard(&state.active_tile_renders);
+    let _guard = ActiveTileRenderGuard(&sess.active_tile_renders);
 
     if (page_w * scale).round() > 4096.0 || (page_h * scale).round() > 4096.0 {
-        return render_subrect_at_scale(state, page, rect, scale, out_w, out_h);
+        return render_subrect_at_scale(state, sess, page, rect, scale, out_w, out_h);
     }
 
-    let (rgba_bytes, bitmap_w, bitmap_h) = page_bitmap_for_scale(state, page, scale)?;
+    let (rgba_bytes, bitmap_w, bitmap_h) = page_bitmap_for_scale(state, sess, page, scale)?;
 
     // Check against actual page dimensions in case `page_dimensions` was unpopulated.
     let actual_w = {
-        let dim_guard = state.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+        let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
         dim_guard.get(&page).copied().unwrap_or((page_w, page_h))
     };
     if (actual_w.0 * scale).round() > 4096.0 || (actual_w.1 * scale).round() > 4096.0 {
-        return render_subrect_at_scale(state, page, rect, scale, out_w, out_h);
+        return render_subrect_at_scale(state, sess, page, rect, scale, out_w, out_h);
     }
 
     let x0 = (rect[0] * scale).round().max(0.0) as u32;
@@ -306,6 +323,7 @@ pub async fn render_tile(
     page: u32,
     rect: [f64; 4],
     px: u32,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
     // Cap tile resolution to bound the IPC payload size (RGBA = w*h*4 bytes).
@@ -324,7 +342,8 @@ pub async fn render_tile(
     let rgba_data = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        render_tile_blocking(&state, page, rect, px)
+        let sess = state.session(doc_id.as_deref());
+        render_tile_blocking(&state, &sess, page, rect, px)
     })
     .await
     .map_err(|e| format!("Tile worker task failed: {e}"))??;
@@ -339,11 +358,13 @@ pub async fn render_tile(
 pub async fn prefetch_page(
     page: u32,
     px: u32,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let px = px.clamp(64, 2048);
+    let sess = state.session(doc_id.as_deref());
     // Never fight a tile the user is actually waiting on: prefetch is idle work.
-    if state
+    if sess
         .active_tile_renders
         .load(std::sync::atomic::Ordering::Acquire)
         > 0
@@ -352,7 +373,7 @@ pub async fn prefetch_page(
     }
     let scale = (px as f64) / 512.0;
     let started = Instant::now();
-    page_bitmap_for_scale(state.inner(), page, scale)?;
+    page_bitmap_for_scale(state.inner(), &sess, page, scale)?;
     if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
         eprintln!("[inkwell/tile] prefetched page {page} at scale {scale:.3} in {} ms", started.elapsed().as_millis());
     }
@@ -413,13 +434,14 @@ mod tile_pipeline_tests {
         let annotated = f.finish();
 
         let state = AppState::default();
+        let sess = state.active_session();
         *state.pdfium.lock().unwrap() = Some(inkwell_pdf::init_pdfium().expect("PDFium must be available"));
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(fixture));
-        let (clean_px, w1, h1) = page_bitmap_for_scale(&state, 0, 1.0).expect("clean page render");
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(fixture));
+        let (clean_px, w1, h1) = page_bitmap_for_scale(&state, &sess, 0, 1.0).expect("clean page render");
 
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
-        state.clear_page_caches();
-        let (annot_px, w2, h2) = page_bitmap_for_scale(&state, 0, 1.0).expect("annotated page render");
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
+        sess.clear_page_caches();
+        let (annot_px, w2, h2) = page_bitmap_for_scale(&state, &sess, 0, 1.0).expect("annotated page render");
 
         assert_eq!((w1, h1), (w2, h2));
         assert_eq!(
@@ -463,12 +485,13 @@ mod tile_pipeline_tests {
         drop(doc);
 
         let state = AppState::default();
+        let sess = state.active_session();
         *state.pdfium.lock().unwrap() = Some(pdfium);
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
-        state.page_dimensions.lock().unwrap().insert(0, (1400.0, 1400.0));
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
+        sess.page_dimensions.lock().unwrap().insert(0, (1400.0, 1400.0));
 
         // 250x250 pt subrect at px=2048 => base_span=512, scale=4.0, full page=5600x5600 (>4096), tile=1000x1000.
-        let rgba = render_tile_blocking(&state, 0, [600.0, 600.0, 850.0, 850.0], 2048)
+        let rgba = render_tile_blocking(&state, &sess, 0, [600.0, 600.0, 850.0, 850.0], 2048)
             .expect("high-zoom tile must render");
         assert_eq!(rgba.len(), 1000 * 1000 * 4);
 

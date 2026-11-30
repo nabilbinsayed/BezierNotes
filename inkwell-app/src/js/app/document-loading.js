@@ -7,6 +7,8 @@ import { state, $, escapeHtml, on } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
+import * as sessions from '../core/sessions.js';
+import * as compositor from '../render/compositor.js';
 import * as navigation from '../workspace/navigation.js';
 import * as links from '../workspace/links.js';
 import * as scrollbar from '../workspace/scrollbar.js';
@@ -216,17 +218,21 @@ export function confirmDiscardIfDirty(actionLabel = 'continue') {
   return _confirmDiscardPromise;
 }
 
-export function promptPdfPassword(displayName, isRetry = false) {
+export function promptPdfPassword(displayName, isRetry = false, { title = 'Password Required', subtitle = null, submitText = 'Unlock PDF' } = {}) {
   const modal = $('passwordModal');
   const form = $('passwordForm');
   const input = $('passwordInput');
+  const titleEl = $('passwordModalTitle');
+  const submitEl = $('btnSubmitPassword');
   const docEl = $('passwordModalDocName');
   const errEl = $('passwordErrorMsg');
   const btnCancel = $('btnCancelPassword');
   const btnClose = $('btnClosePasswordModal');
   if (!modal || !form || !input) return Promise.resolve(null);
 
-  if (docEl) docEl.textContent = displayName ? `Enter password for "${displayName}"` : 'Enter password to unlock this PDF';
+  if (titleEl) titleEl.textContent = title;
+  if (submitEl) submitEl.textContent = submitText;
+  if (docEl) docEl.textContent = subtitle || (displayName ? `Enter password for "${displayName}"` : 'Enter password to unlock this PDF');
   if (errEl) errEl.classList.toggle('hidden', !isRetry);
   input.value = '';
   modal.classList.remove('hidden');
@@ -276,9 +282,126 @@ function isPasswordError(err) {
   return null;
 }
 
-export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreShelved = false, skipDirtyCheck = false } = {}) {
+function hasOpenDocument() {
+  return !state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length);
+}
+
+function refreshUiAfterTabActivation(tab) {
+  const vp = getViewport();
+  $('welcomeDropzone') && $('welcomeDropzone').classList.add('hidden');
+  scrollbar.updateDocScrollbar(vp);
+  toolbar.syncDocumentChrome();
+  toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+  drawers.renderOutline();
+  drawers.resetSearchUI();
+  drawers.renderBookmarks();
+  annotations.resetAnnotationsView();
+  const pageBadge = $('badgeThumbnails');
+  if (pageBadge) pageBadge.textContent = String((state.pageInfos && state.pageInfos.length) || 1);
+  annotations.scheduleAnnotationRefresh();
+  if (typeof window.emitZoomChanged === 'function' && vp) {
+    window.emitZoomChanged(vp);
+  }
+  if (vp) links.prefetchVisiblePageLinks(vp);
+  if (tab && tab.path) forms.loadForm();
+  else forms.clearForm();
+  compositor.invalidateDryPageCache();
+  compositor.scheduleRedrawTiles();
+  compositor.redrawAll();
+}
+
+export async function switchToTab(tabId) {
+  const target = sessions.getTab(tabId);
+  if (!target) return false;
+  if (tabId === sessions.getActiveTabId()) {
+    refreshUiAfterTabActivation(target);
+    return true;
+  }
+  saveCurrentDocViewState();
+  const vp = getViewport();
+  sessions.activateTab(tabId, vp);
+  await ipc.setActiveSession(tabId);
+  ipc.seedJournalSeq(target.journalSeqBase || 0);
+  refreshUiAfterTabActivation(target);
+  return true;
+}
+
+export async function pinTabToRightPane(tabId) {
+  const vp = getViewport();
+  if (!vp) return false;
+  const target = sessions.getTab(tabId);
+  if (!target) return false;
+  const splitTabs = sessions.getSplitPaneTabIds();
+  if (vp.splitMode && splitTabs.right === tabId) {
+    // Unpinning returns right pane to mirroring left/active doc
+    sessions.setSplitPaneTab('right', null, vp);
+    vp.clearRightDocumentLayout();
+    vp.updateDocumentLayout(state.pageInfos || []);
+    if (typeof navigation.fitPageInPanes === 'function') {
+      navigation.fitPageInPanes(vp, compositor.getStageRect(), state.pageInfos?.[state.leftSheet || 0], state.pageInfos?.[state.rightSheet || 0]);
+    }
+    toolbar.syncDocumentChrome();
+    return true;
+  }
+
+  // Ensure left pane stays on another open tab if we are pinning the active tab, or keep active on left
+  const activeId = sessions.getActiveTabId();
+  if (!vp.splitMode) {
+    vp.toggleSplitMode();
+    state.splitMode = vp.splitMode;
+  }
+  if (tabId === activeId) {
+    const other = sessions.listTabs().find(t => t.id !== tabId);
+    if (other) {
+      sessions.setSplitPaneTab('left', other.id, vp);
+    }
+  } else {
+    sessions.setSplitPaneTab('left', activeId, vp);
+  }
+  sessions.setSplitPaneTab('right', tabId, vp);
+  const leftTab = sessions.getTabForPane('left');
+  if (leftTab) {
+    vp.updateDocumentLayout(leftTab.pageInfos || []);
+  }
+  vp.setRightDocumentLayout(target.pageInfos || []);
+  vp.rightZoom = target.rightZoom || target.zoom || vp.zoom;
+  vp.fitPage(
+    target.pageInfos?.[0]?.width_pt || 595,
+    target.pageInfos?.[0]?.height_pt || 842,
+    'right',
+  );
+  $('btnRailSplit') && $('btnRailSplit').classList.toggle('active', vp.splitMode);
+  $('btnZoomSplit') && $('btnZoomSplit').classList.toggle('active', vp.splitMode);
+  const divider = $('splitDivider');
+  if (divider) {
+    divider.classList.remove('hidden');
+    divider.style.left = `${((vp.splitRatio || 0.5) * 100).toFixed(2)}%`;
+  }
+  const cluster = $('splitPageNavCluster');
+  if (cluster) cluster.classList.remove('hidden');
+  toolbar.syncDocumentChrome();
+  compositor.scheduleRedrawTiles();
+  compositor.redrawAll();
+  return true;
+}
+
+toolbar.setTabHandlers({
+  onSwitch: id => { switchToTab(id); },
+  onClose: id => { closeTabById(id); },
+  onPinRight: id => { pinTabToRightPane(id); },
+});
+
+export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreShelved = false, skipDirtyCheck = false, replaceActive = false } = {}) {
   if (!pathStr) return false;
-  if (!skipDirtyCheck) {
+  if (!restoreShelved && !replaceActive) {
+    const existing = sessions.findTabByPath(pathStr);
+    if (existing) {
+      await switchToTab(existing.id);
+      return true;
+    }
+  }
+  const openInNewTab = !replaceActive && hasOpenDocument();
+  if (!skipDirtyCheck && !openInNewTab && replaceActive) {
     const okToProceed = await confirmDiscardIfDirty('open another document');
     if (!okToProceed) return false;
   }
@@ -290,7 +413,7 @@ export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreSh
   while (true) {
     showOpenProgress('Reading document…');
     try {
-      const res = await ipc.openPdf(pathStr, { restoreShelved, password });
+      const res = await ipc.openPdf(pathStr, { restoreShelved, password, newSession: openInNewTab });
       hideOpenProgress();
       if (res) {
         handlePdfLoadResult(displayName, pathStr, res);
@@ -321,8 +444,7 @@ export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreSh
 
 export async function openPdfBytesWithFlow(name, bytes) {
   if (!bytes || !bytes.length) return false;
-  const okToProceed = await confirmDiscardIfDirty('open another document');
-  if (!okToProceed) return false;
+  const openInNewTab = hasOpenDocument();
   saveCurrentDocViewState();
 
   let password = null;
@@ -330,7 +452,7 @@ export async function openPdfBytesWithFlow(name, bytes) {
   while (true) {
     showOpenProgress('Loading dropped PDF…');
     try {
-      const res = await ipc.openPdfBytes(name, bytes, password);
+      const res = await ipc.openPdfBytes(name, bytes, password, { newSession: openInNewTab });
       hideOpenProgress();
       if (res) {
         handlePdfLoadResult(name, null, res);
@@ -355,14 +477,47 @@ export async function openPdfBytesWithFlow(name, bytes) {
   }
 }
 
-export async function closeActiveDocument() {
+export async function closeTabById(tabId = null) {
+  const targetId = tabId || sessions.getActiveTabId();
+  if (targetId && targetId !== sessions.getActiveTabId()) {
+    await switchToTab(targetId);
+  }
   const okToClose = await confirmDiscardIfDirty('close it');
   if (!okToClose) return false;
   saveCurrentDocViewState();
-  try {
-    await ipc.closeDocument();
-  } catch (err) {
-    console.warn('[inkwell/doc] closeDocument error:', err);
+  const vp = getViewport();
+  if (targetId) {
+    try {
+      await ipc.closeSession(targetId);
+    } catch (err) {
+      console.warn('[inkwell/doc] closeSession error:', err);
+    }
+    const { closed, nextTab } = sessions.closeTab(targetId, vp);
+    if (closed && nextTab) {
+      await ipc.setActiveSession(nextTab.id);
+      if (vp && !vp.splitMode && sessions.getSplitPaneTabIds().right === null) {
+        vp.clearRightDocumentLayout();
+      }
+      refreshUiAfterTabActivation(nextTab);
+      return true;
+    }
+  } else {
+    try {
+      await ipc.closeDocument();
+    } catch (err) {
+      console.warn('[inkwell/doc] closeDocument error:', err);
+    }
+  }
+  if (vp) {
+    vp.clearRightDocumentLayout();
+    if (vp.splitMode) {
+      vp.splitMode = false;
+      state.splitMode = false;
+      $('splitDivider') && $('splitDivider').classList.add('hidden');
+      $('splitPageNavCluster') && $('splitPageNavCluster').classList.add('hidden');
+      $('btnRailSplit') && $('btnRailSplit').classList.remove('active');
+      $('btnZoomSplit') && $('btnZoomSplit').classList.remove('active');
+    }
   }
   state.currentDocPath = null;
   state.currentDocTitle = null;
@@ -386,12 +541,17 @@ export async function closeActiveDocument() {
   forms.clearForm();
   hideConflictBanner();
   $('externalChangeBanner') && $('externalChangeBanner').classList.add('hidden');
+  $('encryptedPdfBanner') && $('encryptedPdfBanner').classList.add('hidden');
   drawers.closeDrawer();
   renderRecentFiles();
   $('welcomeDropzone') && $('welcomeDropzone').classList.remove('hidden');
   toolbar.updateSaveStatusUI('saved');
   toolbar.syncDocumentChrome();
   return true;
+}
+
+export async function closeActiveDocument() {
+  return closeTabById(sessions.getActiveTabId());
 }
 
 export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations = false, restoreSavedView = true } = {}) {
@@ -446,6 +606,8 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   const sidecarState = res.sidecar_state || 'ok';
   state.inkLocked = sidecarState === 'newer' || sidecarState === 'unreadable' || sidecarState === 'locked_encrypted';
   state.inkLockedReason = state.inkLocked ? (res.sidecar_detail || 'This file is open read-only.') : '';
+  const encBanner = $('encryptedPdfBanner');
+  if (encBanner) encBanner.classList.toggle('hidden', sidecarState !== 'locked_encrypted');
   if (state.inkLocked) {
     toolManager.setTool('pan', { isUserSwitch: false });
     toast.showToast(state.inkLockedReason, 'error');
@@ -459,12 +621,32 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     // Kept annotations are by definition not yet on disk.
     state.isDirty = true;
     toolbar.updateSaveStatusUI('dirty');
-    ipc.setDocumentDirty(true);
+    ipc.setDocumentDirty(true, res.session_id || state.activeSessionId || null);
   }
 
-  if (getViewport() && pageInfos.length > 0) {
-    getViewport().updateDocumentLayout(pageInfos);
-    getViewport().fitPage(pageInfos[0].width_pt, pageInfos[0].height_pt, 'left');
+  const vp = getViewport();
+  sessions.registerAndActivateTab({
+    id: res.session_id || state.activeSessionId || 'primary',
+    title,
+    path: pathStr,
+    isDirty: state.isDirty,
+    editSeq: state.editSeq,
+    inkLocked: state.inkLocked,
+    inkLockedReason: state.inkLockedReason,
+    sidecarState,
+    pageInfos,
+    strokes: state.strokes,
+    images: state.images,
+    textObjects: state.textObjects,
+    outline,
+    bookmarks: state.bookmarks,
+    sheetLayers: state.sheetLayers,
+    journalSeqBase: res.journal_seq_base || 0,
+  }, vp);
+
+  if (vp && pageInfos.length > 0) {
+    vp.updateDocumentLayout(pageInfos);
+    vp.fitPage(pageInfos[0].width_pt, pageInfos[0].height_pt, 'left');
   }
 
   $('welcomeDropzone') && $('welcomeDropzone').classList.add('hidden');
@@ -483,6 +665,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
       vp.scrollToPage(startPage, 'left');
     }
   }
+  sessions.syncActiveTabFromState(getViewport());
   scrollbar.updateDocScrollbar(getViewport());
   if (pathStr) recordRecentFile(pathStr, title);
   toolbar.syncDocumentChrome();
@@ -556,13 +739,12 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
 // ---- External file modification guard (cloud sync / other editors) ----
 
 export async function openFileTrigger() {
-  const okToProceed = await confirmDiscardIfDirty('open another document');
-  if (!okToProceed) return;
+  const openInNewTab = hasOpenDocument();
   const invoke = ipc.getInvoke();
   if (invoke) {
     showOpenProgress('Reading document…');
     try {
-      const res = await ipc.openPdfDialog();
+      const res = await ipc.openPdfDialog({ newSession: openInNewTab });
       if (res && res[0]) {
         const pathStr = res[0];
         const r = res[1] || {};
@@ -614,13 +796,14 @@ export function hideOpenProgress() {
 }
 
 export async function createNewWhiteboard({ skipDirtyCheck = false } = {}) {
-  if (!skipDirtyCheck) {
+  const openInNewTab = hasOpenDocument();
+  if (!skipDirtyCheck && !openInNewTab) {
     const okToProceed = await confirmDiscardIfDirty('start a new whiteboard');
     if (!okToProceed) return;
   }
   saveCurrentDocViewState();
   try {
-    const res = await ipc.newWhiteboard();
+    const res = await ipc.newWhiteboard({ newSession: openInNewTab });
     if (res) {
       handlePdfLoadResult('Untitled Note', null, res);
       toast.showToast('Created new whiteboard PDF', 'success');
@@ -654,5 +837,66 @@ export async function restoreShelvedChanges(title, pathStr) {
     if (msg) toast.showToast('Could not restore: ' + msg, 'error');
   } finally {
     hideOpenProgress();
+  }
+}
+
+export async function unlockActiveEncryptedDocument() {
+  try {
+    const res = await ipc.unlockEncryptedDocument(state.activeSessionId);
+    state.inkLocked = false;
+    state.inkLockedReason = '';
+    state.currentDocPath = null;
+    state.isDirty = true;
+    if (res && res.suggested_name && (!state.currentDocTitle || !state.currentDocTitle.includes('(Unlocked)'))) {
+      state.currentDocTitle = res.suggested_name.replace(/\.pdf$/i, '');
+    }
+    const activeTab = sessions.getActiveTab();
+    if (activeTab) {
+      activeTab.inkLocked = false;
+      activeTab.inkLockedReason = '';
+      activeTab.sidecarState = 'ok';
+      activeTab.path = null;
+      activeTab.isDirty = true;
+      activeTab.title = state.currentDocTitle || activeTab.title;
+    }
+    sessions.syncActiveTabFromState(getViewport());
+    $('encryptedPdfBanner') && $('encryptedPdfBanner').classList.add('hidden');
+    toolbar.updateSaveStatusUI('dirty');
+    toolbar.syncDocumentChrome();
+    toolManager.setTool('pen', { isUserSwitch: false });
+    toast.showToast('Unlocked editable copy. Use Save As to write an unencrypted copy.', 'success');
+  } catch (err) {
+    const msg = friendlyError(err);
+    if (msg) toast.showToast('Could not unlock encrypted PDF: ' + msg, 'error');
+  }
+}
+
+export async function saveActiveProtectedCopy() {
+  const baseName = (state.currentDocTitle || 'Document').replace(/\.pdf$/i, '');
+  const password = await promptPdfPassword(state.currentDocTitle, false, {
+    title: 'Save Password-Protected Copy',
+    subtitle: `Enter password to encrypt "${baseName} (Protected).pdf"`,
+    submitText: 'Save Protected Copy',
+  });
+  if (password === null) return;
+  if (!password.trim()) {
+    toast.showToast('Password cannot be empty.', 'error');
+    return;
+  }
+  try {
+    const outPath = await ipc.saveReencryptedPdf({
+      userPassword: password,
+      strokes: state.strokes,
+      images: state.images,
+      texts: state.textObjects,
+      defaultName: `${baseName} (Protected).pdf`,
+      docId: state.activeSessionId,
+    });
+    if (outPath) {
+      toast.showToast(`Saved password-protected PDF: ${outPath.split(/[\\/]/).pop()}`, 'success');
+    }
+  } catch (err) {
+    const msg = friendlyError(err);
+    if (msg) toast.showToast(msg, 'error');
   }
 }

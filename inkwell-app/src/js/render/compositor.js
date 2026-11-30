@@ -6,6 +6,7 @@
 
 import { state, on } from '../core/state.js';
 import * as documentOps from '../core/document.js';
+import * as sessions from '../core/sessions.js';
 import * as templates from './templates.js';
 import * as tiles from './tiles.js';
 import * as overlays from './overlays.js';
@@ -36,8 +37,13 @@ export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) 
   _wctx = makeCtx(_wetCanvas);
 
   on('documentLoaded', () => {
-    tiles.clearTileCache();
     invalidateDryPageCache();
+  });
+
+  on('tabsChanged', () => {
+    invalidateDryPageCache();
+    scheduleRedrawTiles();
+    redrawAll();
   });
 
   on('documentChanged', ({ type } = {}) => {
@@ -174,6 +180,39 @@ export function getTilesEpoch() {
   return _redrawTilesEpoch;
 }
 
+function paneModel(pane = 'left') {
+  const tab = (pane === 'right' && _viewport && _viewport.splitMode)
+    ? sessions.getTabForPane('right')
+    : sessions.getTabForPane('left');
+  if (!tab || tab.id === sessions.getActiveTabId()) {
+    return {
+      docId: state.activeSessionId || 'primary',
+      pageInfos: state.pageInfos || [],
+      images: state.images || [],
+      textObjects: state.textObjects || [],
+      sheetLayers: state.sheetLayers || {},
+      strokesForSheet: sheet => documentOps.getStrokesForSheet(sheet),
+      isLayerVisible: (sheet, layerIdx) => documentOps.isLayerVisible(sheet, layerIdx),
+      isActive: true,
+    };
+  }
+  return {
+    docId: tab.id,
+    pageInfos: tab.pageInfos || [],
+    images: tab.images || [],
+    textObjects: tab.textObjects || [],
+    sheetLayers: tab.sheetLayers || {},
+    strokesForSheet: sheet => (tab.strokes || []).filter(s => s && !s.deleted && (s.sheet || 0) === sheet),
+    isLayerVisible: (sheet, layerIdx) => {
+      const list = tab.sheetLayers && tab.sheetLayers[sheet];
+      if (!Array.isArray(list) || !list.length) return true;
+      const l = list[layerIdx || 0];
+      return !l || l.visible !== false;
+    },
+    isActive: false,
+  };
+}
+
 export function redrawTiles() {
   if (!_tctx || !_tilesCanvas || !_viewport) return;
   const drawEpoch = ++_redrawTilesEpoch;
@@ -185,13 +224,16 @@ export function redrawTiles() {
   scheduleAdjacentPrefetch();
 
   const panes = visiblePanes();
+  const models = {};
   let allVisibleDarkTemplate = panes.length > 0;
   let sawAnyPage = false;
   for (const pane of panes) {
+    const model = paneModel(pane);
+    models[pane] = model;
     const visiblePages = _viewport.getVisiblePages(pane);
     for (const pl of visiblePages) {
       sawAnyPage = true;
-      const pi = state.pageInfos && state.pageInfos[pl.sheet];
+      const pi = model.pageInfos && model.pageInfos[pl.sheet];
       if (!pi || pi.template !== 'dark') allVisibleDarkTemplate = false;
       templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane);
     }
@@ -207,14 +249,15 @@ export function redrawTiles() {
   const isCurrentEpoch = () => drawEpoch === _redrawTilesEpoch;
   const missing = [];
   for (const pane of panes) {
+    const model = models[pane];
     const visiblePages = _viewport.getVisiblePages(pane);
     if (!visiblePages.length) continue;
     const bounds = paneBounds(pane);
     for (const pl of visiblePages) {
-      const pi = state.pageInfos && state.pageInfos[pl.sheet];
+      const pi = model.pageInfos && model.pageInfos[pl.sheet];
       if (!pi) continue;
       tiles.redrawTilesForPage(
-        _tctx, pane, pi, pl, _viewport, state.dpr, bounds, clipToPane, isCurrentEpoch, missing,
+        _tctx, pane, pi, pl, _viewport, state.dpr, bounds, clipToPane, isCurrentEpoch, missing, model.docId,
       );
     }
     if (!isCurrentEpoch()) return;
@@ -238,19 +281,19 @@ export function redrawTiles() {
  */
 function scheduleAdjacentPrefetch() {
   if (!_viewport || state.presentationMode || state.cur) return;
-  const pageInfos = state.pageInfos || [];
-  if (pageInfos.length < 2) return;
+  const leftModel = paneModel('left');
+  const rightModel = _viewport.splitMode ? paneModel('right') : leftModel;
 
   const leftActive = _viewport.getActivePageInView('left');
   const leftPx = tiles.quantizeTilePx(_viewport.zoom, state.dpr);
   const targets = [];
-  if (leftActive + 1 < pageInfos.length) targets.push({ target: leftActive + 1, px: leftPx, pane: 'left' });
-  if (!_viewport.splitMode && leftActive + 2 < pageInfos.length) targets.push({ target: leftActive + 2, px: leftPx, pane: 'left' });
+  if (leftActive + 1 < leftModel.pageInfos.length) targets.push({ target: leftActive + 1, px: leftPx, pane: 'left', docId: leftModel.docId, pageInfos: leftModel.pageInfos });
+  if (!_viewport.splitMode && leftActive + 2 < leftModel.pageInfos.length) targets.push({ target: leftActive + 2, px: leftPx, pane: 'left', docId: leftModel.docId, pageInfos: leftModel.pageInfos });
   if (_viewport.splitMode) {
     const rightActive = _viewport.getActivePageInView('right');
     const rightPx = tiles.quantizeTilePx(_viewport.rightZoom, state.dpr);
-    if (rightActive + 1 < pageInfos.length) {
-      targets.push({ target: rightActive + 1, px: rightPx, pane: 'right' });
+    if (rightActive + 1 < rightModel.pageInfos.length) {
+      targets.push({ target: rightActive + 1, px: rightPx, pane: 'right', docId: rightModel.docId, pageInfos: rightModel.pageInfos });
     }
   }
   if (!targets.length) return;
@@ -269,14 +312,14 @@ function scheduleAdjacentPrefetch() {
         if (now - at > 30000) _prefetchedAt.delete(key);
       }
     }
-    for (const { target, px, pane } of targets) {
+    for (const { target, px, pane, docId, pageInfos } of targets) {
       const paneCur = pane === 'right' ? curRight : curLeft;
       if (target < paneCur - 1 || target > paneCur + 2) continue;
       if (pageInfos[target] && pageInfos[target].canvas) continue;
-      const key = `${target}:${px}`;
+      const key = `${docId}:${target}:${px}`;
       if (now - (_prefetchedAt.get(key) || 0) < 8000) continue;
       _prefetchedAt.set(key, now);
-      ipc.prefetchPage(target, px).catch(() => {});
+      ipc.prefetchPage(target, px, docId).catch(() => {});
     }
   };
 
@@ -328,9 +371,10 @@ export function invalidateDryPageCache(sheet = null) {
   }
   const prev = _drySheetVersions.get(sheet) || 0;
   _drySheetVersions.set(sheet, prev + 1);
-  const prefix = `${sheet}:`;
+  const needle = `:${sheet}:`;
+  const altPrefix = `${sheet}:`;
   for (const key of Array.from(_dryPageCache.keys())) {
-    if (!key.startsWith(prefix)) continue;
+    if (!key.includes(needle) && !key.startsWith(altPrefix)) continue;
     releaseDryEntry(_dryPageCache.get(key));
     _dryPageCache.delete(key);
   }
@@ -379,16 +423,20 @@ function evictDryPageCache() {
   }
 }
 
-function dryCacheVersionKey(sheet, pi, targetW, targetH) {
+function dryCacheVersionKey(docId, sheet, pi, targetW, targetH) {
   const template = (pi && pi.template) ? pi.template : 'blank';
-  return `${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${template}:${targetW}x${targetH}`;
+  return `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${template}:${targetW}x${targetH}`;
 }
 
 /**
  * Render one page's annotations (template guidelines, images, text, ink) in
  * page-local coordinates. The caller applies the page translate/scale.
  */
-function drawPageContent(ctx, pl, pi) {
+function drawPageContent(ctx, pl, pi, model = null) {
+  const active = !model || model.isActive;
+  const imgList = active ? (state.images || []) : (model.images || []);
+  const txtList = active ? (state.textObjects || []) : (model.textObjects || []);
+
   // 0. Page template guidelines
   if (pi && pi.template && pi.template !== 'blank') {
     templates.drawPageTemplateGuidelines(ctx, pi.template, pl.width, pl.height);
@@ -397,10 +445,10 @@ function drawPageContent(ctx, pl, pi) {
   // 1. Embedded images (rendered with clean source-over, never multiplied)
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1.0;
-  if (state.images && state.images.length) {
-    for (const img of state.images) {
+  if (imgList.length) {
+    for (const img of imgList) {
       if (!img.deleted && img.sheet === pl.sheet) {
-        if (state.transformMode && (state.selectedImages || []).some(si => String(si.id) === String(img.id))) {
+        if (active && state.transformMode && (state.selectedImages || []).some(si => String(si.id) === String(img.id))) {
           continue;
         }
         let el = img._el;
@@ -425,15 +473,18 @@ function drawPageContent(ctx, pl, pi) {
   }
 
   const sheetStrokes = (window.Ink && typeof window.Ink.drawStroke === 'function')
-    ? documentOps.getStrokesForSheet(pl.sheet)
+    ? (active ? documentOps.getStrokesForSheet(pl.sheet) : model.strokesForSheet(pl.sheet))
     : [];
+  const layerVisible = active
+    ? (sheet, layerIdx) => documentOps.isLayerVisible(sheet, layerIdx)
+    : (sheet, layerIdx) => model.isLayerVisible(sheet, layerIdx);
   const pageW = pl.width;
   const pageH = pl.height;
 
   // 2. Optical highlighter strokes (drawn below text and opaque ink with multiply)
   for (const s of sheetStrokes) {
     if (s.deleted || s.kind !== 'highlighter') continue;
-    if (!documentOps.isLayerVisible(pl.sheet, s.layer || 0)) continue;
+    if (!layerVisible(pl.sheet, s.layer || 0)) continue;
     if (s.bbox) {
       const margin = s.base_width || 16;
       if (
@@ -451,10 +502,10 @@ function drawPageContent(ctx, pl, pi) {
   // 3. Direct in-place text objects (source-over, crisp and legible)
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1.0;
-  if (state.textObjects && state.textObjects.length) {
-    for (const t of state.textObjects) {
+  if (txtList.length) {
+    for (const t of txtList) {
       if (!t.deleted && t.sheet === pl.sheet && t.text) {
-        if (state.transformMode && (state.selectedTextObjects || []).some(st => String(st.id) === String(t.id))) {
+        if (active && state.transformMode && (state.selectedTextObjects || []).some(st => String(st.id) === String(t.id))) {
           continue;
         }
         ctx.save();
@@ -477,7 +528,7 @@ function drawPageContent(ctx, pl, pi) {
   ctx.globalAlpha = 1.0;
   for (const s of sheetStrokes) {
     if (s.deleted || s.kind === 'highlighter') continue;
-    if (!documentOps.isLayerVisible(pl.sheet, s.layer || 0)) continue;
+    if (!layerVisible(pl.sheet, s.layer || 0)) continue;
     if (s.bbox) {
       const margin = s.base_width || 4;
       if (
@@ -499,13 +550,14 @@ function drawPageContent(ctx, pl, pi) {
  * (which the vector path renders and the PDF stores) must use the exact vector
  * path instead of the cached bitmap.
  */
-function pageContentWithinBounds(pl) {
+function pageContentWithinBounds(pl, model = null) {
+  const active = !model || model.isActive;
   const w = pl.width;
   const h = pl.height;
   const eps = 0.5;
   const inside = (x0, y0, x1, y1) => x0 >= -eps && y0 >= -eps && x1 <= w + eps && y1 <= h + eps;
 
-  const strokeList = documentOps.getStrokesForSheet(pl.sheet);
+  const strokeList = active ? documentOps.getStrokesForSheet(pl.sheet) : model.strokesForSheet(pl.sheet);
   for (const s of strokeList) {
     if (s.deleted) continue;
     if (!s.bbox || !Number.isFinite(s.bbox[0])) return false;
@@ -513,12 +565,14 @@ function pageContentWithinBounds(pl) {
     if (!inside(s.bbox[0] - margin, s.bbox[1] - margin, s.bbox[2] + margin, s.bbox[3] + margin)) return false;
   }
 
-  for (const img of (state.images || [])) {
+  const imgList = active ? (state.images || []) : (model.images || []);
+  for (const img of imgList) {
     if (img.deleted || (img.sheet || 0) !== pl.sheet) continue;
     if (!inside(img.x, img.y, img.x + img.width, img.y + img.height)) return false;
   }
 
-  for (const t of (state.textObjects || [])) {
+  const txtList = active ? (state.textObjects || []) : (model.textObjects || []);
+  for (const t of txtList) {
     if (t.deleted || (t.sheet || 0) !== pl.sheet) continue;
     const tw = t.width || Math.max(120, (t.text || '').length * 8);
     const th = t.height || 32;
@@ -534,17 +588,18 @@ function pageContentWithinBounds(pl) {
  * path at the same zoom because the canvas is rendered at exactly
  * `pl.width * z * dpr` device pixels and blitted 1:1.
  */
-function getOrRenderDryPage(pl, pi, z) {
+function getOrRenderDryPage(pl, pi, z, model = null) {
   if (typeof document === 'undefined' || !document.createElement) return null;
+  const docId = model ? model.docId : (state.activeSessionId || 'primary');
   const sheet = pl.sheet;
   const renderScale = z * state.dpr;
   if (!(renderScale > 0.01)) return null;
   const targetW = Math.max(1, Math.round(pl.width * renderScale));
   const targetH = Math.max(1, Math.round(pl.height * renderScale));
-  const versionKey = dryCacheVersionKey(sheet, pi, targetW, targetH);
-  // One entry per (page, scale): a split view with independent zooms keeps both
-  // variants cached instead of re-rasterising one pane on every frame.
-  const cacheKey = `${sheet}:${targetW}x${targetH}`;
+  const versionKey = dryCacheVersionKey(docId, sheet, pi, targetW, targetH);
+  // One entry per (docId, page, scale): a split view with independent zooms or
+  // two different documents keeps variants cached instead of re-rasterising.
+  const cacheKey = `${docId}:${sheet}:${targetW}x${targetH}`;
 
   const existing = _dryPageCache.get(cacheKey);
   if (existing && existing.versionKey === versionKey && existing.canvas) {
@@ -566,7 +621,7 @@ function getOrRenderDryPage(pl, pi, z) {
   offCtx.clearRect(0, 0, targetW, targetH);
   offCtx.save();
   offCtx.scale(renderScale, renderScale);
-  drawPageContent(offCtx, pl, pi);
+  drawPageContent(offCtx, pl, pi, model);
   offCtx.restore();
 
   const entry = {
@@ -613,6 +668,7 @@ export function redrawAll() {
   const transformActive = !!state.transformMode;
 
   for (const pane of visiblePanes()) {
+    const model = paneModel(pane);
     const visiblePages = _viewport.getVisiblePages(pane);
     const z = pane === 'right' && _viewport.splitMode ? _viewport.rightZoom : _viewport.zoom;
     const renderScale = z * state.dpr;
@@ -627,10 +683,10 @@ export function redrawAll() {
     clipToPane(_dctx, pane);
 
     for (const pl of visiblePages) {
-      const pi = state.pageInfos && state.pageInfos[pl.sheet];
+      const pi = model.pageInfos && model.pageInfos[pl.sheet];
 
-      if (canUsePageCache && pageContentWithinBounds(pl)) {
-        const entry = getOrRenderDryPage(pl, pi, z);
+      if (canUsePageCache && pageContentWithinBounds(pl, model)) {
+        const entry = getOrRenderDryPage(pl, pi, z, model);
         if (entry) {
           const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
           _dctx.globalCompositeOperation = 'source-over';
@@ -646,7 +702,7 @@ export function redrawAll() {
       const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
       _dctx.translate(psx, psy);
       _dctx.scale(z, z);
-      drawPageContent(_dctx, pl, pi);
+      drawPageContent(_dctx, pl, pi, model);
       _dctx.restore();
     }
     _dctx.restore();
@@ -669,8 +725,11 @@ export function drawCommittedStroke(stroke) {
   // Incremental dry draw bypasses the page cache; drop it so the next full
   // redraw reflects the committed stroke exactly once.
   invalidateDryPageCache(stroke.sheet || 0);
-  const pl = _viewport.getPageLayout(stroke.sheet || 0);
+  const activeTabId = sessions.getActiveTabId();
   for (const pane of visiblePanes()) {
+    const tabForPane = sessions.getTabForPane(pane);
+    if (tabForPane && activeTabId && tabForPane.id !== activeTabId) continue;
+    const pl = _viewport.getPageLayout(stroke.sheet || 0, pane);
     _dctx.save();
     _dctx.setTransform(1, 0, 0, 1, 0, 0);
     _dctx.scale(state.dpr, state.dpr);

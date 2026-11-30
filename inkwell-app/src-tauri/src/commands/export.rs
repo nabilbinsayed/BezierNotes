@@ -137,21 +137,22 @@ fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
 
 fn export_blocking(
     state: &AppState,
+    sess: &DocSession,
     path: PathBuf,
     payload: ExportPayload,
     layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: bool,
 ) -> Result<String, String> {
-    refuse_if_ink_locked(state)?;
+    refuse_if_ink_locked(sess)?;
 
     // Snapshot under short, non-nested locks so exporting never holds `doc` or
     // `original_pdf_bytes` across PDFium subset building or file writes, and
     // never mutates the live session `Document`.
-    let mut export_doc = lock_or_recover(&state.doc, "doc")
+    let mut export_doc = lock_or_recover(&sess.doc, "doc")
         .clone()
         .ok_or("No document open")?;
-    let original_bytes = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes")
+    let original_bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
         .clone()
         .ok_or("No original PDF loaded")?;
 
@@ -238,6 +239,7 @@ pub async fn export_pdf_custom(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     let path = validate_export_path(&out_path_str)?;
@@ -246,7 +248,8 @@ pub async fn export_pdf_custom(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        export_blocking(&state, path, payload, layers, selected_pages, do_flatten)
+        let sess = state.session(doc_id.as_deref());
+        export_blocking(&state, &sess, path, payload, layers, selected_pages, do_flatten)
     })
     .await
     .map_err(|e| format!("Export task failed: {e}"))?
@@ -263,11 +266,13 @@ pub async fn export_pdf_custom_dialog(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
+    doc_id: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    let sess = state.session(doc_id.as_deref());
     let default_name = {
-        let current = state.pdf_path.lock().ok().and_then(|p| p.clone());
+        let current = sess.pdf_path.lock().ok().and_then(|p| p.clone());
         let base = current
             .as_ref()
             .and_then(|p| p.file_stem())
@@ -298,7 +303,7 @@ pub async fn export_pdf_custom_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, layers, selected_pages, flatten, app).await
+        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, layers, selected_pages, flatten, doc_id, app).await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -306,10 +311,10 @@ pub async fn export_pdf_custom_dialog(
 
 /// Export the unannotated original base PDF bytes (Plan 106 F10) without
 /// mutating the live editing session.
-fn export_original_blocking(state: &AppState, path: PathBuf) -> Result<String, String> {
-    let bytes = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes")
+fn export_original_blocking(sess: &DocSession, path: PathBuf) -> Result<String, String> {
+    let bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
         .clone()
-        .or_else(|| lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone())
+        .or_else(|| lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone())
         .ok_or("No PDF loaded")?;
     let base = inkwell_core::pdf::writable_base(bytes.as_slice());
     if base.is_empty() {
@@ -323,13 +328,15 @@ fn export_original_blocking(state: &AppState, path: PathBuf) -> Result<String, S
 #[tauri::command]
 pub async fn export_original_pdf(
     out_path_str: String,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     let path = validate_export_path(&out_path_str)?;
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        export_original_blocking(&state, path)
+        let sess = state.session(doc_id.as_deref());
+        export_original_blocking(&sess, path)
     })
     .await
     .map_err(|e| format!("Original PDF export task failed: {e}"))?
@@ -337,11 +344,13 @@ pub async fn export_original_pdf(
 
 #[tauri::command]
 pub async fn export_original_pdf_dialog(
+    doc_id: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
+    let sess = state.session(doc_id.as_deref());
     let default_name = {
-        let current = lock_or_recover(&state.pdf_path, "pdf_path").clone();
+        let current = lock_or_recover(&sess.pdf_path, "pdf_path").clone();
         let base = current
             .as_ref()
             .and_then(|p| p.file_stem())
@@ -367,7 +376,7 @@ pub async fn export_original_pdf_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        export_original_pdf(path_str, app).await
+        export_original_pdf(path_str, doc_id, app).await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -626,8 +635,9 @@ mod export_pipeline_tests {
         .expect("fixture");
         let n = PdfFile::open(bytes.clone()).unwrap().page_count();
         let state = AppState::default();
-        *state.doc.lock().unwrap() = Some(Document::for_pdf(n));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
+        let sess = state.active_session();
+        *sess.doc.lock().unwrap() = Some(Document::for_pdf(n));
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
 
         let dir = tempfile::tempdir().unwrap();
         let out_path = dir.path().join("exported.pdf");
@@ -657,6 +667,7 @@ mod export_pipeline_tests {
 
         export_blocking(
             &state,
+            &sess,
             out_path.clone(),
             (None, Some(vec![stroke]), None, Some(vec![bm]), None),
             None,
@@ -668,7 +679,7 @@ mod export_pipeline_tests {
         let exported = std::fs::read(&out_path).unwrap();
         assert_eq!(count_bytes(&exported, b"/Subtype /Ink"), 1);
 
-        let live = state.doc.lock().unwrap();
+        let live = sess.doc.lock().unwrap();
         let live_doc = live.as_ref().unwrap();
         assert_eq!(live_doc.stroke_count(), 0, "live session strokes must remain unmutated");
         assert!(live_doc.bookmarks.is_empty(), "live session bookmarks must remain unmutated");
@@ -698,12 +709,13 @@ mod export_pipeline_tests {
         assert_ne!(annotated.len(), orig_bytes.len());
 
         let state = AppState::default();
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated.clone()));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
+        let sess = state.active_session();
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated.clone()));
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
 
         let dir = tempfile::tempdir().unwrap();
         let out_path = dir.path().join("unannotated.pdf");
-        export_original_blocking(&state, out_path.clone()).expect("export_original_blocking");
+        export_original_blocking(&sess, out_path.clone()).expect("export_original_blocking");
 
         let recovered = std::fs::read(&out_path).unwrap();
         assert_eq!(recovered, orig_bytes, "exported original must match pre-annotation bytes byte-for-byte");

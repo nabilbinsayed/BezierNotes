@@ -79,12 +79,12 @@ pub struct ConflictSibling {
     pub modified_ms: u64,
 }
 
-fn current_path(state: &AppState) -> Result<PathBuf, String> {
-    state.pdf_path.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or_else(|| "No document open".to_string())
+fn current_path(sess: &DocSession) -> Result<PathBuf, String> {
+    sess.pdf_path.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or_else(|| "No document open".to_string())
 }
 
-fn session_base(state: &AppState) -> Result<[u8; 32], String> {
-    let bytes = state.original_pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or("No original PDF loaded")?;
+fn session_base(sess: &DocSession) -> Result<[u8; 32], String> {
+    let bytes = sess.original_pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or("No original PDF loaded")?;
     Ok(inkwell_core::pdf::base_fingerprint(&bytes))
 }
 
@@ -122,9 +122,13 @@ pub(crate) fn siblings_of(target: &Path, base: &[u8; 32]) -> Vec<ConflictSibling
 }
 
 #[tauri::command]
-pub async fn find_conflict_siblings(state: State<'_, AppState>) -> Result<Vec<ConflictSibling>, String> {
-    let Ok(target) = current_path(&state) else { return Ok(Vec::new()) };
-    let base = session_base(&state)?;
+pub async fn find_conflict_siblings(
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ConflictSibling>, String> {
+    let sess = state.session(doc_id.as_deref());
+    let Ok(target) = current_path(&sess) else { return Ok(Vec::new()) };
+    let base = session_base(&sess)?;
     Ok(siblings_of(&target, &base))
 }
 
@@ -225,9 +229,9 @@ fn preview_of(name: String, report: &MergeReport, merged: &Document) -> MergePre
 /// The other copy, checked against the session: a copy of the same base
 /// PDF (STOP condition: never merge different documents), read the way
 /// `open_pdf` reads a file.
-fn read_other(state: &AppState, other: &Path) -> Result<Document, String> {
+fn read_other(state: &AppState, sess: &DocSession, other: &Path) -> Result<Document, String> {
     let bytes = std::fs::read(other).map_err(|e| format!("Could not read {other:?}: {e}"))?;
-    if inkwell_core::pdf::base_fingerprint(&bytes) != session_base(state)? {
+    if inkwell_core::pdf::base_fingerprint(&bytes) != session_base(sess)? {
         return Err(format!(
             "{} is a different document: its underlying PDF differs from this one, so the two can't be merged. Open it separately instead.",
             other.file_name().and_then(|n| n.to_str()).unwrap_or("That file")
@@ -256,13 +260,13 @@ type Payload = (
 
 /// Bring the session up to date with the frontend (as a save does), stamp
 /// it, and merge `other` into a copy of it.
-fn merged_with(state: &AppState, other: &Path, payload: Payload) -> Result<(merge::MergeResult, Document), String> {
-    let theirs = read_other(state, other)?;
+fn merged_with(state: &AppState, sess: &DocSession, other: &Path, payload: Payload) -> Result<(merge::MergeResult, Document), String> {
+    let theirs = read_other(state, sess, other)?;
     let (images, strokes, texts, bookmarks, shapes) = payload;
-    apply_frontend_payload(state, images, strokes, texts, bookmarks, shapes)?;
+    apply_frontend_payload(sess, images, strokes, texts, bookmarks, shapes)?;
     let me = lock_or_recover(&state.device, "device").clone();
     let ours = {
-        let mut g = lock_or_recover(&state.doc, "doc");
+        let mut g = lock_or_recover(&sess.doc, "doc");
         let d = g.as_mut().ok_or("No document open")?;
         d.restamp(&me, now_s());
         d.clone()
@@ -282,8 +286,8 @@ fn display_name(p: &Path) -> String {
 
 /// `None` = the open file's current version on disk (after an external
 /// change). Otherwise it must be a conflict copy of the open file.
-fn resolve_other(state: &AppState, other_path: Option<String>) -> Result<PathBuf, String> {
-    let target = current_path(state)?;
+fn resolve_other(sess: &DocSession, other_path: Option<String>) -> Result<PathBuf, String> {
+    let target = current_path(sess)?;
     let Some(p) = other_path else { return Ok(target) };
     let p = PathBuf::from(p);
     let name = target.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -295,6 +299,7 @@ fn resolve_other(state: &AppState, other_path: Option<String>) -> Result<PathBuf
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn preview_merge(
     other_path: Option<String>,
     images: Option<Vec<FrontendImage>>,
@@ -302,11 +307,13 @@ pub async fn preview_merge(
     texts: Option<Vec<FrontendText>>,
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<MergePreview, String> {
-    let other = resolve_other(&state, other_path)?;
-    let _guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let (result, _) = merged_with(&state, &other, (images, strokes, texts, bookmarks, shapes))?;
+    let sess = state.session(doc_id.as_deref());
+    let other = resolve_other(&sess, other_path)?;
+    let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    let (result, _) = merged_with(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes))?;
     Ok(preview_of(display_name(&other), &result.report, &result.doc))
 }
 
@@ -321,30 +328,33 @@ pub async fn apply_merge(
     texts: Option<Vec<FrontendText>>,
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<MergeApplied, String> {
-    let other = resolve_other(&state, other_path.clone())?;
-    let _guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state.inner())?;
-    let applied = apply_merge_locked(&state, &other, (images, strokes, texts, bookmarks, shapes), take_ours, take_theirs)?;
+    let sess = state.session(doc_id.as_deref());
+    let other = resolve_other(&sess, other_path.clone())?;
+    let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(&sess)?;
+    let applied = apply_merge_locked(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes), take_ours, take_theirs)?;
     if other_path.is_none() {
         // The merge now includes what changed on disk: the next save may
         // replace it without raising the change banner again.
-        state.record_disk_stamp(&other);
+        sess.record_disk_stamp(&other);
     }
     Ok(applied)
 }
 
 pub(crate) fn apply_merge_locked(
     state: &AppState,
+    sess: &DocSession,
     other: &Path,
     payload: Payload,
     take_ours: Option<Vec<String>>,
     take_theirs: Option<Vec<String>>,
 ) -> Result<MergeApplied, String> {
-    let (result, theirs) = merged_with(state, other, payload)?;
+    let (result, theirs) = merged_with(state, sess, other, payload)?;
     // the session as merged: up to date with the frontend and stamped
-    let ours = lock_or_recover(&state.doc, "doc").clone().ok_or("No document open")?;
+    let ours = lock_or_recover(&sess.doc, "doc").clone().ok_or("No document open")?;
     let merge::MergeResult { mut doc, report } = result;
     // Conflicts the user resolved the other way. Only notes are switchable;
     // the chosen version gets a fresh clock at the next save.
@@ -373,16 +383,21 @@ pub(crate) fn apply_merge_locked(
         shapes: doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect(),
         incoming_stroke_ids,
     };
-    *lock_or_recover(&state.doc, "doc") = Some(doc);
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.doc, "doc") = Some(doc);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
     Ok(applied)
 }
 
 /// After a merge: move the conflict copy to the OS trash (never a hard
 /// delete), so it can still be restored from there.
 #[tauri::command]
-pub async fn trash_conflict_copy(path: String, state: State<'_, AppState>) -> Result<(), String> {
-    let p = resolve_other(&state, Some(path))?;
+pub async fn trash_conflict_copy(
+    path: String,
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let sess = state.session(doc_id.as_deref());
+    let p = resolve_other(&sess, Some(path))?;
     trash::delete(&p).map_err(|e| format!("Could not move {} to the trash: {e}", display_name(&p)))
 }
 
@@ -468,16 +483,17 @@ mod tests {
 
         // this session (the laptop) adds stroke 4 and hasn't saved
         let state = AppState::default();
+        let sess = state.active_session();
         let mut session = shared.clone();
         session.push_stroke(0, ink(4));
-        *state.doc.lock().unwrap() = Some(session);
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(lecture.clone()));
-        *state.pdf_path.lock().unwrap() = Some(target.clone());
+        *sess.doc.lock().unwrap() = Some(session);
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(lecture.clone()));
+        *sess.pdf_path.lock().unwrap() = Some(target.clone());
 
         assert_eq!(siblings_of(&target, &fp).len(), 1);
-        let other = resolve_other(&state, Some(copy.to_string_lossy().into_owned())).unwrap();
-        let applied = apply_merge_locked(&state, &other, (None, None, None, None, None), None, None).unwrap();
-        let ids: Vec<u128> = state.doc.lock().unwrap().as_ref().unwrap().sheets[0].strokes().map(|s| s.id).collect();
+        let other = resolve_other(&sess, Some(copy.to_string_lossy().into_owned())).unwrap();
+        let applied = apply_merge_locked(&state, &sess, &other, (None, None, None, None, None), None, None).unwrap();
+        let ids: Vec<u128> = sess.doc.lock().unwrap().as_ref().unwrap().sheets[0].strokes().map(|s| s.id).collect();
         assert!(!ids.contains(&ink(1).id), "the tablet's delete holds");
         for keep in [2, 3, 4] {
             assert!(ids.contains(&ink(keep).id), "stroke {keep} survives");
@@ -486,10 +502,10 @@ mod tests {
         assert_eq!(applied.preview.removed, 1);
         assert_eq!(applied.incoming_stroke_ids, vec![format!("{:032x}", ink(3).id)]);
         assert_eq!(applied.strokes.len(), 3);
-        assert!(state.is_dirty.load(std::sync::atomic::Ordering::Acquire));
+        assert!(sess.is_dirty.load(std::sync::atomic::Ordering::Acquire));
 
         // never a file outside the conflict patterns
-        assert!(resolve_other(&state, Some(dir.path().join("other.pdf").to_string_lossy().into_owned())).is_err());
+        assert!(resolve_other(&sess, Some(dir.path().join("other.pdf").to_string_lossy().into_owned())).is_err());
     }
 
     #[test]

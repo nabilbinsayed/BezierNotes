@@ -62,12 +62,14 @@ pub async fn save_pdf(
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
+    doc_id: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let target_override = out_path_str.map(|p| validate_save_path(&p)).transpose()?;
+    let sess = state.session(doc_id.as_deref());
     // Numbered before queueing: a later save always supersedes this one.
-    let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
 
     // Writing a large PDF takes a while; doing it on a Tokio worker stalled
     // every other IPC that needed one (Plan 090). The whole save runs on the
@@ -77,7 +79,7 @@ pub async fn save_pdf(
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        save_blocking_with_layers(&state, generation, target_override, payload, layers, journal_seq)
+        save_blocking_with_layers(&state, &sess, generation, target_override, payload, layers, journal_seq)
     })
     .await
     .map_err(|e| format!("Save task failed: {e}"))??;
@@ -89,9 +91,9 @@ pub async fn save_pdf(
     Ok(outcome.path.to_string_lossy().to_string())
 }
 
-struct SaveOutcome {
-    path: PathBuf,
-    repair_backup: Option<PathBuf>,
+pub(super) struct SaveOutcome {
+    pub(super) path: PathBuf,
+    pub(super) repair_backup: Option<PathBuf>,
 }
 
 type SavePayload = (
@@ -123,16 +125,18 @@ fn validate_save_path(p: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 fn save_blocking(
     state: &AppState,
+    sess: &DocSession,
     generation: u64,
     target_override: Option<PathBuf>,
     payload: SavePayload,
     journal_seq: Option<u64>,
 ) -> Result<SaveOutcome, String> {
-    save_blocking_with_layers(state, generation, target_override, payload, None, journal_seq)
+    save_blocking_with_layers(state, sess, generation, target_override, payload, None, journal_seq)
 }
 
-fn save_blocking_with_layers(
+pub(super) fn save_blocking_with_layers(
     state: &AppState,
+    sess: &DocSession,
     generation: u64,
     target_override: Option<PathBuf>,
     payload: SavePayload,
@@ -140,22 +144,22 @@ fn save_blocking_with_layers(
     journal_seq: Option<u64>,
 ) -> Result<SaveOutcome, String> {
     use std::sync::atomic::Ordering;
-    let _save_guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(state)?;
+    let _save_guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    refuse_if_ink_locked(sess)?;
 
     let target_path = match target_override {
         Some(p) => p,
-        None => state.pdf_path.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or("No target file path")?,
+        None => sess.pdf_path.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or("No target file path")?,
     };
     // A newer save was queued while this one waited: it carries a newer
     // payload, so applying and writing this one would only go backwards.
-    if state.save_generation.load(Ordering::Acquire) != generation {
+    if sess.save_generation.load(Ordering::Acquire) != generation {
         return Ok(SaveOutcome { path: target_path, repair_backup: None });
     }
 
     let (images, strokes, texts, bookmarks, shapes) = payload;
-    apply_frontend_layers(state, layers)?;
-    apply_frontend_payload(state, images, strokes, texts, bookmarks, shapes)?;
+    apply_frontend_layers(sess, layers)?;
+    apply_frontend_payload(sess, images, strokes, texts, bookmarks, shapes)?;
     // Clocks are stamped here, at the persistence boundary: every object
     // that appeared, changed or vanished since the last load or save gets a
     // fresh Lamport value from this device (Plan 091).
@@ -165,15 +169,15 @@ fn save_blocking_with_layers(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or_default();
-        if let Some(doc) = lock_or_recover(&state.doc, "doc").as_mut() {
+        if let Some(doc) = lock_or_recover(&sess.doc, "doc").as_mut() {
             doc.restamp(&me, now_s);
         }
     }
 
     // Snapshot, then release the document so inking (commit_stroke) never
     // waits on PDF generation.
-    let doc = lock_or_recover(&state.doc, "doc").clone().ok_or("No document open")?;
-    let original_bytes = lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes")
+    let doc = lock_or_recover(&sess.doc, "doc").clone().ok_or("No document open")?;
+    let original_bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
         .clone()
         .ok_or("No original PDF loaded")?;
 
@@ -193,7 +197,7 @@ fn save_blocking_with_layers(
         None
     };
 
-    let replace_imported = state.replace_imported_ink.load(Ordering::Acquire);
+    let replace_imported = sess.replace_imported_ink.load(Ordering::Acquire);
     pdf_file.set_replace_imported_ink(replace_imported);
     pdf_file.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP)
         .map_err(|e| format!("Failed to write document annotations: {e}"))?;
@@ -201,9 +205,9 @@ fn save_blocking_with_layers(
     let final_bytes = pdf_file.finish();
     atomic_write(&target_path, &final_bytes)
         .map_err(|e| format!("Failed atomic save to {:?}: {e}", target_path))?;
-    state.replace_imported_ink.store(false, Ordering::Release);
+    sess.replace_imported_ink.store(false, Ordering::Release);
     // Our own write must never be reported as an external modification.
-    state.record_disk_stamp(&target_path);
+    sess.record_disk_stamp(&target_path);
     // Earlier interrupted saves may have left temps in the (synced) folder.
     let swept = inkwell_core::wal::sweep_orphan_temps(&target_path, std::time::Duration::from_secs(60));
     if swept > 0 {
@@ -212,19 +216,19 @@ fn save_blocking_with_layers(
 
     // Update in-memory state with the written PDF bytes
     if let Some(nb) = norm_bytes {
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(nb));
+        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(nb));
     }
-    *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(Arc::new(final_bytes));
+    *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(final_bytes));
 
     let is_save_as = {
-        let current_path = lock_or_recover(&state.pdf_path, "pdf_path");
+        let current_path = lock_or_recover(&sess.pdf_path, "pdf_path");
         current_path.as_ref() != Some(&target_path)
     };
-    *lock_or_recover(&state.pdf_path, "pdf_path") = Some(target_path.clone());
-    state.clear_page_caches();
+    *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(target_path.clone());
+    sess.clear_page_caches();
 
     if is_save_as {
-        if let Some(old_tx) = lock_or_recover(&state.wal, "wal").take() {
+        if let Some(old_tx) = lock_or_recover(&sess.wal, "wal").take() {
             let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
             let _ = old_tx.send(WalOp::Discard(Some(ack_tx)));
             let _ = ack_rx.recv_timeout(std::time::Duration::from_millis(500));
@@ -233,7 +237,7 @@ fn save_blocking_with_layers(
         match Wal::open(&wp) {
             Ok(wal) => {
                 let tx = init_wal_worker(wal, state.journal_alarm.clone());
-                *lock_or_recover(&state.wal, "wal") = Some(tx);
+                *lock_or_recover(&sess.wal, "wal") = Some(tx);
                 state.journal_alarm.clear();
             }
             Err(e) => {
@@ -246,9 +250,9 @@ fn save_blocking_with_layers(
 
     // Trim only what this snapshot covers: edits journalled while the save
     // ran stay in the journal, and the document stays dirty for them.
-    let snapshot_seq = journal_seq.unwrap_or_else(|| state.journal_seq_hi.load(Ordering::Acquire));
-    state.is_dirty.store(state.journal_seq_hi.load(Ordering::Acquire) > snapshot_seq, Ordering::Relaxed);
-    if let Some(tx) = lock_or_recover(&state.wal, "wal").as_ref() {
+    let snapshot_seq = journal_seq.unwrap_or_else(|| sess.journal_seq_hi.load(Ordering::Acquire));
+    sess.is_dirty.store(sess.journal_seq_hi.load(Ordering::Acquire) > snapshot_seq, Ordering::Relaxed);
+    if let Some(tx) = lock_or_recover(&sess.wal, "wal").as_ref() {
         let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
         let op = match journal_seq {
             Some(s) => WalOp::TruncateThrough(s, Some(ack_tx)),
@@ -272,6 +276,7 @@ pub async fn save_pdf_dialog(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
     default_name: Option<String>,
+    doc_id: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -290,10 +295,165 @@ pub async fn save_pdf_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        save_pdf(Some(path_str), images, strokes, texts, bookmarks, shapes, layers, journal_seq, window, state).await
+        save_pdf(Some(path_str), images, strokes, texts, bookmarks, shapes, layers, journal_seq, doc_id, window, state).await
     } else {
         Err("CANCELLED".to_string())
     }
+}
+
+pub(super) fn encrypt_pdf_with_qpdf(
+    plain_pdf: &Path,
+    final_path: &Path,
+    user_password: &str,
+    owner_password: &str,
+) -> Result<(), String> {
+    if user_password.trim().is_empty() {
+        return Err("Password cannot be empty.".to_string());
+    }
+    let owner_pw = if owner_password.trim().is_empty() {
+        user_password
+    } else {
+        owner_password
+    };
+    let enc_tmp = final_path.with_extension(format!("{}.enc-tmp.pdf", std::process::id()));
+    let output = std::process::Command::new("qpdf")
+        .args(["--encrypt", user_password, owner_pw, "256", "--"])
+        .arg(plain_pdf)
+        .arg(&enc_tmp)
+        .output();
+
+    let output = match output {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_file(&enc_tmp);
+            return Err(
+                "Password-protected export requires 'qpdf' on PATH (install with: sudo pacman -S qpdf). You can still use 'Unlock & Edit' to save an unencrypted copy."
+                    .to_string(),
+            );
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&enc_tmp);
+            return Err(format!("Failed to launch qpdf for encryption: {e}"));
+        }
+    };
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&enc_tmp);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("qpdf failed to encrypt PDF: {}", stderr.trim()));
+    }
+
+    let enc_bytes = std::fs::read(&enc_tmp).map_err(|e| {
+        let _ = std::fs::remove_file(&enc_tmp);
+        format!("Could not read encrypted temp output: {e}")
+    })?;
+    let _ = std::fs::remove_file(&enc_tmp);
+    atomic_write(final_path, &enc_bytes)
+        .map_err(|e| format!("Failed atomic save to {:?}: {e}", final_path))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn save_reencrypted_pdf(
+    out_path_str: Option<String>,
+    user_password: String,
+    owner_password: Option<String>,
+    images: Option<Vec<FrontendImage>>,
+    strokes: Option<Vec<FrontendStroke>>,
+    texts: Option<Vec<FrontendText>>,
+    bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
+    shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+    default_name: Option<String>,
+    doc_id: Option<String>,
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    if user_password.trim().is_empty() {
+        return Err("Password cannot be empty.".to_string());
+    }
+    let resolved_path = if let Some(p) = out_path_str {
+        validate_save_path(&p)?
+    } else {
+        let dialog_window = window.clone();
+        let file_name = default_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "Protected.pdf".to_string());
+        let file_option = tauri::async_runtime::spawn_blocking(move || {
+            dialog_window
+                .dialog()
+                .file()
+                .add_filter("PDF Document", &["pdf"])
+                .set_file_name(&file_name)
+                .blocking_save_file()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some(path) = file_option else {
+            return Err("CANCELLED".to_string());
+        };
+        let path_buf = path.into_path().map_err(|e| e.to_string())?;
+        validate_save_path(&path_buf.to_string_lossy())?
+    };
+
+    let sess = state.session(doc_id.as_deref());
+    let app = { use tauri::Manager; window.app_handle().clone() };
+    let target_clone = resolved_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let _save_guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+
+        let mut doc_clone = lock_or_recover(&sess.doc, "doc")
+            .clone()
+            .ok_or_else(|| "No document open".to_string())?;
+        apply_frontend_layers_to_doc(&mut doc_clone, layers)?;
+        apply_frontend_payload_to_doc(&mut doc_clone, images, strokes, texts, bookmarks, shapes)?;
+
+        let original_bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
+            .clone()
+            .ok_or_else(|| "No original PDF loaded".to_string())?;
+        let sess_password = lock_or_recover(&sess.pdf_password, "pdf_password").clone();
+
+        let writable_bytes = match PdfFile::open((*original_bytes).clone()) {
+            Ok(_) => (*original_bytes).clone(),
+            Err(inkwell_core::pdfobj::Error::Encrypted) => {
+                super::open::decrypt_pdf_bytes_with_pdfium(&state, &original_bytes, sess_password.as_deref())?
+            }
+            Err(_) => {
+                let (norm_bytes, _) = open_writable_base(&state, &original_bytes)?;
+                norm_bytes.unwrap_or_else(|| (*original_bytes).clone())
+            }
+        };
+
+        let mut pdf_file = PdfFile::open(writable_bytes)
+            .map_err(|e| format!("Could not prepare writable PDF base: {e}"))?;
+        pdf_file.set_replace_imported_ink(sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire));
+        pdf_file
+            .write_document(&doc_clone, inkwell_core::pdf::DEFAULT_GROUP)
+            .map_err(|e| format!("Failed to write document annotations: {e}"))?;
+        let plain_bytes = pdf_file.finish();
+
+        let plain_tmp = std::env::temp_dir().join(format!(
+            "inkwell-plain-{}-{}.pdf",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::write(&plain_tmp, &plain_bytes)
+            .map_err(|e| format!("Failed writing temporary plaintext PDF: {e}"))?;
+
+        let owner_pw = owner_password.unwrap_or_else(|| user_password.clone());
+        let enc_res = encrypt_pdf_with_qpdf(&plain_tmp, &target_clone, &user_password, &owner_pw);
+        let _ = std::fs::remove_file(&plain_tmp);
+        enc_res?;
+
+        Ok::<String, String>(target_clone.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Encrypted save task failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -315,65 +475,66 @@ mod save_pipeline_tests {
 
     /// A session on a temp copy of the fixture, journalling to a temp file
     /// (never the real per-user journal directory).
-    fn session(dir: &Path) -> (AppState, PathBuf, PathBuf) {
+    fn session(dir: &Path) -> (AppState, Arc<DocSession>, PathBuf, PathBuf) {
         let target = dir.join("notes.pdf");
         let bytes = fixture();
         std::fs::write(&target, &bytes).unwrap();
         let state = AppState::default();
-        *state.doc.lock().unwrap() = Some(Document::for_pdf(1));
-        *state.original_pdf_bytes.lock().unwrap() = Some(Arc::new(bytes.clone()));
-        *state.pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
-        *state.pdf_path.lock().unwrap() = Some(target.clone());
+        let sess = state.active_session();
+        *sess.doc.lock().unwrap() = Some(Document::for_pdf(1));
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(bytes.clone()));
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(bytes));
+        *sess.pdf_path.lock().unwrap() = Some(target.clone());
         let journal = dir.join("journal.bin");
-        *state.wal.lock().unwrap() = Some(init_wal_worker(Wal::open(&journal).unwrap(), state.journal_alarm.clone()));
-        (state, target, journal)
+        *sess.wal.lock().unwrap() = Some(init_wal_worker(Wal::open(&journal).unwrap(), state.journal_alarm.clone()));
+        (state, sess, target, journal)
     }
 
     #[test]
     fn save_trims_only_the_journal_its_snapshot_covers() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, journal) = session(dir.path());
+        let (state, sess, target, journal) = session(dir.path());
         let mut ids = IdGen::seeded(90);
         {
-            let tx = state.wal.lock().unwrap().clone().unwrap();
+            let tx = sess.wal.lock().unwrap().clone().unwrap();
             for seq in 1..=3u64 {
                 let s = stroke(ids.next_id());
-                state.doc.lock().unwrap().as_mut().unwrap().push_stroke(0, s.clone());
+                sess.doc.lock().unwrap().as_mut().unwrap().push_stroke(0, s.clone());
                 tx.send(WalOp::Append(WalEntry::Added { sheet: 0, stroke: s }, seq)).unwrap();
             }
         }
-        state.journal_seq_hi.store(3, std::sync::atomic::Ordering::Release);
-        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        sess.journal_seq_hi.store(3, std::sync::atomic::Ordering::Release);
+        let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
 
         // The snapshot reflects edits up to seq 2; edit 3 arrived mid-save.
-        save_blocking(&state, generation, None, (None, None, None, None, None), Some(2)).expect("save");
+        save_blocking(&state, &sess, generation, None, (None, None, None, None, None), Some(2)).expect("save");
 
         let saved = std::fs::read(&target).unwrap();
         assert!(saved.starts_with(&fixture()), "original bytes preserved");
         assert!(matches!(inkwell_core::pdf::read_sidecar(&saved).unwrap(), SidecarStatus::Ok(_)));
         let left = Wal::replay(&journal).unwrap();
         assert_eq!(left.len(), 1, "only the edit after the snapshot stays journalled");
-        assert!(state.is_dirty.load(std::sync::atomic::Ordering::Acquire), "still dirty for edit 3");
+        assert!(sess.is_dirty.load(std::sync::atomic::Ordering::Acquire), "still dirty for edit 3");
     }
 
     #[test]
     fn a_superseded_save_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         let before = std::fs::read(&target).unwrap();
-        state.save_generation.store(5, std::sync::atomic::Ordering::Release);
-        save_blocking(&state, 4, None, (None, None, None, None, None), Some(0)).expect("superseded save is not an error");
+        sess.save_generation.store(5, std::sync::atomic::Ordering::Release);
+        save_blocking(&state, &sess, 4, None, (None, None, None, None, None), Some(0)).expect("superseded save is not an error");
         assert_eq!(std::fs::read(&target).unwrap(), before, "an older snapshot must not reach disk");
     }
 
     #[test]
     fn a_locked_session_refuses_to_save_and_leaves_the_file_untouched() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         let before = std::fs::read(&target).unwrap();
-        *state.ink_locked.lock().unwrap() = Some("locked".into());
-        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-        let res = save_blocking(&state, generation, None, (None, None, None, None, None), Some(0));
+        *sess.ink_locked.lock().unwrap() = Some("locked".into());
+        let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        let res = save_blocking(&state, &sess, generation, None, (None, None, None, None, None), Some(0));
         assert!(res.is_err(), "locked session must refuse to save");
         assert_eq!(std::fs::read(&target).unwrap(), before, "refused save must not alter the file");
     }
@@ -383,11 +544,11 @@ mod save_pipeline_tests {
     #[test]
     fn shapes_in_the_payload_are_saved_as_native_annotations() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         let shapes: Vec<inkwell_core::shape::ShapeObject> =
             inkwell_core::shape::fixtures().into_iter().take(1).collect();
-        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-        save_blocking(&state, generation, None, (None, None, None, None, Some(shapes.clone())), None).expect("save");
+        let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        save_blocking(&state, &sess, generation, None, (None, None, None, None, Some(shapes.clone())), None).expect("save");
         let saved = std::fs::read(&target).unwrap();
         assert!(String::from_utf8_lossy(&saved).contains("/Subtype /Square"));
         assert_eq!(saved_doc(&target).sheets[0].shapes, shapes);
@@ -398,9 +559,9 @@ mod save_pipeline_tests {
     #[test]
     fn a_canvas_saves_as_tiles_and_reopens_as_one_page() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         {
-            let mut g = state.doc.lock().unwrap();
+            let mut g = sess.doc.lock().unwrap();
             let d = g.as_mut().unwrap();
             d.sheets.push(inkwell_core::doc::Sheet::canvas());
             let ci = d.sheets.len() - 1;
@@ -411,7 +572,7 @@ mod save_pipeline_tests {
             d.push_stroke(ci, stroke(76));
             d.push_stroke(ci, far);
         }
-        save_with(&state, (None, None, None, None, None));
+        save_with(&state, &sess, (None, None, None, None, None));
         let saved = std::fs::read(&target).unwrap();
         let f = PdfFile::open(saved.clone()).unwrap();
         assert_eq!((f.page_count(), f.real_page_count()), (3, 1), "1 page + 2 tiles");
@@ -431,9 +592,9 @@ mod save_pipeline_tests {
         }
     }
 
-    fn save_with(state: &AppState, payload: SavePayload) {
-        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-        save_blocking(state, generation, None, payload, None).expect("save");
+    fn save_with(state: &AppState, sess: &DocSession, payload: SavePayload) {
+        let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        save_blocking(state, sess, generation, None, payload, None).expect("save");
     }
 
     /// Plan 091: the frontend sends its whole copy of the document with every
@@ -443,7 +604,7 @@ mod save_pipeline_tests {
     fn save_stamps_only_what_the_frontend_changed() {
         use inkwell_core::clock::ObjectId;
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         let mut ids = IdGen::seeded(91);
         // simplified, as commit_stroke stores them
         let committed = |id| {
@@ -453,7 +614,7 @@ mod save_pipeline_tests {
         };
         let (a, b) = (committed(ids.next_id()), committed(ids.next_id()));
         {
-            let mut g = state.doc.lock().unwrap();
+            let mut g = sess.doc.lock().unwrap();
             let d = g.as_mut().unwrap();
             d.assign_base_page_ids(&inkwell_core::pdf::base_fingerprint(&fixture()));
             d.push_stroke(0, a.clone());
@@ -468,16 +629,16 @@ mod save_pipeline_tests {
             });
             d.bookmarks.push(inkwell_core::doc::Bookmark { id: "bm".into(), page: 0, label: "Intro".into(), created_at: 9 });
         }
-        save_with(&state, (None, None, None, None, None));
+        save_with(&state, &sess, (None, None, None, None, None));
         let first = saved_doc(&target);
         assert!(first.clock > 0 && first.clock_of(&ObjectId::Stroke(a.id)).created.lamport > 0);
         let me = state.device.lock().unwrap().id;
         assert_eq!(first.peers[&me].clock, first.clock);
 
         // reopen, as open_pdf does, and save the frontend's unchanged copy
-        *state.doc.lock().unwrap() = Some(first.clone());
+        *sess.doc.lock().unwrap() = Some(first.clone());
         let unchanged = |d: &Document| (Some(extract_frontend_images(d)), Some(extract_frontend_strokes(d)), Some(extract_frontend_texts(d)), Some(d.bookmarks.clone()), Some(d.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect()));
-        save_with(&state, unchanged(&first));
+        save_with(&state, &sess, unchanged(&first));
         let second = saved_doc(&target);
         assert_eq!(second.clock, first.clock, "a round trip through the frontend is not an edit");
         assert_eq!(second.clocks, first.clocks);
@@ -490,7 +651,7 @@ mod save_pipeline_tests {
         for p in &mut moved.points {
             p.x += 12.0;
         }
-        save_with(&state, payload);
+        save_with(&state, &sess, payload);
         let third = saved_doc(&target);
         let (ca, cb) = (third.clock_of(&ObjectId::Stroke(a.id)), third.clock_of(&ObjectId::Stroke(b.id)));
         assert_eq!(ca, second.clock_of(&ObjectId::Stroke(a.id)), "untouched stroke keeps its clocks");
@@ -501,26 +662,28 @@ mod save_pipeline_tests {
     #[test]
     fn journalling_with_no_journal_open_raises_the_alarm() {
         let state = AppState::default();
+        let sess = state.active_session();
         assert!(!state.journal_alarm.is_raised());
-        journal(&state, WalEntry::Removed(1), 1);
+        journal(&sess, &state.journal_alarm, WalEntry::Removed(1), 1);
         assert!(state.journal_alarm.is_raised());
     }
 
     #[test]
     fn journalling_after_the_writer_stopped_raises_the_alarm() {
         let state = AppState::default();
+        let sess = state.active_session();
         let (tx, rx) = std::sync::mpsc::channel::<WalOp>();
         drop(rx);
-        *state.wal.lock().unwrap() = Some(tx);
-        journal(&state, WalEntry::Removed(1), 1);
+        *sess.wal.lock().unwrap() = Some(tx);
+        journal(&sess, &state.journal_alarm, WalEntry::Removed(1), 1);
         assert!(state.journal_alarm.is_raised());
     }
 
     #[test]
     fn a_healthy_journal_does_not_raise_the_alarm() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, _target, _journal) = session(dir.path());
-        journal(&state, WalEntry::Removed(1), 1);
+        let (state, sess, _target, _journal) = session(dir.path());
+        journal(&sess, &state.journal_alarm, WalEntry::Removed(1), 1);
         assert!(!state.journal_alarm.is_raised());
     }
 
@@ -552,8 +715,8 @@ mod save_pipeline_tests {
     #[test]
     fn a_payload_with_an_absurd_sheet_index_is_refused_before_anything_is_cleared() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, _target, _journal) = session(dir.path());
-        state.doc.lock().unwrap().as_mut().unwrap().push_stroke(0, stroke(1));
+        let (_state, sess, _target, _journal) = session(dir.path());
+        sess.doc.lock().unwrap().as_mut().unwrap().push_stroke(0, stroke(1));
 
         let bad_image = FrontendImage {
             id: "x".into(),
@@ -564,10 +727,10 @@ mod save_pipeline_tests {
             height: 10.0,
             data_url: String::new(),
         };
-        let res = apply_frontend_payload(&state, Some(vec![bad_image]), None, None, None, None);
+        let res = apply_frontend_payload(&sess, Some(vec![bad_image]), None, None, None, None);
         assert!(res.is_err());
         assert_eq!(
-            state.doc.lock().unwrap().as_ref().unwrap().stroke_count(),
+            sess.doc.lock().unwrap().as_ref().unwrap().stroke_count(),
             1,
             "refused payload must not clear existing strokes"
         );
@@ -576,18 +739,18 @@ mod save_pipeline_tests {
     #[test]
     fn a_save_queued_for_the_previous_document_writes_nothing_after_a_switch() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         let before_target = std::fs::read(&target).unwrap();
 
-        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-        drop(begin_document_switch(&state).unwrap());
+        let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        drop(begin_document_switch(&sess).unwrap());
 
         let other = dir.path().join("other.pdf");
         let before_other = b"%PDF-1.4\n% doc B\n";
         std::fs::write(&other, before_other).unwrap();
-        *state.pdf_path.lock().unwrap() = Some(other.clone());
+        *sess.pdf_path.lock().unwrap() = Some(other.clone());
 
-        save_blocking(&state, generation, None, (None, None, None, None, None), None)
+        save_blocking(&state, &sess, generation, None, (None, None, None, None, None), None)
             .expect("superseded save is not an error");
 
         assert_eq!(std::fs::read(&target).unwrap(), before_target);
@@ -638,7 +801,7 @@ mod save_pipeline_tests {
     #[test]
     fn layers_in_payload_preserve_visibility_lock_and_stroke_layer_index() {
         let dir = tempfile::tempdir().unwrap();
-        let (state, target, _journal) = session(dir.path());
+        let (state, sess, target, _journal) = session(dir.path());
         let layer0_stroke = FrontendStroke {
             id: "101".into(),
             kind: "pen".into(),
@@ -663,9 +826,10 @@ mod save_pipeline_tests {
             FrontendLayer { name: "Ink".into(), visible: true, locked: true },
             FrontendLayer { name: "Sketch".into(), visible: false, locked: false },
         ]];
-        let generation = state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
         save_blocking_with_layers(
             &state,
+            &sess,
             generation,
             None,
             (None, Some(vec![layer0_stroke, layer1_stroke]), None, None, None),
@@ -693,5 +857,29 @@ mod save_pipeline_tests {
         let extracted_strokes = extract_frontend_strokes(&reopened);
         let layers_seen: Vec<usize> = extracted_strokes.iter().map(|s| s.layer).collect();
         assert_eq!(layers_seen, vec![0, 1]);
+    }
+
+    #[test]
+    fn encrypt_pdf_with_qpdf_rejects_empty_password_and_handles_missing_qpdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain.pdf");
+        let final_out = dir.path().join("protected.pdf");
+        std::fs::write(&plain, fixture()).unwrap();
+
+        let empty_err = encrypt_pdf_with_qpdf(&plain, &final_out, "   ", "").unwrap_err();
+        assert!(empty_err.contains("cannot be empty"), "unexpected msg: {empty_err}");
+
+        let res = encrypt_pdf_with_qpdf(&plain, &final_out, "s3cret", "s3cret");
+        if std::process::Command::new("qpdf").arg("--version").output().is_err() {
+            let err = res.expect_err("expected missing-qpdf guidance when qpdf is absent");
+            assert!(err.contains("qpdf"), "expected qpdf mention, got: {err}");
+        } else {
+            res.expect("qpdf installed: encryption should succeed");
+            assert!(final_out.exists());
+            assert!(matches!(
+                PdfFile::open(std::fs::read(&final_out).unwrap()),
+                Err(inkwell_core::pdfobj::Error::Encrypted)
+            ));
+        }
     }
 }

@@ -68,7 +68,7 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     }
     {
         let state = app.state::<crate::state::AppState>();
-        if state.is_dirty.load(std::sync::atomic::Ordering::Acquire) {
+        if state.any_session_dirty() {
             return Err("Save your changes before updating: the app restarts to install.".into());
         }
     }

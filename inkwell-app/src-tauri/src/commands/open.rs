@@ -28,27 +28,56 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
     };
 
     match inkwell_core::pdf::read_sidecar(bytes) {
-        Ok(SidecarStatus::Ok(d)) => LoadedDoc {
-            doc: pad_sheets(d),
-            sidecar_state: "ok",
-            locked: None,
-            replace_imported_ink: false,
-        },
-        Ok(SidecarStatus::Stale(d)) => LoadedDoc {
-            doc: pad_sheets(d),
-            sidecar_state: "stale",
-            locked: None,
-            replace_imported_ink: false,
-        },
+        Ok(SidecarStatus::Ok(d)) => {
+            if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+                let (reconciled, report) = pf.reconcile_with_live_annots(Some(d));
+                return LoadedDoc {
+                    doc: pad_sheets(reconciled),
+                    sidecar_state: if report.imported_foreign_any {
+                        "reconciled"
+                    } else {
+                        "ok"
+                    },
+                    locked: None,
+                    replace_imported_ink: report.imported_foreign_any,
+                };
+            }
+            LoadedDoc {
+                doc: pad_sheets(d),
+                sidecar_state: "ok",
+                locked: None,
+                replace_imported_ink: false,
+            }
+        }
+        Ok(SidecarStatus::Stale(d)) => {
+            if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+                let (reconciled, report) = pf.reconcile_with_live_annots(Some(d));
+                return LoadedDoc {
+                    doc: pad_sheets(reconciled),
+                    sidecar_state: "stale",
+                    locked: None,
+                    replace_imported_ink: report.imported_foreign_any,
+                };
+            }
+            LoadedDoc {
+                doc: pad_sheets(d),
+                sidecar_state: "stale",
+                locked: None,
+                replace_imported_ink: false,
+            }
+        }
         Ok(SidecarStatus::Absent) => {
             if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
-                let (recovered, has_foreign) = pf.recover_ink_from_annots();
-                if recovered.stroke_count() > 0 {
+                let (recovered, report) = pf.reconcile_with_live_annots(None);
+                let imported_any = report.imported_foreign_any
+                    || recovered.stroke_count() > 0
+                    || !recovered.sheets.iter().all(|s| s.shapes.is_empty() && s.text_objects.is_empty());
+                if imported_any {
                     return LoadedDoc {
                         doc: pad_sheets(recovered),
-                        sidecar_state: if has_foreign { "recovered_inklist" } else { "absent" },
+                        sidecar_state: if report.imported_foreign_any { "recovered_inklist" } else { "absent" },
                         locked: None,
-                        replace_imported_ink: has_foreign,
+                        replace_imported_ink: report.imported_foreign_any,
                     };
                 }
             }
@@ -92,8 +121,32 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
     }
 }
 
+fn resolve_target_session(
+    state: &AppState,
+    doc_id: Option<&str>,
+    new_session: Option<bool>,
+) -> (String, Arc<DocSession>) {
+    if new_session.unwrap_or(false) && doc_id.is_none() {
+        return state.create_session();
+    }
+    let id = doc_id
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| state.active_session_id());
+    let sess = state.session(Some(&id));
+    if doc_id.is_some() {
+        let _ = state.activate_session(&id);
+    }
+    (id, sess)
+}
+
 #[tauri::command]
-pub async fn open_pdf_dialog(window: tauri::Window, state: State<'_, AppState>) -> Result<(String, OpenPdfResult), String> {
+pub async fn open_pdf_dialog(
+    new_session: Option<bool>,
+    doc_id: Option<String>,
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Result<(String, OpenPdfResult), String> {
     let file_option = tauri::async_runtime::spawn_blocking(move || {
         window.dialog()
             .file()
@@ -106,7 +159,7 @@ pub async fn open_pdf_dialog(window: tauri::Window, state: State<'_, AppState>) 
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        match open_pdf(path_str.clone(), None, None, state).await {
+        match open_pdf(path_str.clone(), None, None, new_session, doc_id, state).await {
             Ok(result) => Ok((path_str, result)),
             Err(e) if e == "PASSWORD_REQUIRED" => Err(format!("PASSWORD_REQUIRED:{path_str}")),
             Err(e) => Err(e),
@@ -471,6 +524,8 @@ pub async fn open_pdf(
     path_str: String,
     restore_shelved: Option<bool>,
     password: Option<String>,
+    new_session: Option<bool>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
@@ -580,29 +635,30 @@ pub async fn open_pdf(
     let doc_bookmarks = doc.bookmarks.clone();
     let loaded_layers = extract_frontend_layers(&doc);
 
-    let _switch_guard = begin_document_switch(state.inner())?;
-    state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&state.ink_locked, "ink_locked") = locked_reason.clone();
-    state.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&state.pdf_password, "pdf_password") = password;
-    *lock_or_recover(&state.doc, "doc") = Some(doc);
-    *lock_or_recover(&state.pdf_path, "pdf_path") = Some(path.clone());
+    let (session_id, sess) = resolve_target_session(state.inner(), doc_id.as_deref(), new_session);
+    let _switch_guard = begin_document_switch(&sess)?;
+    sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.ink_locked, "ink_locked") = locked_reason.clone();
+    sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
+    *lock_or_recover(&sess.doc, "doc") = Some(doc);
+    *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
         let final_arc = Arc::new(new_bytes);
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
+        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
+        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
     } else {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
+        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
+        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
             arc_bytes.clone()
         } else {
             rebased_original(arc_bytes)
         });
     }
-    state.clear_page_caches();
-    state.record_disk_stamp(&path);
+    sess.clear_page_caches();
+    sess.record_disk_stamp(&path);
 
-    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+    if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.clear();
         for pi in &page_infos {
             dim_guard.insert(pi.page_index as u32, (pi.width_pt, pi.height_pt));
@@ -611,11 +667,11 @@ pub async fn open_pdf(
 
     // Open WAL in temp dir (not the synced folder).
     let wp = wal_path_for(&path);
-    state.close_wal_and_wait(std::time::Duration::from_millis(500));
+    sess.close_wal_and_wait(std::time::Duration::from_millis(500));
     match Wal::open(&wp) {
         Ok(wal) => {
             let tx = init_wal_worker(wal, state.journal_alarm.clone());
-            *lock_or_recover(&state.wal, "wal") = Some(tx);
+            *lock_or_recover(&sess.wal, "wal") = Some(tx);
             state.journal_alarm.clear();
         }
         Err(e) => {
@@ -623,8 +679,9 @@ pub async fn open_pdf(
         }
     }
 
-    eprintln!("[inkwell] Opened PDF: {:?} — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", path, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
+    eprintln!("[inkwell] Opened PDF: {:?} (session={}) — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", path, session_id, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
     Ok(OpenPdfResult {
+        session_id,
         page_infos,
         recovered_strokes,
         recovered_images,
@@ -639,7 +696,7 @@ pub async fn open_pdf(
         sidecar_state: sidecar_state.to_string(),
         sidecar_detail: locked_reason,
         recovery_warning: replayed.stopped,
-        journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
+        journal_seq_base: sess.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
         layers: loaded_layers,
     })
 }
@@ -651,11 +708,10 @@ pub async fn create_blank_document(
     title: Option<String>,
     width_pt: Option<f64>,
     height_pt: Option<f64>,
+    new_session: Option<bool>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OpenPdfResult, String> {
-    // A brand-new board has no user file yet: forget any previous on-disk stamp
-    // so a stale path can never trigger the external-change banner.
-    state.clear_disk_stamp();
     let doc_title = title.unwrap_or_else(|| "Untitled Whiteboard.pdf".to_string());
     let w = width_pt.unwrap_or(841.89);
     let h = height_pt.unwrap_or(595.28);
@@ -693,7 +749,7 @@ pub async fn create_blank_document(
         }
     };
 
-    open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, state.inner())
+    open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, new_session, doc_id, state.inner())
 }
 
 #[tauri::command]
@@ -701,9 +757,11 @@ pub async fn open_pdf_bytes(
     name: String,
     bytes: Vec<u8>,
     password: Option<String>,
+    new_session: Option<bool>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OpenPdfResult, String> {
-    open_pdf_bytes_inner(name, bytes, false, password, state.inner())
+    open_pdf_bytes_inner(name, bytes, false, password, new_session, doc_id, state.inner())
 }
 
 pub(super) fn open_pdf_bytes_inner(
@@ -711,6 +769,8 @@ pub(super) fn open_pdf_bytes_inner(
     bytes: Vec<u8>,
     unique_wal: bool,
     password: Option<String>,
+    new_session: Option<bool>,
+    doc_id: Option<String>,
     state: &AppState,
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
@@ -828,29 +888,34 @@ pub(super) fn open_pdf_bytes_inner(
     let doc_bookmarks = doc.bookmarks.clone();
     let loaded_layers = extract_frontend_layers(&doc);
 
-    let _switch_guard = begin_document_switch(state)?;
-    state.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&state.ink_locked, "ink_locked") = locked_reason.clone();
-    state.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&state.pdf_password, "pdf_password") = password;
-    *lock_or_recover(&state.doc, "doc") = Some(doc);
-    *lock_or_recover(&state.pdf_path, "pdf_path") = Some(path.clone());
+    let (session_id, sess) = resolve_target_session(state, doc_id.as_deref(), new_session);
+    let _switch_guard = begin_document_switch(&sess)?;
+    sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.ink_locked, "ink_locked") = locked_reason.clone();
+    sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
+    *lock_or_recover(&sess.doc, "doc") = Some(doc);
+    *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
         let final_arc = Arc::new(new_bytes);
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
+        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
+        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
     } else {
-        *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
-        *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
+        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
+        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
             arc_bytes.clone()
         } else {
             rebased_original(arc_bytes)
         });
     }
-    state.clear_page_caches();
-    state.record_disk_stamp(&path);
+    sess.clear_page_caches();
+    if unique_wal {
+        sess.clear_disk_stamp();
+    } else {
+        sess.record_disk_stamp(&path);
+    }
 
-    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+    if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.clear();
         for pi in &page_infos {
             dim_guard.insert(pi.page_index as u32, (pi.width_pt, pi.height_pt));
@@ -858,11 +923,11 @@ pub(super) fn open_pdf_bytes_inner(
     }
 
     let wp = wal_path_for(&path);
-    state.close_wal_and_wait(std::time::Duration::from_millis(500));
+    sess.close_wal_and_wait(std::time::Duration::from_millis(500));
     match Wal::open(&wp) {
         Ok(wal) => {
             let tx = init_wal_worker(wal, state.journal_alarm.clone());
-            *lock_or_recover(&state.wal, "wal") = Some(tx);
+            *lock_or_recover(&sess.wal, "wal") = Some(tx);
             state.journal_alarm.clear();
         }
         Err(e) => {
@@ -870,8 +935,9 @@ pub(super) fn open_pdf_bytes_inner(
         }
     }
 
-    eprintln!("[inkwell] Opened PDF bytes: {:?} — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", name, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
+    eprintln!("[inkwell] Opened PDF bytes: {:?} (session={}) — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", name, session_id, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
     Ok(OpenPdfResult {
+        session_id,
         page_infos,
         recovered_strokes,
         recovered_images,
@@ -886,27 +952,34 @@ pub(super) fn open_pdf_bytes_inner(
         sidecar_state: sidecar_state.to_string(),
         sidecar_detail: locked_reason,
         recovery_warning: replayed.stopped,
-        journal_seq_base: state.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
+        journal_seq_base: sess.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
         layers: loaded_layers,
     })
 }
 
-/// Close the currently open document and release its WAL handle and cached bytes.
+/// Close a document session and release its WAL handle and cached bytes.
 #[tauri::command]
-pub async fn close_document(state: State<'_, AppState>) -> Result<(), String> {
-    let _switch_guard = begin_document_switch(state.inner())?;
-    state.close_wal_and_wait(std::time::Duration::from_millis(500));
-    state.is_dirty.store(false, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&state.ink_locked, "ink_locked") = None;
-    state.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&state.pdf_password, "pdf_password") = None;
-    *lock_or_recover(&state.doc, "doc") = None;
-    *lock_or_recover(&state.pdf_path, "pdf_path") = None;
-    *lock_or_recover(&state.pdf_bytes, "pdf_bytes") = None;
-    *lock_or_recover(&state.original_pdf_bytes, "original_pdf_bytes") = None;
-    state.clear_page_caches();
-    state.clear_disk_stamp();
-    if let Ok(mut dim_guard) = state.page_dimensions.lock() {
+pub async fn close_document(
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let target_id = doc_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.active_session_id());
+    let sess = state.session(Some(&target_id));
+    let _switch_guard = begin_document_switch(&sess)?;
+    sess.close_wal_and_wait(std::time::Duration::from_millis(500));
+    sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
+    sess.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.pdf_password, "pdf_password") = None;
+    *lock_or_recover(&sess.doc, "doc") = None;
+    *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
+    *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = None;
+    *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = None;
+    sess.clear_page_caches();
+    sess.clear_disk_stamp();
+    if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.clear();
     }
     Ok(())
@@ -928,6 +1001,137 @@ fn restore_shelved_journal(doc_path: &Path, shelved: &Path) -> Result<(), String
     std::fs::remove_file(shelved).map_err(|e| format!("Restored, but could not remove {shelved:?}: {e}"))?;
     eprintln!("[inkwell] Restored {} set-aside journal records for {doc_path:?}", entries.len());
     Ok(())
+}
+
+#[derive(Serialize)]
+pub struct UnlockPdfResult {
+    pub unlocked: bool,
+    pub session_id: String,
+    pub suggested_name: String,
+}
+
+/// Produce an unencrypted, `PdfFile::open`-parseable byte buffer from `raw_bytes`
+/// using PDFium and the session's password, copying pages into a fresh PDFium
+/// document if a direct `save_to_bytes()` preserves encryption headers.
+pub(super) fn decrypt_pdf_bytes_with_pdfium(
+    state: &AppState,
+    raw_bytes: &[u8],
+    password: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    if PdfFile::open(raw_bytes.to_vec()).is_ok() {
+        return Ok(raw_bytes.to_vec());
+    }
+    let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+    let pdfium = pdfium_guard
+        .as_ref()
+        .ok_or_else(|| "PDFium is unavailable to decrypt this document.".to_string())?;
+    let src = pdfium
+        .load_pdf_from_byte_slice(raw_bytes, password)
+        .map_err(|e| format!("Could not open encrypted PDF with PDFium: {e}"))?;
+    let first_try = src
+        .save_to_bytes()
+        .map_err(|e| format!("Could not export decrypted PDF bytes: {e}"))?;
+    if PdfFile::open(first_try.clone()).is_ok() {
+        return Ok(first_try);
+    }
+    let mut dst = pdfium
+        .create_new_pdf()
+        .map_err(|e| format!("Could not create decrypted PDF container: {e}"))?;
+    dst.pages_mut()
+        .append(&src)
+        .map_err(|e| format!("Could not copy decrypted PDF pages: {e}"))?;
+    let copied = dst
+        .save_to_bytes()
+        .map_err(|e| format!("Could not serialize decrypted PDF: {e}"))?;
+    PdfFile::open(copied.clone())
+        .map_err(|e| format!("Decrypted PDF could not be parsed for ink editing: {e}"))?;
+    Ok(copied)
+}
+
+pub(super) fn unlock_encrypted_session_inner(
+    doc_id: Option<&str>,
+    state: &AppState,
+) -> Result<UnlockPdfResult, String> {
+    let session_id = doc_id
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| state.active_session_id());
+    let sess = state.session(Some(&session_id));
+    let _switch_guard = begin_document_switch(&sess)?;
+
+    let raw_bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
+        .clone()
+        .ok_or_else(|| "No document open".to_string())?;
+    let password = lock_or_recover(&sess.pdf_password, "pdf_password").clone();
+    let suggested_name = lock_or_recover(&sess.pdf_path, "pdf_path")
+        .as_ref()
+        .and_then(|p| p.file_stem())
+        .map(|s| format!("{} (Unlocked).pdf", s.to_string_lossy()))
+        .unwrap_or_else(|| "Unlocked.pdf".to_string());
+
+    if PdfFile::open((*raw_bytes).clone()).is_ok() {
+        *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
+        *lock_or_recover(&sess.pdf_password, "pdf_password") = None;
+        *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
+        sess.clear_disk_stamp();
+        sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
+        return Ok(UnlockPdfResult {
+            unlocked: true,
+            session_id,
+            suggested_name,
+        });
+    }
+
+    let decrypted = decrypt_pdf_bytes_with_pdfium(state, &raw_bytes, password.as_deref())?;
+    let dec_arc = Arc::new(decrypted);
+    *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(dec_arc.clone());
+    *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(dec_arc);
+    *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
+    *lock_or_recover(&sess.pdf_password, "pdf_password") = None;
+    *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
+    sess.clear_page_caches();
+    sess.clear_disk_stamp();
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
+
+    let nonce = BLANK_WAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let wal_anchor = std::env::temp_dir().join(format!(
+        "inkwell-unlocked-{}-{}-{}.pdf",
+        std::process::id(),
+        nanos,
+        nonce
+    ));
+    let wp = wal_path_for(&wal_anchor);
+    sess.close_wal_and_wait(std::time::Duration::from_millis(500));
+    match Wal::open(&wp) {
+        Ok(wal) => {
+            let tx = init_wal_worker(wal, state.journal_alarm.clone());
+            *lock_or_recover(&sess.wal, "wal") = Some(tx);
+            state.journal_alarm.clear();
+        }
+        Err(e) => {
+            state.journal_alarm.raise(&format!(
+                "The crash journal could not be opened after unlock ({wp:?}): {e}"
+            ));
+        }
+    }
+
+    Ok(UnlockPdfResult {
+        unlocked: true,
+        session_id,
+        suggested_name,
+    })
+}
+
+#[tauri::command]
+pub async fn unlock_encrypted_document(
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<UnlockPdfResult, String> {
+    unlock_encrypted_session_inner(doc_id.as_deref(), state.inner())
 }
 
 #[cfg(test)]
@@ -1227,10 +1431,11 @@ mod page_replay_tests {
         let blank_bytes = multi_fixture();
         let state = AppState::default();
 
-        open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes.clone(), true, None, &state)
+        open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes.clone(), true, None, None, None, &state)
             .expect("first whiteboard");
-        let path1 = state.pdf_path.lock().unwrap().clone().expect("path1");
-        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let sess = state.active_session();
+        let path1 = sess.pdf_path.lock().unwrap().clone().expect("path1");
+        sess.close_wal_and_wait(std::time::Duration::from_secs(2));
         let wp1 = wal_path_for(&path1);
         {
             let mut wal = Wal::open(&wp1).expect("open wal1");
@@ -1239,10 +1444,10 @@ mod page_replay_tests {
                 .expect("append stroke to wal1");
         }
 
-        let res2 = open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes, true, None, &state)
+        let res2 = open_pdf_bytes_inner("Untitled Whiteboard.pdf".into(), blank_bytes, true, None, None, None, &state)
             .expect("second whiteboard");
-        let path2 = state.pdf_path.lock().unwrap().clone().expect("path2");
-        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let path2 = sess.pdf_path.lock().unwrap().clone().expect("path2");
+        sess.close_wal_and_wait(std::time::Duration::from_secs(2));
         let wp2 = wal_path_for(&path2);
 
         let _ = std::fs::remove_file(&path1);
@@ -1253,7 +1458,7 @@ mod page_replay_tests {
         assert_ne!(path1, path2, "new whiteboards must get distinct temp paths");
         assert_eq!(res2.recovered_strokes, 0, "second whiteboard must not replay first whiteboard WAL");
         assert!(res2.loaded_strokes.is_empty());
-        assert!(!state.is_dirty.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!sess.is_dirty.load(std::sync::atomic::Ordering::Acquire));
     }
 
     #[test]
@@ -1261,19 +1466,20 @@ mod page_replay_tests {
         let _guard = pdfium_test_guard();
         let bytes = multi_fixture();
         let state = AppState::default();
-        state.is_dirty.store(true, std::sync::atomic::Ordering::Release);
+        let sess = state.active_session();
+        sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
 
-        let res = open_pdf_bytes_inner("clean.pdf".into(), bytes, true, None, &state)
+        let res = open_pdf_bytes_inner("clean.pdf".into(), bytes, true, None, None, None, &state)
             .expect("open clean doc");
-        let path = state.pdf_path.lock().unwrap().clone().expect("path");
-        state.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let path = sess.pdf_path.lock().unwrap().clone().expect("path");
+        sess.close_wal_and_wait(std::time::Duration::from_secs(2));
         let wp = wal_path_for(&path);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&wp);
 
         assert_eq!(res.recovered_strokes, 0);
         assert!(
-            !state.is_dirty.load(std::sync::atomic::Ordering::Acquire),
+            !sess.is_dirty.load(std::sync::atomic::Ordering::Acquire),
             "opening a clean document must clear any stale dirty flag"
         );
     }
@@ -1283,30 +1489,31 @@ mod page_replay_tests {
         let _guard = pdfium_test_guard();
         let bytes = multi_fixture();
         let state = AppState::default();
-        open_pdf_bytes_inner("session.pdf".into(), bytes, true, Some("secret".into()), &state)
+        let sess = state.active_session();
+        open_pdf_bytes_inner("session.pdf".into(), bytes, true, Some("secret".into()), None, None, &state)
             .expect("open session");
-        let path = state.pdf_path.lock().unwrap().clone().expect("path");
+        let path = sess.pdf_path.lock().unwrap().clone().expect("path");
         let wp = wal_path_for(&path);
-        assert!(state.doc.lock().unwrap().is_some());
-        assert_eq!(state.pdf_password.lock().unwrap().as_deref(), Some("secret"));
+        assert!(sess.doc.lock().unwrap().is_some());
+        assert_eq!(sess.pdf_password.lock().unwrap().as_deref(), Some("secret"));
 
         // Exercise core cleanup path used by close_document
-        state.close_wal_and_wait(std::time::Duration::from_secs(2));
-        state.is_dirty.store(false, std::sync::atomic::Ordering::Release);
-        *state.ink_locked.lock().unwrap() = None;
-        *state.pdf_password.lock().unwrap() = None;
-        *state.doc.lock().unwrap() = None;
-        *state.pdf_path.lock().unwrap() = None;
-        *state.pdf_bytes.lock().unwrap() = None;
-        *state.original_pdf_bytes.lock().unwrap() = None;
-        state.clear_page_caches();
-        state.clear_disk_stamp();
+        sess.close_wal_and_wait(std::time::Duration::from_secs(2));
+        sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+        *sess.ink_locked.lock().unwrap() = None;
+        *sess.pdf_password.lock().unwrap() = None;
+        *sess.doc.lock().unwrap() = None;
+        *sess.pdf_path.lock().unwrap() = None;
+        *sess.pdf_bytes.lock().unwrap() = None;
+        *sess.original_pdf_bytes.lock().unwrap() = None;
+        sess.clear_page_caches();
+        sess.clear_disk_stamp();
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&wp);
-        assert!(state.doc.lock().unwrap().is_none());
-        assert!(state.pdf_password.lock().unwrap().is_none());
-        assert!(state.pdf_bytes.lock().unwrap().is_none());
+        assert!(sess.doc.lock().unwrap().is_none());
+        assert!(sess.pdf_password.lock().unwrap().is_none());
+        assert!(sess.pdf_bytes.lock().unwrap().is_none());
     }
 
     #[test]
@@ -1334,5 +1541,43 @@ mod page_replay_tests {
         assert!(loaded.locked.is_none());
         assert!(loaded.replace_imported_ink);
         assert_eq!(loaded.doc.stroke_count(), 1);
+    }
+
+    #[test]
+    fn unlock_encrypted_session_clears_lock_password_path_and_marks_dirty() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let state = AppState::default();
+        let sess = state.active_session();
+        open_pdf_bytes_inner(
+            "locked_demo.pdf".into(),
+            bytes,
+            true,
+            Some("secret".into()),
+            None,
+            None,
+            &state,
+        )
+        .expect("open session");
+        let temp_opened = sess.pdf_path.lock().unwrap().clone().expect("temp path");
+        let wp_opened = wal_path_for(&temp_opened);
+
+        *sess.ink_locked.lock().unwrap() = Some("Encrypted PDF opened read-only".into());
+        sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+
+        let res = unlock_encrypted_session_inner(None, &state).expect("unlock session");
+        assert!(res.unlocked);
+        assert!(res.suggested_name.contains("(Unlocked).pdf"));
+        assert!(sess.ink_locked.lock().unwrap().is_none());
+        assert!(sess.pdf_password.lock().unwrap().is_none());
+        assert!(sess.pdf_path.lock().unwrap().is_none());
+        assert!(sess.is_dirty.load(std::sync::atomic::Ordering::Acquire));
+
+        let final_bytes = sess.pdf_bytes.lock().unwrap().clone().expect("pdf_bytes");
+        assert!(PdfFile::open((*final_bytes).clone()).is_ok());
+
+        sess.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let _ = std::fs::remove_file(&temp_opened);
+        let _ = std::fs::remove_file(&wp_opened);
     }
 }

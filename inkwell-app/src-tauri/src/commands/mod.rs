@@ -1,4 +1,4 @@
-use crate::state::{disk_stamp_for, AppState, CachedPageBitmap, WalOp};
+use crate::state::{disk_stamp_for, AppState, CachedPageBitmap, DocSession, WalOp};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use std::sync::Arc;
@@ -38,9 +38,9 @@ pub(super) fn lock_or_recover<'a, T>(
     })
 }
 
-/// Refuse a write while the session is locked (see `AppState::ink_locked`).
-pub(super) fn refuse_if_ink_locked(state: &AppState) -> Result<(), String> {
-    match state.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.as_ref() {
+/// Refuse a write while the session is locked (see `DocSession::ink_locked`).
+pub(super) fn refuse_if_ink_locked(sess: &DocSession) -> Result<(), String> {
+    match sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.as_ref() {
         Some(reason) => Err(reason.clone()),
         None => Ok(()),
     }
@@ -57,13 +57,13 @@ fn check_sheet(sheet: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Entered before the open document is replaced. Waits for a save that is
+/// Entered before a session's open document is replaced. Waits for a save that is
 /// already writing, and makes every save requested for the previous document
 /// that has not started yet skip its write (their payload belongs to a
 /// document that is about to be gone).
-fn begin_document_switch(state: &AppState) -> Result<std::sync::MutexGuard<'_, ()>, String> {
-    let guard = state.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    state.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+fn begin_document_switch(sess: &DocSession) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+    let guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+    sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     Ok(guard)
 }
 
@@ -76,7 +76,7 @@ fn refuse_parent_dir(path: &Path, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// RAII guard for `AppState::active_tile_renders`: tracks how many visible tile
+/// RAII guard for `DocSession::active_tile_renders`: tracks how many visible tile
 /// requests are outstanding so idle prefetch can step aside.
 struct ActiveTileRenderGuard<'a>(&'a std::sync::atomic::AtomicUsize);
 
@@ -87,8 +87,8 @@ impl Drop for ActiveTileRenderGuard<'_> {
 }
 
 /// Look up a memoized page text model.
-fn cached_page_text(state: &AppState, page_index: u32) -> Option<Arc<inkwell_pdf::PageTextData>> {
-    state
+fn cached_page_text(sess: &DocSession, page_index: u32) -> Option<Arc<inkwell_pdf::PageTextData>> {
+    sess
         .page_text_cache
         .lock()
         .ok()
@@ -98,12 +98,12 @@ fn cached_page_text(state: &AppState, page_index: u32) -> Option<Arc<inkwell_pdf
 /// Memoize a freshly extracted page text model, with a hard cap so a very long
 /// document cannot grow the cache without bound.
 fn store_page_text(
-    state: &AppState,
+    sess: &DocSession,
     page_index: u32,
     data: inkwell_pdf::PageTextData,
 ) -> Arc<inkwell_pdf::PageTextData> {
     let arc = Arc::new(data);
-    if let Ok(mut cache) = state.page_text_cache.lock() {
+    if let Ok(mut cache) = sess.page_text_cache.lock() {
         if cache.len() > 2048 {
             cache.clear();
         }
@@ -115,9 +115,9 @@ fn store_page_text(
 pub(super) fn load_pdfium_doc<'a>(
     pdfium: &'a Pdfium,
     bytes: &'a [u8],
-    state: &AppState,
+    sess: &DocSession,
 ) -> Result<PdfDocument<'a>, PdfiumError> {
-    let pwd = state.pdf_password.lock().ok().and_then(|g| g.clone());
+    let pwd = sess.pdf_password.lock().ok().and_then(|g| g.clone());
     pdfium.load_pdf_from_byte_slice(bytes, pwd.as_deref())
 }
 
@@ -236,38 +236,38 @@ fn init_wal_worker(
     tx
 }
 
-/// Queue one journal record. Raises the journal alarm when there is no
+/// Queue one journal record on `sess`. Raises `alarm` when there is no
 /// journal or its worker has gone away, instead of dropping the record
 /// silently.
-fn journal(state: &AppState, entry: WalEntry, seq: u64) {
-    let tx = match state.wal.lock() {
+fn journal(sess: &DocSession, alarm: &crate::state::JournalAlarm, entry: WalEntry, seq: u64) {
+    let tx = match sess.wal.lock() {
         Ok(g) => g.clone(),
         Err(e) => {
-            state.journal_alarm.raise(&format!("journal lock poisoned: {e}"));
+            alarm.raise(&format!("journal lock poisoned: {e}"));
             return;
         }
     };
     match tx {
         Some(tx) => {
             if tx.send(WalOp::Append(entry, seq)).is_err() {
-                state.journal_alarm.raise("the journal writer has stopped");
+                alarm.raise("the journal writer has stopped");
             }
         }
-        None => state.journal_alarm.raise("no crash journal is open for this document"),
+        None => alarm.raise("no crash journal is open for this document"),
     }
 }
 
 /// The journal sequence number for an edit: the frontend numbers every
 /// journalled mutation (`core/ipc.js`), and a save trims only the records its
 /// snapshot covers. Calls without one (older callers) count as "now".
-fn journal_seq(state: &AppState, seq: Option<u64>) -> u64 {
+fn journal_seq(sess: &DocSession, seq: Option<u64>) -> u64 {
     use std::sync::atomic::Ordering;
     match seq {
         Some(s) => {
-            state.journal_seq_hi.fetch_max(s, Ordering::AcqRel);
+            sess.journal_seq_hi.fetch_max(s, Ordering::AcqRel);
             s
         }
-        None => state.journal_seq_hi.load(Ordering::Acquire),
+        None => sess.journal_seq_hi.load(Ordering::Acquire),
     }
 }
 
@@ -451,6 +451,8 @@ pub struct FrontendText {
 /// Result of opening a PDF: page dimensions plus recovered/loaded strokes, images, texts and outline.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OpenPdfResult {
+    #[serde(default)]
+    pub session_id: String,
     pub page_infos: Vec<PageInfo>,
     pub recovered_strokes: usize,
     pub recovered_images: usize,

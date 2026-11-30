@@ -141,7 +141,9 @@ export const state = {
   streamline: null,
 
   // Smart Ink — hold still at the end of a freehand stroke to snap to a shape
-  smartShapeHoldEnabled: localStorage.getItem('inkwell.smartShapeHold') !== '0',
+  smartShapeHoldEnabled: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function')
+    ? localStorage.getItem('inkwell.smartShapeHold') !== '0'
+    : true,
   holdSnappedShape: null,  // { kind, corners, anchor } while a snap preview is live
   preSnapRawPts: null,     // raw samples kept for Esc / continue-drawing revert
 
@@ -187,4 +189,17 @@ export const state = {
     ? localStorage.getItem('inkwell.layoutMode')
     : 'continuous',
   tabletPaneLock: typeof localStorage !== 'undefined' && localStorage.getItem('inkwell.tabletPaneLock') === '1',
+
+  // Wave 2B & Wave 3: Multi-PDF session id & Huion H640P tilt / remappable barrel buttons
+  activeSessionId: 'primary',
+  currentDocPath: null,
+  currentDocTitle: null,
+  stylusButton1Action: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && ['eraser', 'lasso', 'pan', 'none'].includes(localStorage.getItem('inkwell.stylusBtn1')))
+    ? localStorage.getItem('inkwell.stylusBtn1')
+    : 'eraser',
+  stylusButton2Action: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && ['eraser', 'lasso', 'pan', 'none'].includes(localStorage.getItem('inkwell.stylusBtn2')))
+    ? localStorage.getItem('inkwell.stylusBtn2')
+    : 'lasso',
+  stylusTiltX: 0,
+  stylusTiltY: 0,
 };

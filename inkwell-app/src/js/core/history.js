@@ -75,6 +75,21 @@ export function getHistoryLengths() {
   return { undo: _undoStack.length, redo: _redoStack.length };
 }
 
+export function snapshotHistory() {
+  return {
+    undo: _undoStack.slice(),
+    redo: _redoStack.slice(),
+  };
+}
+
+export function restoreHistory(snap) {
+  _undoStack.length = 0;
+  _redoStack.length = 0;
+  if (snap && Array.isArray(snap.undo)) _undoStack.push(...snap.undo);
+  if (snap && Array.isArray(snap.redo)) _redoStack.push(...snap.redo);
+  notifyHistoryChange();
+}
+
 function notifyHistoryChange() {
   if (typeof _uiUpdateCallback === 'function') {
     try {

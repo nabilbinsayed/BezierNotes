@@ -94,11 +94,15 @@ pub(crate) fn form_dto(bytes: &[u8], pending: &std::collections::BTreeMap<String
 }
 
 #[tauri::command]
-pub async fn get_form_fields(state: State<'_, AppState>) -> Result<FormDto, String> {
-    let Some(bytes) = state.pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone() else {
+pub async fn get_form_fields(
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<FormDto, String> {
+    let sess = state.session(doc_id.as_deref());
+    let Some(bytes) = sess.pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone() else {
         return Ok(FormDto::default());
     };
-    let pending = lock_or_recover(&state.doc, "doc")
+    let pending = lock_or_recover(&sess.doc, "doc")
         .as_ref()
         .map(|d| d.form_values.clone())
         .unwrap_or_default();
@@ -107,18 +111,25 @@ pub async fn get_form_fields(state: State<'_, AppState>) -> Result<FormDto, Stri
 
 /// Set a field's value (journalled); the next save writes it into the PDF.
 #[tauri::command]
-pub async fn set_form_value(name: String, value: String, seq: Option<u64>, state: State<'_, AppState>) -> Result<bool, String> {
+pub async fn set_form_value(
+    name: String,
+    value: String,
+    seq: Option<u64>,
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
     if name.is_empty() || name.len() > 4096 || value.len() > 1_000_000 {
         return Err("invalid form value".to_string());
     }
-    let seq = journal_seq(state.inner(), seq);
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
     {
-        let mut g = lock_or_recover(&state.doc, "doc");
+        let mut g = lock_or_recover(&sess.doc, "doc");
         let doc = g.as_mut().ok_or("No document open")?;
         doc.form_values.insert(name.clone(), value.clone());
     }
-    journal(state.inner(), WalEntry::FieldValue { name, value }, seq);
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    journal(&sess, &state.journal_alarm, WalEntry::FieldValue { name, value }, seq);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
 

@@ -27,11 +27,13 @@ pub async fn commit_stroke(
     gamma: Option<f64>,
     layer: Option<usize>,
     seq: Option<u64>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     check_sheet(sheet)?;
-    let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
 
     let tool_kind = match tool.as_str() {
@@ -73,9 +75,9 @@ pub async fn commit_stroke(
     doc.push_stroke_to_layer(sheet, layer.unwrap_or(0), stroke.clone());
 
     // Offload WAL append to background worker thread channel.
-    journal(state.inner(), WalEntry::Added { sheet, stroke }, seq);
+    journal(&sess, &state.journal_alarm, WalEntry::Added { sheet, stroke }, seq);
 
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(client_id.unwrap_or_else(|| stroke_id.to_string()))
 }
 
@@ -115,24 +117,29 @@ fn frontend_stroke_to_core(fs: &FrontendStroke, existing_min_ratio: Option<f64>)
 }
 
 #[tauri::command]
-pub async fn delete_stroke(stroke_id_str: String, seq: Option<u64>,
-    state: State<'_, AppState>) -> Result<bool, String> {
-    let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+pub async fn delete_stroke(
+    stroke_id_str: String,
+    seq: Option<u64>,
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
 
     let id = parse_stroke_id(&stroke_id_str);
     let removed = doc.remove_stroke(id);
     if removed {
-        journal(state.inner(), WalEntry::Removed(id), seq);
-        state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        journal(&sess, &state.journal_alarm, WalEntry::Removed(id), seq);
+        sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(true);
     }
     // The frontend keeps shapes in its stroke list (Plan 095): a delete of
     // one arrives here too.
     if doc.remove_shape(&stroke_id_str) {
-        journal(state.inner(), WalEntry::ShapeRemoved { id: stroke_id_str }, seq);
-        state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        journal(&sess, &state.journal_alarm, WalEntry::ShapeRemoved { id: stroke_id_str }, seq);
+        sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(true);
     }
     Ok(false)
@@ -146,10 +153,12 @@ pub async fn journal_shape_mutation(
     shape: Option<inkwell_core::shape::ShapeObject>,
     shape_id: Option<String>,
     seq: Option<u64>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let entry = match op.as_str() {
         "upsert" | "add" => {
@@ -168,8 +177,8 @@ pub async fn journal_shape_mutation(
         }
         other => return Err(format!("unknown shape op {other:?}")),
     };
-    journal(state.inner(), entry, seq);
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    journal(&sess, &state.journal_alarm, entry, seq);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
 
@@ -179,6 +188,7 @@ pub async fn journal_image_mutation(
     image: Option<FrontendImage>,
     image_id: Option<String>,
     seq: Option<u64>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     if op == "add" || op == "upsert" {
@@ -186,10 +196,11 @@ pub async fn journal_image_mutation(
             check_sheet(img.sheet)?;
         }
     }
-    let seq = journal_seq(state.inner(), seq);
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
     if op == "add" || op == "upsert" {
         if let Some(ref img) = image {
-            journal(state.inner(), WalEntry::ImageAdded {
+            journal(&sess, &state.journal_alarm, WalEntry::ImageAdded {
                 sheet: img.sheet,
                 id: img.id.clone(),
                 x: img.x,
@@ -201,10 +212,10 @@ pub async fn journal_image_mutation(
         }
     } else if op == "remove" || op == "delete" {
         if let Some(ref id) = image_id {
-            journal(state.inner(), WalEntry::ImageRemoved { id: id.clone() }, seq);
+            journal(&sess, &state.journal_alarm, WalEntry::ImageRemoved { id: id.clone() }, seq);
         }
     }
-    if let Ok(mut doc_guard) = state.doc.lock() {
+    if let Ok(mut doc_guard) = sess.doc.lock() {
         if let Some(doc) = doc_guard.as_mut() {
             if op == "add" || op == "upsert" {
                 if let Some(ref img) = image {
@@ -225,7 +236,7 @@ pub async fn journal_image_mutation(
             }
         }
     }
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
 
@@ -235,6 +246,7 @@ pub async fn journal_text_mutation(
     text: Option<FrontendText>,
     text_id: Option<String>,
     seq: Option<u64>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     if op == "add" || op == "upsert" {
@@ -242,10 +254,11 @@ pub async fn journal_text_mutation(
             check_sheet(t.sheet)?;
         }
     }
-    let seq = journal_seq(state.inner(), seq);
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
     if op == "add" || op == "upsert" {
         if let Some(ref t) = text {
-            journal(state.inner(), WalEntry::TextUpsert {
+            journal(&sess, &state.journal_alarm, WalEntry::TextUpsert {
                 sheet: t.sheet,
                 id: t.id.clone(),
                 x: t.x,
@@ -261,10 +274,10 @@ pub async fn journal_text_mutation(
         }
     } else if op == "remove" || op == "delete" {
         if let Some(ref id) = text_id {
-            journal(state.inner(), WalEntry::TextRemoved { id: id.clone() }, seq);
+            journal(&sess, &state.journal_alarm, WalEntry::TextRemoved { id: id.clone() }, seq);
         }
     }
-    if let Ok(mut doc_guard) = state.doc.lock() {
+    if let Ok(mut doc_guard) = sess.doc.lock() {
         if let Some(doc) = doc_guard.as_mut() {
             if op == "add" || op == "upsert" {
                 if let Some(ref t) = text {
@@ -289,7 +302,7 @@ pub async fn journal_text_mutation(
             }
         }
     }
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
 
@@ -489,13 +502,13 @@ pub(super) fn apply_frontend_layers_to_doc(
 }
 
 pub(super) fn apply_frontend_layers(
-    state: &AppState,
+    sess: &DocSession,
     layers: Option<Vec<Vec<FrontendLayer>>>,
 ) -> Result<(), String> {
     if layers.is_none() {
         return Ok(());
     }
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     if let Some(doc) = doc_guard.as_mut() {
         apply_frontend_layers_to_doc(doc, layers)?;
     }
@@ -506,11 +519,13 @@ pub(super) fn apply_frontend_layers(
 pub async fn set_sheet_layers(
     sheet: usize,
     layers: Vec<FrontendLayer>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     check_sheet(sheet)?;
-    refuse_if_ink_locked(state.inner())?;
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     while doc.sheets.len() <= sheet {
         doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
@@ -540,14 +555,14 @@ pub async fn set_sheet_layers(
         }
     }
     target.layers = rebuilt;
-    state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
-/// Mirror the frontend's authoritative object lists into the backend document
+/// Mirror the frontend's authoritative object lists into the session's document
 /// model. Used by incremental save.
 pub(super) fn apply_frontend_payload(
-    state: &AppState,
+    sess: &DocSession,
     images: Option<Vec<FrontendImage>>,
     strokes: Option<Vec<FrontendStroke>>,
     texts: Option<Vec<FrontendText>>,
@@ -557,7 +572,7 @@ pub(super) fn apply_frontend_payload(
     // Validate sheet indices even if no document is open yet.
     validate_payload_sheets(&images, &strokes, &texts, &shapes)?;
 
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     if let Some(doc) = doc_guard.as_mut() {
         apply_frontend_payload_to_doc(doc, images, strokes, texts, bookmarks, shapes)?;
     }
@@ -572,22 +587,25 @@ pub async fn erase_strokes_near(
     py: f64,
     radius: f64,
     seq: Option<u64>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
-    let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let removed = doc.erase_strokes_near(sheet, px, py, radius);
     if !removed.is_empty() {
         for &id in &removed {
-            journal(state.inner(), WalEntry::Removed(id), seq);
+            journal(&sess, &state.journal_alarm, WalEntry::Removed(id), seq);
         }
-        state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(removed.into_iter().map(|id| id.to_string()).collect())
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn erase_strokes_in_rect(
     sheet: usize,
     x0: f64,
@@ -595,23 +613,25 @@ pub async fn erase_strokes_in_rect(
     x1: f64,
     y1: f64,
     seq: Option<u64>,
+    doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
-    let seq = journal_seq(state.inner(), seq);
-    let mut doc_guard = lock_or_recover(&state.doc, "doc");
+    let sess = state.session(doc_id.as_deref());
+    let seq = journal_seq(&sess, seq);
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     let removed = doc.erase_strokes_in_rect(sheet, x0, y0, x1, y1);
     if !removed.is_empty() {
         for &id in &removed {
-            journal(state.inner(), WalEntry::Removed(id), seq);
+            journal(&sess, &state.journal_alarm, WalEntry::Removed(id), seq);
         }
-        state.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     Ok(removed.into_iter().map(|id| id.to_string()).collect())
 }
 
-pub(crate) fn compute_document_info(state: &AppState) -> Result<serde_json::Value, String> {
-    let doc_stats = state.doc.lock().ok().and_then(|g| {
+pub(crate) fn compute_document_info(sess: &DocSession) -> Result<serde_json::Value, String> {
+    let doc_stats = sess.doc.lock().ok().and_then(|g| {
         g.as_ref().map(|doc| {
             let sheets = doc.sheets.len();
             let strokes = doc.stroke_count();
@@ -640,10 +660,10 @@ pub(crate) fn compute_document_info(state: &AppState) -> Result<serde_json::Valu
         return Err("No document open".to_string());
     };
 
-    let pdf_path = state.pdf_path.lock().ok().and_then(|g| g.clone());
+    let pdf_path = sess.pdf_path.lock().ok().and_then(|g| g.clone());
     let temp_dir = std::env::temp_dir();
     let is_temp_path = pdf_path.as_ref().is_some_and(|p| p.starts_with(&temp_dir));
-    let pdf_bytes_opt = state.pdf_bytes.lock().ok().and_then(|g| g.clone());
+    let pdf_bytes_opt = sess.pdf_bytes.lock().ok().and_then(|g| g.clone());
     let file_size_bytes: u64 = if let Some(ref p) = pdf_path.as_ref().filter(|_| !is_temp_path) {
         std::fs::metadata(p)
             .map(|m| m.len())
@@ -655,8 +675,8 @@ pub(crate) fn compute_document_info(state: &AppState) -> Result<serde_json::Valu
         .as_deref()
         .and_then(|b| parse_pdf_header_version(b))
         .unwrap_or_else(|| "1.7".to_string());
-    let is_dirty = state.is_dirty.load(std::sync::atomic::Ordering::Relaxed);
-    let ink_locked = state.ink_locked.lock().ok().and_then(|g| g.clone());
+    let is_dirty = sess.is_dirty.load(std::sync::atomic::Ordering::Relaxed);
+    let ink_locked = sess.ink_locked.lock().ok().and_then(|g| g.clone());
 
     Ok(serde_json::json!({
         "sheets": sheets,
@@ -677,8 +697,12 @@ pub(crate) fn compute_document_info(state: &AppState) -> Result<serde_json::Valu
 }
 
 #[tauri::command]
-pub async fn get_document_info(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    compute_document_info(state.inner())
+pub async fn get_document_info(
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let sess = state.session(doc_id.as_deref());
+    compute_document_info(&sess)
 }
 
 fn parse_pdf_header_version(bytes: &[u8]) -> Option<String> {
@@ -731,7 +755,8 @@ mod tests {
     #[test]
     fn compute_document_info_reports_rich_counts_and_hides_temp_path() {
         let state = AppState::default();
-        assert!(compute_document_info(&state).is_err());
+        let sess = state.active_session();
+        assert!(compute_document_info(&sess).is_err());
 
         let mut doc = Document::for_pdf(2);
         let mut s = inkwell_core::Stroke::new(
@@ -761,11 +786,11 @@ mod tests {
             height: 50.0,
             data_url: "data:image/png;base64,AA==".into(),
         });
-        *state.doc.lock().unwrap() = Some(doc);
-        *state.pdf_bytes.lock().unwrap() = Some(std::sync::Arc::new(b"%PDF-1.6\nbody".to_vec()));
-        *state.pdf_path.lock().unwrap() = Some(std::env::temp_dir().join("inkwell-blank-test.pdf"));
+        *sess.doc.lock().unwrap() = Some(doc);
+        *sess.pdf_bytes.lock().unwrap() = Some(std::sync::Arc::new(b"%PDF-1.6\nbody".to_vec()));
+        *sess.pdf_path.lock().unwrap() = Some(std::env::temp_dir().join("inkwell-blank-test.pdf"));
 
-        let info = compute_document_info(&state).expect("doc info");
+        let info = compute_document_info(&sess).expect("doc info");
         assert_eq!(info["pages"], 2);
         assert_eq!(info["strokes"], 1);
         assert_eq!(info["images"], 1); // template_bg excluded

@@ -101,8 +101,13 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn set_document_dirty(dirty: bool, state: State<'_, AppState>) -> Result<(), String> {
-    state.is_dirty.store(dirty, std::sync::atomic::Ordering::Relaxed);
+pub async fn set_document_dirty(
+    dirty: bool,
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let sess = state.session(doc_id.as_deref());
+    sess.is_dirty.store(dirty, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 

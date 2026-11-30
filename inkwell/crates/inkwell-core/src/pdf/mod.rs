@@ -1,0 +1,1055 @@
+//! PDF-native writer: three layers in one standard file, appended incrementally.
+//!
+//!   Layer 1  visual  -- variable-width ribbons as FILLED vector paths
+//!   Layer 2  interop -- /Ink, /FreeText, /Square, /Circle, /Line, markup, /Stamp annotations carrying /AP
+//!   Layer 3  data    -- the compressed sidecar, embedded, under private keys
+//!
+//! Saving uses PDF incremental update: changed objects, a new xref section, and
+//! a trailer whose /Prev chains to the previous one. Append-only, so the bytes
+//! already on disk are never rewritten -- which makes autosave both fast and
+//! crash-safe.
+
+mod annots;
+mod pages;
+mod reconcile;
+
+pub(crate) use annots::pdf_text_string;
+pub use reconcile::{read_sidecar, ReconcileReport, SidecarStatus};
+
+use std::collections::{BTreeMap, HashSet};
+use std::io::Write;
+
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use sha2::{Digest, Sha256};
+
+use crate::doc::{self, Document};
+use crate::ink::{Stroke, ToolKind};
+use crate::pdfobj::{self as po, Error, Result};
+use crate::text_shape;
+use crate::xref::ObjIndex;
+
+/// Number of strokes sharing one `/Ink` annotation. `1` emits one standard
+/// `/Subtype /Ink` annotation per stroke so third-party PDF editors (Drawboard,
+/// Acrobat, Preview) can select, move, and erase individual strokes without
+/// grabbing an entire batch, while enabling exact 1-to-1 Layer 2 <-> Layer 3
+/// reconciliation on reopen.
+pub const DEFAULT_GROUP: usize = 1;
+
+/// Page size infinite-canvas sheets are tiled into on save (A4 portrait).
+pub const CANVAS_TILE: (f64, f64) = (595.0, 842.0);
+
+/// Convert a point `(xc, yc)` in canvas space (origin top-left of the displayed
+/// cropped page, y down) into PDF user space for `(page_box, rotate)`.
+pub fn canvas_to_pdf_pt(xc: f64, yc: f64, page_box: [f64; 4], rotate: i32) -> (f64, f64) {
+    let [llx, lly, urx, ury] = page_box;
+    match rotate.rem_euclid(360) {
+        90 => (llx + yc, lly + xc),
+        180 => (urx - xc, lly + yc),
+        270 => (urx - yc, ury - xc),
+        _ => (llx + xc, ury - yc),
+    }
+}
+
+/// Inverse of `canvas_to_pdf_pt`: PDF user space `(xp, yp)` to canvas space (y down).
+pub fn pdf_to_canvas_pt(xp: f64, yp: f64, page_box: [f64; 4], rotate: i32) -> (f64, f64) {
+    let [llx, lly, urx, ury] = page_box;
+    match rotate.rem_euclid(360) {
+        90 => (yp - lly, xp - llx),
+        180 => (urx - xp, yp - lly),
+        270 => (ury - yp, urx - xp),
+        _ => (xp - llx, ury - yp),
+    }
+}
+
+/// Map a canvas-space rectangle `[x0, y0, x1, y1]` to its bounding `/Rect` in PDF user space.
+pub fn canvas_rect_to_pdf(r: [f64; 4], page_box: [f64; 4], rotate: i32) -> [f64; 4] {
+    let (ax, ay) = canvas_to_pdf_pt(r[0], r[1], page_box, rotate);
+    let (bx, by) = canvas_to_pdf_pt(r[2], r[3], page_box, rotate);
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+}
+
+/// Map a PDF user-space `/Rect` to its bounding rectangle in canvas space `[x0, y0, x1, y1]`.
+pub fn pdf_rect_to_canvas(r: [f64; 4], page_box: [f64; 4], rotate: i32) -> [f64; 4] {
+    let (ax, ay) = pdf_to_canvas_pt(r[0], r[1], page_box, rotate);
+    let (bx, by) = pdf_to_canvas_pt(r[2], r[3], page_box, rotate);
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+}
+
+/// Returns `(cm, rect_w, rect_h)` mapping upright local box `[0..disp_w] × [0..disp_h]`
+/// into an unrotated `/AP` `/BBox [0 0 rect_w rect_h]` so it appears upright after
+/// the viewer applies `rotate` degrees clockwise to the page.
+pub(crate) fn upright_ap_matrix(disp_w: f64, disp_h: f64, rotate: i32) -> ([f64; 6], f64, f64) {
+    match rotate.rem_euclid(360) {
+        90 => ([0.0, 1.0, -1.0, 0.0, disp_h, 0.0], disp_h, disp_w),
+        180 => ([-1.0, 0.0, 0.0, -1.0, disp_w, disp_h], disp_w, disp_h),
+        270 => ([0.0, -1.0, 1.0, 0.0, 0.0, disp_w], disp_h, disp_w),
+        _ => ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], disp_w, disp_h),
+    }
+}
+
+/// Approximate bounds of a text note (page space), as the canvas draws it.
+pub(crate) fn text_bounds(t: &doc::TextObject) -> [f64; 4] {
+    let lines = t.text.split('\n').count().max(1) as f64;
+    let h = (lines * t.font_size.max(6.0) * text_shape::LINE_HEIGHT).max(t.height);
+    [t.x, t.y, t.x + t.width.max(60.0), t.y + h]
+}
+
+pub(crate) fn is_template_bg_image(id: &str) -> bool {
+    id.starts_with("template_bg_") || id.starts_with("img_template_bg_")
+}
+
+/// Bounds of everything on a canvas sheet, or `None` when it is empty.
+pub fn canvas_bounds(sheet: &doc::Sheet) -> Option<[f64; 4]> {
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    let mut grow = |r: [f64; 4]| {
+        b[0] = b[0].min(r[0]);
+        b[1] = b[1].min(r[1]);
+        b[2] = b[2].max(r[2]);
+        b[3] = b[3].max(r[3]);
+    };
+    sheet.strokes().filter_map(|s| s.bbox()).for_each(&mut grow);
+    sheet
+        .images
+        .iter()
+        .filter(|i| !is_template_bg_image(&i.id))
+        .for_each(|i| grow([i.x, i.y, i.x + i.width, i.y + i.height]));
+    sheet.shapes.iter().for_each(|s| grow(s.bbox()));
+    sheet.text_objects.iter().filter(|t| !t.text.trim().is_empty()).for_each(|t| grow(text_bounds(t)));
+    (b[0] <= b[2]).then_some(b)
+}
+
+pub(crate) fn is_imported_editable_subtype(sub: &[u8]) -> bool {
+    matches!(
+        sub.trim_ascii(),
+        b"/Ink"
+            | b"/FreeText"
+            | b"/Highlight"
+            | b"/Underline"
+            | b"/StrikeOut"
+            | b"/Square"
+            | b"/Circle"
+            | b"/Line"
+            | b"/Polygon"
+            | b"/PolyLine"
+    )
+}
+
+pub struct PdfFile {
+    /// The input file, followed by objects materialised from object streams
+    /// (see `xref`). Only `view[..base_len]` is ever written back out.
+    pub(crate) view: Vec<u8>,
+    pub(crate) base_len: usize,
+    pub(crate) index: ObjIndex,
+    next_id: u32,
+    pub(crate) root_num: u32,
+    trailer_id: Option<Vec<u8>>,
+    trailer_info: Option<Vec<u8>>,
+    prev_xref: usize,
+    /// The newest input section is an xref stream, so ours must be one too.
+    xref_stream: bool,
+    pub(crate) pages: Vec<u32>,
+    new_objs: BTreeMap<u32, Vec<u8>>,
+    replace_imported_ink: bool,
+}
+
+impl PdfFile {
+    pub fn open(bytes: Vec<u8>) -> Result<Self> {
+        let base_len = bytes.len();
+        let mut view = bytes;
+        let index = ObjIndex::build(&mut view)?;
+        let tr = index.trailer.clone();
+        // Appending plaintext objects to an encrypted file corrupts it for
+        // every other reader (qpdf: "error decoding stream data"). Refuse.
+        if tr.encrypt.is_some() {
+            return Err(Error::Encrypted);
+        }
+        let root_num = tr.root.ok_or(Error::NoRoot)?;
+        let next_id = tr.size.max(index.max_obj.saturating_add(1));
+
+        let mut f = Self {
+            prev_xref: index.last_xref,
+            xref_stream: index.last_is_stream,
+            view,
+            base_len,
+            index,
+            next_id,
+            root_num,
+            trailer_id: tr.id,
+            trailer_info: tr.info,
+            pages: Vec::new(),
+            new_objs: BTreeMap::new(),
+            replace_imported_ink: false,
+        };
+        f.pages = f.collect_pages()?;
+        Ok(f)
+    }
+
+    /// Replace imported foreign editable annotations on save so reconciled
+    /// third-party annotations do not duplicate on re-save.
+    pub fn set_replace_imported_ink(&mut self, replace: bool) {
+        self.replace_imported_ink = replace;
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    // -- structure walk ----------------------------------------------------
+
+    pub(crate) fn obj_dict(&self, num: u32) -> Result<(usize, usize)> {
+        let (bs, _) = self.index.find(&self.view, num).ok_or(Error::MissingObject(num))?;
+        po::dict_inner(&self.view, bs)
+    }
+
+    /// Look up an object's slice and inner dict range, preferring pending updates in `new_objs`.
+    pub(crate) fn latest_obj_dict(&self, num: u32) -> Result<(&[u8], (usize, usize))> {
+        if let Some(body) = self.new_objs.get(&num) {
+            let inner = po::dict_inner(body, 0)?;
+            Ok((body.as_slice(), inner))
+        } else {
+            let inner = self.obj_dict(num)?;
+            Ok((&self.view, inner))
+        }
+    }
+
+    pub(crate) fn root_pages_num(&self) -> Result<u32> {
+        let (buf, cat) = self.latest_obj_dict(self.root_num)?;
+        po::dict_get(buf, cat, "/Pages")
+            .and_then(|r| po::as_ref_num(buf, r))
+            .ok_or(Error::Malformed("catalog has no /Pages"))
+    }
+
+    /// Walk `/Parent` up from `obj_num` (including `obj_num` itself if `include_self`)
+    /// to find an inherited dict entry, returning its raw PDF token bytes.
+    pub(crate) fn resolve_inherited_raw(&self, obj_num: u32, key: &str, include_self: bool) -> Option<Vec<u8>> {
+        let mut cur_obj = obj_num;
+        for step in 0..32 {
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
+            if (step > 0 || include_self) && po::dict_get(buf, dict, key).is_some() {
+                let r = po::dict_get(buf, dict, key)?;
+                return Some(buf[r.0..r.1].to_vec());
+            }
+            let parent_ref = po::dict_get(buf, dict, "/Parent")?;
+            cur_obj = po::as_ref_num(buf, parent_ref)?;
+        }
+        None
+    }
+
+    fn collect_pages(&self) -> Result<Vec<u32>> {
+        let cat = self.obj_dict(self.root_num)?;
+        let pages_ref = po::dict_get(&self.view, cat, "/Pages")
+            .and_then(|r| po::as_ref_num(&self.view, r))
+            .ok_or(Error::Malformed("catalog has no /Pages"))?;
+        let mut out = Vec::new();
+        let mut visited = HashSet::new();
+        self.walk_pages(pages_ref, &mut out, &mut visited, 0)?;
+        Ok(out)
+    }
+
+    fn walk_pages(
+        &self,
+        node: u32,
+        out: &mut Vec<u32>,
+        visited: &mut HashSet<u32>,
+        depth: u32,
+    ) -> Result<()> {
+        if depth > 32 {
+            return Err(Error::Malformed("page tree too deep / cyclic"));
+        }
+        if !visited.insert(node) {
+            return Err(Error::Malformed("page tree visits a node twice"));
+        }
+        let dict = self.obj_dict(node)?;
+        let ty = po::dict_get(&self.view, dict, "/Type")
+            .map(|r| self.view[r.0..r.1].to_vec())
+            .unwrap_or_default();
+        if ty == b"/Page" {
+            out.push(node);
+            if out.len() > 1_000_000 {
+                return Err(Error::Malformed("too many pages"));
+            }
+            return Ok(());
+        }
+        if let Some(kids) = po::dict_get(&self.view, dict, "/Kids") {
+            for k in refs_in_array(&self.view, kids) {
+                self.walk_pages(k, out, visited, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    // -- object emission ---------------------------------------------------
+
+    pub(crate) fn add(&mut self, body: Vec<u8>) -> u32 {
+        let n = self.next_id;
+        self.next_id += 1;
+        self.new_objs.insert(n, body);
+        n
+    }
+
+    pub(crate) fn replace(&mut self, num: u32, body: Vec<u8>) {
+        self.new_objs.insert(num, body);
+    }
+
+    pub(crate) fn add_stream(&mut self, dict_extra: &str, data: &[u8], compress: bool) -> u32 {
+        let (payload, filter) = if compress {
+            let mut e = ZlibEncoder::new(Vec::new(), Compression::best());
+            e.write_all(data).expect("in-memory write");
+            (e.finish().expect("in-memory finish"), " /Filter /FlateDecode")
+        } else {
+            (data.to_vec(), "")
+        };
+        let head = format!("<< {dict_extra}{filter} /Length {} >>\nstream\n", payload.len());
+        let mut body = head.into_bytes();
+        body.extend_from_slice(&payload);
+        body.extend_from_slice(b"\nendstream");
+        self.add(body)
+    }
+
+    pub(crate) fn resolve_rectangle(&self, r: (usize, usize)) -> Option<[f64; 4]> {
+        self.resolve_rectangle_in(&self.view, r)
+    }
+
+    pub(crate) fn resolve_rectangle_in(&self, buf: &[u8], r: (usize, usize)) -> Option<[f64; 4]> {
+        let raw = if let Some(ref_num) = po::as_ref_num(buf, r) {
+            let (obj_start, _) = self.index.find(&self.view, ref_num)?;
+            let end = po::skip_value(&self.view, obj_start);
+            &self.view[obj_start..end]
+        } else {
+            &buf[r.0..r.1]
+        };
+
+        let s = String::from_utf8_lossy(raw);
+        let nums: Vec<f64> = s
+            .trim_matches(|c| c == '[' || c == ']')
+            .split_whitespace()
+            .filter_map(|t| t.parse::<f64>().ok())
+            .collect();
+        if nums.len() == 4 {
+            Some([nums[0], nums[1], nums[2], nums[3]])
+        } else {
+            None
+        }
+    }
+
+    /// The visible box of the page at `index`: `/CropBox` intersected with `/MediaBox`.
+    pub fn page_box_at(&self, index: usize) -> Option<[f64; 4]> {
+        self.pages.get(index).map(|n| self.page_box(*n))
+    }
+
+    /// Clockwise page `/Rotate` in degrees (`0 | 90 | 180 | 270`) at `index`.
+    pub fn page_rotate_at(&self, index: usize) -> Option<i32> {
+        self.pages.get(index).map(|n| self.page_rotate(*n))
+    }
+
+    /// Displayed `(width, height)` in points at `index` (cropped & rotated).
+    pub fn page_size_displayed_at(&self, index: usize) -> Option<(f64, f64)> {
+        let &n = self.pages.get(index)?;
+        let b = self.page_box(n);
+        let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
+        if matches!(self.page_rotate(n), 90 | 270) {
+            Some((bh, bw))
+        } else {
+            Some((bw, bh))
+        }
+    }
+
+    /// Visible box of page object `page_obj`: inherited `/CropBox` intersected with
+    /// inherited `/MediaBox`, or A4 default.
+    pub fn page_box(&self, page_obj: u32) -> [f64; 4] {
+        let norm = |b: [f64; 4]| [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])];
+        let mut media: Option<[f64; 4]> = None;
+        let mut crop: Option<[f64; 4]> = None;
+        let mut cur_obj = page_obj;
+
+        for _ in 0..32 {
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
+            if crop.is_none() {
+                crop = po::dict_get(buf, dict, "/CropBox")
+                    .and_then(|r| self.resolve_rectangle_in(buf, r))
+                    .map(norm);
+            }
+            if media.is_none() {
+                media = po::dict_get(buf, dict, "/MediaBox")
+                    .and_then(|r| self.resolve_rectangle_in(buf, r))
+                    .map(norm);
+            }
+            if media.is_some() && crop.is_some() {
+                break;
+            }
+            let Some(parent_ref) = po::dict_get(buf, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(buf, parent_ref) else { break };
+            cur_obj = parent_num;
+        }
+
+        let m = media.unwrap_or([0.0, 0.0, 595.0, 842.0]);
+        match crop {
+            Some(c) => {
+                let inter = [c[0].max(m[0]), c[1].max(m[1]), c[2].min(m[2]), c[3].min(m[3])];
+                if inter[2] > inter[0] && inter[3] > inter[1] { inter } else { m }
+            }
+            None => m,
+        }
+    }
+
+    /// Clockwise `/Rotate` in degrees (`0`, `90`, `180`, `270`), inherited from `/Parent`.
+    pub fn page_rotate(&self, page_obj: u32) -> i32 {
+        let mut cur_obj = page_obj;
+        for _ in 0..32 {
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
+            if let Some(r) = po::dict_get(buf, dict, "/Rotate") {
+                let (rbuf, resolved) = if let Some(ref_num) = po::as_ref_num(buf, r) {
+                    if let Some((start, _)) = self.index.find(&self.view, ref_num) {
+                        (&self.view[..], (start, po::skip_value(&self.view, start)))
+                    } else {
+                        (buf, r)
+                    }
+                } else {
+                    (buf, r)
+                };
+                if let Some(deg) = po::as_int(rbuf, resolved) {
+                    return match deg.rem_euclid(360) as i32 {
+                        90 => 90,
+                        180 => 180,
+                        270 => 270,
+                        _ => 0,
+                    };
+                }
+            }
+            let Some(parent_ref) = po::dict_get(buf, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(buf, parent_ref) else { break };
+            cur_obj = parent_num;
+        }
+        0
+    }
+
+    /// Box and `/Rotate` of page `index` (0-based), for coordinate mapping.
+    pub fn page_box_and_rotate_at(&self, index: usize) -> Option<([f64; 4], i32)> {
+        let obj_num = *self.pages.get(index)?;
+        Some((self.page_box(obj_num), self.page_rotate(obj_num)))
+    }
+
+    pub fn page_height(&self, page_num: u32) -> f64 {
+        let b = self.page_box(page_num);
+        (b[3] - b[1]).abs()
+    }
+
+    // -- writing generations ----------------------------------------------
+
+    /// Write `doc` into the file as a new incremental generation.
+    pub fn write_document(&mut self, document: &Document, group: usize) -> Result<()> {
+        self.write_document_inner(document, group, None, false)
+    }
+
+    /// Write `doc` into the file with optional authoritative explicit page boxes.
+    pub fn write_document_with_boxes(
+        &mut self,
+        document: &Document,
+        group: usize,
+        explicit_boxes: Option<&std::collections::HashMap<usize, [f64; 4]>>,
+    ) -> Result<()> {
+        self.write_document_inner(document, group, explicit_boxes, false)
+    }
+
+    /// Write a **flattened** (read-only) export: every annotation is still a
+    /// standards-compliant vector object, but the editable InkWell sidecar and
+    /// `/Inkw_*` catalog markers are omitted, so re-opening the file cannot
+    /// resurrect (or accidentally erase) the source ink geometry.
+    pub fn write_document_flattened(&mut self, document: &Document, group: usize) -> Result<()> {
+        self.write_document_inner(document, group, None, true)
+    }
+
+    fn write_document_inner(
+        &mut self,
+        document: &Document,
+        group: usize,
+        explicit_boxes: Option<&std::collections::HashMap<usize, [f64; 4]>>,
+        flatten: bool,
+    ) -> Result<()> {
+        let group = group.max(1);
+        let sidecar_raw = if flatten { Vec::new() } else { doc::encode_sidecar(document) };
+        let hash = Sha256::digest(&sidecar_raw);
+
+        // ---- Layer 1 + 2, per sheet ------------------------------------
+        let mut canvases: Vec<&doc::Sheet> = Vec::new();
+        for (sheet_idx, sheet) in document.sheets.iter().enumerate() {
+            let (page_num, pdf_page_idx) = match sheet.kind {
+                doc::SheetKind::BoundedPage { source_pdf_page } => {
+                    match self.pages.get(source_pdf_page) {
+                        Some(n) => (*n, source_pdf_page),
+                        None => continue,
+                    }
+                }
+                // Infinite canvases become real pages after the loop.
+                doc::SheetKind::FreeCanvas => {
+                    canvases.push(sheet);
+                    continue;
+                }
+            };
+
+            let pbox = if let Some(boxes) = explicit_boxes {
+                boxes.get(&pdf_page_idx).copied().or_else(|| boxes.get(&sheet_idx).copied()).unwrap_or_else(|| self.page_box(page_num))
+            } else {
+                self.page_box(page_num)
+            };
+            let prot = self.page_rotate(page_num);
+
+            let strokes: Vec<&Stroke> = sheet
+                .layers
+                .iter()
+                .filter(|l| l.visible)
+                .flat_map(|l| l.strokes.iter())
+                .collect();
+            let mut annots = Vec::new();
+
+            // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack)
+            for img in &sheet.images {
+                if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
+                    if let Some(a) = self.emit_image_annot(img, pbox, prot) {
+                        annots.push(a);
+                    }
+                }
+            }
+
+            // 2. User embedded images (below strokes so ink markup over figures remains visible)
+            for img in &sheet.images {
+                if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
+                    if let Some(a) = self.emit_image_annot(img, pbox, prot) {
+                        annots.push(a);
+                    }
+                }
+            }
+
+            // 3. Vector ink strokes and semantic text-markup annotations
+            //    (/Highlight markups -> freehand strokes ordered HL-before-Pen -> /Underline & /StrikeOut)
+            let mut ordered_freehand: Vec<&Stroke> = strokes
+                .iter()
+                .filter(|s| !sheet.stroke_markups.contains_key(&s.id_hex()) && s.kind == ToolKind::Highlighter)
+                .copied()
+                .collect();
+            ordered_freehand.extend(
+                strokes
+                    .iter()
+                    .filter(|s| !sheet.stroke_markups.contains_key(&s.id_hex()) && s.kind != ToolKind::Highlighter)
+                    .copied(),
+            );
+            for s in &strokes {
+                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                    if meta.kind == doc::TextMarkupKind::Highlight {
+                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
+                            annots.push(a);
+                        }
+                    }
+                }
+            }
+            for chunk in ordered_freehand.chunks(group) {
+                if let Some(a) = self.emit_group(chunk, pbox, prot) {
+                    annots.push(a);
+                }
+            }
+            for s in &strokes {
+                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                    if meta.kind != doc::TextMarkupKind::Highlight {
+                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
+                            annots.push(a);
+                        }
+                    }
+                }
+            }
+
+            // 4. Parametric shapes (Plan 095): native /Square, /Circle,
+            //    /Line, /Polygon, /PolyLine with /AP
+            for shape in &sheet.shapes {
+                if let Some(a) = self.emit_shape_annot(shape, pbox, prot) {
+                    annots.push(a);
+                }
+            }
+
+            // 5. Text objects / annotations (top layer)
+            for txt in &sheet.text_objects {
+                if !txt.text.trim().is_empty() {
+                    if let Some(a) = self.emit_text_annot(txt, pbox, prot) {
+                        annots.push(a);
+                    }
+                }
+            }
+            self.rewrite_page(page_num, &annots)?;
+        }
+
+        // Infinite canvas sheets (Plan 097): tiled into ordinary pages so
+        // every reader sees their ink.
+        self.materialise_canvases(&canvases, group)?;
+
+        // Form field values the user set (Plan 096), with fresh appearances.
+        self.write_form_values(&document.form_values);
+
+        if flatten {
+            // Read-only export: no embedded sidecar, no editable markers.
+            return Ok(());
+        }
+
+        // ---- Layer 3 ----------------------------------------------------
+        let ef = self.add_stream(
+            &format!(
+                "/Type /EmbeddedFile /Subtype /application#2Fx-inkwell \
+                 /Params << /Size {} >>",
+                sidecar_raw.len()
+            ),
+            &sidecar_raw,
+            true,
+        );
+        let fs = self.add(
+            format!(
+                "<< /Type /Filespec /F (inkwell.doc) /UF (inkwell.doc) \
+                 /Desc (Inkwell editable ink data \\(pressure, layers, samples\\)) \
+                 /AFRelationship /Supplement /EF << /F {ef} 0 R >> >>"
+            )
+            .into_bytes(),
+        );
+        let base_hash = Sha256::digest(&self.view[..self.base_len]);
+        self.rewrite_catalog(ef, fs, &hash, &base_hash)?;
+        Ok(())
+    }
+
+    /// Replace the page's `/Annots`, dropping our own from the previous
+    /// generation (and replaced imported editable annotations when set) while
+    /// preserving unrelated third-party objects (links, widgets, popups).
+    fn rewrite_page(&mut self, page_num: u32, annots: &[u32]) -> Result<()> {
+        let (pbuf, dict) = self.latest_obj_dict(page_num)?;
+        let mut kept: Vec<u32> = Vec::new();
+        if let Some(r) = po::dict_get(pbuf, dict, "/Annots") {
+            let annot_range = if let Some(ind_num) = po::as_ref_num(pbuf, r) {
+                self.index.find(&self.view, ind_num)
+            } else {
+                Some(r)
+            };
+            if let Some(ar) = annot_range {
+                let abuf = if po::as_ref_num(pbuf, r).is_some() { &self.view } else { pbuf };
+                for n in refs_in_array(abuf, ar) {
+                    let is_ours = self
+                        .obj_dict(n)
+                        .ok()
+                        .map(|d| {
+                            po::dict_get(&self.view, d, "/Inkw_Sid").is_some()
+                                || po::dict_get(&self.view, d, "/T")
+                                    .and_then(|tr| reconcile::parse_pdf_string(&self.view[tr.0..tr.1]))
+                                    .is_some_and(|t| t == "Inkwell" || t == "BezierNotes")
+                        })
+                        .unwrap_or(false);
+                    let is_replaced_foreign = self.replace_imported_ink
+                        && self
+                            .obj_dict(n)
+                            .ok()
+                            .and_then(|d| po::dict_get(&self.view, d, "/Subtype"))
+                            .is_some_and(|sub_r| is_imported_editable_subtype(&self.view[sub_r.0..sub_r.1]));
+                    if !is_ours && !is_replaced_foreign {
+                        kept.push(n);
+                    }
+                }
+            }
+        }
+        let (pbuf, dict) = self.latest_obj_dict(page_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots"]));
+        body.extend_from_slice(b"/Annots [");
+        for n in kept.iter().chain(annots.iter()) {
+            body.extend_from_slice(format!("{n} 0 R ").as_bytes());
+        }
+        body.extend_from_slice(b"] >>");
+        self.replace(page_num, body);
+        Ok(())
+    }
+
+    fn rewrite_catalog(&mut self, ef: u32, fs: u32, hash: &[u8], base_hash: &[u8]) -> Result<()> {
+        let dict = self.obj_dict(self.root_num)?;
+
+        // 1. Check if existing catalog has /Names and preserve other trees (e.g. /Dests, /JavaScript) and existing EmbeddedFiles
+        let names_section = if let Some(names_range) = po::dict_get(&self.view, dict, "/Names") {
+            let names_inner = if let Some(ind) = po::as_ref_num(&self.view, names_range) {
+                self.obj_dict(ind).ok()
+            } else {
+                po::dict_inner(&self.view, names_range.0).ok()
+            };
+            if let Some(inner) = names_inner {
+                let mut existing_pairs = Vec::new();
+                if let Some(ef_range) = po::dict_get(&self.view, inner, "/EmbeddedFiles") {
+                    existing_pairs = extract_embedded_files_names(&self.view, &self.index, ef_range);
+                }
+                existing_pairs.push(format!("(inkwell.doc) {fs} 0 R"));
+                let mut nb = po::dict_without(&self.view, inner, &["/EmbeddedFiles"]);
+                nb.extend_from_slice(
+                    format!("/EmbeddedFiles << /Names [{}] >>\n", existing_pairs.join(" ")).as_bytes(),
+                );
+                format!("/Names <<\n{}>>\n", String::from_utf8_lossy(&nb))
+            } else {
+                format!("/Names << /EmbeddedFiles << /Names [(inkwell.doc) {fs} 0 R] >> >>\n")
+            }
+        } else {
+            format!("/Names << /EmbeddedFiles << /Names [(inkwell.doc) {fs} 0 R] >> >>\n")
+        };
+
+        // 2. Check if existing catalog has /AF and preserve other attachments
+        let af_section = if let Some(af_range) = po::dict_get(&self.view, dict, "/AF") {
+            let af_inner = if let Some(ind) = po::as_ref_num(&self.view, af_range) {
+                self.index.find(&self.view, ind)
+            } else {
+                Some(af_range)
+            };
+            let mut af_refs = Vec::new();
+            if let Some(ar) = af_inner {
+                for n in refs_in_array(&self.view, ar) {
+                    // Drop earlier generations' sidecar filespecs; keeping them
+                    // would pin every old sidecar in the file forever.
+                    let ours = self
+                        .obj_dict(n)
+                        .ok()
+                        .and_then(|d| po::dict_get(&self.view, d, "/UF"))
+                        .is_some_and(|r| &self.view[r.0..r.1] == b"(inkwell.doc)");
+                    if n != fs && !ours {
+                        af_refs.push(format!("{n} 0 R"));
+                    }
+                }
+            }
+            af_refs.push(format!("{fs} 0 R"));
+            format!("/AF [{}]\n", af_refs.join(" "))
+        } else {
+            format!("/AF [{fs} 0 R]\n")
+        };
+
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(
+            &self.view,
+            dict,
+            &["/Names", "/AF", "/Inkw_Doc", "/Inkw_Ver", "/Inkw_Hash", "/Inkw_Base", "/Inkw_BaseHash"],
+        ));
+        body.extend_from_slice(names_section.as_bytes());
+        body.extend_from_slice(af_section.as_bytes());
+        body.extend_from_slice(
+            format!(
+                "/Inkw_Doc {ef} 0 R\n\
+                 /Inkw_Ver {}\n\
+                 /Inkw_Hash <{}>\n\
+                 /Inkw_Base {}\n\
+                 /Inkw_BaseHash <{}>\n>>",
+                crate::FORMAT_VERSION,
+                hex(hash),
+                self.base_len,
+                hex(base_hash)
+            )
+            .as_bytes(),
+        );
+        let n = self.root_num;
+        self.replace(n, body);
+        Ok(())
+    }
+
+    /// Serialise the appended generation. The prefix is byte-identical to the
+    /// input, always.
+    pub fn finish(self) -> Vec<u8> {
+        let mut buf = self.view;
+        buf.truncate(self.base_len); // drop materialised object-stream copies
+        if !buf.ends_with(b"\n") {
+            buf.push(b'\n');
+        }
+        let mut offsets: BTreeMap<u32, usize> = BTreeMap::new();
+        for (num, body) in &self.new_objs {
+            offsets.insert(*num, buf.len());
+            buf.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+            buf.extend_from_slice(body);
+            buf.extend_from_slice(b"\nendobj\n");
+        }
+
+        let mut trailer = format!("/Root {} 0 R /Prev {}", self.root_num, self.prev_xref).into_bytes();
+        if let Some(info) = &self.trailer_info {
+            trailer.extend_from_slice(b" /Info ");
+            trailer.extend_from_slice(info);
+        }
+        trailer.extend_from_slice(b" /ID ");
+        trailer.extend_from_slice(&update_trailer_id(self.trailer_id.as_deref()));
+
+        let xref_off = buf.len();
+        if self.xref_stream {
+            // ISO 32000-1 §7.5.8.4: an update to an xref-stream file must use
+            // an xref stream; a classic table chained after one is invalid for
+            // strict readers. The stream lists itself.
+            let xnum = self.next_id;
+            offsets.insert(xnum, xref_off);
+            let wide = offsets.values().any(|o| *o > u32::MAX as usize);
+            let mut index = String::new();
+            let mut rows = Vec::with_capacity(offsets.len() * if wide { 11 } else { 7 });
+            for (num, off) in &offsets {
+                index.push_str(&format!("{num} 1 "));
+                rows.push(1u8);
+                if wide {
+                    rows.extend_from_slice(&(*off as u64).to_be_bytes());
+                } else {
+                    rows.extend_from_slice(&(*off as u32).to_be_bytes());
+                }
+                rows.extend_from_slice(&[0, 0]);
+            }
+            let mut z = ZlibEncoder::new(Vec::new(), Compression::best());
+            z.write_all(&rows).expect("in-memory write");
+            let packed = z.finish().expect("in-memory finish");
+            let w_entry = if wide { "[1 8 2]" } else { "[1 4 2]" };
+            buf.extend_from_slice(
+                format!(
+                    "{xnum} 0 obj\n<< /Type /XRef /Size {} /W {w_entry} /Index [{}] ",
+                    xnum + 1,
+                    index.trim_end()
+                )
+                .as_bytes(),
+            );
+            buf.extend_from_slice(&trailer);
+            buf.extend_from_slice(format!(" /Filter /FlateDecode /Length {} >>\nstream\n", packed.len()).as_bytes());
+            buf.extend_from_slice(&packed);
+            buf.extend_from_slice(b"\nendstream\nendobj\n");
+        } else {
+            buf.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
+            // one subsection per object: valid, and avoids run-length bookkeeping
+            for (num, off) in &offsets {
+                buf.extend_from_slice(format!("{num} 1\n{off:010} 00000 n \n").as_bytes());
+            }
+            buf.extend_from_slice(format!("trailer\n<< /Size {} ", self.next_id).as_bytes());
+            buf.extend_from_slice(&trailer);
+            buf.extend_from_slice(b" >>\n");
+        }
+        buf.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+        buf
+    }
+}
+
+fn update_trailer_id(orig: Option<&[u8]>) -> Vec<u8> {
+    use std::time::SystemTime;
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut h1 = [0u8; 16];
+    h1[0..8].copy_from_slice(&(nanos as u64).to_le_bytes());
+    h1[8..16].copy_from_slice(&((nanos >> 64) as u64 ^ 0xa5a5_5a5a_3333_cccc_u64).to_be_bytes());
+    let id2 = hex(&h1);
+
+    if let Some(id_bytes) = orig {
+        let open = po::skip_ws(id_bytes, 0);
+        if id_bytes.get(open) == Some(&b'[') {
+            let start = po::skip_ws(id_bytes, open + 1);
+            let end = po::skip_value(id_bytes, start);
+            if end > start && end <= id_bytes.len() && id_bytes[start] != b']' {
+                let mut out = b"[ ".to_vec();
+                out.extend_from_slice(&id_bytes[start..end]);
+                out.extend_from_slice(format!(" <{id2}> ]").as_bytes());
+                return out;
+            }
+        }
+        id_bytes.to_vec()
+    } else {
+        let mut h0 = [0u8; 16];
+        h0[0..8].copy_from_slice(&(!nanos as u64).to_be_bytes());
+        h0[8..16].copy_from_slice(&((nanos >> 64) as u64 ^ 0x5a5a_a5a5_cccc_3333_u64).to_le_bytes());
+        format!("[ <{}> <{}> ]", hex(&h0), id2).into_bytes()
+    }
+}
+
+/// The bytes the next BezierNotes generation should be appended to.
+pub fn writable_base(bytes: &[u8]) -> &[u8] {
+    rebase_len(bytes).map_or(bytes, |n| &bytes[..n])
+}
+
+/// SHA-256 of the file's original bytes (`writable_base`): what base page ids
+/// are derived from (`Document::assign_base_page_ids`), so every device that
+/// opens the same file, saved by us or not, gives its pages the same ids.
+pub fn base_fingerprint(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(writable_base(bytes)).into()
+}
+
+fn rebase_len(bytes: &[u8]) -> Option<usize> {
+    ::memchr::memmem::find(bytes, b"/Inkw_Base ")?;
+    let mut view = bytes.to_vec();
+    let index = ObjIndex::build(&mut view).ok()?;
+    let d = &view[..];
+    let (bs, _) = index.find(d, index.trailer.root?)?;
+    let cat = po::dict_inner(d, bs).ok()?;
+    let len = usize::try_from(po::as_int(d, po::dict_get(d, cat, "/Inkw_Base")?)?).ok()?;
+    let want = po::dict_get(d, cat, "/Inkw_BaseHash")
+        .map(|r| String::from_utf8_lossy(&d[r.0..r.1]).trim().trim_matches(['<', '>']).to_ascii_lowercase())?;
+    if len == 0 || len >= bytes.len() {
+        return None;
+    }
+    let base = &bytes[..len];
+    if hex(&Sha256::digest(base)) != want {
+        return None;
+    }
+    let base_xref = po::last_startxref(base).ok()?;
+    (index.last_xref >= len && index.last_prev == Some(base_xref)).then_some(len)
+}
+
+/// Decode one stream object's data, honouring `/Filter /FlateDecode`.
+pub fn read_stream(d: &[u8], num: u32) -> Result<Vec<u8>> {
+    let mut view = d.to_vec();
+    let index = ObjIndex::build(&mut view)?;
+    read_stream_in(&view, &index, num)
+}
+
+pub(crate) fn read_stream_in(d: &[u8], index: &ObjIndex, num: u32) -> Result<Vec<u8>> {
+    let (bs, be) = index.find(d, num).ok_or(Error::MissingObject(num))?;
+    let dict = po::dict_inner(d, bs)?;
+    let sk = po::find(&d[bs..be], b"stream", 0)
+        .map(|p| bs + p)
+        .ok_or(Error::Malformed("object is not a stream"))?;
+    let mut ds = sk + 6;
+    if d.get(ds) == Some(&b'\r') {
+        ds += 1;
+    }
+    if d.get(ds) == Some(&b'\n') {
+        ds += 1;
+    }
+    let len_raw = po::dict_get(d, dict, "/Length")
+        .and_then(|r| {
+            if let Some(n) = po::as_int(d, r) {
+                Some(n)
+            } else if let Some(ind) = po::as_ref_num(d, r) {
+                let (ind_bs, ind_be) = index.find(d, ind)?;
+                po::as_int(d, (ind_bs, ind_be))
+            } else {
+                None
+            }
+        })
+        .ok_or(Error::Malformed("stream has no /Length"))?;
+    let len = crate::xref::file_usize(len_raw, d.len())
+        .ok_or(Error::Malformed("stream /Length is negative or larger than the file"))?;
+    let de = ds.checked_add(len).map_or(d.len(), |e| e.min(d.len()));
+    if ds > de {
+        return Err(Error::Malformed("stream data starts past the end of the file"));
+    }
+    let raw = &d[ds..de];
+
+    let flate = po::dict_get(d, dict, "/Filter")
+        .map(|r| po::find(&d[r.0..r.1], b"FlateDecode", 0).is_some())
+        .unwrap_or(false);
+    if !flate {
+        return Ok(raw.to_vec());
+    }
+    crate::xref::inflate_capped(raw, crate::xref::MAX_SIDECAR_BYTES)
+}
+
+// ---------------------------------------------------------------------------
+// crash recovery & helpers
+// ---------------------------------------------------------------------------
+
+/// Truncate a torn file back to its last complete generation.
+pub fn recover_truncated(data: &[u8]) -> Option<&[u8]> {
+    let p = po::rfind(data, b"%%EOF")?;
+    let mut j = p + 5;
+    while j < data.len() && (data[j] == b'\r' || data[j] == b'\n') {
+        j += 1;
+    }
+    Some(&data[..j])
+}
+
+pub(crate) fn fmt_coord(v: f64) -> String {
+    let rounded = (v * 100.0).round() / 100.0;
+    if (rounded - rounded.round()).abs() < 1e-4 {
+        format!("{}", rounded.round() as i64)
+    } else {
+        let s = format!("{:.2}", rounded);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+pub(crate) fn fmt_rect(b: &[f64; 4]) -> String {
+    format!("{} {} {} {}", fmt_coord(b[0]), fmt_coord(b[1]), fmt_coord(b[2]), fmt_coord(b[3]))
+}
+
+pub(crate) fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Collect `N 0 R` object numbers appearing in an array value range.
+pub(crate) fn refs_in_array(d: &[u8], range: (usize, usize)) -> Vec<u32> {
+    let s = String::from_utf8_lossy(&d[range.0..range.1]);
+    let toks: Vec<&str> = s
+        .trim_matches(|c| c == '[' || c == ']')
+        .split_whitespace()
+        .collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 2 < toks.len() + 1 {
+        if i + 2 < toks.len() + 1 && toks.get(i + 2) == Some(&"R") {
+            if let Ok(n) = toks[i].parse::<u32>() {
+                out.push(n);
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn extract_embedded_files_names(d: &[u8], index: &ObjIndex, ef_range: (usize, usize)) -> Vec<String> {
+    let ef_inner = if let Some(ind) = po::as_ref_num(d, ef_range) {
+        if let Some(obj) = index.find(d, ind) {
+            po::dict_inner(d, obj.0).ok()
+        } else {
+            None
+        }
+    } else {
+        po::dict_inner(d, ef_range.0).ok()
+    };
+    let mut pairs = Vec::new();
+    if let Some(inner) = ef_inner {
+        if let Some(names_arr_range) = po::dict_get(d, inner, "/Names") {
+            let arr_range = if let Some(ind) = po::as_ref_num(d, names_arr_range) {
+                if let Some(obj) = index.find(d, ind) {
+                    obj
+                } else {
+                    names_arr_range
+                }
+            } else {
+                names_arr_range
+            };
+            let slice = &d[arr_range.0..arr_range.1];
+            let open_idx = slice.iter().position(|&b| b == b'[');
+            let close_idx = slice.iter().rposition(|&b| b == b']');
+            if let (Some(open), Some(close)) = (open_idx, close_idx) {
+                let start = arr_range.0 + open + 1;
+                let end = arr_range.0 + close;
+                let mut cur = start;
+                while cur < end {
+                    cur = po::skip_ws(d, cur);
+                    if cur >= end {
+                        break;
+                    }
+                    let key_start = cur;
+                    let key_end = po::skip_value(d, cur);
+                    if key_end <= key_start || key_end > end {
+                        break;
+                    }
+                    cur = po::skip_ws(d, key_end);
+                    if cur >= end {
+                        break;
+                    }
+                    let val_start = cur;
+                    let val_end = po::skip_value(d, cur);
+                    if val_end <= val_start || val_end > end {
+                        break;
+                    }
+                    let key_bytes = &d[key_start..key_end];
+                    let is_inkwell = key_bytes == b"(inkwell.doc)"
+                        || key_bytes.eq_ignore_ascii_case(b"<696e6b77656c6c2e646f63>");
+                    if !is_inkwell {
+                        let pair_str = format!(
+                            "{} {}",
+                            String::from_utf8_lossy(key_bytes),
+                            String::from_utf8_lossy(&d[val_start..val_end])
+                        );
+                        pairs.push(pair_str);
+                    }
+                    cur = val_end;
+                }
+            }
+        }
+    }
+    pairs
+}

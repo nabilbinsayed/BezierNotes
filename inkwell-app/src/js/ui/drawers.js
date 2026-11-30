@@ -70,6 +70,7 @@ export function updateHardwareDiagnosticsUI(diag) {
       pressureSource: $('diagPressureSource'),
       activeDevice: $('diagActiveDevice'),
       livePressure: $('diagLivePressure'),
+      tilt: $('stylusTiltReadout'),
     };
   }
 
@@ -96,6 +97,11 @@ export function updateHardwareDiagnosticsUI(diag) {
   }
   if (_diagElements.livePressure && diag.pressure != null) {
     _diagElements.livePressure.textContent = Number(diag.pressure).toFixed(2);
+  }
+  if (_diagElements.tilt) {
+    const tx = Math.round(Number(diag.tiltX ?? state.stylusTiltX ?? 0) || 0);
+    const ty = Math.round(Number(diag.tiltY ?? state.stylusTiltY ?? 0) || 0);
+    _diagElements.tilt.textContent = `${tx}°, ${ty}°`;
   }
 }
 

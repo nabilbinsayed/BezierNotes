@@ -94,6 +94,7 @@ fn search_page_text(
 
 fn search_pdf_blocking(
     state: &AppState,
+    sess: &DocSession,
     query: String,
     case_sensitive: bool,
     whole_word: bool,
@@ -103,14 +104,14 @@ fn search_pdf_blocking(
         return Ok(Vec::new());
     }
 
-    let bytes = state
+    let bytes = sess
         .pdf_bytes
         .lock()
         .map_err(|e| format!("Lock error: {e}"))?
         .clone()
         .ok_or("No PDF loaded")?;
 
-    let known_pages = state
+    let known_pages = sess
         .page_dimensions
         .lock()
         .ok()
@@ -119,12 +120,12 @@ fn search_pdf_blocking(
 
     // Check if all pages already exist in cache before touching PDFium.
     let all_cached = known_pages > 0
-        && (0..known_pages).all(|i| cached_page_text(state, i as u32).is_some());
+        && (0..known_pages).all(|i| cached_page_text(sess, i as u32).is_some());
 
     if all_cached {
         let mut results = Vec::new();
         for i in 0..known_pages {
-            if let Some(data) = cached_page_text(state, i as u32) {
+            if let Some(data) = cached_page_text(sess, i as u32) {
                 if let Some((snippet, match_count)) =
                     search_page_text(&data.text, query_trimmed, case_sensitive, whole_word)
                 {
@@ -141,7 +142,7 @@ fn search_pdf_blocking(
 
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
-    let doc = load_pdfium_doc(pdfium, &bytes, state)
+    let doc = load_pdfium_doc(pdfium, &bytes, sess)
         .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
     let mut results = Vec::new();
@@ -151,11 +152,11 @@ fn search_pdf_blocking(
         let page_index = i as u32;
         // Reuse the memoized page text model: a full-document search must not
         // re-parse every page through PDFium on each keystroke.
-        let data = match cached_page_text(state, page_index) {
+        let data = match cached_page_text(sess, page_index) {
             Some(cached) => cached,
             None => {
                 let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index);
-                store_page_text(state, page_index, extracted)
+                store_page_text(sess, page_index, extracted)
             }
         };
         if let Some((snippet, match_count)) =
@@ -177,6 +178,7 @@ pub async fn search_pdf(
     query: String,
     case_sensitive: Option<bool>,
     whole_word: Option<bool>,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<Vec<SearchResultItem>, String> {
     if query.trim().is_empty() {
@@ -187,7 +189,8 @@ pub async fn search_pdf(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        search_pdf_blocking(&state, query, cs, ww)
+        let sess = state.session(doc_id.as_deref());
+        search_pdf_blocking(&state, &sess, query, cs, ww)
     })
     .await
     .map_err(|e| format!("Search task failed: {e}"))?
@@ -196,16 +199,18 @@ pub async fn search_pdf(
 #[tauri::command]
 pub async fn get_page_text_spans(
     page_index: usize,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<Vec<inkwell_pdf::TextSpan>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        if let Some(cached) = cached_page_text(state.inner(), page_index as u32) {
+        let sess = state.session(doc_id.as_deref());
+        if let Some(cached) = cached_page_text(&sess, page_index as u32) {
             return Ok(cached.spans.clone());
         }
 
-        let bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+        let bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
         let Some(bytes) = bytes_opt else {
             return Ok(Vec::new());
         };
@@ -213,12 +218,12 @@ pub async fn get_page_text_spans(
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
-        let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
+        let doc = load_pdfium_doc(pdfium, &bytes, &sess)
             .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
         let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32);
         let spans = data.spans.clone();
-        store_page_text(state.inner(), page_index as u32, data);
+        store_page_text(&sess, page_index as u32, data);
         Ok(spans)
     })
     .await
@@ -228,16 +233,18 @@ pub async fn get_page_text_spans(
 #[tauri::command]
 pub async fn get_page_text_data(
     page_index: usize,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<inkwell_pdf::PageTextData, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        if let Some(cached) = cached_page_text(state.inner(), page_index as u32) {
+        let sess = state.session(doc_id.as_deref());
+        if let Some(cached) = cached_page_text(&sess, page_index as u32) {
             return Ok((*cached).clone());
         }
 
-        let bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+        let bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
         let Some(bytes) = bytes_opt else {
             return Ok(inkwell_pdf::PageTextData {
                 page_index,
@@ -251,29 +258,33 @@ pub async fn get_page_text_data(
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
-        let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
+        let doc = load_pdfium_doc(pdfium, &bytes, &sess)
             .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
         let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32);
-        Ok((*store_page_text(state.inner(), page_index as u32, data)).clone())
+        Ok((*store_page_text(&sess, page_index as u32, data)).clone())
     })
     .await
     .map_err(|e| format!("Text data task failed: {e}"))?
 }
 
 #[tauri::command]
-pub async fn get_pdf_outline(app: tauri::AppHandle) -> Result<Vec<inkwell_pdf::TocItem>, String> {
+pub async fn get_pdf_outline(
+    doc_id: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<inkwell_pdf::TocItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let bytes = lock_or_recover(&state.pdf_bytes, "pdf_bytes")
+        let sess = state.session(doc_id.as_deref());
+        let bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
             .clone()
             .ok_or("No PDF loaded")?;
 
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
-        let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
+        let doc = load_pdfium_doc(pdfium, &bytes, &sess)
             .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
         Ok(inkwell_pdf::extract_outline(&doc))
@@ -285,12 +296,14 @@ pub async fn get_pdf_outline(app: tauri::AppHandle) -> Result<Vec<inkwell_pdf::T
 #[tauri::command]
 pub async fn get_page_links(
     page_index: usize,
+    doc_id: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<Vec<inkwell_pdf::PdfLinkItem>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let bytes_opt = lock_or_recover(&state.pdf_bytes, "pdf_bytes").clone();
+        let sess = state.session(doc_id.as_deref());
+        let bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
         let Some(bytes) = bytes_opt else {
             return Ok(Vec::new());
         };
@@ -302,7 +315,7 @@ pub async fn get_page_links(
 
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
-        let doc = load_pdfium_doc(pdfium, &bytes, state.inner())
+        let doc = load_pdfium_doc(pdfium, &bytes, &sess)
             .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
         Ok(inkwell_pdf::extract_page_links(&doc, page_index as u32, page_box, rotate))

@@ -91,10 +91,15 @@ export function quantizeTilePx(zoom, dpr) {
   return 2048;
 }
 
-export function findCachedTileFallback(sheetIdx, tr) {
+function tileCacheKey(docId, page, rect, px) {
+  const prefix = docId || 'active';
+  return `${prefix}:${page}:${rect.join(',')}:${px}`;
+}
+
+export function findCachedTileFallback(sheetIdx, tr, docId = null) {
   const lodSteps = [512, 768, 256, 1024, 1536, 2048];
   for (const altPx of lodSteps) {
-    const altKey = `${sheetIdx}:${tr.join(',')}:${altPx}`;
+    const altKey = tileCacheKey(docId, sheetIdx, tr, altPx);
     if (tileCache.has(altKey)) {
       return tileCache.get(altKey);
     }
@@ -102,8 +107,8 @@ export function findCachedTileFallback(sheetIdx, tr) {
   return null;
 }
 
-function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries) {
-  const key = `${page}:${rect.join(',')}:${px}`;
+function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, docId = null) {
+  const key = tileCacheKey(docId, page, rect, px);
   if (cacheMap.has(key)) {
     const val = cacheMap.get(key);
     cacheMap.delete(key);
@@ -115,7 +120,7 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries) {
   const generation = _cacheGeneration;
   const task = (async () => {
     try {
-      const raw = await ipc.fetchTile(page, rect, px);
+      const raw = await ipc.fetchTile(page, rect, px, docId);
       if (!raw || generation !== _cacheGeneration) return null;
 
       const rw = Math.max(1.0, rect[2] - rect[0]);
@@ -183,12 +188,12 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries) {
   return task;
 }
 
-export async function fetchTile(page, rect, px) {
-  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX);
+export async function fetchTile(page, rect, px, docId = null) {
+  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX, docId);
 }
 
-export async function fetchThumbnailTile(page, pw, ph, px) {
-  return fetchCachedTileInto(page, [0, 0, pw, ph], px, thumbCache, thumbPending, THUMB_CACHE_MAX);
+export async function fetchThumbnailTile(page, pw, ph, px, docId = null) {
+  return fetchCachedTileInto(page, [0, 0, pw, ph], px, thumbCache, thumbPending, THUMB_CACHE_MAX, docId);
 }
 
 /**
@@ -239,7 +244,7 @@ export function drawTileData(ctx, data, tr, pl, pane, pi, viewport, dpr, clipPan
  * into `missingOut` for a background fetch. Returns immediately: no IPC, no
  * awaiting, so a pan/scroll frame can never be stalled by PDFium.
  */
-export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, clipPaneFn, isCurrentEpoch = () => true, missingOut = null) {
+export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, clipPaneFn, isCurrentEpoch = () => true, missingOut = null, docId = null) {
   if (!ctx || !viewport || !pl || !pi) return;
   // dark paper and canvas pages (Plan 097) have no PDF page to render
   if (pi.template === 'dark' || pi.canvas) return;
@@ -279,7 +284,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     ];
     if (tr[2] <= tr[0] || tr[3] <= tr[1]) continue;
 
-    const trKey = `${pl.sheet}:${tr.join(',')}:${px}`;
+    const trKey = tileCacheKey(docId, pl.sheet, tr, px);
     const cached = tileCache.get(trKey);
     if (cached) {
       // Refresh LRU recency without re-inserting the key.
@@ -289,10 +294,10 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
       continue;
     }
 
-    const fallback = findCachedTileFallback(pl.sheet, tr);
+    const fallback = findCachedTileFallback(pl.sheet, tr, docId);
     if (fallback && isCurrentEpoch()) blitTileBitmap(ctx, fallback, tr, pl, pane, viewport);
 
-    if (missingOut) missingOut.push({ sheet: pl.sheet, rect: tr, px, drewFallback: !!fallback });
+    if (missingOut) missingOut.push({ sheet: pl.sheet, rect: tr, px, docId, drewFallback: !!fallback });
   }
 
   ctx.restore();
@@ -307,10 +312,10 @@ export function fetchMissingTiles(missing, onTileReady) {
   if (!missing || !missing.length) return;
   const seen = new Set();
   for (const m of missing) {
-    const key = `${m.sheet}:${m.rect.join(',')}:${m.px}`;
+    const key = tileCacheKey(m.docId, m.sheet, m.rect, m.px);
     if (seen.has(key) || tileCache.has(key)) continue;
     seen.add(key);
-    fetchTile(m.sheet, m.rect, m.px).then(result => {
+    fetchTile(m.sheet, m.rect, m.px, m.docId).then(result => {
       if (result && result.data && typeof onTileReady === 'function') onTileReady(result);
     });
   }
