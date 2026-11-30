@@ -1,0 +1,207 @@
+/**
+ * dev/qa-bridge.js — Dynamically loaded live QA / MCP bridge adapter.
+ *
+ * Loaded on demand only when a build with `--features qa-bridge` receives
+ * an external QA socket request. Normal runs never load this file.
+ */
+
+function tauriInvoke(cmd, args) {
+  const inv =
+    (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
+    (window.__TAURI__ && window.__TAURI__.invoke);
+  if (!inv) throw new Error('Tauri invoke unavailable');
+  return inv(cmd, args);
+}
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+
+function activeStrokes() {
+  return (window.state && window.state.strokes ? window.state.strokes : []).filter(s => s && !s.deleted);
+}
+
+function getStatePayload() {
+  const st = window.state;
+  const vp = typeof window.getViewport === 'function' ? window.getViewport() : null;
+  const logs = window.__bezierQaLogs || [];
+  if (!st || !window.commands || !vp) {
+    return { ready: false, errorCount: logs.length };
+  }
+  const active = activeStrokes();
+  const sheets = Object.keys(st.sheetLayers || {}).length;
+  return {
+    ready: true,
+    docPath: st.currentDocPath || null,
+    docTitle: st.currentDocTitle || null,
+    isWelcomeMode: !!st.isWelcomeMode,
+    isDirty: !!st.isDirty,
+    pageCount: (st.pageInfos || []).length,
+    leftSheet: st.leftSheet || 0,
+    rightSheet: st.rightSheet || 0,
+    splitMode: !!st.splitMode,
+    zoom: vp.splitMode && vp.activePane === 'right' ? vp.rightZoom : vp.zoom,
+    activeTool: st.activeTool || null,
+    activeLayerIndex: st.activeLayerIndex || 0,
+    layerSheetsConfigured: sheets,
+    layers: st.sheetLayers || {},
+    strokeCount: active.filter(s => !s.shape).length,
+    shapeCount: active.filter(s => !!s.shape).length,
+    imageCount: (st.images || []).filter(i => i && !i.deleted).length,
+    textCount: (st.textObjects || []).filter(t => t && !t.deleted).length,
+    errorCount: logs.filter(l => l.level === '[FATAL]' || l.level === '[ERROR]' || l.level === '[REJECTION]').length,
+    warnCount: logs.filter(l => l.level === '[WARN]').length,
+  };
+}
+
+async function dispatchQaMethod(method, params = {}) {
+  switch (method) {
+    case 'get_state':
+      return getStatePayload();
+
+    case 'list_commands': {
+      const reg = window.commands && window.commands.commands;
+      if (!reg) return [];
+      return Array.from(reg.values()).map(c => ({
+        id: c.id,
+        title: c.title,
+        category: c.category || '',
+        shortcut: c.shortcut || null,
+      }));
+    }
+
+    case 'execute_command': {
+      const id = String(params.id || '');
+      if (!id) throw new Error('execute_command requires params.id');
+      if (!window.commands) throw new Error('CommandRegistry not initialized');
+      const result = await window.commands.execute(id);
+      await nextFrame();
+      return { executed: id, result: result === undefined ? null : result };
+    }
+
+    case 'open_pdf': {
+      const path = String(params.path || '');
+      if (!path) throw new Error('open_pdf requires params.path');
+      const { openPdfWithPasswordFlow } = await import('../app/document-loading.js');
+      const opened = await openPdfWithPasswordFlow(path, null, {
+        skipDirtyCheck: params.skip_dirty_check !== false,
+      });
+      await nextFrame();
+      await new Promise(r => setTimeout(r, 80));
+      return {
+        opened: !!opened,
+        pageCount: (window.state?.pageInfos || []).length,
+        docPath: window.state?.currentDocPath || null,
+        docTitle: window.state?.currentDocTitle || null,
+      };
+    }
+
+    case 'save_pdf': {
+      const outPath = params.out_path ? String(params.out_path) : (window.state?.currentDocPath || null);
+      if (!outPath) throw new Error('No open file path and no out_path provided');
+      const ipc = await import('../core/ipc.js');
+      const st = window.state;
+      const savedPath = await ipc.savePdf(outPath, st.strokes, st.images, st.textObjects);
+      return { savedPath };
+    }
+
+    case 'replay_stroke': {
+      const points = Array.isArray(params.points) ? params.points : null;
+      const strokes = Array.isArray(params.strokes)
+        ? params.strokes
+        : (points ? [{ samples: points }] : null);
+      if (!strokes || !strokes.length) {
+        throw new Error('replay_stroke requires params.points or params.strokes');
+      }
+      if (params.tool && window.toolManager) {
+        window.toolManager.setTool(String(params.tool), { isUserSwitch: true });
+      }
+      if (typeof window.__bezierReplay !== 'function') {
+        throw new Error('window.__bezierReplay unavailable');
+      }
+      const stats = await window.__bezierReplay({ strokes }, {
+        speed: Number(params.speed) || 2,
+      });
+      await nextFrame();
+      return { stats, strokeCount: activeStrokes().length };
+    }
+
+    case 'dom_action': {
+      const action = String(params.action || 'query');
+      const selector = String(params.selector || '');
+      if (!selector) throw new Error('dom_action requires params.selector');
+      const el = document.querySelector(selector);
+      if (!el) {
+        if (action === 'click') throw new Error(`Element not found: ${selector}`);
+        return { exists: false };
+      }
+      if (action === 'click') {
+        el.click();
+        await nextFrame();
+        return { clicked: true, tag: el.tagName.toLowerCase(), id: el.id || null };
+      }
+      const rect = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        exists: true,
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        visible: cs.display !== 'none' && cs.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+        text: (el.textContent || '').trim().slice(0, 500),
+        classes: Array.from(el.classList || []),
+        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      };
+    }
+
+    case 'capture_stage': {
+      if (window.compositor && typeof window.compositor.redrawAll === 'function') {
+        window.compositor.redrawAll();
+      }
+      await nextFrame();
+      const tilesEl = document.getElementById('tiles');
+      const dryEl = document.getElementById('dry');
+      const wetEl = document.getElementById('wet');
+      const base = tilesEl || dryEl || wetEl;
+      if (!base || !base.width || !base.height) {
+        throw new Error('Stage canvases are not initialized or have zero size');
+      }
+      const out = document.createElement('canvas');
+      out.width = base.width;
+      out.height = base.height;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      for (const layerEl of [tilesEl, dryEl, wetEl]) {
+        if (layerEl && layerEl.width > 0 && layerEl.height > 0) {
+          ctx.drawImage(layerEl, 0, 0, out.width, out.height);
+        }
+      }
+      const dataUrl = out.toDataURL('image/png');
+      const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      return { width: out.width, height: out.height, png_base64: b64 };
+    }
+
+    case 'get_logs': {
+      const limit = Math.max(1, Math.min(200, Number(params.limit) || 50));
+      const logs = window.__bezierQaLogs || [];
+      return { logs: logs.slice(-limit), total: logs.length };
+    }
+
+    case 'quit':
+      setTimeout(() => {
+        tauriInvoke('force_close_window', {}).catch(() => {});
+      }, 20);
+      return { quitting: true };
+
+    default:
+      throw new Error(`Unknown QA bridge method: ${method}`);
+  }
+}
+
+export async function handleQaRequest(reqId, method, params = {}) {
+  try {
+    const result = await dispatchQaMethod(method, params);
+    await tauriInvoke('qa_bridge_reply', { id: reqId, ok: true, payload: result ?? null });
+  } catch (err) {
+    const message = err && err.stack ? err.stack : String(err);
+    await tauriInvoke('qa_bridge_reply', { id: reqId, ok: false, payload: { error: message } });
+  }
+}

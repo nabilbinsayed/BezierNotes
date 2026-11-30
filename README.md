@@ -1,278 +1,321 @@
-# BezierNotes — PDF-First Digital Notebook & Vector Annotator
+# BezierNotes
 
 <div align="center">
 
-![Inkwell Banner](inkwell-m0/screenshot2.png)
+![BezierNotes Workspace](inkwell-m0/screenshot2.png)
 
+[![Version](https://img.shields.io/badge/Version-0.4.0--beta-2563eb?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri-v2.0-24C8D8?style=flat-square&logo=tauri)](https://tauri.app/)
+[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri)](https://tauri.app/)
 [![PDFium](https://img.shields.io/badge/PDFium-Native_Vector-red?style=flat-square)](https://pdfium.googlesource.com/pdfium/)
+[![Platforms](https://img.shields.io/badge/Releases-Windows%20%7C%20Linux-475569?style=flat-square)](#downloads--releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#)
 
 <p align="center">
-  <strong>A high-performance, ultra-low latency digital handwriting notebook and PDF annotator built on the "File over App" philosophy. Engineered for tablet digitizers and high-refresh touchscreens.</strong>
+  <strong>A PDF-first digital notebook and vector ink annotator built on the "File over App" philosophy.</strong><br/>
+  Engineered for pen tablets, touchscreens, and local-first study workflows — with zero proprietary formats and zero cloud lock-in.
 </p>
 
 </div>
 
 ---
 
-## 💡 The Philosophy: "File Over App"
+## Why BezierNotes
 
-Modern note-taking software suffers from a fundamental flaw: **vendor lock-in and container fragility**. 
-- Traditional note apps trap your handwritten notes inside proprietary databases, closed cloud silos, or application-specific sidecar files (`.xopp`, `.rnote`, `.one`) that reference PDFs by local file paths—breaking when files are moved, renamed, or synced.
-- Other tools rasterize vector PDFs into lossy, low-resolution bitmaps upon import, destroying text sharpness when you zoom in.
-- Mainstream PDF annotators frequently paywall basic pressure sensitivity, stroke smoothing, and tablet ergonomics.
+Most note-taking and PDF annotation tools force a bad trade-off:
 
-BezierNotes is built on the **"File over App"** philosophy articulated by Steph Ango (*Kepano*, CEO of Obsidian): **your files belong to you, and the format must outlive the software.**
+- **Container lock-in and fragile sidecars:** Notes get trapped in proprietary databases, paid cloud silos, or sidecar files (`.xopp`, `.rnote`, `.one`) that break the moment you move, rename, or sync a PDF.
+- **Destructive import:** Many apps rasterize vector PDFs into bitmaps on import, ruining text sharpness when zoomed in.
+- **Poor pen-tablet ergonomics:** Indirect screenless tablets (Huion, Wacom) and desktop study workflows (reading a textbook while taking handwritten notes, inserting blank pages mid-lecture) are treated as an afterthought.
+- **Sync fragility:** Editing a notebook on two devices in Drive, OneDrive, Dropbox, or Syncthing silently overwrites work or leaves unmergeable conflict copies.
 
-> ### The BezierNotes Contract
-> 1. **The single source of truth is always a valid, standard PDF (ISO 32000).** No proprietary formats or binary database silos.
-> 2. **Never rasterize at import.** Vector documents remain 100% vector, rendered on demand per zoom level.
-> 3. **Universal interoperability.** Ink layers are saved as native vector geometry. Notes created in BezierNotes open crisply in Adobe Acrobat, Apple Books, Google Chrome, Microsoft Edge, and mobile PDF readers.
-> 4. **Frictionless local-first sync.** Store your documents directly in Google Drive, OneDrive, Nextcloud, or Syncthing. No forced proprietary cloud accounts, no sync subscriptions.
+BezierNotes is built around three core commitments:
+
+### 1. File Over App — Standard PDFs Only
+Inspired by Steph Ango's *"File over App"* principle, your files belong to you and must outlive the software that created them.
+- **Single source of truth:** Every notebook and annotated document is a valid, standard ISO 32000 PDF. No proprietary containers, ever.
+- **Never rasterize at import:** Base PDFs stay 100% vector and are rendered on demand per zoom level.
+- **Append-only incremental saves:** Original PDF bytes are preserved untouched (even across native page insertions, deletions, rotations, and reorders). You can also recover the clean unannotated source at any time with **Export Original**.
+- **Universal interoperability and graceful fallback:** Ink opens crisply in Adobe Acrobat, Chrome, Edge, Preview, Okular, and mobile readers. If another tool strips BezierNotes' private sidecar, BezierNotes reconstructs editable strokes from the standard `/InkList` annotations rather than failing.
+
+### 2. Built for Real Study and Pen-Tablet Workflows
+- **Screenless tablet and touchscreen ready:** Built with indirect pen tablets (like the Huion H640P and Wacom tablets) as first-class hardware — including normalized **pane-locked tablet area mapping**, per-user **pressure sensitivity gamma curves**, native Linux `evdev` stylus input (with touchpad rejection), palm rejection, and pinch-to-zoom.
+- **Side-by-side study workspace:** Dual-pane split view (`Ctrl+\`) lets you read a textbook or slides in one pane while taking handwritten notes in the other, each with independent pan and zoom.
+- **Mid-lecture flexibility:** Insert blank, lined, or grid pages directly into any PDF, rotate or reorder pages incrementally, or drop in an **infinite canvas sheet** that materialises cleanly into standard PDF pages on save.
+
+### 3. Local-First and Conflict-Resilient Sync
+- **Use any folder sync you already trust:** Keep your PDFs in Google Drive, OneDrive, Dropbox, Nextcloud, or Syncthing — no accounts, no sync subscriptions.
+- **Crash-safe local WAL:** Every stroke, note, image, and page edit is committed to a per-user Write-Ahead Log stored outside your sync folders (`$XDG_STATE_HOME` on Linux, `%LOCALAPPDATA%\BezierNotes\wal` on Windows), preventing cloud sync thrashing while recovering unsaved work after a crash.
+- **Automatic CRDT conflict-copy merge:** Every saved object carries a Lamport clock, device ID, and deletion tombstones (Sidecar v2). When cloud sync forks a notebook edited on two machines, BezierNotes detects the conflict copy, merges both sides in one undoable step (keeping ink, notes, images, and bookmarks from both while honouring deletions), and handles on-disk changes under an open session without forcing you to discard work.
 
 ---
 
-## 🏛️ The Three-Layer PDF Architecture
+## How It Works: The Three-Layer PDF Architecture
 
-To achieve universal compatibility without sacrificing lossless digital editing, BezierNotes writes three distinct layers simultaneously into every saved PDF:
+To deliver universal PDF compatibility without giving up lossless re-editing, every saved file carries three synchronized layers inside a single standard PDF:
 
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         STANDARD ISO 32000 PDF                          │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Layer 1: Visual (Universal)                                             │
+│   • Variable-width pressure strokes written as filled vector ribbon     │
+│     outlines (C¹ cubic Bézier curves + non-zero winding 'f' operator).  │
+│   • Sharp at 6400% zoom; zero pixelation; prints natively everywhere.   │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Layer 2: Semantic (Interoperable)                                       │
+│   • Standard PDF /Annot objects (/Subtype /Ink, /Square, /Circle,       │
+│     /Line, /Polygon, /PolyLine, /FreeText, /Highlight, etc.).           │
+│   • Carries /AP appearance streams and /InkList centrelines so other    │
+│     readers can view, search, and delete annotations—and BezierNotes    │
+│     can recover editable ink even if Layer 3 is stripped.               │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Layer 3: Private Sidecar (Lossless Re-editing & Merge)                  │
+│   • Raw (x, y, pressure, t) samples, user layers, infinite-canvas       │
+│     coordinates, and Sidecar v2 CRDT clocks/tombstones.                 │
+│   • Quantised delta + zstd-compressed CBOR stored in /EmbeddedFiles     │
+│     with a /Inkw_Doc catalog fast-path pointer.                         │
+│   • Version-gated: older builds open newer sidecars read-only rather    │
+│     than silently overwriting unknown data.                             │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        STANDARD ISO 32000 PDF                          │
-├────────────────────────────────────────────────────────────────────────┤
-│ Layer 1: Visual (Universal)                                            │
-│   • Variable-width pressure strokes saved as filled vector ribbon      │
-│     outlines (Bézier curves + non-zero winding 'f' operator).          │
-│   • Crisp at 6400% zoom; zero pixelation; prints natively everywhere.  │
-├────────────────────────────────────────────────────────────────────────┤
-│ Layer 2: Semantic (Interoperability)                                   │
-│   • Registered as standard PDF /Annot objects (/Subtype /Ink).        │
-│   • Carries /AP appearance streams and centreline coordinates.         │
-│   • Recognised and deletable in Acrobat, Okular, and Xodo.             │
-├────────────────────────────────────────────────────────────────────────┤
-│ Layer 3: Private Sidecar (Lossless Re-editing)                         │
-│   • Raw high-frequency sample stream (x, y, pressure, timestamps).     │
-│   • Varint-delta compressed and embedded inside an /EmbeddedFiles      │
-│     stream under private /Inkw_* catalog keys.                         │
-│   • Enables lossless stroke re-editing and manipulation in BezierNotes.│
-└────────────────────────────────────────────────────────────────────────┘
-```
+
+For the full format specification, degradation contract, and save mechanics, see [SPEC.md](SPEC.md).
 
 ---
 
-## ✨ Core Highlights & Capabilities
+## Capabilities
 
-### 🖋️ Ultra-Low Latency Inking Engine
-- **Measured, Not Claimed:** An in-app latency HUD (`Ctrl+Shift+L`) and a CI gate that replays real pen input and fails on regressions. Device latency numbers are published only after a 240 fps camera measurement: see [docs/latency.md](docs/latency.md).
-- **Dual-Canvas Wet/Dry Pipeline:** Instantaneous stylus feedback rendered on an isolated "wet" canvas without triggering DOM reflows or full-scene redraws, baked into the vector "dry" canvas upon pen lift.
-- **Sub-Pixel Analogue Pressure:** High-density sampling with exponential moving average (EMA) pressure curves, user-configurable gamma response, and One-Euro temporal filtering to suppress jitter while tracking rapid handwriting.
-- **$C^1$ Continuous Bézier Ribbons:** Centripetal Catmull-Rom splines generate smooth cubic Bézier ribbon outlines, eliminating the faceted, polygonal appearance of naive digital pens at high magnifications.
-- **Chisel-Tip Highlighter:** Authentic calligraphic chisel marker geometry with flat horizontal bounds, vertical end caps, and true PDF `/Multiply` blend modes.
-- **Precision Spatial Eraser:** Continuous AABB coordinate proximity hit-testing across all visible pages with live visual feedback.
-- **Laser Pointer:** Ephemeral glowing presentation pointer with live decay for teaching, lecturing, and screen-shares.
+### Inking and Vector Tools
+- **Dual-canvas wet/dry pipeline:** Live pen strokes render on an isolated wet canvas with $O(1)$ incremental `Path2D` chunking (long strokes stay flat in per-frame cost), then bake into per-page offscreen dry caches so panning and zooming stay smooth regardless of stroke count.
+- **Analogue pressure and smoothing:** One-Euro temporal filtering, responsive Streamline smoothing, configurable pressure gamma curves, and centripetal Catmull-Rom $C^1$ Bézier ribbon outlines.
+- **Chisel-tip highlighter:** True calligraphic rectangular marker geometry rendered with PDF `/Multiply` blend modes so underlying text stays crisp.
+- **Dual-mode vector eraser (`E`):** Switch between whole-stroke erasing and a partial vector eraser that splits strokes into exact vector fragments around the eraser disc in a single undoable transaction.
+- **Hold-to-snap smart shapes and native parametric shapes (`R`, `O`, `L`):** Pause briefly (~380 ms) to snap freehand strokes into clean lines, rectangles, ellipses, or triangles (`Esc` reverts), or draw native PDF parametric annotations (`/Square`, `/Circle`, `/Line`, `/Polygon`, `/PolyLine`) with editable handles, fill/stroke colors, and 15° angle snapping.
+- **User-visible layers:** Organize ink, highlights, and notes into toggleable, lockable layers persisted in the PDF sidecar.
+- **Unified lasso, transform, and Obsidian/LaTeX clipping (`V`):** Freeform polygon selection, Shift-click multi-select, 8-handle resize, cut/copy/paste/duplicate, and lossless SVG/PNG export of selected regions.
+- **Laser pointer (`K`):** Ephemeral glowing pointer with smooth decay for teaching and screen-shares.
 
-### 📄 First-Class PDF & Notebook Workspace
-- **Continuous Multi-Page Layout:** Seamless vertical document scrolling with 24pt inter-page spacing and vector paper drop shadows.
-- **On-Demand Vector Tile Rasterizer:** Powered by Google's PDFium engine for high-resolution level-of-detail (LOD) tile rendering with LRU cache eviction—text remains razor-sharp at any zoom level.
-- **New Digital Notebooks (`Ctrl+N`):** Instant creation of clean, vector-native digital notebooks with paper templates (blank, lined, grid).
-- **Dual-Pane Split View (`Ctrl+\`):** Side-by-side study workspace—read a textbook or lecture slides in the left pane while taking handwritten notes on the right, each with independent pan and zoom.
-- **Append-Only Incremental Save:** BezierNotes preserves the original PDF bytes, appending updated xref tables and objects so base documents are never corrupted in-place.
-- **Local WAL Crash Durability:** A per-user, out-of-sync-folder Write-Ahead Log (`inkwell-core/src/wal.rs`) commits every stroke with immediate `fsync`, effortlessly recovering unsaved work after crashes without thrashing cloud sync folders.
-- **Hierarchical Table of Contents & Bookmarks:** Recursive PDF outline extraction with collapsible tree navigation and direct page jumps.
-- **Instant Page Loading:** Page boxes are read with PDFium's fast `FPDF_GetPageSizeByIndexF` API (a 33-page textbook dropped from ~765 ms to ~1.6 ms of metadata work), clean PDFs skip sidecar parsing entirely, and the next two page bitmaps are prefetched in the background so scrolling does not wait on rasterization.
-- **Annotation Review & Audit (`Ctrl+Shift+A`):** Page-grouped list of every ink stroke, highlight, text note, image, signature and stamp with type filters, full-text search, click-to-jump selection, undoable delete, and one-click Markdown summary export for Obsidian, Notion or email.
-- **Signature & Stamp Studio (`I`):** Draw or type a signature in a bundled handwriting face (Caveat, OFL), or drop a professional stamp (Approved, Reviewed, Draft, Confidential, Paid, Void, Received, today's Date). Marks are inserted as native PDF images, saved locally for reuse, and stay fully undoable.
-- **Chrome-Free Presentation Mode (`F5`):** Fit-and-centre the active page on a black stage with auto-dimming controls, arrow-key paging, a blank-screen cut (`B`) and the laser pointer, restoring your previous zoom, pan and tool on exit.
-- **Lazy Thumbnail Rail:** Thumbnails paint on demand in small frame budgets, show per-page annotation counts, render embedded images and stamps, and keep the active page scrolled into view on 100+ page notebooks.
-- **High-Precision PDF Text Selection (`S`):** Character-level bounding box resolution, persistent visual highlights, and instant clipboard copy.
+### PDF, Study, and Document Workspace
+- **Instant document open and LOD vector rendering:** Fast page-box metadata loading (`FPDF_GetPageSizeByIndexF`), marker-gated sidecar checks, background adjacent-page prefetch, and an on-demand PDFium tile rasterizer with LRU caching.
+- **Dual-pane split view (`Ctrl+\`):** Side-by-side workspace with draggable divider, independent pan/zoom per pane, and pane-locked tablet mapping.
+- **Native incremental page management:** Insert blank/lined/grid pages, duplicate, rotate, reorder, or delete pages as native incremental PDF updates without rewriting the original file prefix.
+- **Infinite canvas sheets:** Unbounded dotted or ruled sheets with full undo/redo that materialise into ordinary tiled PDF pages when saved or exported.
+- **Precision text selection and markup (`S`):** Character-level PDF text selection across pages, clipboard copy, full-text search (`Ctrl+F`), clickable PDF links, and persistent highlight/underline/strikethrough markup annotations.
+- **Interactive AcroForm filling:** Fill text fields, checkboxes, radio buttons, and dropdown/choice widgets directly on the page (in single or split view) and persist values to the PDF.
+- **Unicode vector text notes (`T`):** Editable floating text notes saved as real PDF text objects with glyph-shaped vector appearance streams supporting Latin, Cyrillic, Bangla, and emoji across external readers.
+- **Images, signatures, and stamps (`I`):** Paste clipboard screenshots (`Ctrl+V`) or insert drawn/typed signatures (bundled Caveat font) and reusable stamps (Approved, Reviewed, Draft, Confidential, Paid, Void, Received, Date) as native PDF images.
+- **Annotation review and audit (`Ctrl+Shift+A`):** Page-grouped, filterable, searchable list of every annotation with click-to-jump, undoable delete, and one-click Markdown summary export.
+- **Reading and presentation modes:** Dark and Sepia PDF reading modes, password-protected PDF support, recent files list, lazy virtualized thumbnail rail, hierarchical TOC outline, print view, and chrome-free **Presentation Mode** (`F5`, blank screen `B`, laser pointer).
+- **Smart non-destructive export (`Ctrl+Shift+S`):** Export all, annotated-only, current, or custom page ranges as editable PDFs, flattened read-only vector PDFs, or **Export Original** to extract the unannotated base document.
 
-### 🎛️ Unified Selection, Transform & Toolsuite
-- **Freeform Lasso & Move Tool (`V`):** Draw a freeform selection loop or click directly on objects, drag with live wet-canvas feedback, and resize using 8-handle bounding boxes.
-- **Clipboard & Object History:** Cut (`Ctrl+X`), Copy (`Ctrl+C`), Paste (`Ctrl+V`), Duplicate (`Ctrl+D`), and Select All on active page (`Ctrl+A`) with full multi-level Undo/Redo.
-- **Image Pasting & Embedding:** Paste screenshots directly from the clipboard (`Ctrl+V`), resize/reposition interactively, and embed natively as PDF image objects.
-- **Interactive Sticky Notes (`T`):** Place editable text notes anywhere on the document canvas, embedded as real PDF text objects on save.
-- **Geometric Shapes (`R`, `O`, `L`):** Vector rectangles, ellipses, triangles, arrows, and straight ruler lines with live preview overlays, angle/length HUDs and 15° snapping.
-- **Radial Quick Menu (`Right-Click` / Barrel Button):** Stylus-friendly 6-slot floating quick action wheel for distraction-free tool switching.
-- **Command Palette (`Ctrl+K` / `Ctrl+Shift+P`):** Global command search and keyboard launcher.
+### Measured Latency and Durability
+- **Measured, not claimed:** Press `Ctrl+Shift+L` for the live in-app Latency HUD (tracking input-to-draw, input-to-present, draw cost, frame times, and Linux `evdev` IPC delay), backed by a headless CI latency regression gate. End-to-end device numbers are only published once verified with a 240 fps camera; see [docs/latency.md](docs/latency.md).
+- **Hardened against hostile files and crashes:** Bounds-checked PDF parser, torn-WAL tail auto-repair with visible recovery warnings, policy-driven autosave, safe-close prompts, and automatic cross-document isolation so late background tasks never land in the wrong file.
 
 ---
 
-## 📥 Downloads & Releases
+## Downloads & Releases
 
-Pre-compiled standalone packages and installers are available directly on the **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases)** page.
+Pre-compiled installers and portable packages for **Windows** and **Linux** are published on **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases)**. All releases bundle PDFium and ship with `SHA256SUMS.txt` checksums — no separate runtime (such as .NET) is required.
 
-| Platform | Package / Format | Instructions |
+| Platform | Package | Notes |
 |---|---|---|
-| **Windows** | **Installer (`.exe`)** | Run `BezierNotes_<version>_x64-setup.exe` for desktop integration. |
-| **Windows** | **Portable (`.zip`)** | Extract `inkwell-windows-x64-portable.zip` and run `Launch BezierNotes.bat`. Zero installation required. |
-| **Linux (Universal)** | **AppImage (`.AppImage`)** | Download `BezierNotes_<version>_amd64.AppImage`, run `chmod +x`, and launch. |
-| **Linux (Ubuntu / Debian)** | **Debian Package (`.deb`)** | Install via `sudo apt install ./BezierNotes_*.deb`. |
-| **Linux (Fedora / RHEL)** | **RPM Package (`.rpm`)** | Install via `sudo dnf install ./inkwell-*.rpm`. |
-| **Linux (Portable)** | **Tarball (`.tar.gz`)** | Extract `inkwell-linux-x64-portable.tar.gz` and execute `./Launch BezierNotes.sh`. |
-
-> [!TIP]
-> All pre-compiled releases include bundled PDFium dynamic libraries and cryptographic checksums (`SHA256SUMS.txt`).
-
-### Which file do I pick?
-
-- **Windows:** the `-setup.exe` installer. Use the portable `.zip` only if you can't install programs.
-- **Linux:** the AppImage works on most distributions with no install. Use the `.deb` on Ubuntu or Debian, the `.rpm` on Fedora, or the Arch package from the AUR.
-
-Nothing else is needed. You don't install .NET or any other runtime, and PDFium is included.
+| **Windows (x64)** | **Installer (`-setup.exe`)** | Recommended. Desktop integration and `.pdf` file association. |
+| **Windows (x64)** | **Portable (`.zip`)** | Extract and run `Launch BezierNotes.bat`. No installation needed. |
+| **Linux (x64)** | **AppImage (`.AppImage`)** | Works across distributions; `chmod +x` and run. |
+| **Linux (Ubuntu / Debian)** | **Debian Package (`.deb`)** | `sudo apt install ./BezierNotes_*.deb` |
+| **Linux (Fedora / RHEL)** | **RPM Package (`.rpm`)** | `sudo dnf install ./BezierNotes-*.rpm` |
+| **Linux (Arch / Omarchy)** | **AUR / Local Build** | See `packaging/aur/` or `./build_omarchy.sh`. |
+| **Linux (Portable)** | **Tarball (`.tar.gz`)** | Extract and run `./Launch BezierNotes.sh`. |
+| **macOS** | **Build from source** | Signed macOS bundles are planned; see [Building from Source](#building-from-source). |
 
 ### Updating
-
-- **From 0.3.0 on:** the app checks for updates once a day. When one is ready it shows a "Restart to install" prompt. It never restarts on its own, and it saves your open documents first.
-- **From 0.2.0 or earlier:** there is no updater yet, so install the new version once by downloading it from the Releases page and running it over the old one. Your settings, colours, saved signatures and shortcuts are kept.
-- **Help → Check for Updates** tells you whether updates are set up for your build.
+- **From v0.3.0 onward:** BezierNotes checks for updates daily and prompts to restart when an update is ready. It never restarts unattended and saves open work first. You can also check manually via **Help → Check for Updates**.
+- **From v0.2.0 or earlier:** Download and install the latest release over your existing copy. Settings, colors, saved signatures, and keymaps are preserved.
 
 ---
 
-## 🏛️ Architecture & Subsystem Map
+## Headless CLI (`beziernotes`)
 
+The core Rust crate also builds a standalone CLI for scripting, validation, CI pipelines, and resolving cloud conflict copies from the terminal:
+
+```bash
+# Inspect page counts, sidecar schema/generation, object counts, and peer devices
+beziernotes info notebook.pdf
+
+# Validate PDF structure and BezierNotes sidecar integrity
+beziernotes validate notebook.pdf
+
+# Export a copy (optionally flattened into read-only vector PDF)
+beziernotes export notebook.pdf -o handout.pdf --flatten
+
+# CRDT union-merge two conflict copies of the same notebook
+beziernotes merge notes.pdf "notes (conflicted copy).pdf" -o notes-merged.pdf
 ```
+
+When running from source, invoke it via `cargo run -p inkwell-core --bin beziernotes -- <subcommand>`.
+
+---
+
+## Keyboard & Stylus Shortcuts
+
+Every user-facing action is a named command accessible from the **Command Palette** (`Ctrl+K` / `Ctrl+Shift+P`), the stylus-friendly **Radial Quick Menu** (`Right-Click` or barrel button), and a **customizable file-backed JSON keymap** (with Import/Export in Settings).
+
+<details>
+<summary><strong>View full default keyboard &amp; stylus shortcuts</strong></summary>
+
+| Action | Default Shortcut | Notes |
+|---|---|---|
+| **Fountain Pen** | `P` | Pressure-sensitive vector pen |
+| **Highlighter** | `M` | Chisel-tip `/Multiply` highlighter |
+| **Precision Eraser** | `E` | Whole-stroke; press `E` again for partial vector splitting |
+| **Lasso / Move** | `V` | Freeform select, Shift-select, drag, 8-handle resize |
+| **Smart Shape Snap** | Hold still ~0.4 s | Snaps freehand stroke to line, rect, ellipse, or triangle (`Esc` reverts) |
+| **Rectangle / Ellipse / Line** | `R` / `O` / `L` | Parametric vector shapes (15° snap supported) |
+| **Laser Pointer** | `K` | Ephemeral glowing presentation pointer |
+| **Sticky Text Note** | `T` | Editable Unicode vector text note |
+| **Text Selection** | `S` | Character-level PDF text selection and markup |
+| **Signature & Stamp Studio** | `I` | Draw, type, or stamp signatures into the PDF |
+| **Pan / Hand Tool** | `H` / `Space` | Tap `Space` to quick-toggle previous tool; hold `Space` to pan |
+| **Radial Quick Menu** | `Right-Click` / Barrel | 6-slot floating stylus tool wheel |
+| **Annotations & Review** | `Ctrl+Shift+A` | Filter, search, jump, delete, or export Markdown summary |
+| **Presentation Mode** | `F5` | Chrome-free stage (`B` blanks screen, `Esc` exits) |
+| **Ink Latency HUD** | `Ctrl+Shift+L` | Live frame, draw, and `evdev` latency telemetry |
+| **Command Palette** | `Ctrl+K` / `Ctrl+Shift+P` | Search and run any command |
+| **Toggle Split View** | `Ctrl+\` | Dual-pane side-by-side workspace |
+| **Toggle Sidebar / Thumbnails** | `Ctrl+B` / `Ctrl+G` | Navigation outline / page thumbnail rail |
+| **Document Search** | `Ctrl+F` | Full-text search with live highlights |
+| **New / Open / Save** | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | New notebook, open PDF, incremental save |
+| **Export Copy** | `Ctrl+Shift+S` | Page ranges, annotated-only, flattened, or original |
+| **Select All / Duplicate** | `Ctrl+A` / `Ctrl+D` | Active page selection / offset duplicate |
+| **Cut / Copy / Paste** | `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Objects, PDF text, and clipboard screenshots |
+| **Delete Selection** | `Delete` / `Backspace` | Remove selected objects |
+| **Undo / Redo** | `Ctrl+Z` / `Ctrl+Y` | Multi-level transactional history |
+| **Fullscreen** | `F11` | Toggle fullscreen window |
+
+</details>
+
+---
+
+## Project Status & Roadmap
+
+**Current status: `v0.4.0` — feature-complete daily-driver beta heading toward `v1.0`.**
+
+All core subsystems through Milestone M8 (Plans 001–106) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
+
+- **Shipped and verified:** Vector wet/dry inking pipeline, PDFium LOD tile cache, three-layer PDF format with native xref-stream incremental saves and bounded file growth, native incremental page edits, Sidecar v2 CRDT conflict-copy merge, crash-safe per-user WAL with torn-tail repair, `/InkList` fallback recovery, user-visible layers, parametric PDF vector shapes, AcroForm field filling, infinite canvas sheets, Unicode vector text notes, dual-pane split view, tablet area mapping and pressure gamma, annotation review, signature studio, presentation mode, file-backed customizable keymaps, and the `beziernotes` headless CLI.
+
+### What's Next (Toward v1.0 and Beyond)
+1. **Real-device 240 fps latency measurements:** Populate the verified hardware table in [docs/latency.md](docs/latency.md) across Huion, Wacom, and active-pen touchscreens on Windows and Linux.
+2. **Large-PDF profiling:** Deep memory and pan/zoom profiling on multi-hundred-page textbooks to eliminate remaining edge-case frame spikes.
+3. **Signed macOS releases:** First-class notarized `.dmg` / `.app` release builds alongside Windows and Linux.
+4. **Long-term — Mobile companion:** Android and iOS view + light annotation companion built on the same `inkwell-core` PDF format.
+
+---
+
+## Architecture & Subsystem Map
+
+The repository keeps the original `inkwell` crate and directory prefix while shipping under the **BezierNotes** product name:
+
+```text
 InkWell/
 ├── inkwell/                      # Core Rust Workspace
-│   ├── crates/inkwell-core/      # Document model, ink geometry, PDF writer & xref/object-stream reader, text shaping, WAL
-│   └── crates/inkwell-pdf/       # PDFium: LOD tile rasterizer, text extraction & search, outline, damaged-file repair
+│   ├── crates/inkwell-core/      # Document model, ink geometry (One-Euro, RDP, Bézier ribbons),
+│   │                             # byte-level PDF reader & xref-stream incremental writer,
+│   │                             # Sidecar v2 CBOR codec, CRDT merge, AcroForms, parametric shapes,
+│   │                             # Unicode glyph shaping, WAL engine, spatial index, `beziernotes` CLI
+│   └── crates/inkwell-pdf/       # PDFium integration: LOD tile rasterizer, text/link extraction
+│                                 # & search, outline tree, damaged-PDF repair normalisation
 ├── inkwell-app/                  # Desktop Application Host (Tauri v2)
-│   ├── src-tauri/                # IPC commands (commands/ by area), application state, Linux evdev stylus thread
-│   └── src/                      # Frontend UI & interaction engine
-│       ├── js/main.js            # Startup only
-│       ├── js/app/               # Command registration, UI bindings, document loading
-│       ├── js/input/             # Pointer/pen/touch and keyboard routing
-│       ├── js/core/              # State store, document mutations, history, IPC bindings
-│       ├── js/ink.js             # Dual-canvas wet/dry engine, One-Euro filter, Bézier ribbon generator
-│       ├── js/viewport.js        # Continuous coordinate layout, split-pane transforms, zoom & pan
-│       ├── js/tools/             # Pen, highlighter, eraser, lasso, shapes, sticky text, laser
-│       ├── js/render/            # Compositor, PDFium tile blitter, overlays, templates
-│       ├── js/workspace/         # Text selection, navigation, search drawer, scrollbar
-│       └── js/ui/                # Radial menu, command palette, toast notifications, modals
-├── inkwell-m0/                   # Playwright smoke test harness & synthetic CDP pen simulation
-├── scripts/                      # Setup and the kill -9 save torture test
-└── tools/                        # Fixture and font generators, module-boundary linter
+│   ├── src-tauri/                # Modular IPC commands (commands/ by domain), AppState,
+│   │                             # Linux evdev stylus thread (stylus_linux.rs)
+│   └── src/                      # Vanilla ES modular frontend (strict layer boundaries)
+│       ├── js/main.js            # Startup coordination only
+│       ├── js/app/               # Command registry, UI bindings, document loading, journal sync, updates
+│       ├── js/input/             # Pointer/pen/touch routing, tablet pane mapping, keyboard/spring keys
+│       ├── js/core/              # Reactive state, document mutations, history, clipboard, IPC, shape model
+│       ├── js/tools/             # Pen, highlighter, eraser, lasso, shapes, text notes, laser
+│       ├── js/render/            # Compositor, PDFium tile blitter, wet/dry ink, overlays, templates
+│       ├── js/workspace/         # Viewport, text selection, search, outline, thumbnails, bookmarks, forms
+│       └── js/ui/                # Toolbar, drawers, radial menu, command palette, modals, merge/export UI
+├── inkwell-m0/                   # Early prototype & Playwright smoke harness
+├── scripts/                      # Pinned PDFium fetcher, kill -9 save torture test, release tooling
+├── tools/                        # Module-boundary linter, PDFium lockfile, fixture generators
+└── docs/                         # Latency methodology & release engineering guides
 ```
 
 ---
 
-## ⌨️ Keyboard & Stylus Shortcuts
-
-| Tool / Action | Shortcut | Description |
-|---|---|---|
-| **Fountain Pen** | `P` | Pressure-sensitive analogue vector pen |
-| **Highlighter** | `M` | Chisel-tip translucent rectangular highlighter |
-| **Precision Eraser** | `E` | Whole-stroke eraser; click `E` again for partial vector splitting |
-| **Lasso / Move Tool** | `V` | Freeform polygon loop, click-to-select, drag-to-move, 8-handle resize |
-| **Smart Shapes (Hold-to-Snap)** | hold still ~0.4 s | Snap a freehand stroke into a line, rectangle, ellipse or triangle (`Esc` reverts) |
-| **Rectangle Shape** | `R` | Vector rectangle shape |
-| **Ellipse Shape** | `O` | Vector ellipse / circle shape |
-| **Line / Ruler** | `L` | Straight ruler line segment |
-| **Laser Pointer** | `K` | Ephemeral glowing presentation pointer |
-| **Sticky Note** | `T` | Interactive floating keyboard text note |
-| **Text Selection** | `S` | Character-level PDF text selection and copy |
-| **Signature & Stamp Studio** | `I` | Draw, type or stamp a signature into the PDF |
-| **Annotations & Review** | `Ctrl` + `Shift` + `A` | Audit, search, jump to and delete annotations |
-| **Presentation Mode** | `F5` | Chrome-free fit-page stage; `B` blanks, `Esc` exits |
-| **Pan / Hand Tool** | `H` / `Space` | Pan canvas viewport (tap Space to quick-toggle, hold to pan) |
-| **Radial Quick Menu** | `Right Click` / Barrel | Stylus 6-slot floating quick action wheel |
-| **Select All** | `Ctrl` + `A` | Select all strokes and objects on the active page |
-| **Copy / Cut / Paste** | `Ctrl` + `C` / `X` / `V` | Standard object and clipboard screenshot operations |
-| **Duplicate Selection** | `Ctrl` + `D` | Duplicate selected objects with offset |
-| **Delete Selection** | `Delete` / `Backspace` | Delete currently selected objects |
-| **New Notebook** | `Ctrl` + `N` | Create a fresh blank digital notebook PDF |
-| **Open PDF Document** | `Ctrl` + `O` | Open an existing PDF via file picker |
-| **Save Document** | `Ctrl` + `S` | Incrementally save ink layers, text, and images |
-| **Export Copy** | `Ctrl` + `Shift` + `S` | Non-destructive copy with page ranges and optional flattening |
-| **Command Palette** | `Ctrl` + `K` / `Ctrl` + `Shift` + `P` | Global quick search and command launcher |
-| **Toggle Split View** | `Ctrl` + `\` | Toggle dual-pane side-by-side study mode |
-| **Toggle Sidebar** | `Ctrl` + `B` | Open/close navigation drawer |
-| **Page Thumbnails** | `Ctrl` + `G` | Open page thumbnail drawer |
-| **Document Search** | `Ctrl` + `F` | Search document text with live match highlights |
-| **Undo / Redo** | `Ctrl` + `Z` / `Ctrl` + `Y` | Undo or redo committed actions |
-| **Fullscreen Mode** | `F11` | Toggle distraction-free full-screen stage |
-
----
-
-## 🔍 Project Status & Technical Roadmap
-
-BezierNotes is in active development with a verified baseline across all core subsystems. Here is an honest accounting of our current state and upcoming architectural milestones:
-
-### ✅ Production-Ready & Verified
-- **Vector Inking Pipeline:** High-speed wet/dry canvas separation, sub-pixel pressure curves, and $C^1$ Bézier polygon generation. Long strokes freeze into incremental `Path2D` chunks with a cached prefix bitmap, so wet-ink cost stays flat regardless of stroke length.
-- **PDFium Tile Cache:** Smooth LOD on-demand tile rasterization with zero underlay rasterization on load, plus per-page offscreen `#dry` bitmaps that make panning/zooming independent of annotation count.
-- **WAL Durability:** Low-overhead transaction journal in system temp storage; automatic crash recovery for committed strokes.
-- **Incremental PDF Writing:** Non-destructive append-only PDF output compliant with standard readers.
-- **Split-View Study Mode:** Independent pan and zoom across dual document viewports.
-- **Continuous Layout & Text Selection:** Seamless multi-page scrolling, hierarchical TOC outline, and accurate character-range selection.
-- **Review, Signing & Presentation:** Annotation audit drawer with Markdown export, native PDF signature/stamp insertion, and a chrome-free presentation stage.
-- **Smart Ink & Precision Erasing:** 380 ms hold-to-snap recognition for lines, rectangles, ellipses and triangles, plus a dual-mode eraser that splits strokes into true vector fragments.
-- **Smart PDF Export & Cloud-Sync Guard:** Export all/annotated/current/custom page ranges as editable or flattened read-only vector PDFs, and get a non-destructive reload banner when a synced file changes underneath the session.
-- **Lossless Media Round-Trip:** Ink strokes, sticky notes and pasted images all round-trip through the embedded Layer 3 sidecar, so re-opening a saved document restores fully editable objects.
-- **Conflict-Copy Merge:** When Google Drive, Dropbox, OneDrive, Syncthing or Nextcloud forks a notebook edited on two machines, BezierNotes finds the copy next to it and merges both in one step: ink, notes, images and bookmarks from either side are kept, deletions are honoured, and a note edited on both sides shows both versions to choose from. The merge is one undo step, the copy can then go to the Trash, and `beziernotes merge a.pdf b.pdf -o out.pdf` does the same from the command line. A file that changed on disk under an open session can be merged the same way instead of choosing one version.
-- **Sync Metadata (schema 2):** Every saved object carries a Lamport clock and this device's id, deletions leave tombstones, and pages have stable ids and order keys: the groundwork for merging cloud conflict copies. The extra data is added so that older BezierNotes builds still open these files with every stroke intact; they only drop the clocks when they save, and the next save in a newer build stamps the objects again.
-
-### 🚧 In Active Development / Next Up
-1. **Parametric Vector Shapes:**
-   - Upgrade shape tools from high-density stroke approximations into first-class parametric geometric entities with editable corner radiuses, endpoints, and stroke weights.
-2. **AcroForm Field Filling:**
-   - Existing form widgets render (and can be flattened) correctly, but BezierNotes does not yet let you type into them as a form-aware editor would.
-3. **Future Research (Infinite Canvas):**
-   - The primary focus is rock-solid stability for the paginated digital notebook workflow. True unbounded spatial whiteboards with automatic PDF page tiling remain on the long-term exploratory roadmap.
-
----
-
-## 🚀 Quick Start
+## Building from Source
 
 ### Prerequisites
-1. **Rust Toolchain**: `rustc` and `cargo` (1.75+)
-2. **Node.js**: `node` (v18+) and `npm`
-3. **PDFium**: `pdfium.dll` / `libpdfium.so` / `libpdfium.dylib` (bundled or discoverable on `PATH`)
+- **Rust toolchain:** `rustc` and `cargo` 1.75+ (pinned via `rust-toolchain.toml`)
+- **Node.js:** v18+ (for tests and boundary linting; no frontend bundler step is required)
+- **PDFium:** Fetch the SHA-256-pinned library for your platform before building:
 
-### Running on Windows
-```powershell
-# Run using the desktop launcher:
-.\Launch BezierNotes.bat
-
-# Or run directly via Cargo:
-cd inkwell-app/src-tauri
-cargo run
+```bash
+# Linux x64 (use win-x64 or mac-arm64 / mac-x64 as appropriate)
+./scripts/fetch_pdfium.sh linux-x64 .
 ```
 
-### Running on Linux
-```bash
-# Execute desktop launcher (Wayland / X11):
-./Launch\ BezierNotes.sh
+### Run Locally
 
-# Or run directly via Cargo:
-cd inkwell-app/src-tauri
-cargo run
+```bash
+# From repository root (Linux / macOS / Windows)
+cargo run -p inkwell-app
+
+# Or use the convenience launchers on Linux / Windows:
+./Launch\ BezierNotes.sh
+# .\Launch BezierNotes.bat
 ```
 
 ---
 
-## 🧪 Verification & Test Suite
+## Verification & Test Suite
 
-BezierNotes enforces strict quality assurance across its native systems code:
+BezierNotes gates changes across core Rust tests, strict PDF conformance, crash torture, latency regression, and desktop smoke checks:
 
 ```bash
-# 1. Run all Rust Core, Geometry, WAL, Outline, and PDFium tests
+# Core Rust workspace tests (203 tests + 1 doc-test) & clippy
 cd inkwell
 cargo test --workspace -- --test-threads=1
+cargo clippy --all-targets -- -D warnings
 
-# 2. Verify clean Clippy analysis across the entire workspace
-cd inkwell
-cargo clippy --all-targets
+# Desktop app crate tests (74 tests) & clippy (from repo root)
+cd ..
+cargo test -p inkwell-app
+cargo clippy -p inkwell-app --all-targets -- -D warnings
 
-# 3. Run production desktop frontend smoke suite
+# Frontend JS unit tests & module boundary linter
+node --test inkwell-app/tests/*.test.mjs
+node tools/lint_boundaries.js
+
+# Desktop smoke suite (240 checks) & ink latency CI gate
 cd inkwell-app
-py -3 test_app_smoke.py     # 154 desktop checks
+python3 test_app_smoke.py
+python3 test_latency.py --self-test && python3 test_latency.py
+
+# Strict PDF conformance (requires qpdf, Ghostscript, PDFium) & kill -9 crash torture
+cd ../inkwell
+BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff
+cd ..
+./scripts/torture_save.sh 200
 ```
 
 ---
 
-## 📄 License
+## Further Documentation
 
-This project is licensed under the [MIT License](LICENSE).
+- [SPEC.md](SPEC.md) — Technical specification, three-layer PDF format, and non-negotiables
+- [PROJECT.md](PROJECT.md) — Milestone history, feature inventory, and interface contracts
+- [CHANGELOG.md](CHANGELOG.md) — Release history
+- [docs/latency.md](docs/latency.md) — Camera latency measurement protocol and CI regression gate
+- [docs/release.md](docs/release.md) — Release engineering and version management
+- [AGENTS.md](AGENTS.md) — Repository rules and verification commands for contributors and coding agents
+
+---
+
+## License
+
+BezierNotes is open-source software licensed under the [MIT License](LICENSE).

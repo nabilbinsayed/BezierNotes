@@ -8,8 +8,78 @@ mod diagnostics;
 mod updates;
 mod state;
 mod stylus_linux;
+#[cfg(feature = "qa-bridge")]
+mod qa_bridge;
 
 use state::AppState;
+
+macro_rules! app_invoke_handler {
+    ($($extra:path),* $(,)?) => {
+        tauri::generate_handler![
+            commands::open::open_pdf,
+            commands::open::open_pdf_dialog,
+            commands::open::open_pdf_bytes,
+            commands::open::create_blank_document,
+            commands::open::close_document,
+            commands::render::render_tile,
+            commands::render::prefetch_page,
+            commands::ink::commit_stroke,
+            commands::ink::set_sheet_layers,
+            commands::ink::delete_stroke,
+            commands::ink::erase_strokes_near,
+            commands::ink::erase_strokes_in_rect,
+            commands::session::check_external_file_change,
+            commands::save::save_pdf,
+            commands::merge::find_conflict_siblings,
+            commands::ink::journal_shape_mutation,
+            commands::forms::get_form_fields,
+            diagnostics::log_frontend_error,
+            diagnostics::open_logs_folder,
+            diagnostics::diagnostic_info,
+            updates::check_for_update,
+            updates::install_update,
+            commands::pages::add_canvas_page,
+            commands::forms::set_form_value,
+            commands::merge::preview_merge,
+            commands::merge::apply_merge,
+            commands::merge::trash_conflict_copy,
+            commands::save::save_pdf_dialog,
+            commands::export::export_pdf_custom,
+            commands::export::export_pdf_custom_dialog,
+            commands::export::export_original_pdf,
+            commands::export::export_original_pdf_dialog,
+            commands::ink::get_document_info,
+            commands::pages::insert_blank_page,
+            commands::text::search_pdf,
+            commands::text::get_page_text_spans,
+            commands::text::get_page_text_data,
+            commands::text::get_page_links,
+            commands::text::get_pdf_outline,
+            commands::pages::delete_page,
+            commands::pages::duplicate_page,
+            commands::pages::rotate_page,
+            commands::pages::reorder_page,
+            commands::ink::journal_image_mutation,
+            commands::ink::journal_text_mutation,
+            commands::window::start_stylus_stream,
+            commands::window::force_close_window,
+            commands::window::set_document_dirty,
+            commands::window::log_frontend,
+            commands::window::get_initial_file,
+            commands::window::minimize_window,
+            commands::window::toggle_maximize_window,
+            commands::window::close_window,
+            commands::window::set_window_title,
+            commands::window::reveal_in_file_manager,
+            commands::window::open_external_url,
+            commands::window::check_pdfium_status,
+            commands::window::autosave_tick,
+            commands::window::load_keymap,
+            commands::window::save_keymap,
+            $($extra),*
+        ]
+    };
+}
 
 fn main() {
     // WebView2 tuning, Windows only. Must be set before the webview starts.
@@ -52,12 +122,18 @@ fn main() {
     // Panics go to the local crash log (Plan 098) before the default report.
     diagnostics::install_panic_hook();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(app_state)
+        .manage(app_state);
+    #[cfg(feature = "qa-bridge")]
+    let builder = builder.manage(qa_bridge::QaBridgeState::default());
+
+    let builder = builder
         .setup(|app| {
             use tauri::Manager;
             updates::init(app.handle());
+            #[cfg(feature = "qa-bridge")]
+            qa_bridge::start(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") {
                 if let Some(path) = commands::window_state_path(app.handle()) {
                     if let Ok(bytes) = std::fs::read(&path) {
@@ -214,69 +290,14 @@ fn main() {
                 }
                 _ => {}
             }
-        })
-        .invoke_handler(tauri::generate_handler![
-            commands::open::open_pdf,
-            commands::open::open_pdf_dialog,
-            commands::open::open_pdf_bytes,
-            commands::open::create_blank_document,
-            commands::open::close_document,
-            commands::render::render_tile,
-            commands::render::prefetch_page,
-            commands::ink::commit_stroke,
-            commands::ink::set_sheet_layers,
-            commands::ink::delete_stroke,
-            commands::ink::erase_strokes_near,
-            commands::ink::erase_strokes_in_rect,
-            commands::session::check_external_file_change,
-            commands::save::save_pdf,
-            commands::merge::find_conflict_siblings,
-            commands::ink::journal_shape_mutation,
-            commands::forms::get_form_fields,
-            diagnostics::log_frontend_error,
-            diagnostics::open_logs_folder,
-            diagnostics::diagnostic_info,
-            updates::check_for_update,
-            updates::install_update,
-            commands::pages::add_canvas_page,
-            commands::forms::set_form_value,
-            commands::merge::preview_merge,
-            commands::merge::apply_merge,
-            commands::merge::trash_conflict_copy,
-            commands::save::save_pdf_dialog,
-            commands::export::export_pdf_custom,
-            commands::export::export_pdf_custom_dialog,
-            commands::export::export_original_pdf,
-            commands::export::export_original_pdf_dialog,
-            commands::ink::get_document_info,
-            commands::pages::insert_blank_page,
-            commands::text::search_pdf,
-            commands::text::get_page_text_spans,
-            commands::text::get_page_text_data,
-            commands::text::get_page_links,
-            commands::text::get_pdf_outline,
-            commands::pages::delete_page,
-            commands::pages::duplicate_page,
-            commands::pages::rotate_page,
-            commands::pages::reorder_page,
-            commands::ink::journal_image_mutation,
-            commands::ink::journal_text_mutation,
-            commands::window::start_stylus_stream,
-            commands::window::force_close_window,
-            commands::window::set_document_dirty,
-            commands::window::log_frontend,
-            commands::window::get_initial_file,
-            commands::window::minimize_window,
-            commands::window::toggle_maximize_window,
-            commands::window::close_window,
-            commands::window::set_window_title,
-            commands::window::reveal_in_file_manager,
-            commands::window::open_external_url,
-            commands::window::check_pdfium_status,
-            commands::window::autosave_tick,
-            commands::window::load_keymap,
-            commands::window::save_keymap,
-        ])
+        });
+
+    #[cfg(feature = "qa-bridge")]
+    let builder = builder.invoke_handler(app_invoke_handler![qa_bridge::qa_bridge_reply]);
+    #[cfg(not(feature = "qa-bridge"))]
+    let builder = builder.invoke_handler(app_invoke_handler![]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("failed to start Inkwell");
 }
