@@ -228,6 +228,7 @@ pub(super) fn save_blocking_with_layers(
     sess.clear_page_caches();
 
     if is_save_as {
+        sess.set_owned_temp_path(None);
         if let Some(old_tx) = lock_or_recover(&sess.wal, "wal").take() {
             let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
             let _ = old_tx.send(WalOp::Discard(Some(ack_tx)));
@@ -310,44 +311,73 @@ pub(super) fn encrypt_pdf_with_qpdf(
     if user_password.trim().is_empty() {
         return Err("Password cannot be empty.".to_string());
     }
+    if user_password.chars().any(|c| c == '\n' || c == '\r' || c == '\0')
+        || owner_password.chars().any(|c| c == '\n' || c == '\r' || c == '\0')
+    {
+        return Err("Password contains invalid control characters.".to_string());
+    }
     let owner_pw = if owner_password.trim().is_empty() {
         user_password
     } else {
         owner_password
     };
-    let enc_tmp = final_path.with_extension(format!("{}.enc-tmp.pdf", std::process::id()));
-    let output = std::process::Command::new("qpdf")
-        .args(["--encrypt", user_password, owner_pw, "256", "--"])
-        .arg(plain_pdf)
-        .arg(&enc_tmp)
-        .output();
+    let scratch_dir = ensure_private_scratch_dir()?;
+    let enc_tmp = create_private_temp_path(&scratch_dir, "enc", ".pdf")?;
 
-    let output = match output {
-        Ok(o) => o,
+    let mut child = match std::process::Command::new("qpdf")
+        .arg("@-")
+        .arg(plain_pdf)
+        .arg(&enc_tmp.0)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let _ = std::fs::remove_file(&enc_tmp);
             return Err(
                 "Password-protected export requires 'qpdf' on PATH (install with: sudo pacman -S qpdf). You can still use 'Unlock & Edit' to save an unencrypted copy."
                     .to_string(),
             );
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&enc_tmp);
             return Err(format!("Failed to launch qpdf for encryption: {e}"));
         }
     };
 
+    {
+        use std::io::Write;
+        let mut arg_lines = format!(
+            "--encrypt\n--user-password={user_password}\n--owner-password={owner_pw}\n--bits=256\n--\n"
+        )
+        .into_bytes();
+        let write_res = if let Some(mut stdin) = child.stdin.take() {
+            let w = stdin.write_all(&arg_lines);
+            let f = stdin.flush();
+            w.and(f)
+        } else {
+            Err(std::io::Error::other("qpdf stdin unavailable"))
+        };
+        arg_lines.fill(0);
+        if let Err(e) = write_res {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Failed writing arguments to qpdf: {e}"));
+        }
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Failed waiting for qpdf: {e}"))?;
+
     if !output.status.success() {
-        let _ = std::fs::remove_file(&enc_tmp);
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("qpdf failed to encrypt PDF: {}", stderr.trim()));
     }
 
-    let enc_bytes = std::fs::read(&enc_tmp).map_err(|e| {
-        let _ = std::fs::remove_file(&enc_tmp);
-        format!("Could not read encrypted temp output: {e}")
-    })?;
-    let _ = std::fs::remove_file(&enc_tmp);
+    let enc_bytes = std::fs::read(&enc_tmp.0)
+        .map_err(|e| format!("Could not read encrypted temp output: {e}"))?;
+    drop(enc_tmp);
     atomic_write(final_path, &enc_bytes)
         .map_err(|e| format!("Failed atomic save to {:?}: {e}", final_path))
 }
@@ -396,13 +426,15 @@ pub async fn save_reencrypted_pdf(
         validate_save_path(&path_buf.to_string_lossy())?
     };
 
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
+    refuse_if_unreadable_ink_locked(&sess)?;
     let app = { use tauri::Manager; window.app_handle().clone() };
     let target_clone = resolved_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
         let _save_guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+        refuse_if_unreadable_ink_locked(&sess)?;
 
         let mut doc_clone = lock_or_recover(&sess.doc, "doc")
             .clone()
@@ -434,20 +466,12 @@ pub async fn save_reencrypted_pdf(
             .map_err(|e| format!("Failed to write document annotations: {e}"))?;
         let plain_bytes = pdf_file.finish();
 
-        let plain_tmp = std::env::temp_dir().join(format!(
-            "inkwell-plain-{}-{}.pdf",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        std::fs::write(&plain_tmp, &plain_bytes)
-            .map_err(|e| format!("Failed writing temporary plaintext PDF: {e}"))?;
+        let scratch_dir = ensure_private_scratch_dir()?;
+        let plain_tmp = create_private_temp_file(&scratch_dir, "plain", ".pdf", &plain_bytes)?;
 
         let owner_pw = owner_password.unwrap_or_else(|| user_password.clone());
-        let enc_res = encrypt_pdf_with_qpdf(&plain_tmp, &target_clone, &user_password, &owner_pw);
-        let _ = std::fs::remove_file(&plain_tmp);
+        let enc_res = encrypt_pdf_with_qpdf(&plain_tmp.0, &target_clone, &user_password, &owner_pw);
+        drop(plain_tmp);
         enc_res?;
 
         Ok::<String, String>(target_clone.to_string_lossy().to_string())
@@ -869,17 +893,36 @@ mod save_pipeline_tests {
         let empty_err = encrypt_pdf_with_qpdf(&plain, &final_out, "   ", "").unwrap_err();
         assert!(empty_err.contains("cannot be empty"), "unexpected msg: {empty_err}");
 
-        let res = encrypt_pdf_with_qpdf(&plain, &final_out, "s3cret", "s3cret");
+        let nl_err = encrypt_pdf_with_qpdf(&plain, &final_out, "bad\npw", "owner").unwrap_err();
+        assert!(nl_err.contains("control characters"), "unexpected msg: {nl_err}");
+
+        let res = encrypt_pdf_with_qpdf(&plain, &final_out, "-s3cr@t pw", "owner");
         if std::process::Command::new("qpdf").arg("--version").output().is_err() {
             let err = res.expect_err("expected missing-qpdf guidance when qpdf is absent");
             assert!(err.contains("qpdf"), "expected qpdf mention, got: {err}");
         } else {
-            res.expect("qpdf installed: encryption should succeed");
+            res.expect("qpdf installed: encryption via @- stdin should succeed");
             assert!(final_out.exists());
             assert!(matches!(
                 PdfFile::open(std::fs::read(&final_out).unwrap()),
                 Err(inkwell_core::pdfobj::Error::Encrypted)
             ));
         }
+    }
+
+    #[test]
+    fn unreadable_ink_lock_blocks_reencrypted_save_while_encrypted_allows_it() {
+        let sess = DocSession::default();
+        sess.set_ink_lock(Some((crate::state::InkLockKind::NewerFormat, "newer format".into())));
+        assert!(refuse_if_ink_locked(&sess).is_err());
+        assert!(refuse_if_unreadable_ink_locked(&sess).is_err());
+
+        sess.set_ink_lock(Some((crate::state::InkLockKind::CorruptSidecar, "corrupt sidecar".into())));
+        assert!(refuse_if_ink_locked(&sess).is_err());
+        assert!(refuse_if_unreadable_ink_locked(&sess).is_err());
+
+        sess.set_ink_lock(Some((crate::state::InkLockKind::Encrypted, "encrypted read-only".into())));
+        assert!(refuse_if_ink_locked(&sess).is_err());
+        assert!(refuse_if_unreadable_ink_locked(&sess).is_ok());
     }
 }

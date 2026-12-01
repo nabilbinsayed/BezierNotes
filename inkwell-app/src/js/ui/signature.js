@@ -51,7 +51,7 @@ let _recents = [];
 
 // ---- Local persistence ------------------------------------------------------
 
-const SAFE_SIGNATURE_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const SAFE_SIGNATURE_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i;
 
 export function isSafeSignatureDataUrl(url) {
   return typeof url === 'string' && url.length <= 1500000 && SAFE_SIGNATURE_DATA_URL_RE.test(url);

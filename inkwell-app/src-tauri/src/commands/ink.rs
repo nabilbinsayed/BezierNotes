@@ -32,6 +32,7 @@ pub async fn commit_stroke(
 ) -> Result<String, String> {
     check_sheet(sheet)?;
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -124,6 +125,7 @@ pub async fn delete_stroke(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -157,6 +159,7 @@ pub async fn journal_shape_mutation(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -197,6 +200,7 @@ pub async fn journal_image_mutation(
         }
     }
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     if op == "add" || op == "upsert" {
         if let Some(ref img) = image {
@@ -255,6 +259,7 @@ pub async fn journal_text_mutation(
         }
     }
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     if op == "add" || op == "upsert" {
         if let Some(ref t) = text {
@@ -591,6 +596,7 @@ pub async fn erase_strokes_near(
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -617,6 +623,7 @@ pub async fn erase_strokes_in_rect(
     state: State<'_, AppState>,
 ) -> Result<Vec<String>, String> {
     let sess = state.session(doc_id.as_deref());
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;

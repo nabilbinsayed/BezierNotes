@@ -21,6 +21,7 @@ pub(super) struct LoadedDoc {
     pub doc: Document,
     pub sidecar_state: &'static str,
     pub locked: Option<String>,
+    pub lock_kind: Option<InkLockKind>,
     pub replace_imported_ink: bool,
 }
 
@@ -51,6 +52,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                         "ok"
                     },
                     locked: None,
+                    lock_kind: None,
                     replace_imported_ink: report.imported_foreign_any,
                 };
             }
@@ -58,6 +60,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                 doc: pad_sheets(d),
                 sidecar_state: "ok",
                 locked: None,
+                lock_kind: None,
                 replace_imported_ink: false,
             }
         }
@@ -68,6 +71,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                     doc: pad_sheets(reconciled),
                     sidecar_state: "stale",
                     locked: None,
+                    lock_kind: None,
                     replace_imported_ink: report.imported_foreign_any,
                 };
             }
@@ -75,6 +79,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                 doc: pad_sheets(d),
                 sidecar_state: "stale",
                 locked: None,
+                lock_kind: None,
                 replace_imported_ink: false,
             }
         }
@@ -89,6 +94,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                         doc: pad_sheets(recovered),
                         sidecar_state: if report.imported_foreign_any { "recovered_inklist" } else { "absent" },
                         locked: None,
+                        lock_kind: None,
                         replace_imported_ink: report.imported_foreign_any,
                     };
                 }
@@ -97,6 +103,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                 doc: Document::for_pdf(n_pages),
                 sidecar_state: "absent",
                 locked: None,
+                lock_kind: None,
                 replace_imported_ink: false,
             }
         }
@@ -108,6 +115,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                  It is open read-only so that none of its ink is lost. \
                  Update BezierNotes to edit it."
             )),
+            lock_kind: Some(InkLockKind::NewerFormat),
             replace_imported_ink: false,
         },
         Ok(SidecarStatus::Corrupt(e)) => LoadedDoc {
@@ -118,6 +126,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                  It is open read-only so that nothing is overwritten. \
                  Your ink is still in the file."
             )),
+            lock_kind: Some(InkLockKind::CorruptSidecar),
             replace_imported_ink: false,
         },
         Err(e) => LoadedDoc {
@@ -128,6 +137,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                  It is open read-only so that nothing is overwritten. \
                  Your ink is still in the file."
             )),
+            lock_kind: Some(InkLockKind::CorruptSidecar),
             replace_imported_ink: false,
         },
     }
@@ -166,9 +176,10 @@ pub async fn close_document(
     sess.close_wal_and_wait(std::time::Duration::from_millis(500));
     sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
+    sess.set_ink_lock(None);
     sess.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&sess.pdf_password, "pdf_password") = None;
+    sess.clear_password();
+    sess.cleanup_owned_temp();
     *lock_or_recover(&sess.doc, "doc") = None;
     *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
     *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = None;

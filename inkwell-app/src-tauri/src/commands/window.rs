@@ -21,6 +21,7 @@ pub async fn force_close_window(app_handle: tauri::AppHandle, state: State<'_, A
     persist_window_geometry(&app_handle, state.inner());
     state.stop_stylus_stream();
     state.close_wal_and_wait(std::time::Duration::from_millis(500));
+    state.cleanup_all_owned_temps();
     app_handle.exit(0);
     Ok(())
 }
@@ -34,14 +35,15 @@ pub fn set_window_title(title: String, window: tauri::Window) -> Result<(), Stri
 pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
     let path = PathBuf::from(&path_str);
     refuse_parent_dir(&path, "reveal path")?;
-    if !path.exists() {
-        return Err(format!("File does not exist: {path:?}"));
-    }
+    let canonical = std::fs::canonicalize(&path)
+        .map_err(|e| format!("File does not exist or cannot be resolved ({path:?}): {e}"))?;
 
     #[cfg(target_os = "windows")]
     {
+        let display = canonical.to_string_lossy();
+        let clean = display.strip_prefix(r"\\?\").unwrap_or(&display);
         std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
+            .arg(format!("/select,\"{clean}\""))
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
         return Ok(());
@@ -51,7 +53,7 @@ pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
     {
         std::process::Command::new("open")
             .arg("-R")
-            .arg(&path)
+            .arg(&canonical)
             .spawn()
             .map_err(|e| format!("Failed to open Finder: {e}"))?;
         return Ok(());
@@ -59,7 +61,11 @@ pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let dir = if path.is_dir() { path.as_path() } else { path.parent().unwrap_or(path.as_path()) };
+        let dir = if canonical.is_dir() {
+            canonical.as_path()
+        } else {
+            canonical.parent().unwrap_or(canonical.as_path())
+        };
         std::process::Command::new("xdg-open")
             .arg(dir)
             .spawn()
@@ -68,16 +74,33 @@ pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
     }
 }
 
+pub(crate) fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "Only http:// and https:// links can be opened externally".to_string())?;
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '"' | '\'' | '`' | '\\'))
+    {
+        return Err("External URL contains disallowed characters".to_string());
+    }
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host_port.rsplit('@').next().unwrap_or("");
+    if host.is_empty() || host.starts_with(':') {
+        return Err("External URL must include a valid host".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
 #[tauri::command]
 pub async fn open_external_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
-        return Err("Only http:// and https:// links can be opened externally".to_string());
-    }
+    let trimmed = validate_external_url(&url)?;
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", trimmed])
+            .args(["url.dll,FileProtocolHandler", &trimmed])
             .spawn()
             .map_err(|e| format!("Failed to open browser: {e}"))?;
         return Ok(());
@@ -85,7 +108,7 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(trimmed)
+            .arg(&trimmed)
             .spawn()
             .map_err(|e| format!("Failed to open browser: {e}"))?;
         return Ok(());
@@ -93,7 +116,7 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open")
-            .arg(trimmed)
+            .arg(&trimmed)
             .spawn()
             .map_err(|e| format!("Failed to open browser: {e}"))?;
         Ok(())

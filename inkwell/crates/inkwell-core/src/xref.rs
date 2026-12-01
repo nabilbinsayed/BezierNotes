@@ -144,7 +144,9 @@ impl ObjIndex {
             }
         }
 
-        // Materialise object streams after the real file.
+        // Materialise object streams after the real file, capping total expansion.
+        const MAX_INDEX_STREAM_BYTES: usize = 64 * 1024 * 1024;
+        let mut materialized_bytes: usize = 0;
         let mut stms: Vec<_> = packed.into_iter().collect();
         stms.sort_by_key(|(s, _)| *s);
         for (stm, members) in stms {
@@ -163,25 +165,59 @@ impl ObjIndex {
                 .and_then(|v| file_usize(v, data.len()))
                 .ok_or(Error::Malformed("object stream header is out of range"))?;
             let header = ints(&data[..first_off]);
-            let pairs: Vec<(u32, usize)> =
-                header.as_chunks::<2>().0.iter().take(n).map(|c| (c[0] as u32, c[1] as usize)).collect();
+            let pairs: Vec<(u32, usize)> = header
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .take(n)
+                .map(|c| {
+                    let onum = u32::try_from(c[0]).map_err(|_| Error::Malformed("object stream object number overflow"))?;
+                    let rel = usize::try_from(c[1]).map_err(|_| Error::Malformed("object stream offset overflow"))?;
+                    Ok((onum, rel))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut prev_rel = 0usize;
+            for &(_, rel) in &pairs {
+                if rel < prev_rel {
+                    return Err(Error::Malformed("non-monotonic object stream offsets"));
+                }
+                prev_rel = rel;
+            }
             for (num, idx) in members {
-                let Some(&(onum, rel)) = pairs.get(idx as usize) else { continue };
+                let idx_usize = idx as usize;
+                let Some(&(onum, rel)) = pairs.get(idx_usize) else { continue };
                 if onum != num {
                     continue;
                 }
-                let start = first_off.saturating_add(rel);
-                let end = pairs
-                    .get(idx as usize + 1)
-                    .map(|(_, r)| first_off.saturating_add(*r))
-                    .unwrap_or(data.len())
-                    .min(data.len());
+                let start = first_off
+                    .checked_add(rel)
+                    .ok_or(Error::Malformed("object stream offset overflow"))?;
+                let end = match idx_usize.checked_add(1).and_then(|next| pairs.get(next)) {
+                    Some(&(_, r)) => first_off
+                        .checked_add(r)
+                        .ok_or(Error::Malformed("object stream offset overflow"))?
+                        .min(data.len()),
+                    None => data.len(),
+                };
                 if start >= end {
                     continue;
                 }
-                buf.extend_from_slice(format!("\n{num} 0 obj\n").as_bytes());
+                let obj_hdr = format!("\n{num} 0 obj\n");
+                let slice = &data[start..end];
+                let added = obj_hdr
+                    .len()
+                    .checked_add(slice.len())
+                    .and_then(|s| s.checked_add(b"\nendobj\n".len()))
+                    .ok_or(Error::Malformed("object stream materialized size overflow"))?;
+                materialized_bytes = materialized_bytes
+                    .checked_add(added)
+                    .ok_or(Error::Malformed("object stream materialized size overflow"))?;
+                if materialized_bytes > MAX_INDEX_STREAM_BYTES {
+                    return Err(Error::Malformed("object stream materialized size limit exceeded"));
+                }
+                buf.extend_from_slice(obj_hdr.as_bytes());
                 bodies.insert(num, buf.len());
-                buf.extend_from_slice(&data[start..end]);
+                buf.extend_from_slice(slice);
                 buf.extend_from_slice(b"\nendobj\n");
             }
         }
@@ -251,7 +287,10 @@ fn read_table(d: &[u8], at: usize, entries: &mut HashMap<u32, Entry>, max_obj: &
             let ti = po::skip_ws(d, ni);
             let kind = *d.get(ti).ok_or(Error::Malformed("xref entry type"))?;
             i = ti + 1;
-            let num = u32::try_from(start + k).map_err(|_| Error::Malformed("object number overflow"))?;
+            let num = start
+                .checked_add(k)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or(Error::Malformed("object number overflow"))?;
             *max_obj = (*max_obj).max(num);
             let e = match kind {
                 b'n' => Entry::At(off as usize),
@@ -307,11 +346,21 @@ fn read_stream_section(
     let mut r = 0usize;
     for pair in index.as_chunks::<2>().0 {
         for k in 0..pair[1] {
-            let Some(rowbytes) = data.get(r * row..(r + 1) * row) else {
+            let row_start = r
+                .checked_mul(row)
+                .ok_or(Error::Malformed("xref stream row offset overflow"))?;
+            let row_end = r
+                .checked_add(1)
+                .and_then(|next| next.checked_mul(row))
+                .ok_or(Error::Malformed("xref stream row offset overflow"))?;
+            let Some(rowbytes) = data.get(row_start..row_end) else {
                 return Err(Error::Malformed("xref stream shorter than /Index"));
             };
             r += 1;
-            let num = u32::try_from(pair[0] + k).map_err(|_| Error::Malformed("object number overflow"))?;
+            let num = pair[0]
+                .checked_add(k)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or(Error::Malformed("object number overflow"))?;
             *max_obj = (*max_obj).max(num);
             // Type defaults to 1 when its field width is zero.
             let ty = if w[0] == 0 { 1 } else { field(rowbytes, 0) };

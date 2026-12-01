@@ -85,6 +85,7 @@ pub(super) fn open_pdf_bytes_inner(
         .map(|n| n.chars().filter(|c| c.is_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect::<String>())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "document.pdf".to_string());
+    let scratch_dir = ensure_private_scratch_dir()?;
     let path = if unique_wal {
         // Every new blank whiteboard must get a fresh WAL path rather than
         // sharing one keyed by its identical blank-PDF bytes.
@@ -93,7 +94,7 @@ pub(super) fn open_pdf_bytes_inner(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        std::env::temp_dir().join(format!(
+        scratch_dir.join(format!(
             "inkwell-blank-{}-{}-{}-{}",
             std::process::id(),
             nanos,
@@ -105,9 +106,26 @@ pub(super) fn open_pdf_bytes_inner(
         // happen to share a file name get distinct WAL journals (and re-opening the
         // same dropped file still recovers its crash journal).
         let h = hash_bytes_fnv1a(&arc_bytes[..arc_bytes.len().min(8192)]);
-        std::env::temp_dir().join(format!("inkwell-{:016x}-{}", h, clean_name))
+        scratch_dir.join(format!("inkwell-{:016x}-{}", h, clean_name))
     };
-    let _ = std::fs::write(&path, arc_bytes.as_slice());
+    {
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        #[cfg(unix)]
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts
+            .open(&path)
+            .map_err(|e| format!("Failed creating scratch PDF {path:?}: {e}"))?;
+        f.write_all(arc_bytes.as_slice())
+            .map_err(|e| format!("Failed writing scratch PDF {path:?}: {e}"))?;
+        f.flush()
+            .map_err(|e| format!("Failed flushing scratch PDF {path:?}: {e}"))?;
+    }
 
     // Canvas tile pages (Plan 097) are regenerated on save, not pages of the
     // document: drop them before matching sheets to pages.
@@ -118,6 +136,7 @@ pub(super) fn open_pdf_bytes_inner(
 
     let loaded = load_session_document(&arc_bytes, n_pages);
     let mut doc = loaded.doc;
+    let lock_kind = loaded.lock_kind.or_else(|| is_encrypted.then_some(InkLockKind::Encrypted));
     let locked_reason = loaded.locked.or_else(|| {
         is_encrypted.then(|| {
             "Encrypted PDF opened in read-only mode (saving annotations to encrypted PDFs is not yet supported).".to_string()
@@ -193,9 +212,11 @@ pub(super) fn open_pdf_bytes_inner(
     let _switch_guard = begin_document_switch(&sess)?;
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&sess.ink_locked, "ink_locked") = locked_reason.clone();
+    sess.set_ink_lock(locked_reason.as_ref().map(|r| (lock_kind.unwrap_or(InkLockKind::CorruptSidecar), r.clone())));
     sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+    sess.clear_password();
     *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
+    sess.set_owned_temp_path(Some(path.clone()));
     *lock_or_recover(&sess.doc, "doc") = Some(doc);
     *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
@@ -226,15 +247,19 @@ pub(super) fn open_pdf_bytes_inner(
 
     let wp = wal_path_for(&path);
     sess.close_wal_and_wait(std::time::Duration::from_millis(500));
-    match Wal::open(&wp) {
-        Ok(wal) => {
-            let tx = init_wal_worker(wal, state.journal_alarm.clone());
-            *lock_or_recover(&sess.wal, "wal") = Some(tx);
-            state.journal_alarm.clear();
+    if locked_reason.is_none() {
+        match Wal::open(&wp) {
+            Ok(wal) => {
+                let tx = init_wal_worker(wal, state.journal_alarm.clone());
+                *lock_or_recover(&sess.wal, "wal") = Some(tx);
+                state.journal_alarm.clear();
+            }
+            Err(e) => {
+                state.journal_alarm.raise(&format!("The crash journal could not be opened ({wp:?}): {e}"));
+            }
         }
-        Err(e) => {
-            state.journal_alarm.raise(&format!("The crash journal could not be opened ({wp:?}): {e}"));
-        }
+    } else {
+        *lock_or_recover(&sess.wal, "wal") = None;
     }
 
     eprintln!("[inkwell] Opened PDF bytes: {:?} (session={}) — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", name, session_id, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());

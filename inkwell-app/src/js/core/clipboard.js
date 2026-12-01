@@ -10,6 +10,13 @@ import * as ipc from './ipc.js';
 
 let _clipboard = null;
 
+const SAFE_RASTER_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+/** Validate that an image URL is a base64-encoded raster data URL (never SVG/active content). */
+export function isSafeRasterImageDataUrl(url, maxLen = 10 * 1024 * 1024) {
+  return typeof url === 'string' && url.length <= maxLen && SAFE_RASTER_IMAGE_DATA_URL_RE.test(url);
+}
+
 export function hasClipboardContent() {
   return _clipboard !== null && _clipboard.type === 'inkwell_objects';
 }
@@ -279,6 +286,7 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
 
   for (const img of (_clipboard.images || [])) {
     const url = img.dataUrl || img.data_url || '';
+    if (!isSafeRasterImageDataUrl(url)) continue;
     const clone = {
       id: 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       sheet: activeSheet,
@@ -347,7 +355,7 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
  * Automatically computes proportional dimensions and centers at target point or page center.
  */
 export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt = null, customId = null, options = {}) {
-  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  if (!isSafeRasterImageDataUrl(dataUrl)) return null;
 
   // 1. Decode HTMLImageElement to obtain natural dimensions
   const imgEl = new Image();

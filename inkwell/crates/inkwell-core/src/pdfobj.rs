@@ -96,8 +96,12 @@ pub fn skip_value(d: &[u8], i: usize) -> usize {
                 } else if d[j] == b'>' && d.get(j + 1) == Some(&b'>') {
                     depth -= 1;
                     j += 2;
-                } else if d[j] == b'(' {
+                } else if d[j] == b'(' || d[j] == b'<' {
                     j = skip_value(d, j);
+                } else if d[j] == b'%' {
+                    while j < d.len() && d[j] != b'\n' && d[j] != b'\r' {
+                        j += 1;
+                    }
                 } else {
                     j += 1;
                 }
@@ -200,7 +204,7 @@ pub fn dict_inner(d: &[u8], i: usize) -> Result<(usize, usize)> {
         return Err(Error::Malformed("expected <<"));
     }
     let end = skip_value(d, i);
-    if end < i + 4 {
+    if end < i + 4 || d.get(end - 2..end) != Some(b">>") {
         return Err(Error::Malformed("unterminated dict"));
     }
     Ok((i + 2, end - 2))

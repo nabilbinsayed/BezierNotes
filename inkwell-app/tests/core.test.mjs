@@ -16,6 +16,7 @@ const history = await import('../src/js/core/history.js');
 const { commands } = await import('../src/js/core/commands.js');
 const documentOps = await import('../src/js/core/document.js');
 const { JOURNAL_HANDLERS, journalDocumentChange } = await import('../src/js/app/journal-sync.js');
+const clipboard = await import('../src/js/core/clipboard.js');
 
 test('history: push, undo, redo, depth cap, and clear', () => {
   history.clearHistory();
@@ -225,4 +226,14 @@ test('documentOps: layer CRUD, visibility, lock, reorder, delete, and page shift
   assert.equal(sL1.deleted, true);
   assert.equal(sL0.layer, 0);
   assert.equal(documentOps.deleteLayer(0, 0), false); // cannot delete last layer
+});
+
+test('clipboard: pasteImageDataUrl rejects SVG and non-raster data URLs', async () => {
+  assert.equal(clipboard.isSafeRasterImageDataUrl('data:image/png;base64,iVBORw0KGgo='), true);
+  assert.equal(clipboard.isSafeRasterImageDataUrl('data:image/svg+xml;base64,PHN2Zy8+'), false);
+  assert.equal(clipboard.isSafeRasterImageDataUrl('https://evil.example/a.png'), false);
+  assert.equal(
+    await clipboard.pasteImageDataUrl('data:image/svg+xml;base64,PHN2Zy8+'),
+    null,
+  );
 });

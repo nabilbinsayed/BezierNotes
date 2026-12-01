@@ -122,6 +122,7 @@ pub async fn set_form_value(
         return Err("invalid form value".to_string());
     }
     let sess = state.existing_session(doc_id.as_deref())?;
+    refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     {
         let mut g = lock_or_recover(&sess.doc, "doc");

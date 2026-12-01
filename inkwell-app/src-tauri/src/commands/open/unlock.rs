@@ -70,8 +70,9 @@ pub(super) fn unlock_encrypted_session_inner(
         .unwrap_or_else(|| "Unlocked.pdf".to_string());
 
     if PdfFile::open((*raw_bytes).clone()).is_ok() {
-        *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
-        *lock_or_recover(&sess.pdf_password, "pdf_password") = None;
+        sess.set_ink_lock(None);
+        sess.clear_password();
+        sess.cleanup_owned_temp();
         *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
         sess.clear_disk_stamp();
         sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
@@ -86,8 +87,9 @@ pub(super) fn unlock_encrypted_session_inner(
     let dec_arc = Arc::new(decrypted);
     *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(dec_arc.clone());
     *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(dec_arc);
-    *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
-    *lock_or_recover(&sess.pdf_password, "pdf_password") = None;
+    sess.set_ink_lock(None);
+    sess.clear_password();
+    sess.cleanup_owned_temp();
     *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
     sess.clear_page_caches();
     sess.clear_disk_stamp();
@@ -98,7 +100,8 @@ pub(super) fn unlock_encrypted_session_inner(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let wal_anchor = std::env::temp_dir().join(format!(
+    let wal_dir = ensure_private_scratch_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let wal_anchor = wal_dir.join(format!(
         "inkwell-unlocked-{}-{}-{}.pdf",
         std::process::id(),
         nanos,

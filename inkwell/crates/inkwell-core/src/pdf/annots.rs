@@ -569,7 +569,7 @@ impl PdfFile {
 
 fn parse_hex_color_rgb(hex: &str) -> (f64, f64, f64) {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() == 6 {
+    if clean.len() == 6 && clean.is_ascii() {
         let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(20);
         let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(23);
         let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(36);

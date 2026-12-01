@@ -1,4 +1,4 @@
-use crate::state::{disk_stamp_for, AppState, CachedPageBitmap, DocSession, WalOp};
+use crate::state::{disk_stamp_for, AppState, CachedPageBitmap, DocSession, InkLockKind, WalOp};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use std::sync::Arc;
@@ -44,6 +44,137 @@ pub(super) fn refuse_if_ink_locked(sess: &DocSession) -> Result<(), String> {
         Some(reason) => Err(reason.clone()),
         None => Ok(()),
     }
+}
+
+/// Refuse saving over/copying unreadable ink (`NewerFormat` or `CorruptSidecar`),
+/// while still permitting `save_reencrypted_pdf` on an `Encrypted` session.
+pub(super) fn refuse_if_unreadable_ink_locked(sess: &DocSession) -> Result<(), String> {
+    let reason = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.clone();
+    if let Some(reason) = reason {
+        let kind = *sess.ink_lock_kind.lock().map_err(|e| format!("Lock error: {e}"))?;
+        if kind != Some(InkLockKind::Encrypted) {
+            return Err(reason);
+        }
+    }
+    Ok(())
+}
+
+static SCRATCH_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Return a private (`0700` on Unix) per-user scratch directory for temporary PDFs.
+pub(super) fn ensure_private_scratch_dir() -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    let base = {
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty() && p.is_absolute() && p.is_dir());
+        if let Some(rt) = runtime {
+            rt.join("inkwell-scratch")
+        } else {
+            let user = std::env::var("USER")
+                .unwrap_or_else(|_| "user".to_string())
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect::<String>();
+            let tag = if user.is_empty() { "user".to_string() } else { user };
+            std::env::temp_dir().join(format!("inkwell-scratch-{tag}"))
+        }
+    };
+    #[cfg(not(unix))]
+    let base = std::env::temp_dir().join("inkwell-scratch");
+
+    std::fs::create_dir_all(&base)
+        .map_err(|e| format!("Failed to create private scratch dir {base:?}: {e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = std::fs::symlink_metadata(&base)
+            .map_err(|e| format!("Failed to inspect scratch dir {base:?}: {e}"))?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(format!("Scratch path {base:?} is not a real directory"));
+        }
+        if let Ok(self_meta) = std::fs::metadata("/proc/self") {
+            if meta.uid() != self_meta.uid() {
+                return Err(format!("Scratch directory {base:?} is not owned by the current user"));
+            }
+        }
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("Failed to restrict scratch dir permissions on {base:?}: {e}"))?;
+        let checked = std::fs::symlink_metadata(&base)
+            .map_err(|e| format!("Failed to verify scratch dir {base:?}: {e}"))?;
+        if (checked.mode() & 0o077) != 0 {
+            return Err(format!("Scratch directory {base:?} has unsafe permissions"));
+        }
+    }
+
+    Ok(base)
+}
+
+/// RAII temporary file deleted automatically on drop (including early error returns).
+pub(super) struct ScopedTempFile(pub PathBuf);
+
+impl Drop for ScopedTempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn next_private_temp_path(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
+    let nonce = SCRATCH_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    dir.join(format!("{prefix}-{}-{nanos}-{nonce}{suffix}", std::process::id()))
+}
+
+pub(super) fn create_private_temp_path(dir: &Path, prefix: &str, suffix: &str) -> Result<ScopedTempFile, String> {
+    use std::fs::OpenOptions;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for _ in 0..8 {
+        let candidate = next_private_temp_path(dir, prefix, suffix);
+        let mut opts = OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&candidate) {
+            Ok(_file) => return Ok(ScopedTempFile(candidate)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed creating temporary file {candidate:?}: {e}")),
+        }
+    }
+    Err("Failed to allocate unique temporary file name".to_string())
+}
+
+pub(super) fn create_private_temp_file(dir: &Path, prefix: &str, suffix: &str, bytes: &[u8]) -> Result<ScopedTempFile, String> {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for _ in 0..8 {
+        let candidate = next_private_temp_path(dir, prefix, suffix);
+        let mut opts = OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&candidate) {
+            Ok(mut file) => {
+                let guard = ScopedTempFile(candidate);
+                file.write_all(bytes)
+                    .map_err(|e| format!("Failed writing temporary file {:?}: {e}", guard.0))?;
+                file.flush()
+                    .map_err(|e| format!("Failed flushing temporary file {:?}: {e}", guard.0))?;
+                return Ok(guard);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed creating temporary file {candidate:?}: {e}")),
+        }
+    }
+    Err("Failed to allocate unique temporary file name".to_string())
 }
 
 /// Sheet indexes arrive from the webview; the document grows to fit them, so

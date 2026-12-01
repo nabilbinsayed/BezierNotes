@@ -272,3 +272,117 @@ fn a_page_tree_that_lists_a_node_twice_is_rejected_quickly() {
         started.elapsed()
     );
 }
+
+#[test]
+fn objstm_non_monotonic_offsets_rejected() {
+    let stm_body = b"1 10 2 0   << /Type /Catalog >> << /Type /Pages >>";
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let off1 = bytes.len();
+    bytes.extend_from_slice(
+        format!(
+            "1 0 obj\n<< /Type /ObjStm /N 2 /First 11 /Length {} >>\nstream\n",
+            stm_body.len()
+        )
+        .as_bytes(),
+    );
+    bytes.extend_from_slice(stm_body);
+    bytes.extend_from_slice(b"\nendstream\nendobj\n");
+
+    let mut row_bytes = Vec::new();
+    // obj 1 -> in ObjStm 1 index 0; obj 2 -> in ObjStm 1 index 1
+    row_bytes.extend_from_slice(&[2, 0, 1, 0]);
+    row_bytes.extend_from_slice(&[2, 0, 1, 1]);
+    let xref_off = bytes.len();
+    bytes.extend_from_slice(
+        format!(
+            "3 0 obj\n<< /Type /XRef /Size 4 /Index [1 2] /W [1 2 1] /Root 1 0 R /Length {} >>\nstream\n",
+            row_bytes.len()
+        )
+        .as_bytes(),
+    );
+    bytes.extend_from_slice(&row_bytes);
+    bytes.extend_from_slice(b"\nendstream\nendobj\n");
+    // Also add obj 1 at off1 via Prev? Easier: place ObjStm as obj 10 in classic table?
+    // Even simpler: include obj 1 in classic xref and Index [1 1] pointing to InStream? No, XRef needs obj 1 offset.
+    // Put ObjStm as obj 4 in the same XRef stream with Index [1 3]:
+    let _ = off1;
+    let mut full = b"%PDF-1.7\n".to_vec();
+    let stm_off = full.len();
+    full.extend_from_slice(
+        format!(
+            "4 0 obj\n<< /Type /ObjStm /N 2 /First 11 /Length {} >>\nstream\n",
+            stm_body.len()
+        )
+        .as_bytes(),
+    );
+    full.extend_from_slice(stm_body);
+    full.extend_from_slice(b"\nendstream\nendobj\n");
+    let mut rows = Vec::new();
+    rows.extend_from_slice(&[2, 0, 4, 0]); // obj 1 -> stm 4 idx 0
+    rows.extend_from_slice(&[2, 0, 4, 1]); // obj 2 -> stm 4 idx 1
+    rows.extend_from_slice(&[0, 0, 0, 0]); // obj 3 -> free
+    rows.extend_from_slice(&[1, (stm_off >> 8) as u8, (stm_off & 0xff) as u8, 0]); // obj 4 -> at stm_off
+    let xoff = full.len();
+    full.extend_from_slice(
+        format!(
+            "5 0 obj\n<< /Type /XRef /Size 6 /Index [1 4] /W [1 2 1] /Root 1 0 R /Length {} >>\nstream\n",
+            rows.len()
+        )
+        .as_bytes(),
+    );
+    full.extend_from_slice(&rows);
+    full.extend_from_slice(b"\nendstream\nendobj\nstartxref\n");
+    full.extend_from_slice(format!("{xoff}\n%%EOF\n").as_bytes());
+    let _ = xref_off;
+    assert!(inkwell_core::PdfFile::open(full).is_err());
+}
+
+#[test]
+fn xref_index_u64_max_overflow_rejected() {
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    bytes.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    let xref_off = bytes.len();
+    bytes.extend_from_slice(
+        b"3 0 obj\n<< /Type /XRef /Size 4 /Index [18446744073709551615 2] /W [1 1 1] /Root 1 0 R /Length 6 >>\nstream\n\x01\x09\x00\x01\x09\x00\nendstream\nendobj\n",
+    );
+    bytes.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+    assert!(inkwell_core::PdfFile::open(bytes).is_err());
+}
+
+#[test]
+fn pdfobj_dict_inner_handles_hex_strings_and_unterminated_dicts() {
+    let d = b"<< /A <AB>>>";
+    // `<< /A <AB>>>` has `<AB>` as value followed by `>>` closing the dict.
+    let (s, e) = inkwell_core::pdfobj::dict_inner(d, 0).expect("dict with hex string");
+    assert_eq!(&d[s..e], b" /A <AB>");
+    assert!(inkwell_core::pdfobj::dict_inner(b"<< /A 1", 0).is_err());
+}
+
+#[test]
+fn non_ascii_6_byte_hex_color_does_not_panic() {
+    let bytes = tiny_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources <<>> >>",
+    ]);
+    let mut doc = inkwell_core::Document::for_pdf(1);
+    doc.upsert_text(
+        0,
+        inkwell_core::doc::TextObject {
+            id: "txt_nonascii".into(),
+            sheet: 0,
+            x: 50.0,
+            y: 50.0,
+            text: "hi".into(),
+            font_size: 14.0,
+            color: "ééé".into(),
+            bold: false,
+            italic: false,
+            width: 80.0,
+            height: 24.0,
+        },
+    );
+    let mut pf = inkwell_core::PdfFile::open(bytes).unwrap();
+    pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP)
+        .expect("6-byte UTF-8 color string must fall back safely without panicking");
+}

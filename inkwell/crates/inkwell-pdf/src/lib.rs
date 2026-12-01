@@ -28,82 +28,57 @@ fn is_valid_pdfium_binary(path: &std::path::Path) -> bool {
     path.is_file() && path.metadata().map(|m| m.len() > 1024).unwrap_or(false)
 }
 
-fn find_pdfium_recursive(root: &std::path::Path, max_depth: usize) -> Option<std::path::PathBuf> {
-    if max_depth == 0 || !root.is_dir() {
-        return None;
-    }
-    for filename in PDFIUM_FILENAMES {
-        let p = root.join(filename);
-        if is_valid_pdfium_binary(&p) {
-            return Some(p);
+/// Initialize PDFium binding by checking `PDFIUM_DLL_DIR`, the executable
+/// directory and its known bundle subdirectories (plus Cargo `target/{debug,release}`
+/// workspace `bin/` during local development), or the system library.
+pub fn init_pdfium() -> Result<Pdfium, PdfiumError> {
+    let mut candidate_paths = Vec::new();
+
+    if let Ok(custom_dir) = std::env::var("PDFIUM_DLL_DIR") {
+        let trimmed = custom_dir.trim();
+        if !trimmed.is_empty() {
+            let p = std::path::PathBuf::from(trimmed);
+            candidate_paths.push(p.clone());
+            candidate_paths.push(p.join("bin"));
+            candidate_paths.push(p.join("lib"));
+            candidate_paths.push(p.join("lib64"));
         }
     }
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                let name = entry.file_name();
-                let name_str = name.to_string_lossy();
-                if !name_str.starts_with('.') && name_str != "proc" && name_str != "sys" && name_str != "dev" {
-                    if let Some(found) = find_pdfium_recursive(&path, max_depth - 1) {
-                        return Some(found);
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidate_paths.push(dir.to_path_buf());
+            candidate_paths.push(dir.join("bin"));
+            candidate_paths.push(dir.join("lib"));
+            candidate_paths.push(dir.join("lib64"));
+            candidate_paths.push(dir.join("resources"));
+            candidate_paths.push(dir.join("resources").join("bin"));
+            candidate_paths.push(dir.join("resources").join("lib"));
+            candidate_paths.push(dir.join("_up_").join("_up_").join("bin"));
+            candidate_paths.push(dir.join("resources").join("_up_").join("_up_").join("bin"));
+
+            // In Cargo test/dev builds (`target/{debug,release}` or `target/{debug,release}/{deps,examples}`),
+            // also probe up to 2 ancestor levels for the profile dir and workspace `bin/`.
+            let profile_dir = [Some(dir), dir.parent()]
+                .into_iter()
+                .flatten()
+                .find(|p| {
+                    p.file_name().is_some_and(|n| n == "debug" || n == "release")
+                        && p.parent().is_some_and(|t| t.file_name().is_some_and(|n| n == "target"))
+                });
+            if let Some(prof) = profile_dir {
+                candidate_paths.push(prof.to_path_buf());
+                candidate_paths.push(prof.join("bin"));
+                if let Some(ws_root) = prof.parent().and_then(|t| t.parent()) {
+                    candidate_paths.push(ws_root.join("bin"));
+                    if ws_root.file_name().is_some_and(|n| n == "inkwell") {
+                        if let Some(repo_root) = ws_root.parent() {
+                            candidate_paths.push(repo_root.join("bin"));
+                        }
                     }
                 }
             }
         }
-    }
-    None
-}
-
-/// Initialize PDFium binding by checking absolute paths at executable directory, custom env var, or system library.
-pub fn init_pdfium() -> Result<Pdfium, PdfiumError> {
-    let mut candidate_paths = Vec::new();
-
-    let mut add_dir_and_subdirs = |p: std::path::PathBuf| {
-        candidate_paths.push(p.clone());
-        candidate_paths.push(p.join("bin"));
-        candidate_paths.push(p.join("lib"));
-        candidate_paths.push(p.join("lib64"));
-        candidate_paths.push(p.join("src-tauri"));
-        candidate_paths.push(p.join("resources"));
-        candidate_paths.push(p.join("resources").join("bin"));
-        candidate_paths.push(p.join("resources").join("lib"));
-        candidate_paths.push(p.join("lib").join("Inkwell"));
-        candidate_paths.push(p.join("lib").join("inkwell"));
-        candidate_paths.push(p.join("lib").join("Inkwell").join("resources"));
-        candidate_paths.push(p.join("lib").join("Inkwell").join("resources").join("bin"));
-        candidate_paths.push(p.join("_up_").join("_up_").join("bin"));
-        candidate_paths.push(p.join("resources").join("_up_").join("_up_").join("bin"));
-    };
-
-    let mut search_roots = Vec::new();
-
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cur = exe.parent();
-        for _ in 0..6 {
-            if let Some(dir) = cur {
-                add_dir_and_subdirs(dir.to_path_buf());
-                search_roots.push(dir.to_path_buf());
-                cur = dir.parent();
-            } else {
-                break;
-            }
-        }
-    }
-
-    if let Ok(cwd) = std::env::current_dir() {
-        add_dir_and_subdirs(cwd.clone());
-        search_roots.push(cwd.clone());
-        if let Some(parent) = cwd.parent() {
-            add_dir_and_subdirs(parent.to_path_buf());
-            search_roots.push(parent.to_path_buf());
-        }
-    }
-
-    if let Ok(custom_dir) = std::env::var("PDFIUM_DLL_DIR") {
-        let p = std::path::PathBuf::from(custom_dir);
-        add_dir_and_subdirs(p.clone());
-        search_roots.push(p);
     }
 
     for dir in &candidate_paths {
@@ -120,22 +95,6 @@ pub fn init_pdfium() -> Result<Pdfium, PdfiumError> {
                     }
                     Err(error) => eprintln!("Failed to load PDFium from {lib_path:?}: {error:?}"),
                 }
-            }
-        }
-    }
-
-    // Secondary recursive scan across discovered search roots
-    for root in search_roots {
-        if let Some(found_path) = find_pdfium_recursive(&root, 3) {
-            match Pdfium::bind_to_library(&found_path) {
-                Ok(bindings) => {
-                    eprintln!("Successfully loaded PDFium library (recursive) from {:?}", found_path);
-                    return Ok(Pdfium::new(bindings));
-                }
-                Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => {
-                    return Ok(Pdfium::default());
-                }
-                Err(error) => eprintln!("Failed to load PDFium from recursive find {found_path:?}: {error:?}"),
             }
         }
     }
@@ -176,20 +135,6 @@ pub fn init_pdfium_from_dir(dir: &std::path::Path) -> Result<Pdfium, PdfiumError
                     Err(error) => eprintln!("Failed to load PDFium from {lib_path:?}: {error:?}"),
                 }
             }
-        }
-    }
-
-    // Fallback: deep recursive scan in dir up to depth 4
-    if let Some(found_path) = find_pdfium_recursive(dir, 4) {
-        match Pdfium::bind_to_library(&found_path) {
-            Ok(bindings) => {
-                eprintln!("Successfully loaded PDFium library (recursive from dir) from {:?}", found_path);
-                return Ok(Pdfium::new(bindings));
-            }
-            Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => {
-                return Ok(Pdfium::default());
-            }
-            Err(error) => eprintln!("Failed to load PDFium from {found_path:?}: {error:?}"),
         }
     }
 

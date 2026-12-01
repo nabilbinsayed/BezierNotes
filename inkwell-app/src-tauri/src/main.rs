@@ -290,6 +290,7 @@ fn main() {
                         commands::persist_window_geometry(window.app_handle(), app_state.inner());
                         app_state.stop_stylus_stream();
                         app_state.close_wal_and_wait(std::time::Duration::from_millis(500));
+                        app_state.cleanup_all_owned_temps();
                         window.app_handle().exit(0);
                     }
                 }
@@ -303,8 +304,14 @@ fn main() {
     let builder = builder.invoke_handler(app_invoke_handler![]);
 
     builder
-        .run(tauri::generate_context!())
-        .expect("failed to start Inkwell");
+        .build(tauri::generate_context!())
+        .expect("failed to start Inkwell")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                app_handle.state::<AppState>().cleanup_all_owned_temps();
+            }
+        });
 }
 
 
@@ -317,5 +324,6 @@ fn quit_without_saving(window: &tauri::Window) {
     commands::persist_window_geometry(window.app_handle(), state.inner());
     state.stop_stylus_stream();
     state.shelve_all_wals_and_wait(std::time::Duration::from_secs(2));
+    state.cleanup_all_owned_temps();
     window.app_handle().exit(0);
 }

@@ -77,9 +77,17 @@ impl PageBitmapLruCache {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InkLockKind {
+    Encrypted,
+    NewerFormat,
+    CorruptSidecar,
+}
+
 pub struct DocSession {
     pub doc: Mutex<Option<Document>>,
     pub pdf_path: Mutex<Option<PathBuf>>,
+    pub owned_temp_path: Mutex<Option<PathBuf>>,
     pub pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
     /// Password used to unlock an encrypted PDF for the active view-only session.
     pub pdf_password: Mutex<Option<String>>,
@@ -114,10 +122,12 @@ pub struct DocSession {
     /// document dirty when this has moved past its snapshot.
     pub journal_seq_hi: std::sync::atomic::AtomicU64,
     /// Set when the open file carries BezierNotes ink this build could not
-    /// read (newer format, or a damaged sidecar). While set, nothing may be
-    /// written to the document: a save would replace ink we never loaded.
-    /// The string is the user-facing reason.
+    /// read (newer format, or a damaged sidecar), or is an encrypted PDF.
+    /// While set, mutations are blocked.
     pub ink_locked: Mutex<Option<String>>,
+    /// Classification of the active `ink_locked` reason so re-encrypting an
+    /// encrypted PDF is permitted while `NewerFormat` / `CorruptSidecar` stay blocked.
+    pub ink_lock_kind: Mutex<Option<InkLockKind>>,
     /// Set when fallback recovery imported third-party annotations lacking
     /// `/Inkw_Sid`, so tile rendering and saves replace them cleanly without duplication.
     pub replace_imported_ink: std::sync::atomic::AtomicBool,
@@ -128,6 +138,7 @@ impl Default for DocSession {
         Self {
             doc: Mutex::new(None),
             pdf_path: Mutex::new(None),
+            owned_temp_path: Mutex::new(None),
             pdf_bytes: Mutex::new(None),
             pdf_password: Mutex::new(None),
             original_pdf_bytes: Mutex::new(None),
@@ -142,6 +153,7 @@ impl Default for DocSession {
             save_lock: Mutex::new(()),
             journal_seq_hi: std::sync::atomic::AtomicU64::new(0),
             ink_locked: Mutex::new(None),
+            ink_lock_kind: Mutex::new(None),
             replace_imported_ink: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -198,6 +210,53 @@ impl DocSession {
         }
         if let Ok(mut cache) = self.page_text_cache.lock() {
             cache.clear();
+        }
+    }
+
+    /// Set or clear the session's ink lock reason and classification.
+    pub fn set_ink_lock(&self, lock: Option<(InkLockKind, String)>) {
+        match lock {
+            Some((kind, reason)) => {
+                *self.ink_locked.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
+                *self.ink_lock_kind.lock().unwrap_or_else(|e| e.into_inner()) = Some(kind);
+            }
+            None => {
+                *self.ink_locked.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *self.ink_lock_kind.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+    }
+
+    /// Zero and drop any stored PDF decryption password.
+    pub fn clear_password(&self) {
+        let mut g = self.pdf_password.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pw) = g.take() {
+            let mut bytes = pw.into_bytes();
+            bytes.fill(0);
+        }
+    }
+
+    /// Remove and clear any session-owned scratch PDF file.
+    pub fn cleanup_owned_temp(&self) {
+        let prev = self.owned_temp_path.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(p) = prev {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// Replace the tracked session-owned scratch PDF path, removing any previous
+    /// distinct scratch file first.
+    pub fn set_owned_temp_path(&self, next: Option<PathBuf>) {
+        let prev = {
+            let mut g = self.owned_temp_path.lock().unwrap_or_else(|e| e.into_inner());
+            let old = g.take();
+            *g = next.clone();
+            old
+        };
+        if let Some(p) = prev {
+            if next.as_ref() != Some(&p) {
+                let _ = std::fs::remove_file(p);
+            }
         }
     }
 }
@@ -392,6 +451,9 @@ impl AppState {
             sess.close_wal_and_wait(timeout);
             sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
             sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
+            sess.set_ink_lock(None);
+            sess.clear_password();
+            sess.cleanup_owned_temp();
             sess.clear_page_caches();
             sess.clear_disk_stamp();
             true
@@ -447,6 +509,18 @@ impl AppState {
         };
         for sess in sessions {
             sess.shelve_wal_and_wait(timeout);
+        }
+    }
+
+    /// Clean up all session-owned scratch PDF files and clear in-memory passwords.
+    pub fn cleanup_all_owned_temps(&self) {
+        let sessions: Vec<Arc<DocSession>> = {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.values().cloned().collect()
+        };
+        for sess in sessions {
+            sess.clear_password();
+            sess.cleanup_owned_temp();
         }
     }
 }

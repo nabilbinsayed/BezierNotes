@@ -819,4 +819,63 @@ mod page_replay_tests {
         let _ = std::fs::remove_file(&temp_opened);
         let _ = std::fs::remove_file(&wp_opened);
     }
+
+    #[test]
+    fn open_pdf_bytes_tracks_and_cleans_owned_temp_and_skips_wal_when_locked() {
+        let _guard = pdfium_test_guard();
+        let bytes = multi_fixture();
+        let state = AppState::default();
+        let (sid, sess) = state.create_session();
+
+        open_pdf_bytes_inner(
+            "owned_temp.pdf".into(),
+            bytes,
+            true,
+            Some("pw".into()),
+            None,
+            Some(sid.clone()),
+            &state,
+        )
+        .expect("open pdf bytes");
+
+        let temp_path = sess.owned_temp_path.lock().unwrap().clone().expect("owned_temp_path set");
+        assert!(temp_path.exists(), "scratch pdf must exist while session is open");
+        assert!(sess.wal.lock().unwrap().is_some(), "unlocked doc opens WAL");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&temp_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "scratch pdf must be 0600");
+        }
+        let wp = wal_path_for(&temp_path);
+
+        assert!(state.close_session(&sid, std::time::Duration::from_secs(2)));
+        assert!(!temp_path.exists(), "owned_temp_path must be deleted on close_session");
+        assert!(sess.pdf_password.lock().unwrap().is_none(), "password must be cleared");
+        let _ = std::fs::remove_file(&wp);
+
+        // Locked (TooNew) document must NOT open a live WAL handle.
+        let base_doc = Document::for_pdf(1);
+        let mut pf = PdfFile::open(multi_fixture()).unwrap();
+        pf.write_document(&base_doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
+        let mut patched = pf.finish();
+        let needle = b"/Inkw_Ver 1\n";
+        let pos = inkwell_core::pdfobj::find(&patched, needle, 0).expect("Inkw_Ver");
+        patched[pos..pos + needle.len()].copy_from_slice(b"/Inkw_Ver 9\n");
+
+        let (sid2, sess2) = state.create_session();
+        let res = open_pdf_bytes_inner(
+            "too_new.pdf".into(),
+            patched,
+            true,
+            None,
+            None,
+            Some(sid2.clone()),
+            &state,
+        )
+        .expect("open newer locked pdf");
+        assert_eq!(res.sidecar_state, "newer");
+        assert!(sess2.wal.lock().unwrap().is_none(), "locked session must not open a live WAL");
+        state.close_session(&sid2, std::time::Duration::from_secs(2));
+    }
 }

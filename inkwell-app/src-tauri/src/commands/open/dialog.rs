@@ -77,6 +77,7 @@ pub async fn open_pdf(
 
     let loaded = load_session_document(&arc_bytes, n_pages);
     let mut doc = loaded.doc;
+    let lock_kind = loaded.lock_kind.or_else(|| is_encrypted.then_some(InkLockKind::Encrypted));
     let locked_reason = loaded.locked.or_else(|| {
         is_encrypted.then(|| {
             "Encrypted PDF opened in read-only mode (saving annotations to encrypted PDFs is not yet supported).".to_string()
@@ -153,9 +154,11 @@ pub async fn open_pdf(
     let _switch_guard = begin_document_switch(&sess)?;
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
-    *lock_or_recover(&sess.ink_locked, "ink_locked") = locked_reason.clone();
+    sess.set_ink_lock(locked_reason.as_ref().map(|r| (lock_kind.unwrap_or(InkLockKind::CorruptSidecar), r.clone())));
     sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+    sess.clear_password();
     *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
+    sess.set_owned_temp_path(None);
     *lock_or_recover(&sess.doc, "doc") = Some(doc);
     *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
     if let Some(new_bytes) = replayed.bytes {
@@ -180,18 +183,22 @@ pub async fn open_pdf(
         }
     }
 
-    // Open WAL in temp dir (not the synced folder).
+    // Open WAL in temp dir (not the synced folder), never for locked sessions.
     let wp = wal_path_for(&path);
     sess.close_wal_and_wait(std::time::Duration::from_millis(500));
-    match Wal::open(&wp) {
-        Ok(wal) => {
-            let tx = init_wal_worker(wal, state.journal_alarm.clone());
-            *lock_or_recover(&sess.wal, "wal") = Some(tx);
-            state.journal_alarm.clear();
+    if locked_reason.is_none() {
+        match Wal::open(&wp) {
+            Ok(wal) => {
+                let tx = init_wal_worker(wal, state.journal_alarm.clone());
+                *lock_or_recover(&sess.wal, "wal") = Some(tx);
+                state.journal_alarm.clear();
+            }
+            Err(e) => {
+                state.journal_alarm.raise(&format!("The crash journal could not be opened ({wp:?}): {e}"));
+            }
         }
-        Err(e) => {
-            state.journal_alarm.raise(&format!("The crash journal could not be opened ({wp:?}): {e}"));
-        }
+    } else {
+        *lock_or_recover(&sess.wal, "wal") = None;
     }
 
     eprintln!("[inkwell] Opened PDF: {:?} (session={}) — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", path, session_id, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());

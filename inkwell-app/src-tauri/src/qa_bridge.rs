@@ -6,11 +6,21 @@
 //! so external test runners and MCP agents can drive the real binary.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, State};
+
+const MAX_QA_LINE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_ACTIVE_CONNECTIONS: usize = 16;
+
+struct ConnectionSlot(Arc<AtomicUsize>);
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 type PendingSender = mpsc::SyncSender<(bool, serde_json::Value)>;
 
@@ -170,9 +180,23 @@ fn serve_stream<R: std::io::Read, W: Write>(
     mut writer: W,
     expected_token: Option<&str>,
 ) {
-    let reader = BufReader::new(reader_stream);
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
+    let mut reader = BufReader::new(reader_stream);
+    loop {
+        let mut line = String::new();
+        let bytes_read = match (&mut reader).take(MAX_QA_LINE_BYTES + 1).read_line(&mut line) {
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        if bytes_read == 0 {
+            break;
+        }
+        if line.len() as u64 > MAX_QA_LINE_BYTES {
+            let resp = error_line(&serde_json::Value::Null, "QA request exceeded 2 MiB line limit");
+            let _ = writer.write_all(resp.as_bytes());
+            let _ = writer.write_all(b"\n");
+            let _ = writer.flush();
+            break;
+        }
         if line.trim().is_empty() {
             continue;
         }
@@ -200,14 +224,36 @@ pub fn start(app: tauri::AppHandle) {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(Arc::new);
+    let active_conns = Arc::new(AtomicUsize::new(0));
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         use std::os::unix::net::UnixListener;
 
         let path = std::path::PathBuf::from(&endpoint);
-        if path.exists() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("[inkwell/qa-bridge] Failed to create socket dir {parent:?}: {e}");
+                return;
+            }
+            if let Ok(meta) = std::fs::symlink_metadata(parent) {
+                if !meta.is_dir() || meta.file_type().is_symlink() {
+                    eprintln!("[inkwell/qa-bridge] Refusing unsafe socket directory {parent:?}");
+                    return;
+                }
+                if let Ok(self_meta) = std::fs::metadata("/proc/self") {
+                    if meta.uid() == self_meta.uid() {
+                        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                    }
+                }
+            }
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if meta.file_type().is_symlink() {
+                eprintln!("[inkwell/qa-bridge] Refusing symlink socket path {path:?}");
+                return;
+            }
             let _ = std::fs::remove_file(&path);
         }
         match UnixListener::bind(&path) {
@@ -219,9 +265,15 @@ pub fn start(app: tauri::AppHandle) {
                     .spawn(move || {
                         for stream in listener.incoming() {
                             let Ok(stream) = stream else { continue };
+                            if active_conns.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_CONNECTIONS {
+                                active_conns.fetch_sub(1, Ordering::AcqRel);
+                                continue;
+                            }
+                            let slot = ConnectionSlot(active_conns.clone());
                             let app_clone = app.clone();
                             let tok_clone = expected_token.clone();
                             std::thread::spawn(move || {
+                                let _slot = slot;
                                 let Ok(writer) = stream.try_clone() else { return };
                                 serve_stream(&app_clone, stream, writer, tok_clone.as_deref().map(|s| s.as_str()));
                             });
@@ -237,24 +289,45 @@ pub fn start(app: tauri::AppHandle) {
 
     #[cfg(not(unix))]
     {
-        use std::net::TcpListener;
+        use std::net::{SocketAddr, TcpListener};
 
+        if expected_token.is_none() {
+            eprintln!("[inkwell/qa-bridge] Refusing TCP QA bridge without non-empty BEZIER_QA_TOKEN");
+            return;
+        }
         let bind_addr = if endpoint.contains(':') {
             endpoint
         } else {
             format!("127.0.0.1:{endpoint}")
         };
-        match TcpListener::bind(&bind_addr) {
+        let parsed: SocketAddr = match bind_addr.parse() {
+            Ok(addr) if addr.ip().is_loopback() => addr,
+            Ok(addr) => {
+                eprintln!("[inkwell/qa-bridge] Refusing non-loopback TCP QA bind address: {addr}");
+                return;
+            }
+            Err(e) => {
+                eprintln!("[inkwell/qa-bridge] Invalid TCP bind address {bind_addr:?}: {e}");
+                return;
+            }
+        };
+        match TcpListener::bind(parsed) {
             Ok(listener) => {
-                eprintln!("[inkwell/qa-bridge] Listening on TCP {bind_addr}");
+                eprintln!("[inkwell/qa-bridge] Listening on TCP {parsed}");
                 std::thread::Builder::new()
                     .name("inkwell-qa-bridge".into())
                     .spawn(move || {
                         for stream in listener.incoming() {
                             let Ok(stream) = stream else { continue };
+                            if active_conns.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_CONNECTIONS {
+                                active_conns.fetch_sub(1, Ordering::AcqRel);
+                                continue;
+                            }
+                            let slot = ConnectionSlot(active_conns.clone());
                             let app_clone = app.clone();
                             let tok_clone = expected_token.clone();
                             std::thread::spawn(move || {
+                                let _slot = slot;
                                 let Ok(writer) = stream.try_clone() else { return };
                                 serve_stream(&app_clone, stream, writer, tok_clone.as_deref().map(|s| s.as_str()));
                             });
@@ -263,7 +336,7 @@ pub fn start(app: tauri::AppHandle) {
                     .ok();
             }
             Err(e) => {
-                eprintln!("[inkwell/qa-bridge] Failed to bind TCP {bind_addr}: {e}");
+                eprintln!("[inkwell/qa-bridge] Failed to bind TCP {parsed}: {e}");
             }
         }
     }
