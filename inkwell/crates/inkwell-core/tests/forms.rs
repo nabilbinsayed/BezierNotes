@@ -152,3 +152,84 @@ fn field_values_merge_last_writer_wins_and_are_journalled() {
     Wal::open(&p).unwrap().append(&WalEntry::FieldValue { name: "name".into(), value: "x".into() }).unwrap();
     assert_eq!(Wal::replay(&p).unwrap(), vec![WalEntry::FieldValue { name: "name".into(), value: "x".into() }]);
 }
+
+fn build_min_form_pdf(extra_objs: &[&str], field_refs: &[u32], widget_refs: &[u32]) -> Vec<u8> {
+    let mut pdf = Vec::from(b"%PDF-1.4\n".as_slice());
+    let mut offs = vec![0usize];
+    let fields_str: Vec<String> = field_refs.iter().map(|n| format!("{n} 0 R")).collect();
+    let widgets_str: Vec<String> = widget_refs.iter().map(|n| format!("{n} 0 R")).collect();
+    let o1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>\nendobj\n".to_string();
+    let o2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_string();
+    let o3 = format!("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [{}] >>\nendobj\n", widgets_str.join(" "));
+    let o4 = format!("4 0 obj\n<< /Fields [{}] >>\nendobj\n", fields_str.join(" "));
+    for obj in [o1, o2, o3, o4] {
+        offs.push(pdf.len());
+        pdf.extend_from_slice(obj.as_bytes());
+    }
+    for obj in extra_objs {
+        offs.push(pdf.len());
+        pdf.extend_from_slice(obj.as_bytes());
+        pdf.push(b'\n');
+    }
+    let size = offs.len();
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for off in &offs[1..] {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+#[test]
+fn checkbox_v_and_as_stay_in_sync_and_missing_ap_avoids_duplicate_off() {
+    // Field 5 has widget with explicit /On export state; Field 6 is AP-less.
+    let base = build_min_form_pdf(
+        &[
+            "5 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Btn /T (cb_on) /Rect [10 10 30 30] /P 3 0 R /AS /Off /AP << /N << /On 7 0 R /Off 8 0 R >> >> >>\nendobj",
+            "6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Btn /T (cb_noap) /Rect [40 10 60 30] /P 3 0 R >>\nendobj",
+            "7 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream\nendobj",
+            "8 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream\nendobj",
+        ],
+        &[5, 6],
+        &[5, 6],
+    );
+
+    // Writing "Yes" to cb_on must resolve both /V and /AS to its actual /On export state;
+    // writing "Off" to AP-less cb_noap must emit /N << /Yes ... /Off ... >> (no duplicate /Off).
+    let out = fill(&base, values(&[("cb_on", "Yes"), ("cb_noap", "Off")]));
+    let tail = String::from_utf8_lossy(&out[base.len()..]);
+    assert!(tail.contains("/V /On") && tail.contains("/AS /On"), "cb_on should use /On: {tail}");
+    assert!(tail.contains("/V /Off") && tail.contains("/AS /Off"), "cb_noap should be Off: {tail}");
+    assert!(tail.contains("/N << /Yes "), "AP-less Off write should name /Yes: {tail}");
+    assert_eq!(field_values(&out)["cb_on"], "On");
+    assert_eq!(field_values(&out)["cb_noap"], "Off");
+
+    // Re-filling AP-less cb_noap to "Yes" turns it on.
+    let out2 = fill(&base, values(&[("cb_noap", "Yes")]));
+    assert_eq!(field_values(&out2)["cb_noap"], "Yes");
+}
+
+#[test]
+fn radio_widget_without_on_state_does_not_toggle_on() {
+    // Field 5 is /Btn /Ff 32768 (Radio) with kids 6 (/OptA) and 7 (no /AP).
+    let base = build_min_form_pdf(
+        &[
+            "5 0 obj\n<< /FT /Btn /Ff 32768 /T (choice) /Kids [6 0 R 7 0 R] >>\nendobj",
+            "6 0 obj\n<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [10 10 30 30] /P 3 0 R /AS /Off /AP << /N << /OptA 8 0 R /Off 9 0 R >> >> >>\nendobj",
+            "7 0 obj\n<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 10 60 30] /P 3 0 R /AS /Off >>\nendobj",
+            "8 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream\nendobj",
+            "9 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream\nendobj",
+        ],
+        &[5],
+        &[6, 7],
+    );
+    let out = fill(&base, values(&[("choice", "OptA")]));
+    let tail = String::from_utf8_lossy(&out[base.len()..]);
+    assert!(tail.contains("6 0 obj\n<<"), "expected widget 6 replacement: {tail}");
+    assert!(tail.contains("/AS /OptA"), "widget 6 must turn OptA on: {tail}");
+    let w7_pos = tail.find("7 0 obj").expect("widget 7 rewritten");
+    let w7_slice = &tail[w7_pos..];
+    assert!(w7_slice.contains("/AS /Off"), "AP-less radio widget 7 must stay /Off: {w7_slice}");
+    assert_eq!(field_values(&out)["choice"], "OptA");
+}

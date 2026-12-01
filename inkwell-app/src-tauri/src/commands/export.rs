@@ -200,6 +200,7 @@ fn export_blocking(
 
     // An export is a new file, so a repaired base needs no backup.
     let (_repaired, mut pdf_file) = open_writable_base(state, &base_bytes)?;
+    pdf_file.set_replace_imported_ink(true);
 
     if flatten {
         pdf_file

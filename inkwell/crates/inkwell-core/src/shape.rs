@@ -156,7 +156,11 @@ impl ShapeObject {
                 let Some((c, u, v)) = self.axes() else { return out };
                 let (lu, lv) = (len(u), len(v));
                 let perpendicular = lu > 0.0 && lv > 0.0 && ((u[0] * v[0] + u[1] * v[1]) / (lu * lv)).abs() < 1e-6;
-                let r = self.corner_radius.clamp(0.0, lu.min(lv));
+                let r = if !lu.is_finite() || !lv.is_finite() || !self.corner_radius.is_finite() {
+        0.0
+    } else {
+        self.corner_radius.clamp(0.0, lu.min(lv))
+    };
                 if r > 1e-9 && perpendicular {
                     let (eu, ev) = (mul(u, 1.0 / lu), mul(v, 1.0 / lv));
                     // corner k at c + su*u + sv*v; walk them in order

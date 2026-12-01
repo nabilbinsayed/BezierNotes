@@ -582,6 +582,7 @@ fn duplicate_page_blocking(
     let cloned_strokes: Vec<_> = doc.sheets.get(target_idx).map(|s| s.strokes().cloned().collect()).unwrap_or_default();
     let cloned_images: Vec<_> = doc.sheets.get(target_idx).map(|s| s.images.clone()).unwrap_or_default();
     let cloned_texts: Vec<_> = doc.sheets.get(target_idx).map(|s| s.text_objects.clone()).unwrap_or_default();
+    let cloned_shapes: Vec<_> = doc.sheets.get(target_idx).map(|s| s.shapes.clone()).unwrap_or_default();
     let cloned_template = doc.sheets.get(target_idx).and_then(|s| s.template.clone());
     drop(doc_guard);
 
@@ -626,6 +627,9 @@ fn duplicate_page_blocking(
             width: txt.width,
             height: txt.height,
         }, seq);
+    }
+    for shape in cloned_shapes {
+        journal(sess, &state.journal_alarm, WalEntry::ShapeUpsert { shape }, seq);
     }
 
     sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -700,57 +704,7 @@ fn rotate_page_blocking(
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let rot_template = if let Some(doc) = doc_guard.as_mut() {
         if let Some(sheet) = doc.sheets.get_mut(index) {
-            for l in &mut sheet.layers {
-                for s in &mut l.strokes {
-                    for sample in &mut s.samples {
-                        if clockwise {
-                            let old_x = sample.x;
-                            let old_y = sample.y;
-                            sample.x = orig_h - old_y;
-                            sample.y = old_x;
-                        } else {
-                            let old_x = sample.x;
-                            let old_y = sample.y;
-                            sample.x = old_y;
-                            sample.y = orig_w - old_x;
-                        }
-                    }
-                }
-            }
-            for img in &mut sheet.images {
-                let old_x = img.x;
-                let old_y = img.y;
-                let old_w = img.width;
-                let old_h = img.height;
-                if clockwise {
-                    img.x = orig_h - old_y - old_h;
-                    img.y = old_x;
-                    img.width = old_h;
-                    img.height = old_w;
-                } else {
-                    img.x = old_y;
-                    img.y = orig_w - old_x - old_w;
-                    img.width = old_h;
-                    img.height = old_w;
-                }
-            }
-            for txt in &mut sheet.text_objects {
-                let old_x = txt.x;
-                let old_y = txt.y;
-                let old_w = txt.width;
-                let old_h = txt.height;
-                if clockwise {
-                    txt.x = orig_h - old_y - old_h;
-                    txt.y = old_x;
-                    txt.width = old_h;
-                    txt.height = old_w;
-                } else {
-                    txt.x = old_y;
-                    txt.y = orig_w - old_x - old_w;
-                    txt.width = old_h;
-                    txt.height = old_w;
-                }
-            }
+            sheet.rotate_contents(orig_w, orig_h, clockwise);
             sheet.template.clone()
         } else {
             None
@@ -1012,5 +966,59 @@ mod tests {
 
         let reopened = PdfFile::open(after_rotate.as_slice().to_vec()).expect("reopen");
         assert_eq!(reopened.page_count(), start_pages + 1);
+    }
+
+    #[test]
+    fn duplicate_page_journals_shapes_and_rotate_rotates_shapes() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        );
+        let orig = std::fs::read(fixture).expect("read fixture");
+        let pf = PdfFile::open(orig.clone()).expect("open fixture");
+        let start_pages = pf.page_count();
+        drop(pf);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::default();
+        let sess = state.active_session();
+        let mut doc = inkwell_core::doc::Document::for_pdf(start_pages);
+        doc.upsert_shape(0, inkwell_core::shape::ShapeObject {
+            id: "shp_rot_1".into(),
+            sheet: 0,
+            kind: inkwell_core::shape::ShapeKind::Rect,
+            points: vec![[100.0, 200.0], [180.0, 260.0]],
+            stroke_rgb: [0.0, 0.0, 0.0],
+            stroke_width: 2.0,
+            fill_rgb: None,
+            opacity: 1.0,
+            dash: None,
+            corner_radius: 0.0,
+            arrow_start: false,
+            arrow_end: false,
+        });
+        *sess.doc.lock().unwrap() = Some(doc);
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(orig));
+        let wal_path = dir.path().join("wal.log");
+        let wal = inkwell_core::wal::Wal::open(&wal_path).expect("wal");
+        *sess.wal.lock().unwrap() = Some(crate::commands::init_wal_worker(wal, state.journal_alarm.clone()));
+
+        duplicate_page_blocking(&state, &sess, 0, 1).expect("duplicate");
+        sess.close_wal_and_wait(std::time::Duration::from_secs(2));
+        let entries = inkwell_core::wal::Wal::replay(&wal_path).expect("replay");
+        assert!(
+            entries.iter().any(|e| matches!(e, inkwell_core::wal::WalEntry::ShapeUpsert { shape } if shape.sheet == 1)),
+            "duplicated page must journal ShapeUpsert"
+        );
+
+        let info_cw = rotate_page_blocking(&state, &sess, 0, true, 2).expect("rotate cw");
+        let guard = sess.doc.lock().unwrap();
+        let d = guard.as_ref().unwrap();
+        let sh = &d.sheets[0].shapes[0];
+        // Orig lecture.pdf height is `info_cw.width_pt` after 90° rotation
+        let orig_h = info_cw.width_pt;
+        assert!((sh.points[0][0] - (orig_h - 200.0)).abs() < 1e-6);
+        assert!((sh.points[0][1] - 100.0).abs() < 1e-6);
     }
 }

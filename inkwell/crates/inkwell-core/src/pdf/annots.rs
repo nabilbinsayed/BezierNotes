@@ -237,7 +237,7 @@ impl PdfFile {
         let annot = self.add(
             format!(
                 "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{}] \
-                 /T (Inkwell) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
+                 /T (Inkwell) /NM ({sid}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&annot_rect)
             )
             .into_bytes(),
@@ -252,17 +252,7 @@ impl PdfFile {
         }
 
         let fs = text_obj.font_size.max(6.0);
-        let line_height = fs * text_shape::LINE_HEIGHT;
-        let lines: Vec<&str> = text_obj.text.split('\n').collect();
-        let approx_h = (lines.len() as f64 * line_height).max(text_obj.height.max(20.0));
-        let widest = lines
-            .iter()
-            .map(|l| text_shape::line_width(l, fs, text_obj.bold, text_obj.italic))
-            .fold(0.0, f64::max);
-        let approx_w = text_obj.width.max(60.0).max(widest.ceil() + 1.0);
-
-        let annot_w = approx_w;
-        let annot_h = approx_h;
+        let (annot_w, annot_h) = super::text_annot_size(text_obj);
         let (pad_x, pad_y) = (0.15 * fs, 0.4 * fs);
         let annot_rect = canvas_rect_to_pdf(
             [
@@ -334,7 +324,7 @@ impl PdfFile {
         let annot = self.add(
             format!(
                 "<< /Type /Annot /Subtype /FreeText /F 4 /Rect [{}] \
-                 /T (Inkwell) /Contents {contents} /RC {rc} \
+                 /T (Inkwell) /NM ({sid}) /Contents {contents} /RC {rc} \
                  /DA ({font_tag} {:.2} Tf {:.3} {:.3} {:.3} rg) \
                  /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&annot_rect),

@@ -181,57 +181,7 @@ pub(super) fn replay_entries(
                     rotated_dims.unwrap_or((595.0, 842.0))
                 };
                 if let Some(sheet) = doc.sheets.get_mut(index) {
-                    for l in &mut sheet.layers {
-                        for s in &mut l.strokes {
-                            for sample in &mut s.samples {
-                                if clockwise {
-                                    let old_x = sample.x;
-                                    let old_y = sample.y;
-                                    sample.x = orig_h - old_y;
-                                    sample.y = old_x;
-                                } else {
-                                    let old_x = sample.x;
-                                    let old_y = sample.y;
-                                    sample.x = old_y;
-                                    sample.y = orig_w - old_x;
-                                }
-                            }
-                        }
-                    }
-                    for img in &mut sheet.images {
-                        let old_x = img.x;
-                        let old_y = img.y;
-                        let old_w = img.width;
-                        let old_h = img.height;
-                        if clockwise {
-                            img.x = orig_h - old_y - old_h;
-                            img.y = old_x;
-                            img.width = old_h;
-                            img.height = old_w;
-                        } else {
-                            img.x = old_y;
-                            img.y = orig_w - old_x - old_w;
-                            img.width = old_h;
-                            img.height = old_w;
-                        }
-                    }
-                    for txt in &mut sheet.text_objects {
-                        let old_x = txt.x;
-                        let old_y = txt.y;
-                        let old_w = txt.width;
-                        let old_h = txt.height;
-                        if clockwise {
-                            txt.x = orig_h - old_y - old_h;
-                            txt.y = old_x;
-                            txt.width = old_h;
-                            txt.height = old_w;
-                        } else {
-                            txt.x = old_y;
-                            txt.y = orig_w - old_x - old_w;
-                            txt.width = old_h;
-                            txt.height = old_w;
-                        }
-                    }
+                    sheet.rotate_contents(orig_w, orig_h, clockwise);
                 }
             }
             WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url } => {

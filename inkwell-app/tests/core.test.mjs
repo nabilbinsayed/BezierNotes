@@ -237,3 +237,67 @@ test('clipboard: pasteImageDataUrl rejects SVG and non-raster data URLs', async 
     null,
   );
 });
+
+test('clipboard: copy/paste preserves layer, gamma, shape, textMarkup, and p.sk', () => {
+  documentOps.setDocument({
+    pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+    strokes: [],
+    images: [],
+    textObjects: [],
+  });
+  state.leftSheet = 0;
+
+  const shapeStroke = {
+    id: 'shp_copy_1',
+    sheet: 0,
+    kind: 'pen',
+    rgb: [0.2, 0.3, 0.4],
+    base_width: 2.5,
+    layer: 2,
+    gamma: 0.75,
+    shape: { kind: 'rect', fill: [1, 1, 0], opacity: 0.5, dash: [4, 2], cornerRadius: 3, arrowStart: false, arrowEnd: false },
+    points: [
+      { x: 10, y: 20, p: 0.5, w: 2.5, t: 0, sk: 'rect' },
+      { x: 60, y: 70, p: 0.5, w: 2.5, t: 10, sk: 'rect' },
+    ],
+  };
+  const markupStroke = {
+    id: 'mk_copy_1',
+    sheet: 0,
+    kind: 'highlighter',
+    rgb: [1, 0.9, 0.2],
+    base_width: 12,
+    layer: 1,
+    gamma: 1.0,
+    textMarkup: { kind: 'highlight', rect: [15, 25, 95, 39] },
+    points: [
+      { x: 15, y: 32, p: 0.8, w: 12, t: 0 },
+      { x: 95, y: 32, p: 0.8, w: 12, t: 20 },
+    ],
+  };
+  documentOps.addStroke(shapeStroke, { recordHistory: false });
+  documentOps.addStroke(markupStroke, { recordHistory: false });
+
+  state.selectedStrokes = [shapeStroke, markupStroke];
+  assert.equal(clipboard.copySelection(), true);
+
+  assert.equal(clipboard.pasteClipboard(0, 16, { px: 200, py: 200 }), true);
+  const pasted = state.strokes.filter((s) => s.id !== 'shp_copy_1' && s.id !== 'mk_copy_1');
+  assert.equal(pasted.length, 2);
+
+  const pastedShape = pasted.find((o) => !!o.shape);
+  const pastedMarkup = pasted.find((o) => !!o.textMarkup);
+  assert.ok(pastedShape, 'pasted shape missing');
+  assert.equal(pastedShape.layer, 2);
+  assert.equal(pastedShape.gamma, 0.75);
+  assert.equal(pastedShape.shape?.kind, 'rect');
+  assert.equal(pastedShape.points[0].sk, 'rect');
+
+  assert.ok(pastedMarkup, 'pasted textMarkup missing');
+  assert.equal(pastedMarkup.layer, 1);
+  assert.equal(pastedMarkup.gamma, 1.0);
+  assert.equal(pastedMarkup.textMarkup?.kind, 'highlight');
+  assert.notDeepEqual(pastedMarkup.textMarkup?.rect, [15, 25, 95, 39]);
+
+  documentOps.setDocument({ pageInfos: [], strokes: [], images: [], textObjects: [] });
+});

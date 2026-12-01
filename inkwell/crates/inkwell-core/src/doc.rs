@@ -193,6 +193,63 @@ impl Sheet {
             false
         }
     }
+
+    /// Rotate all canvas-space geometry on this sheet by 90 degrees about a
+    /// source page whose unrotated dimensions were `orig_w x orig_h`.
+    pub fn rotate_contents(&mut self, orig_w: f64, orig_h: f64, clockwise: bool) {
+        let rot_pt = |x: f64, y: f64| -> (f64, f64) {
+            if clockwise {
+                (orig_h - y, x)
+            } else {
+                (y, orig_w - x)
+            }
+        };
+        for l in &mut self.layers {
+            for s in &mut l.strokes {
+                for sample in &mut s.samples {
+                    let (nx, ny) = rot_pt(sample.x, sample.y);
+                    sample.x = nx;
+                    sample.y = ny;
+                }
+            }
+        }
+        for img in &mut self.images {
+            let (old_x, old_y, old_w, old_h) = (img.x, img.y, img.width, img.height);
+            if clockwise {
+                img.x = orig_h - old_y - old_h;
+                img.y = old_x;
+            } else {
+                img.x = old_y;
+                img.y = orig_w - old_x - old_w;
+            }
+            img.width = old_h;
+            img.height = old_w;
+        }
+        for txt in &mut self.text_objects {
+            let (old_x, old_y, old_w, old_h) = (txt.x, txt.y, txt.width, txt.height);
+            if clockwise {
+                txt.x = orig_h - old_y - old_h;
+                txt.y = old_x;
+            } else {
+                txt.x = old_y;
+                txt.y = orig_w - old_x - old_w;
+            }
+            txt.width = old_h;
+            txt.height = old_w;
+        }
+        for sh in &mut self.shapes {
+            for pt in &mut sh.points {
+                let (nx, ny) = rot_pt(pt[0], pt[1]);
+                pt[0] = nx;
+                pt[1] = ny;
+            }
+        }
+        for mk in self.stroke_markups.values_mut() {
+            let (x0, y0) = rot_pt(mk.rect[0], mk.rect[1]);
+            let (x1, y1) = rot_pt(mk.rect[2], mk.rect[3]);
+            mk.rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        }
+    }
     pub fn remove_shape(&mut self, id: &str) -> bool {
         if let Some(pos) = self.shapes.iter().position(|s| s.id == id) {
             self.shapes.remove(pos);
@@ -310,11 +367,17 @@ impl Document {
         let mut cloned = self.sheets[index].clone();
         let target_idx = index + 1;
         let seed = ((index as u128) << 64) | (target_idx as u128);
+        let mut new_markups = BTreeMap::new();
         for (i, layer) in cloned.layers.iter_mut().enumerate() {
             for (j, stroke) in layer.strokes.iter_mut().enumerate() {
+                let old_hex = stroke.id_hex();
                 stroke.id = stroke.id.wrapping_add(seed).wrapping_add(((i * 1000 + j + 1) as u128).wrapping_mul(0x9e3779b97f4a7c15));
+                if let Some(meta) = self.sheets[index].stroke_markups.get(&old_hex) {
+                    new_markups.insert(stroke.id_hex(), meta.clone());
+                }
             }
         }
+        cloned.stroke_markups = new_markups;
         for (i, img) in cloned.images.iter_mut().enumerate() {
             img.sheet = target_idx;
             img.id = format!("{}_dup_{}_{}", img.id, target_idx, i);
@@ -452,10 +515,12 @@ impl Document {
 
     /// Remove a stroke by id from anywhere in the document.
     pub fn remove_stroke(&mut self, id: u128) -> bool {
+        let id_hex = format!("{id:032x}");
         for sh in &mut self.sheets {
             for l in &mut sh.layers {
                 if let Some(i) = l.strokes.iter().position(|s| s.id == id) {
                     l.strokes.remove(i);
+                    sh.stroke_markups.remove(&id_hex);
                     return true;
                 }
             }
@@ -537,6 +602,9 @@ impl Document {
                 !hit
             });
         }
+        for id in &removed {
+            sh.stroke_markups.remove(&format!("{id:032x}"));
+        }
         removed
     }
 
@@ -562,6 +630,9 @@ impl Document {
                 !hit
             });
         }
+        for id in &removed {
+            sh.stroke_markups.remove(&format!("{id:032x}"));
+        }
         removed
     }
 }
@@ -584,7 +655,7 @@ fn page_hash(sh: &Sheet) -> u64 {
     h.bytes(sh.template.as_deref().unwrap_or("\0").as_bytes());
     h.bytes(sh.order_key.as_bytes());
     for l in &sh.layers {
-        h.bytes(l.name.as_bytes()).word(l.visible as u64);
+        h.bytes(l.name.as_bytes()).word(l.visible as u64).word(l.locked as u64);
     }
     h.finish()
 }

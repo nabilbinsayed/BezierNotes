@@ -518,20 +518,45 @@ impl PdfFile {
             match f.kind {
                 FieldKind::Checkbox | FieldKind::Radio => {
                     let on = !v.is_empty() && v != "Off";
-                    let v_name = if on { encode_name(v) } else { "/Off".to_string() };
-                    edit(f.obj, &["/V"], format!("/V {v_name}"));
+                    let on_name = if on {
+                        f.widgets
+                            .iter()
+                            .find(|w| w.on_state.as_deref() == Some(v.as_str()))
+                            .and_then(|w| w.on_state.as_deref())
+                            .or_else(|| {
+                                if f.kind == FieldKind::Checkbox {
+                                    f.widgets.iter().find_map(|w| w.on_state.as_deref())
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(v.as_str())
+                    } else {
+                        "Off"
+                    };
+                    edit(f.obj, &["/V"], format!("/V {}", encode_name(on_name)));
                     for w in &f.widgets {
-                        let this_on = on && w.on_state.as_deref() == Some(v.as_str());
-                        // a checkbox widget is on for any non-Off value
-                        let this_on = this_on || (on && f.kind == FieldKind::Checkbox && w.on_state.is_some());
-                        let state = if this_on { w.on_state.clone().unwrap_or_else(|| v.clone()) } else { "Off".into() };
+                        let this_on = on
+                            && (w.on_state.as_deref() == Some(v.as_str())
+                                || (f.kind == FieldKind::Checkbox
+                                    && (w.on_state.as_deref() == Some(on_name) || w.on_state.is_none())));
+                        let ap_on = if on { on_name } else { "Yes" };
+                        let state = if this_on {
+                            w.on_state.as_deref().unwrap_or(ap_on)
+                        } else {
+                            "Off"
+                        };
                         let mut drop = vec!["/AS"];
-                        let mut add = format!("/AS {}", encode_name(&state));
+                        let mut add = format!("/AS {}", encode_name(state));
                         if w.on_state.is_none() {
                             // no appearance for "on" in the file: draw one
-                            let (on_ap, off_ap) = self.button_appearances(f, w, v);
+                            let (on_ap, off_ap) = self.button_appearances(f, w, ap_on);
                             drop.push("/AP");
-                            let _ = write!(add, " /AP << /N << {} {on_ap} 0 R /Off {off_ap} 0 R >> >>", encode_name(v));
+                            let _ = write!(
+                                add,
+                                " /AP << /N << {} {on_ap} 0 R /Off {off_ap} 0 R >> >>",
+                                encode_name(ap_on)
+                            );
                         }
                         edit(w.obj, &drop, add);
                     }

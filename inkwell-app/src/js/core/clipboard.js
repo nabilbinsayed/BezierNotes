@@ -138,6 +138,7 @@ function serializeStroke(s) {
     p: (p.p !== undefined) ? p.p : 0.8,
     w: (p.w !== undefined) ? p.w : (s.base_width || 1.6),
     t: p.t || 0,
+    ...(p.sk ? { sk: p.sk } : {}),
   }));
   return {
     id: s.id,
@@ -148,6 +149,10 @@ function serializeStroke(s) {
     points: pts,
     _pts: pts,
     deleted: !!s.deleted,
+    ...(s.layer !== undefined ? { layer: s.layer } : {}),
+    ...(s.gamma !== undefined ? { gamma: s.gamma } : {}),
+    ...(s.shape ? { shape: JSON.parse(JSON.stringify(s.shape)) } : {}),
+    ...(s.textMarkup ? { textMarkup: JSON.parse(JSON.stringify(s.textMarkup)) } : {}),
   };
 }
 
@@ -257,6 +262,14 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
       ...(p.sk ? { sk: p.sk } : {}),
     }));
     const baseW = s.base_width || s.baseWidth || 1.6;
+    let clonedMarkup;
+    if (s.textMarkup) {
+      clonedMarkup = JSON.parse(JSON.stringify(s.textMarkup));
+      if (Array.isArray(clonedMarkup.rect) && clonedMarkup.rect.length === 4) {
+        const [rx0, ry0, rx1, ry1] = clonedMarkup.rect;
+        clonedMarkup.rect = [rx0 + dx, ry0 + dy, rx1 + dx, ry1 + dy];
+      }
+    }
     /** @type {StrokeRecord} */
     const clone = {
       id: 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
@@ -267,7 +280,10 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
       points: pts,
       _pts: pts,
       deleted: false,
+      ...(s.layer !== undefined ? { layer: s.layer } : {}),
+      ...(s.gamma !== undefined ? { gamma: s.gamma } : {}),
       ...(s.shape ? { shape: JSON.parse(JSON.stringify(s.shape)) } : {}),
+      ...(clonedMarkup ? { textMarkup: clonedMarkup } : {}),
     };
 
     if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
@@ -278,7 +294,16 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
     }
 
     documentOps.addStroke(clone, { recordHistory: false });
-    ipc.commitStroke(clone.sheet, clone.kind || 'pen', clone.rgb, clone.base_width, clone.points, clone.id).catch(err => {
+    ipc.commitStroke(
+      clone.sheet,
+      clone.kind || 'pen',
+      clone.rgb,
+      clone.base_width,
+      clone.points,
+      clone.id,
+      clone.gamma ?? null,
+      clone.layer ?? null,
+    ).catch(err => {
       console.warn('[inkwell/clipboard] commitStroke error:', err);
     });
     newStrokes.push(clone);

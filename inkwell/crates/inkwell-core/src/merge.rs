@@ -276,6 +276,7 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
         s.images.clear();
         s.text_objects.clear();
         s.shapes.clear();
+        s.stroke_markups.clear();
         doc.sheets.push(s);
         page_index.insert(*p, i);
     }
@@ -289,11 +290,11 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
         match w.obj {
             ObjRef::Stroke(s) => {
                 let sh = &mut doc.sheets[pi.expect("a live object's page is live")];
-                let src_layers = match w.side {
-                    Side::Ours => ours.sheets.iter().find(|os| os.page_id == w.page).map(|os| &os.layers),
-                    Side::Theirs => theirs.sheets.iter().find(|ts| ts.page_id == w.page).map(|ts| &ts.layers),
+                let src_sheet = match w.side {
+                    Side::Ours => ours.sheets.iter().find(|os| os.page_id == w.page),
+                    Side::Theirs => theirs.sheets.iter().find(|ts| ts.page_id == w.page),
                 };
-                if let Some(sl) = src_layers {
+                if let Some(sl) = src_sheet.map(|os| &os.layers) {
                     while sh.layers.len() <= w.layer {
                         let template = sl.get(sh.layers.len());
                         let mut l = crate::doc::Layer::new(
@@ -311,6 +312,9 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
                 }
                 let li = if w.layer < sh.layers.len() { w.layer } else { 0 };
                 sh.layers[li].strokes.push(s.clone());
+                if let Some(mk) = src_sheet.and_then(|src| src.stroke_markups.get(&s.id_hex())) {
+                    sh.stroke_markups.insert(s.id_hex(), mk.clone());
+                }
             }
             ObjRef::Image(im) => {
                 let pi = pi.expect("a live object's page is live");

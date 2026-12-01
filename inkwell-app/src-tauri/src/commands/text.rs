@@ -140,6 +140,7 @@ fn search_pdf_blocking(
         return Ok(results);
     }
 
+    let pdf_meta = PdfFile::open(bytes.to_vec()).ok();
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
     let doc = load_pdfium_doc(pdfium, &bytes, sess)
@@ -155,7 +156,12 @@ fn search_pdf_blocking(
         let data = match cached_page_text(sess, page_index) {
             Some(cached) => cached,
             None => {
-                let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index);
+                let (page_box, rotate) = pdf_meta
+                    .as_ref()
+                    .and_then(|pf| pf.page_box_and_rotate_at(i))
+                    .map(|(b, r)| (Some(b), r))
+                    .unwrap_or((None, 0));
+                let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index, page_box, rotate);
                 store_page_text(sess, page_index, extracted)
             }
         };
@@ -215,13 +221,14 @@ pub async fn get_page_text_spans(
             return Ok(Vec::new());
         };
 
+        let (page_box, rotate) = page_box_and_rotate(&bytes, page_index);
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
         let doc = load_pdfium_doc(pdfium, &bytes, &sess)
             .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
-        let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32);
+        let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32, page_box, rotate);
         let spans = data.spans.clone();
         store_page_text(&sess, page_index as u32, data);
         Ok(spans)
@@ -255,13 +262,14 @@ pub async fn get_page_text_data(
             });
         };
 
+        let (page_box, rotate) = page_box_and_rotate(&bytes, page_index);
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
         let doc = load_pdfium_doc(pdfium, &bytes, &sess)
             .map_err(|e| format!("PDFium load error: {e:?}"))?;
 
-        let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32);
+        let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32, page_box, rotate);
         Ok((*store_page_text(&sess, page_index as u32, data)).clone())
     })
     .await
@@ -293,6 +301,14 @@ pub async fn get_pdf_outline(
     .map_err(|e| format!("Outline task failed: {e}"))?
 }
 
+fn page_box_and_rotate(bytes: &[u8], page_index: usize) -> (Option<[f64; 4]>, i32) {
+    PdfFile::open(bytes.to_vec())
+        .ok()
+        .and_then(|pf| pf.page_box_and_rotate_at(page_index))
+        .map(|(b, r)| (Some(b), r))
+        .unwrap_or((None, 0))
+}
+
 #[tauri::command]
 pub async fn get_page_links(
     page_index: usize,
@@ -307,11 +323,7 @@ pub async fn get_page_links(
         let Some(bytes) = bytes_opt else {
             return Ok(Vec::new());
         };
-        let (page_box, rotate) = PdfFile::open(bytes.to_vec())
-            .ok()
-            .and_then(|pf| pf.page_box_and_rotate_at(page_index))
-            .map(|(b, r)| (Some(b), r))
-            .unwrap_or((None, 0));
+        let (page_box, rotate) = page_box_and_rotate(&bytes, page_index);
 
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;

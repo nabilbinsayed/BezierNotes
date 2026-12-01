@@ -199,3 +199,43 @@ def run(h: SmokeHarness) -> None:
           and unlock_stylus_res["unlockedEditable"]
           and unlock_stylus_res["barrelChanged"],
           f"res={unlock_stylus_res}")
+
+    # 5. #btnRailSettings opens Settings with rendered shortcuts, and closing cancels recorder listener
+    rail_settings_res = pg.evaluate("""(async () => {
+      const { closeSettingsModal } = await import('./js/ui/toolbar.js');
+      const { cancelShortcutRecording } = await import('./js/ui/shortcuts-editor.js');
+      const railBtn = document.getElementById('btnRailSettings');
+      const tbody = document.getElementById('shortcutsEditorTableBody');
+      if (!railBtn || !tbody) return { missing: true };
+
+      railBtn.click();
+      const rowCount = tbody.querySelectorAll('.shortcut-recorder-badge').length;
+      const firstBadge = tbody.querySelector('.shortcut-recorder-badge');
+      const prevText = firstBadge ? firstBadge.textContent.trim() : null;
+      if (firstBadge) firstBadge.click();
+      const recordingStarted = !!(firstBadge && firstBadge.classList.contains('recording'));
+
+      // Closing Settings must cancel recording and restore badge text + detach keydown capture
+      closeSettingsModal();
+      const recordingCleared = !!(firstBadge && !firstBadge.classList.contains('recording') && firstBadge.textContent.trim() === prevText);
+
+      // Re-open, record, then escape-check no leaked key capture
+      railBtn.click();
+      const badge2 = tbody.querySelector('.shortcut-recorder-badge');
+      if (badge2) badge2.click();
+      cancelShortcutRecording();
+      closeSettingsModal();
+
+      return {
+        missing: false,
+        rowCount,
+        recordingStarted,
+        recordingCleared,
+      };
+    })()""")
+    check("rail Settings renders shortcuts and close cancels active shortcut recorder",
+          not rail_settings_res.get("missing")
+          and rail_settings_res["rowCount"] > 5
+          and rail_settings_res["recordingStarted"]
+          and rail_settings_res["recordingCleared"],
+          f"res={rail_settings_res}")

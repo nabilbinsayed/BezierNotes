@@ -312,13 +312,43 @@ impl PdfFile {
                 let Some(sub_r) = po::dict_get(&self.view, d, "/Subtype") else { continue };
                 let sub = self.view[sub_r.0..sub_r.1].trim_ascii();
 
-                let own_sid = po::dict_get(&self.view, d, "/Inkw_Sid")
-                    .and_then(|sr| parse_pdf_string(&self.view[sr.0..sr.1]));
                 let is_own_author = po::dict_get(&self.view, d, "/T")
                     .and_then(|tr| parse_pdf_string(&self.view[tr.0..tr.1]))
                     .is_some_and(|t| t == "Inkwell" || t == "BezierNotes");
+                let own_sid = po::dict_get(&self.view, d, "/Inkw_Sid")
+                    .and_then(|sr| parse_pdf_string(&self.view[sr.0..sr.1]))
+                    .or_else(|| {
+                        if !is_own_author {
+                            return None;
+                        }
+                        let nm = po::dict_get(&self.view, d, "/NM")
+                            .and_then(|nr| parse_pdf_string(&self.view[nr.0..nr.1]))?;
+                        if nm.is_empty() {
+                            return None;
+                        }
+                        let normalized = if let Some(rest) = nm.strip_prefix("txtm_") {
+                            format!("mk_{rest}")
+                        } else {
+                            match sub {
+                                b"/Square" | b"/Circle" | b"/Line" | b"/Polygon" | b"/PolyLine" => {
+                                    if nm.starts_with("shp_") { nm } else { format!("shp_{nm}") }
+                                }
+                                b"/FreeText" => {
+                                    if nm.starts_with("txt_") { nm } else { format!("txt_{nm}") }
+                                }
+                                b"/Stamp" => {
+                                    if nm.starts_with("img_") { nm } else { format!("img_{nm}") }
+                                }
+                                b"/Highlight" | b"/Underline" | b"/StrikeOut" => {
+                                    if nm.starts_with("mk_") { nm } else { format!("mk_{nm}") }
+                                }
+                                _ => nm,
+                            }
+                        };
+                        Some(normalized)
+                    });
 
-                if own_sid.is_some() || is_own_author {
+                if let Some(sid) = own_sid {
                     if sub == b"/Ink" {
                         page_live.live_own_ink_count += 1;
                         if let Some(nr) = po::dict_get(&self.view, d, "/Inkw_N") {
@@ -327,20 +357,18 @@ impl PdfFile {
                             }
                         }
                     }
-                    if let Some(sid) = own_sid {
-                        page_live.live_own_sids.insert(sid.clone());
-                        if let Some(rr) = po::dict_get(&self.view, d, "/Rect") {
-                            if let Some(pdf_rect) = self.resolve_rectangle(rr) {
-                                page_live
-                                    .live_own_rects
-                                    .insert(sid.clone(), pdf_rect_to_canvas(pdf_rect, pbox, prot));
-                            }
+                    page_live.live_own_sids.insert(sid.clone());
+                    if let Some(rr) = po::dict_get(&self.view, d, "/Rect") {
+                        if let Some(pdf_rect) = self.resolve_rectangle(rr) {
+                            page_live
+                                .live_own_rects
+                                .insert(sid.clone(), pdf_rect_to_canvas(pdf_rect, pbox, prot));
                         }
-                        if sub == b"/FreeText" {
-                            if let Some(cr) = po::dict_get(&self.view, d, "/Contents") {
-                                if let Some(txt) = self.resolve_pdf_string(cr) {
-                                    page_live.live_own_contents.insert(sid, txt);
-                                }
+                    }
+                    if sub == b"/FreeText" {
+                        if let Some(cr) = po::dict_get(&self.view, d, "/Contents") {
+                            if let Some(txt) = self.resolve_pdf_string(cr) {
+                                page_live.live_own_contents.insert(sid, txt);
                             }
                         }
                     }
@@ -764,76 +792,7 @@ fn fnv1a_u128(words: &[u128]) -> u128 {
 }
 
 pub(crate) fn parse_pdf_string(slice: &[u8]) -> Option<String> {
-    let s = slice.trim_ascii();
-    if s.starts_with(b"(") && s.ends_with(b")") && s.len() >= 2 {
-        let inner = &s[1..s.len() - 1];
-        let mut bytes = Vec::with_capacity(inner.len());
-        let mut i = 0;
-        while i < inner.len() {
-            if inner[i] == b'\\' && i + 1 < inner.len() {
-                i += 1;
-                match inner[i] {
-                    b'n' => bytes.push(b'\n'),
-                    b'r' => bytes.push(b'\r'),
-                    b't' => bytes.push(b'\t'),
-                    b'b' => bytes.push(0x08),
-                    b'f' => bytes.push(0x0c),
-                    b'(' | b')' | b'\\' => bytes.push(inner[i]),
-                    b'0'..=b'7' => {
-                        let mut val = inner[i] - b'0';
-                        for _ in 0..2 {
-                            if i + 1 < inner.len() && (b'0'..=b'7').contains(&inner[i + 1]) {
-                                i += 1;
-                                val = val.wrapping_mul(8).wrapping_add(inner[i] - b'0');
-                            } else {
-                                break;
-                            }
-                        }
-                        bytes.push(val);
-                    }
-                    b'\r' => {
-                        if i + 1 < inner.len() && inner[i + 1] == b'\n' {
-                            i += 1;
-                        }
-                    }
-                    b'\n' => {}
-                    other => bytes.push(other),
-                }
-            } else {
-                bytes.push(inner[i]);
-            }
-            i += 1;
-        }
-        return Some(String::from_utf8_lossy(&bytes).into_owned());
-    }
-    if s.starts_with(b"<") && s.ends_with(b">") && s.len() >= 2 {
-        let hex_chars: Vec<u8> = s[1..s.len() - 1]
-            .iter()
-            .copied()
-            .filter(|b| b.is_ascii_hexdigit())
-            .collect();
-        let mut bytes = Vec::with_capacity(hex_chars.len().div_ceil(2));
-        let mut i = 0;
-        while i < hex_chars.len() {
-            let hi = hex_chars[i];
-            let lo = *hex_chars.get(i + 1).unwrap_or(&b'0');
-            if let Ok(v) = u8::from_str_radix(&String::from_utf8_lossy(&[hi, lo]), 16) {
-                bytes.push(v);
-            }
-            i += 2;
-        }
-        if bytes.starts_with(&[0xFE, 0xFF]) {
-            let units: Vec<u16> = bytes[2..]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_be_bytes(*c))
-                .collect();
-            return Some(String::from_utf16_lossy(&units));
-        }
-        return Some(String::from_utf8_lossy(&bytes).into_owned());
-    }
-    None
+    crate::forms::decode_string(slice)
 }
 
 fn parse_da_info(da: Option<&str>) -> (Option<f64>, Option<[f64; 3]>, bool, bool) {

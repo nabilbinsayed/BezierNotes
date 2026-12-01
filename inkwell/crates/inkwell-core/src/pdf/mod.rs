@@ -88,11 +88,25 @@ pub(crate) fn upright_ap_matrix(disp_w: f64, disp_h: f64, rotate: i32) -> ([f64;
     }
 }
 
+/// Compute the effective canvas-space size `(width, height)` of a `TextObject`,
+/// shared by `text_bounds` (canvas materialisation) and `emit_text_annot` (/Rect).
+pub(crate) fn text_annot_size(t: &doc::TextObject) -> (f64, f64) {
+    let fs = t.font_size.max(6.0);
+    let line_height = fs * text_shape::LINE_HEIGHT;
+    let lines: Vec<&str> = t.text.split('\n').collect();
+    let approx_h = (lines.len() as f64 * line_height).max(t.height.max(20.0));
+    let widest = lines
+        .iter()
+        .map(|l| text_shape::line_width(l, fs, t.bold, t.italic))
+        .fold(0.0_f64, f64::max);
+    let approx_w = t.width.max(60.0).max(widest.ceil() + 1.0);
+    (approx_w, approx_h)
+}
+
 /// Approximate bounds of a text note (page space), as the canvas draws it.
 pub(crate) fn text_bounds(t: &doc::TextObject) -> [f64; 4] {
-    let lines = t.text.split('\n').count().max(1) as f64;
-    let h = (lines * t.font_size.max(6.0) * text_shape::LINE_HEIGHT).max(t.height);
-    [t.x, t.y, t.x + t.width.max(60.0), t.y + h]
+    let (w, h) = text_annot_size(t);
+    [t.x, t.y, t.x + w, t.y + h]
 }
 
 pub(crate) fn is_template_bg_image(id: &str) -> bool {
@@ -665,28 +679,37 @@ impl PdfFile {
         let dict = self.obj_dict(self.root_num)?;
 
         // 1. Check if existing catalog has /Names and preserve other trees (e.g. /Dests, /JavaScript) and existing EmbeddedFiles
-        let names_section = if let Some(names_range) = po::dict_get(&self.view, dict, "/Names") {
+        let names_section: Vec<u8> = if let Some(names_range) = po::dict_get(&self.view, dict, "/Names") {
             let names_inner = if let Some(ind) = po::as_ref_num(&self.view, names_range) {
                 self.obj_dict(ind).ok()
             } else {
                 po::dict_inner(&self.view, names_range.0).ok()
             };
             if let Some(inner) = names_inner {
-                let mut existing_pairs = Vec::new();
+                let mut existing_pairs: Vec<Vec<u8>> = Vec::new();
                 if let Some(ef_range) = po::dict_get(&self.view, inner, "/EmbeddedFiles") {
-                    existing_pairs = extract_embedded_files_names(&self.view, &self.index, ef_range);
+                    let mut visited = std::collections::HashSet::new();
+                    extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs);
                 }
-                existing_pairs.push(format!("(inkwell.doc) {fs} 0 R"));
+                existing_pairs.push(format!("(inkwell.doc) {fs} 0 R").into_bytes());
                 let mut nb = po::dict_without(&self.view, inner, &["/EmbeddedFiles"]);
-                nb.extend_from_slice(
-                    format!("/EmbeddedFiles << /Names [{}] >>\n", existing_pairs.join(" ")).as_bytes(),
-                );
-                format!("/Names <<\n{}>>\n", String::from_utf8_lossy(&nb))
+                nb.extend_from_slice(b"/EmbeddedFiles << /Names [");
+                for (idx, pair) in existing_pairs.iter().enumerate() {
+                    if idx > 0 {
+                        nb.push(b' ');
+                    }
+                    nb.extend_from_slice(pair);
+                }
+                nb.extend_from_slice(b"] >>\n");
+                let mut out = b"/Names <<\n".to_vec();
+                out.extend_from_slice(&nb);
+                out.extend_from_slice(b">>\n");
+                out
             } else {
-                format!("/Names << /EmbeddedFiles << /Names [(inkwell.doc) {fs} 0 R] >> >>\n")
+                format!("/Names << /EmbeddedFiles << /Names [(inkwell.doc) {fs} 0 R] >> >>\n").into_bytes()
             }
         } else {
-            format!("/Names << /EmbeddedFiles << /Names [(inkwell.doc) {fs} 0 R] >> >>\n")
+            format!("/Names << /EmbeddedFiles << /Names [(inkwell.doc) {fs} 0 R] >> >>\n").into_bytes()
         };
 
         // 2. Check if existing catalog has /AF and preserve other attachments
@@ -723,7 +746,7 @@ impl PdfFile {
             dict,
             &["/Names", "/AF", "/Inkw_Doc", "/Inkw_Ver", "/Inkw_Hash", "/Inkw_Base", "/Inkw_BaseHash"],
         ));
-        body.extend_from_slice(names_section.as_bytes());
+        body.extend_from_slice(&names_section);
         body.extend_from_slice(af_section.as_bytes());
         body.extend_from_slice(
             format!(
@@ -948,6 +971,9 @@ pub fn recover_truncated(data: &[u8]) -> Option<&[u8]> {
 }
 
 pub(crate) fn fmt_coord(v: f64) -> String {
+    if !v.is_finite() {
+        return "0".to_string();
+    }
     let rounded = (v * 100.0).round() / 100.0;
     if (rounded - rounded.round()).abs() < 1e-4 {
         format!("{}", rounded.round() as i64)
@@ -987,8 +1013,17 @@ pub(crate) fn refs_in_array(d: &[u8], range: (usize, usize)) -> Vec<u32> {
     out
 }
 
-fn extract_embedded_files_names(d: &[u8], index: &ObjIndex, ef_range: (usize, usize)) -> Vec<String> {
+fn extract_embedded_files_names(
+    d: &[u8],
+    index: &ObjIndex,
+    ef_range: (usize, usize),
+    visited: &mut std::collections::HashSet<u32>,
+    pairs: &mut Vec<Vec<u8>>,
+) {
     let ef_inner = if let Some(ind) = po::as_ref_num(d, ef_range) {
+        if !visited.insert(ind) {
+            return;
+        }
         if let Some(obj) = index.find(d, ind) {
             po::dict_inner(d, obj.0).ok()
         } else {
@@ -997,59 +1032,73 @@ fn extract_embedded_files_names(d: &[u8], index: &ObjIndex, ef_range: (usize, us
     } else {
         po::dict_inner(d, ef_range.0).ok()
     };
-    let mut pairs = Vec::new();
-    if let Some(inner) = ef_inner {
-        if let Some(names_arr_range) = po::dict_get(d, inner, "/Names") {
-            let arr_range = if let Some(ind) = po::as_ref_num(d, names_arr_range) {
-                if let Some(obj) = index.find(d, ind) {
-                    obj
-                } else {
-                    names_arr_range
-                }
+    let Some(inner) = ef_inner else {
+        return;
+    };
+    if let Some(names_arr_range) = po::dict_get(d, inner, "/Names") {
+        let arr_range = if let Some(ind) = po::as_ref_num(d, names_arr_range) {
+            if let Some(obj) = index.find(d, ind) {
+                obj
             } else {
                 names_arr_range
-            };
-            let slice = &d[arr_range.0..arr_range.1];
-            let open_idx = slice.iter().position(|&b| b == b'[');
-            let close_idx = slice.iter().rposition(|&b| b == b']');
-            if let (Some(open), Some(close)) = (open_idx, close_idx) {
-                let start = arr_range.0 + open + 1;
-                let end = arr_range.0 + close;
-                let mut cur = start;
-                while cur < end {
-                    cur = po::skip_ws(d, cur);
-                    if cur >= end {
-                        break;
-                    }
-                    let key_start = cur;
-                    let key_end = po::skip_value(d, cur);
-                    if key_end <= key_start || key_end > end {
-                        break;
-                    }
-                    cur = po::skip_ws(d, key_end);
-                    if cur >= end {
-                        break;
-                    }
-                    let val_start = cur;
-                    let val_end = po::skip_value(d, cur);
-                    if val_end <= val_start || val_end > end {
-                        break;
-                    }
-                    let key_bytes = &d[key_start..key_end];
-                    let is_inkwell = key_bytes == b"(inkwell.doc)"
-                        || key_bytes.eq_ignore_ascii_case(b"<696e6b77656c6c2e646f63>");
-                    if !is_inkwell {
-                        let pair_str = format!(
-                            "{} {}",
-                            String::from_utf8_lossy(key_bytes),
-                            String::from_utf8_lossy(&d[val_start..val_end])
-                        );
-                        pairs.push(pair_str);
-                    }
-                    cur = val_end;
+            }
+        } else {
+            names_arr_range
+        };
+        let slice = &d[arr_range.0..arr_range.1];
+        let open_idx = slice.iter().position(|&b| b == b'[');
+        let close_idx = slice.iter().rposition(|&b| b == b']');
+        if let (Some(open), Some(close)) = (open_idx, close_idx) {
+            let start = arr_range.0 + open + 1;
+            let end = arr_range.0 + close;
+            let mut cur = start;
+            while cur < end {
+                cur = po::skip_ws(d, cur);
+                if cur >= end {
+                    break;
                 }
+                let key_start = cur;
+                let key_end = po::skip_value(d, cur);
+                if key_end <= key_start || key_end > end {
+                    break;
+                }
+                cur = po::skip_ws(d, key_end);
+                if cur >= end {
+                    break;
+                }
+                let val_start = cur;
+                let val_end = po::skip_value(d, cur);
+                if val_end <= val_start || val_end > end {
+                    break;
+                }
+                let key_bytes = &d[key_start..key_end];
+                let is_inkwell = key_bytes == b"(inkwell.doc)"
+                    || key_bytes.eq_ignore_ascii_case(b"<696e6b77656c6c2e646f63>")
+                    || crate::forms::decode_string(key_bytes).as_deref() == Some("inkwell.doc");
+                if !is_inkwell {
+                    let mut pair = Vec::with_capacity(key_bytes.len() + 1 + (val_end - val_start));
+                    pair.extend_from_slice(key_bytes);
+                    pair.push(b' ');
+                    pair.extend_from_slice(&d[val_start..val_end]);
+                    pairs.push(pair);
+                }
+                cur = val_end;
             }
         }
     }
-    pairs
+    if let Some(kids_range) = po::dict_get(d, inner, "/Kids") {
+        let kids_arr = if let Some(ind) = po::as_ref_num(d, kids_range) {
+            index.find(d, ind).unwrap_or(kids_range)
+        } else {
+            kids_range
+        };
+        for kid_num in refs_in_array(d, kids_arr) {
+            if !visited.insert(kid_num) {
+                continue;
+            }
+            if let Some(kid_obj) = index.find(d, kid_num) {
+                extract_embedded_files_names(d, index, kid_obj, visited, pairs);
+            }
+        }
+    }
 }

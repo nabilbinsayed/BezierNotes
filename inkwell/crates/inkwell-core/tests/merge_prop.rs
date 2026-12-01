@@ -424,4 +424,54 @@ fn equal_clock_tombstones_merge_commutatively_by_unix_s() {
     assert_eq!(ab.tombstones, ba.tombstones);
 }
 
+#[test]
+fn merge_preserves_winning_stroke_markups_and_drops_stale() {
+    use inkwell_core::doc::{TextMarkupKind, TextMarkupMeta};
+
+    let dev_a = DeviceIdentity { id: 10, label: "a".into() };
+    let dev_b = DeviceIdentity { id: 20, label: "b".into() };
+
+    let mut base = Document::for_pdf(1);
+    base.assign_base_page_ids(b"markup-merge");
+    let dead_stroke = stroke(111, 10.0);
+    let dead_id = dead_stroke.id;
+    let dead_hex = dead_stroke.id_hex();
+    base.push_stroke(0, dead_stroke);
+    base.sheets[0].stroke_markups.insert(
+        dead_hex.clone(),
+        TextMarkupMeta { kind: TextMarkupKind::Underline, rect: [5.0, 5.0, 50.0, 15.0] },
+    );
+    base.restamp(&dev_a, 100);
+    let base = doc::decode_sidecar(&doc::encode_sidecar(&base)).unwrap();
+
+    // `ours` erases `dead_stroke` (forgetting or via remove_stroke) and keeps a new highlight
+    let mut ours = base.clone();
+    assert!(ours.remove_stroke(dead_id));
+    assert!(!ours.sheets[0].stroke_markups.contains_key(&dead_hex));
+    let win_stroke = stroke(222, 20.0);
+    let win_hex = win_stroke.id_hex();
+    ours.push_stroke(0, win_stroke);
+    ours.sheets[0].stroke_markups.insert(
+        win_hex.clone(),
+        TextMarkupMeta { kind: TextMarkupKind::Highlight, rect: [10.0, 20.0, 100.0, 34.0] },
+    );
+    ours.restamp(&dev_a, 110);
+
+    // `theirs` adds another markup stroke on the same sheet
+    let mut theirs = base.clone();
+    let other_stroke = stroke(333, 30.0);
+    let other_hex = other_stroke.id_hex();
+    theirs.push_stroke(0, other_stroke);
+    theirs.sheets[0].stroke_markups.insert(
+        other_hex.clone(),
+        TextMarkupMeta { kind: TextMarkupKind::StrikeOut, rect: [20.0, 40.0, 90.0, 52.0] },
+    );
+    theirs.restamp(&dev_b, 120);
+
+    let merged = merge::merge(&ours, &theirs).unwrap().doc;
+    assert!(!merged.sheets[0].stroke_markups.contains_key(&dead_hex), "tombstoned stroke markup must be absent");
+    assert_eq!(merged.sheets[0].stroke_markups.get(&win_hex).map(|m| m.kind), Some(TextMarkupKind::Highlight));
+    assert_eq!(merged.sheets[0].stroke_markups.get(&other_hex).map(|m| m.kind), Some(TextMarkupKind::StrikeOut));
+}
+
 

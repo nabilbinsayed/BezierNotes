@@ -68,7 +68,12 @@ pub fn extract_text_spans(document: &PdfDocument<'_>, page_index: u32) -> Vec<Te
     out
 }
 
-pub fn extract_page_text_data(document: &PdfDocument<'_>, page_index: u32) -> PageTextData {
+pub fn extract_page_text_data(
+    document: &PdfDocument<'_>,
+    page_index: u32,
+    page_box: Option<[f64; 4]>,
+    rotate: i32,
+) -> PageTextData {
     let mut lines: Vec<TextLine> = Vec::new();
     let mut all_chars: Vec<CharSpan> = Vec::new();
     let mut word_spans: Vec<TextSpan> = Vec::new();
@@ -92,21 +97,32 @@ pub fn extract_page_text_data(document: &PdfDocument<'_>, page_index: u32) -> Pa
         };
     };
     let page_h = page.height().value as f64;
+    let page_w = page.width().value as f64;
+    let fallback_box = page_box.unwrap_or_else(|| {
+        if rotate.rem_euclid(180) == 90 {
+            [0.0, 0.0, page_h, page_w]
+        } else {
+            [0.0, 0.0, page_w, page_h]
+        }
+    });
     let full_text = text.all();
 
     for segment in text.segments().iter() {
         let txt = segment.text();
         if txt.trim().is_empty() { continue; }
         let b = segment.bounds();
-        let x0 = b.left().value as f64;
-        let x1 = b.right().value as f64;
-        let y_bottom = b.bottom().value as f64;
-        let y_top = b.top().value as f64;
-        let y0 = page_h - y_top;
-        let y1 = page_h - y_bottom;
+        let left = b.left().value as f64;
+        let right = b.right().value as f64;
+        let bottom = b.bottom().value as f64;
+        let top = b.top().value as f64;
+        let rect = inkwell_core::pdf::pdf_rect_to_canvas(
+            [left.min(right), bottom.min(top), left.max(right), bottom.max(top)],
+            fallback_box,
+            rotate,
+        );
         word_spans.push(TextSpan {
             text: txt,
-            rect: [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)],
+            rect,
             page_index: page_index as usize,
         });
     }
@@ -143,10 +159,11 @@ pub fn extract_page_text_data(document: &PdfDocument<'_>, page_index: u32) -> Pa
             let right = b.right().value as f64;
             let top = b.top().value as f64;
             let bottom = b.bottom().value as f64;
-            let x0 = left.min(right);
-            let x1 = left.max(right);
-            let y0 = page_h - top.max(bottom);
-            let y1 = page_h - top.min(bottom);
+            let [x0, y0, x1, y1] = inkwell_core::pdf::pdf_rect_to_canvas(
+                [left.min(right), bottom.min(top), left.max(right), bottom.max(top)],
+                fallback_box,
+                rotate,
+            );
             let has_bounds = (x1 - x0).abs() > 0.001 && (y1 - y0).abs() > 0.001;
             raw_chars.push(RawChar {
                 c: ch_str,
@@ -400,8 +417,11 @@ mod link_tests {
     use super::*;
     use crate::init_pdfium;
 
+    static PDFIUM_TEXT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn extract_page_links_reads_uri_and_local_destination_in_canvas_coords() {
+        let _lock = PDFIUM_TEXT_LOCK.lock().unwrap();
         let Ok(pdfium) = init_pdfium() else {
             return;
         };
@@ -433,5 +453,68 @@ mod link_tests {
         assert!((links[0].rect[1] - 60.0).abs() < 0.5); // 800 - 740 = 60
         assert!((links[0].rect[3] - 100.0).abs() < 0.5); // 800 - 700 = 100
         assert_eq!(links[1].target_page, Some(1));
+    }
+
+    #[test]
+    fn extract_page_text_data_respects_cropbox_and_rotate() {
+        let _lock = PDFIUM_TEXT_LOCK.lock().unwrap();
+        let Ok(pdfium) = init_pdfium() else {
+            return;
+        };
+        let fixture_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/lecture.pdf");
+        let base = std::fs::read(&fixture_path).expect("read lecture.pdf");
+        let mut pf0 = inkwell_core::pdf::PdfFile::open(base.clone()).expect("open lecture.pdf");
+        let (orig_box, orig_rot) = pf0.page_box_and_rotate_at(0).expect("page 0 box/rot");
+        assert_eq!(orig_rot, 0);
+
+        let doc0 = pdfium.load_pdf_from_byte_slice(&base, None).expect("load base");
+        let d0 = extract_page_text_data(&doc0, 0, Some(orig_box), orig_rot);
+        let c0 = d0.chars.iter().find(|c| c.c == "F").expect("unrotated char F");
+
+        // 1. Non-zero CropBox origin shifts extracted char canvas rects by (-crop_x0, crop_y0_delta).
+        let crop_box = [orig_box[0] + 40.0, orig_box[1] + 30.0, orig_box[2] - 20.0, orig_box[3] - 50.0];
+        let d_crop = extract_page_text_data(&doc0, 0, Some(crop_box), 0);
+        let c_crop = d_crop.chars.iter().find(|c| c.char_index == c0.char_index).expect("cropped char F");
+        assert!((c_crop.rect[0] - (c0.rect[0] - 40.0)).abs() < 0.5, "crop X shift: c0={:?} c_crop={:?}", c0.rect, c_crop.rect);
+        assert!((c_crop.rect[1] - (c0.rect[1] - 50.0)).abs() < 0.5, "crop top shift: c0={:?} c_crop={:?}", c0.rect, c_crop.rect);
+
+        // 2. Rotate 90° clockwise: (x, y) on unrotated W x H canvas rotates to (H - y, x).
+        pf0.rotate_page(0, true).expect("rotate 90 CW");
+        let rotated = pf0.finish();
+        let pf_rot = inkwell_core::pdf::PdfFile::open(rotated.clone()).expect("open rotated");
+        let (rot_box, rot_deg) = pf_rot.page_box_and_rotate_at(0).expect("rot box/rot");
+        assert_eq!(rot_deg, 90);
+        let doc_rot = pdfium.load_pdf_from_byte_slice(&rotated, None).expect("load rotated");
+        let d_rot = extract_page_text_data(&doc_rot, 0, Some(rot_box), rot_deg);
+
+        // Pick a unique word span present once in both unrotated and rotated extractions
+        // (PDFium re-orders text characters/segments by visual reading order when rotated).
+        let (s0, s_rot) = d0
+            .spans
+            .iter()
+            .filter_map(|u| {
+                let u_count = d0.spans.iter().filter(|x| x.text == u.text).count();
+                let r_matches: Vec<_> = d_rot.spans.iter().filter(|x| x.text == u.text).collect();
+                if u_count == 1 && r_matches.len() == 1 && u.text.len() >= 5 {
+                    Some((u, r_matches[0]))
+                } else {
+                    None
+                }
+            })
+            .next()
+            .expect("unique matching word span in lecture.pdf");
+
+        // 2. Rotate 90° clockwise: (x, y) on unrotated W x H canvas rotates to (H - y, x).
+        let orig_h = orig_box[3] - orig_box[1];
+        assert!(
+            (s_rot.rect[0] - (orig_h - s0.rect[3])).abs() < 2.0,
+            "rot X0 (text={:?}, orig_box={orig_box:?}): s0={:?} s_rot={:?}", s0.text, s0.rect, s_rot.rect
+        );
+        assert!(
+            (s_rot.rect[1] - s0.rect[0]).abs() < 2.0,
+            "rot Y0 (text={:?}, orig_box={orig_box:?}): s0={:?} s_rot={:?}", s0.text, s0.rect, s_rot.rect
+        );
+        assert!(!d_rot.chars.is_empty(), "char spans expected on rotated page");
     }
 }

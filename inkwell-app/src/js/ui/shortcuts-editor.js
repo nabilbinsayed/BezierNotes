@@ -7,7 +7,25 @@ import { $, escapeHtml } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as toast from '../ui/toast.js';
 
+let _activeRecordingBtn = null;
+let _keydownHandler = null;
+
+export function cancelShortcutRecording() {
+  if (_keydownHandler) {
+    window.removeEventListener('keydown', _keydownHandler, true);
+    _keydownHandler = null;
+  }
+  if (_activeRecordingBtn) {
+    _activeRecordingBtn.classList.remove('recording');
+    if (/** @type {any} */ (_activeRecordingBtn)._prevText !== undefined) {
+      _activeRecordingBtn.textContent = /** @type {any} */ (_activeRecordingBtn)._prevText;
+    }
+    _activeRecordingBtn = null;
+  }
+}
+
 export function renderShortcutsEditor() {
+  cancelShortcutRecording();
   const tbody = $('shortcutsEditorTableBody');
   if (!tbody) return;
 
@@ -30,35 +48,25 @@ export function renderShortcutsEditor() {
     `;
   }).join('');
 
-  let activeRecordingBtn = null;
-  let keydownHandler = null;
-
   tbody.querySelectorAll('.shortcut-recorder-badge').forEach(badge => {
     badge.addEventListener('click', e => {
       e.stopPropagation();
       const cmdId = badge.getAttribute('data-cmd-id');
       if (!cmdId) return;
 
-      if (activeRecordingBtn) {
-        activeRecordingBtn.classList.remove('recording');
-        activeRecordingBtn.textContent = /** @type {any} */ (activeRecordingBtn)._prevText;
-        if (keydownHandler) window.removeEventListener('keydown', keydownHandler, true);
-      }
+      cancelShortcutRecording();
 
-      activeRecordingBtn = badge;
+      _activeRecordingBtn = badge;
       /** @type {any} */ (badge)._prevText = badge.textContent.trim();
       badge.textContent = 'Press keys...';
       badge.classList.add('recording');
 
-      keydownHandler = ev => {
+      _keydownHandler = ev => {
         ev.preventDefault();
         ev.stopPropagation();
 
         if (ev.key === 'Escape') {
-          badge.classList.remove('recording');
-          badge.textContent = /** @type {any} */ (badge)._prevText;
-          window.removeEventListener('keydown', keydownHandler, true);
-          activeRecordingBtn = null;
+          cancelShortcutRecording();
           return;
         }
 
@@ -78,13 +86,12 @@ export function renderShortcutsEditor() {
 
         const chord = parts.join('+');
         commandsModule.commands.setCommandShortcut(cmdId, chord);
-        window.removeEventListener('keydown', keydownHandler, true);
-        activeRecordingBtn = null;
+        cancelShortcutRecording();
         renderShortcutsEditor();
         toast.showToast(`Bound "${chord}" to ${commandsModule.commands.get(cmdId)?.title || cmdId}`, 'success');
       };
 
-      window.addEventListener('keydown', keydownHandler, true);
+      window.addEventListener('keydown', _keydownHandler, true);
     });
   });
 }

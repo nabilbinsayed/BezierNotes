@@ -4,6 +4,7 @@
 
 import { state, $, $input, emit, on } from '../../core/state.js';
 import * as annotations from '../../workspace/annotations.js';
+import { openSettingsModal } from '../toolbar.js';
 import { updateHardwareDiagnosticsUI, renderDocInfo } from './doc-info.js';
 import { bindBookmarkEvents, renderBookmarks } from './bookmarks.js';
 import { renderThumbnails } from './thumbnails.js';
@@ -28,8 +29,7 @@ function bindRailButtons() {
   $('btnRailLayers') && $('btnRailLayers').addEventListener('click', () => toggleDrawer('layers'));
   $('btnRailDocInfo') && $('btnRailDocInfo').addEventListener('click', () => toggleDrawer('docinfo'));
   $('btnRailSettings') && $('btnRailSettings').addEventListener('click', () => {
-    const modal = $('settingsModal');
-    if (modal) modal.classList.remove('hidden');
+    if ($('settingsModal')) openSettingsModal();
     else toggleDrawer('settings');
   });
   $('btnCloseDrawer') && $('btnCloseDrawer').addEventListener('click', () => closeDrawer());

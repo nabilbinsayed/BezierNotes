@@ -1990,3 +1990,266 @@ fn ping_pong_reconciles_external_deletes_edits_and_foreign_annotations() {
     let f_sq_ref = format!("{o_f_sq} 0 R");
     assert!(!gen2_str[latest_annots_start2..latest_annots_end2].contains(&f_sq_ref), "old foreign /Square replaced cleanly");
 }
+
+#[test]
+fn freetext_roundtrip_has_zero_position_drift_even_with_long_narrow_and_non_ascii_text() {
+    use inkwell_core::doc::TextObject;
+    let base = fixture();
+    let mut doc = Document::for_pdf(1);
+    doc.sheets[0].text_objects.push(TextObject {
+        id: "txt_narrow_long".into(),
+        sheet: 0,
+        x: 72.0,
+        y: 120.0,
+        text: "Supercalifragilisticexpialidocious\ncafé বাংলা".into(),
+        font_size: 14.0,
+        color: "#112233".into(),
+        bold: false,
+        italic: false,
+        width: 20.0,
+        height: 12.0,
+    });
+    let mut pf = PdfFile::open(base).unwrap();
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let saved = pf.finish();
+
+    let sidecar_doc = match pdf::read_sidecar(&saved).unwrap() {
+        SidecarStatus::Ok(d) | SidecarStatus::Stale(d) => Some(d),
+        _ => panic!("expected readable sidecar"),
+    };
+    let reopened = PdfFile::open(saved).unwrap();
+    let (reconciled, report) = reopened.reconcile_with_live_annots(sidecar_doc);
+    assert_eq!(report.updated_objects, 0, "FreeText reopen must have zero position drift");
+    assert_eq!(report.pruned_texts, 0);
+    let txt = &reconciled.sheets[0].text_objects[0];
+    assert!((txt.x - 72.0).abs() < 1e-6 && (txt.y - 120.0).abs() < 1e-6);
+}
+
+#[test]
+fn stripped_inkw_sid_falls_back_to_nm_or_foreign_without_silent_drop() {
+    use inkwell_core::doc::{ImageObject, TextMarkupKind, TextMarkupMeta, TextObject};
+    use inkwell_core::shape::{ShapeKind, ShapeObject};
+
+    // tiny 1x1 PNG data URL
+    let png_1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    let mut doc = Document::for_pdf(1);
+    let s_ink = synth(0x1111_2222, 100.0, 6, ToolKind::Pen);
+    let s_mk = synth(0x3333_4444, 150.0, 4, ToolKind::Highlighter);
+    let mk_hex = s_mk.id_hex();
+    doc.push_stroke(0, s_ink);
+    doc.push_stroke(0, s_mk);
+    doc.sheets[0].stroke_markups.insert(
+        mk_hex.clone(),
+        TextMarkupMeta { kind: TextMarkupKind::Highlight, rect: [60.0, 140.0, 180.0, 156.0] },
+    );
+    doc.upsert_shape(0, ShapeObject {
+        id: "rect_nm".into(),
+        sheet: 0,
+        kind: ShapeKind::Rect,
+        points: vec![[50.0, 50.0], [120.0, 90.0]],
+        stroke_rgb: [0.0, 0.0, 0.0],
+        stroke_width: 2.0,
+        fill_rgb: None,
+        opacity: 1.0,
+        dash: None,
+        corner_radius: 0.0,
+        arrow_start: false,
+        arrow_end: false,
+    });
+    doc.upsert_text(0, TextObject {
+        id: "txt_nm".into(),
+        sheet: 0,
+        x: 80.0,
+        y: 220.0,
+        text: "NM Fallback Note".into(),
+        font_size: 12.0,
+        color: "#000000".into(),
+        bold: false,
+        italic: false,
+        width: 120.0,
+        height: 24.0,
+    });
+    doc.push_image(0, ImageObject {
+        id: "img_nm".into(),
+        sheet: 0,
+        x: 200.0,
+        y: 200.0,
+        width: 40.0,
+        height: 40.0,
+        data_url: png_1x1.into(),
+    });
+
+    let mut pf = PdfFile::open(fixture()).unwrap();
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let mut saved = pf.finish();
+
+    // Strip all /Inkw_Sid keys (preserving length with spaces so xref offsets remain exact)
+    let key = b"/Inkw_Sid";
+    let mut idx = 0;
+    while let Some(pos) = saved[idx..].windows(key.len()).position(|w| w == key) {
+        let abs = idx + pos;
+        saved[abs..abs + key.len()].copy_from_slice(b"/Dead_Sid");
+        idx = abs + key.len();
+    }
+
+    let sidecar_doc = match pdf::read_sidecar(&saved).unwrap() {
+        SidecarStatus::Ok(d) | SidecarStatus::Stale(d) => Some(d),
+        _ => panic!("expected sidecar"),
+    };
+    let reopened = PdfFile::open(saved).unwrap();
+    let (reconciled, report) = reopened.reconcile_with_live_annots(sidecar_doc);
+    assert_eq!(report.pruned_strokes, 0);
+    assert_eq!(report.pruned_shapes, 0);
+    assert_eq!(report.pruned_texts, 0);
+    assert_eq!(reconciled.sheets[0].strokes().count(), 2);
+    assert!(reconciled.sheets[0].stroke_markups.contains_key(&mk_hex));
+    assert_eq!(reconciled.sheets[0].shapes.len(), 1);
+    assert_eq!(reconciled.sheets[0].text_objects.len(), 1);
+    assert_eq!(reconciled.sheets[0].images.len(), 1);
+
+    // Part B: own /T (Inkwell) annotation with neither /Inkw_Sid nor /NM falls through to foreign recovery
+    let o1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+    let o2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+    let o3 = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [4 0 R] >>\nendobj\n";
+    let o4 = "4 0 obj\n<< /Type /Annot /Subtype /Ink /F 4 /Rect [40 700 120 740] /InkList [[50 710 110 730]] /C [1 0 0] /BS << /W 2 /S /S >> /T (Inkwell) >>\nendobj\n";
+    let mut raw_pdf = Vec::from("%PDF-1.4\n");
+    let mut offs = vec![0usize];
+    for o in [o1, o2, o3, o4] {
+        offs.push(raw_pdf.len());
+        raw_pdf.extend_from_slice(o.as_bytes());
+    }
+    let xref = raw_pdf.len();
+    raw_pdf.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for off in &offs[1..] {
+        raw_pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    raw_pdf.extend_from_slice(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+
+    let raw_pf = PdfFile::open(raw_pdf).unwrap();
+    let (raw_rec, raw_rep) = raw_pf.reconcile_with_live_annots(None);
+    assert!(raw_rep.imported_foreign_any);
+    assert_eq!(raw_rec.sheets[0].strokes().count(), 1);
+}
+
+#[test]
+fn reconcile_parses_utf16be_and_nested_parens_and_names_kids_preserve_utf16be() {
+    let o1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Names 5 0 R >>\nendobj\n";
+    let o2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+    let o3 = "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [4 0 R] >>\nendobj\n";
+    let o4 = "4 0 obj\n<< /Type /Annot /Subtype /FreeText /F 4 /Rect [50 650 220 720] /T (Reviewer) /Contents (Note \\(a (b) c\\) <FEFF>) /DA (/Helv 12 Tf 0 0 0 rg) >>\nendobj\n";
+    let o5 = "5 0 obj\n<< /EmbeddedFiles 6 0 R >>\nendobj\n";
+    // Name tree root with /Kids cycle back-ref + child leaf 7 containing UTF-16BE attachment name
+    let o6 = "6 0 obj\n<< /Kids [7 0 R 6 0 R] >>\nendobj\n";
+    let o7 = "7 0 obj\n<< /Names [<FEFF00630061006600E9> 8 0 R] >>\nendobj\n";
+    let o8 = "8 0 obj\n<< /Type /Filespec /F (caf.txt) >>\nendobj\n";
+    let mut base = Vec::from("%PDF-1.4\n");
+    let mut offs = vec![0usize];
+    for o in [o1, o2, o3, o4, o5, o6, o7, o8] {
+        offs.push(base.len());
+        base.extend_from_slice(o.as_bytes());
+    }
+    let xref = base.len();
+    base.extend_from_slice(b"xref\n0 9\n0000000000 65535 f \n");
+    for off in &offs[1..] {
+        base.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    base.extend_from_slice(format!("trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+
+    let mut pf = PdfFile::open(base).unwrap();
+    let (mut doc, _rep) = pf.reconcile_with_live_annots(None);
+    assert_eq!(doc.sheets[0].text_objects[0].text, "Note (a (b) c) <FEFF>");
+
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let saved = pf.finish();
+    let saved_str = String::from_utf8_lossy(&saved);
+    assert!(saved_str.contains("<FEFF00630061006600E9> 8 0 R"), "UTF-16BE /Kids attachment entry lost: {saved_str}");
+    assert!(saved_str.contains("(inkwell.doc)"));
+    assert!(PdfFile::open(saved).is_ok());
+    let _ = &mut doc;
+}
+
+#[test]
+fn nan_corner_radius_and_layer_lock_and_rotation_preserve_invariants() {
+    use inkwell_core::clock::DeviceIdentity;
+    use inkwell_core::doc::{Sheet, TextMarkupKind, TextMarkupMeta};
+    use inkwell_core::shape::{ShapeKind, ShapeObject};
+
+    // 1. NaN corner_radius emits finite PDF coords without NaN
+    let mut doc = Document::for_pdf(1);
+    doc.upsert_shape(0, ShapeObject {
+        id: "nan_rect".into(),
+        sheet: 0,
+        kind: ShapeKind::Rect,
+        points: vec![[20.0, 20.0], [100.0, 80.0]],
+        stroke_rgb: [0.1, 0.2, 0.3],
+        stroke_width: 2.0,
+        fill_rgb: None,
+        opacity: 1.0,
+        dash: None,
+        corner_radius: f64::NAN,
+        arrow_start: false,
+        arrow_end: false,
+    });
+    let mut pf = PdfFile::open(fixture()).unwrap();
+    pf.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let saved = pf.finish();
+    let s = String::from_utf8_lossy(&saved);
+    assert!(!s.contains("NaN") && !s.contains("inf"));
+
+    // 2. layer.locked advances CRDT clocks in restamp
+    let dev = DeviceIdentity { id: 1, label: "dev".into() };
+    let mut lock_doc = Document::for_pdf(1);
+    lock_doc.assign_base_page_ids(b"lock-test");
+    lock_doc.restamp(&dev, 100);
+    let page_id = lock_doc.sheets[0].page_id;
+    let clock_before = lock_doc.clocks.get(&inkwell_core::clock::ObjectId::Page(page_id)).map(|c| c.modified.lamport).unwrap_or(0);
+    lock_doc.sheets[0].layers[0].locked = true;
+    lock_doc.restamp(&dev, 101);
+    let clock_after = lock_doc.clocks.get(&inkwell_core::clock::ObjectId::Page(page_id)).map(|c| c.modified.lamport).unwrap_or(0);
+    assert!(clock_after > clock_before, "toggling layer.locked must advance page clock");
+
+    // 3. duplicate_sheet remaps markups; erase_strokes_near / remove_stroke prune markups
+    let mut mk_doc = Document::for_pdf(1);
+    let s1 = synth(0xAA01, 50.0, 4, ToolKind::Highlighter);
+    let s2 = synth(0xBB02, 200.0, 4, ToolKind::Highlighter);
+    let h1 = s1.id_hex();
+    let h2 = s2.id_hex();
+    mk_doc.push_stroke(0, s1);
+    mk_doc.push_stroke(0, s2);
+    mk_doc.sheets[0].stroke_markups.insert(h1.clone(), TextMarkupMeta { kind: TextMarkupKind::Highlight, rect: [70.0, 45.0, 450.0, 55.0] });
+    mk_doc.sheets[0].stroke_markups.insert(h2.clone(), TextMarkupMeta { kind: TextMarkupKind::Underline, rect: [70.0, 195.0, 450.0, 205.0] });
+    let dup_idx = mk_doc.duplicate_sheet(0).unwrap();
+    assert_eq!(mk_doc.sheets[dup_idx].stroke_markups.len(), 2);
+    for st in mk_doc.sheets[dup_idx].strokes() {
+        assert!(mk_doc.sheets[dup_idx].stroke_markups.contains_key(&st.id_hex()));
+    }
+    let erased = mk_doc.erase_strokes_near(0, 70.0, 50.0, 10.0);
+    assert!(erased.contains(&0xAA01));
+    assert!(!mk_doc.sheets[0].stroke_markups.contains_key(&h1));
+    assert!(mk_doc.sheets[0].stroke_markups.contains_key(&h2));
+
+    // 4. Sheet::rotate_contents rotates shapes & markups CW and back CCW
+    let mut sh = Sheet::bounded(0);
+    sh.shapes.push(ShapeObject {
+        id: "r1".into(),
+        sheet: 0,
+        kind: ShapeKind::Line,
+        points: vec![[100.0, 200.0], [150.0, 260.0]],
+        stroke_rgb: [0.0, 0.0, 0.0],
+        stroke_width: 1.0,
+        fill_rgb: None,
+        opacity: 1.0,
+        dash: None,
+        corner_radius: 0.0,
+        arrow_start: false,
+        arrow_end: false,
+    });
+    sh.stroke_markups.insert("aa".into(), TextMarkupMeta { kind: TextMarkupKind::Highlight, rect: [10.0, 20.0, 50.0, 40.0] });
+    sh.rotate_contents(500.0, 700.0, true);
+    assert!((sh.shapes[0].points[0][0] - 500.0).abs() < 1e-6);
+    assert!((sh.shapes[0].points[0][1] - 100.0).abs() < 1e-6);
+    sh.rotate_contents(700.0, 500.0, false);
+    assert!((sh.shapes[0].points[0][0] - 100.0).abs() < 1e-6);
+    assert!((sh.shapes[0].points[0][1] - 200.0).abs() < 1e-6);
+    assert_eq!(sh.stroke_markups["aa"].rect, [10.0, 20.0, 50.0, 40.0]);
+}

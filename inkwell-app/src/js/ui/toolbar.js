@@ -9,6 +9,7 @@ import * as toolManager from '../tools/tool-manager.js';
 import * as commandsModule from '../core/commands.js';
 import * as history from '../core/history.js';
 import * as sessions from '../core/sessions.js';
+import { cancelShortcutRecording } from './shortcuts-editor.js';
 
 let _tabHandlers = { onSwitch: null, onClose: null, onPinRight: null };
 export function setTabHandlers(handlers = {}) {
@@ -772,10 +773,12 @@ export function openSettingsModal() {
 }
 
 export function closeSettingsModal() {
+  cancelShortcutRecording();
   $('settingsModal') && $('settingsModal').classList.add('hidden');
 }
 
 export function switchSettingsTab(tabName) {
+  if (tabName !== 'tabShortcuts') cancelShortcutRecording();
   document.querySelectorAll('.settings-nav-item').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
   });
