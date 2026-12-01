@@ -189,7 +189,7 @@ pub async fn search_pdf(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         search_pdf_blocking(&state, &sess, query, cs, ww)
     })
     .await
@@ -205,7 +205,7 @@ pub async fn get_page_text_spans(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         if let Some(cached) = cached_page_text(&sess, page_index as u32) {
             return Ok(cached.spans.clone());
         }
@@ -239,7 +239,7 @@ pub async fn get_page_text_data(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         if let Some(cached) = cached_page_text(&sess, page_index as u32) {
             return Ok((*cached).clone());
         }
@@ -276,7 +276,7 @@ pub async fn get_pdf_outline(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
             .clone()
             .ok_or("No PDF loaded")?;
@@ -302,7 +302,7 @@ pub async fn get_page_links(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
         let Some(bytes) = bytes_opt else {
             return Ok(Vec::new());

@@ -56,7 +56,7 @@ pub(super) fn unlock_encrypted_session_inner(
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| state.active_session_id());
-    let sess = state.session(Some(&session_id));
+    let sess = state.existing_session(Some(&session_id))?;
     let _switch_guard = begin_document_switch(&sess)?;
 
     let raw_bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")

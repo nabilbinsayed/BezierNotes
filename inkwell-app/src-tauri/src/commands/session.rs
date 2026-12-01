@@ -10,7 +10,7 @@ pub fn check_external_file_change(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let path = lock_or_recover(&sess.pdf_path, "pdf_path").clone();
     let Some(path) = path else {
         return Ok(false);

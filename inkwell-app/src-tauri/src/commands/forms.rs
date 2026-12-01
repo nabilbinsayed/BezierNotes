@@ -98,7 +98,7 @@ pub async fn get_form_fields(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<FormDto, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let Some(bytes) = sess.pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone() else {
         return Ok(FormDto::default());
     };
@@ -121,7 +121,7 @@ pub async fn set_form_value(
     if name.is_empty() || name.len() > 4096 || value.len() > 1_000_000 {
         return Err("invalid form value".to_string());
     }
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let seq = journal_seq(&sess, seq);
     {
         let mut g = lock_or_recover(&sess.doc, "doc");

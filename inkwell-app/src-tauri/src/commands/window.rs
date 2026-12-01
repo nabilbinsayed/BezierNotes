@@ -106,7 +106,7 @@ pub async fn set_document_dirty(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     sess.is_dirty.store(dirty, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }

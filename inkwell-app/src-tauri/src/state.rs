@@ -316,6 +316,19 @@ impl AppState {
             .clone()
     }
 
+    /// Lookup an explicit `doc_id` without resurrecting closed or unknown sessions.
+    /// When `doc_id` is `None` or empty, returns the active foreground session.
+    pub fn existing_session(&self, doc_id: Option<&str>) -> Result<Arc<DocSession>, String> {
+        if let Some(id) = doc_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            map.get(id)
+                .cloned()
+                .ok_or_else(|| format!("Unknown session: {id}"))
+        } else {
+            Ok(self.session(None))
+        }
+    }
+
     /// Return the active foreground session.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn active_session(&self) -> Arc<DocSession> {
@@ -372,8 +385,13 @@ impl AppState {
             *active = next_id;
         }
         if let Some(sess) = removed {
+            // Bump save_generation and synchronize with save_lock (with sessions mutex
+            // dropped) so any in-flight save aborts before we close WAL and clear state.
+            sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            let _save_guard = sess.save_lock.lock().unwrap_or_else(|e| e.into_inner());
             sess.close_wal_and_wait(timeout);
             sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+            sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
             sess.clear_page_caches();
             sess.clear_disk_stamp();
             true
@@ -468,5 +486,35 @@ mod disk_stamp_tests {
         let path = std::env::temp_dir().join("inkwell-definitely-missing-stamp.pdf");
         let _ = std::fs::remove_file(&path);
         assert!(disk_stamp_for(&path).is_none());
+    }
+
+    #[test]
+    fn existing_session_rejects_unknown_closed_id() {
+        let state = AppState::default();
+        let (id, _sess) = state.create_session();
+        assert!(state.existing_session(Some(&id)).is_ok());
+        assert!(state.close_session(&id, std::time::Duration::from_millis(20)));
+        let err = state
+            .existing_session(Some(&id))
+            .err()
+            .expect("closed session id must not resurrect");
+        assert!(err.contains("Unknown session"));
+    }
+
+    #[test]
+    fn close_session_aborts_stale_save_generation() {
+        let state = AppState::default();
+        let (id, sess) = state.create_session();
+        let gen_before = sess.save_generation.load(std::sync::atomic::Ordering::Acquire);
+        sess.journal_seq_hi.store(7, std::sync::atomic::Ordering::Release);
+        assert!(state.close_session(&id, std::time::Duration::from_millis(20)));
+        assert_eq!(
+            sess.save_generation.load(std::sync::atomic::Ordering::Acquire),
+            gen_before + 1
+        );
+        assert_eq!(
+            sess.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
+            0
+        );
     }
 }

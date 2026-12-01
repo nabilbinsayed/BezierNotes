@@ -18,6 +18,7 @@ import * as toolbar from '../ui/toolbar.js';
 import * as drawers from '../ui/drawers.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { checkForConflictCopies, hideConflictBanner } from '../ui/merge.js';
+import { showExternalChangeBanner } from '../ui/external-change.js';
 import * as shapesModel from '../core/shapes-model.js';
 import * as forms from '../workspace/forms.js';
 import * as toolManager from '../tools/tool-manager.js';
@@ -290,12 +291,29 @@ function hasOpenDocument() {
 function refreshUiAfterTabActivation(tab) {
   const vp = getViewport();
   $('welcomeDropzone') && $('welcomeDropzone').classList.add('hidden');
+  const encBanner = $('encryptedPdfBanner');
+  if (encBanner) encBanner.classList.toggle('hidden', !tab || tab.sidecarState !== 'locked_encrypted');
+  const extBanner = $('externalChangeBanner');
+  if (extBanner) {
+    if (tab && tab.externalChangePending) {
+      showExternalChangeBanner();
+    } else {
+      extBanner.classList.add('hidden');
+    }
+  }
+  hideConflictBanner();
+  navigation.resetNavHistory();
+  if (state.inkLocked) {
+    toolManager.setTool('pan', { isUserSwitch: false });
+  }
   scrollbar.updateDocScrollbar(vp);
   toolbar.syncDocumentChrome();
   toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
   drawers.renderOutline();
   drawers.resetSearchUI();
   drawers.renderBookmarks();
+  if (state.activeDrawer === 'thumbnails') drawers.renderThumbnails();
+  else if (state.activeDrawer === 'layers') drawers.renderLayers();
   annotations.resetAnnotationsView();
   const pageBadge = $('badgeThumbnails');
   if (pageBadge) pageBadge.textContent = String((state.pageInfos && state.pageInfos.length) || 1);
@@ -308,6 +326,12 @@ function refreshUiAfterTabActivation(tab) {
   compositor.scheduleRedrawTiles();
   compositor.redrawAll();
 }
+
+on('tabFocusedFromPane', ({ tab }) => {
+  if (tab && tab.id === sessions.getActiveTabId()) {
+    refreshUiAfterTabActivation(tab);
+  }
+});
 
 export async function switchToTab(tabId) {
   const target = sessions.getTab(tabId);
@@ -555,6 +579,10 @@ export async function closeActiveDocument() {
 
 export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations = false, restoreSavedView = true } = {}) {
   if (!res) { hideOpenProgress(); return; }
+  if (!preserveAnnotations && sessions.getActiveTabId()) {
+    saveCurrentDocViewState();
+    sessions.syncActiveTabFromState(getViewport());
+  }
   ipc.seedJournalSeq(res.journal_seq_base || 0);
   hideOpenProgress();
   // Capture the live annotation lists BEFORE setDocument replaces them, so a
@@ -641,7 +669,7 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     bookmarks: state.bookmarks,
     sheetLayers: state.sheetLayers,
     journalSeqBase: res.journal_seq_base || 0,
-  }, vp);
+  }, vp, { syncPrevious: false });
 
   if (vp && pageInfos.length > 0) {
     vp.updateDocumentLayout(pageInfos);

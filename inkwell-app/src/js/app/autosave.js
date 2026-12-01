@@ -87,10 +87,12 @@ export function canAutosave(now = Date.now()) {
 /** One scheduler tick; `focusLost` for blur / hidden. Returns the reason saved for, or null. */
 export async function autosaveTick(focusLost = false, now = Date.now()) {
   if (ticking || !canAutosave(now)) return null;
+  const gen = state.docGeneration;
+  const sid = state.activeSessionId;
   ticking = true;
   try {
     const reason = await ipc.autosaveTick(true, (now - lastInputAt) / 1000, (now - lastFlushAt) / 1000, focusLost);
-    if (!reason || !canAutosave()) return null;
+    if (!reason || state.docGeneration !== gen || state.activeSessionId !== sid || !canAutosave()) return null;
     const ok = await commandsModule.commands.execute('file.save', { silent: true, reason });
     if (!ok) backoffUntil = Date.now() + FAILURE_BACKOFF_MS;
     return ok ? reason : null;
@@ -110,6 +112,13 @@ export function initAutosave() {
     lastInputAt = now;
     lastFlushAt = now;
     wasDirty = false;
+    backoffUntil = 0;
+  });
+  on('tabsChanged', () => {
+    const now = Date.now();
+    lastInputAt = now;
+    lastFlushAt = now;
+    wasDirty = !!state.isDirty;
     backoffUntil = 0;
   });
   on('documentChanged', () => {

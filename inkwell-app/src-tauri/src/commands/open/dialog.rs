@@ -151,6 +151,7 @@ pub async fn open_pdf(
 
     let (session_id, sess) = resolve_target_session(state.inner(), doc_id.as_deref(), new_session);
     let _switch_guard = begin_document_switch(&sess)?;
+    sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     *lock_or_recover(&sess.ink_locked, "ink_locked") = locked_reason.clone();
     sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);

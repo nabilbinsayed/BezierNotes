@@ -16,6 +16,7 @@
 import { state, $, emit, on } from '../core/state.js';
 import * as ipc from '../core/ipc.js';
 import * as history from '../core/history.js';
+import * as sessions from '../core/sessions.js';
 import * as toast from '../ui/toast.js';
 import * as compositor from '../render/compositor.js';
 import * as tiles from '../render/tiles.js';
@@ -71,6 +72,8 @@ function paneClip(root, pane) {
 export async function loadForm() {
   clearForm();
   if (!ipc.getInvoke()) return null;
+  const gen = state.docGeneration;
+  const sid = state.activeSessionId;
   let dto;
   try {
     dto = await ipc.getFormFields();
@@ -78,6 +81,7 @@ export async function loadForm() {
     console.warn('[inkwell/forms] could not read form fields:', err);
     return null;
   }
+  if (state.docGeneration !== gen || state.activeSessionId !== sid) return null;
   if (!dto || !Array.isArray(dto.fields) || !dto.fields.length) {
     updateChip();
     return dto;
@@ -348,8 +352,17 @@ export function positionFormOverlays() {
     leftClip.style.display = '';
     rightClip.style.display = 'none';
   }
-  positionPaneOverlays(_els, 'left', vp, !!vp.splitMode);
-  if (vp.splitMode) {
+  const activeTabId = sessions.getActiveTabId();
+  const leftTab = sessions.getTabForPane('left');
+  const showLeft = !leftTab || !activeTabId || leftTab.id === activeTabId;
+  if (showLeft) {
+    positionPaneOverlays(_els, 'left', vp, !!vp.splitMode);
+  } else {
+    for (const { el } of _els) el.style.display = 'none';
+  }
+  const rightTab = vp.splitMode ? sessions.getTabForPane('right') : null;
+  const showRight = !!(vp.splitMode && (!rightTab || !activeTabId || rightTab.id === activeTabId));
+  if (showRight) {
     if (_rightEls.length === 0 && _form.fields.length > 0) {
       populateControlList(rightClip, _rightEls, 'right');
       for (const it of _rightEls) {

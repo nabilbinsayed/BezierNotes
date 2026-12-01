@@ -6,6 +6,7 @@
 
 import { state, emit } from './state.js';
 import * as history from './history.js';
+import { resetTransientDocumentState } from './document/pages.js';
 
 const _tabs = [];
 let _activeTabId = null;
@@ -175,12 +176,11 @@ export function applyTabToState(tab, viewport = null) {
   state.sheetLayers = tab.sheetLayers || {};
   state.activeLayerIndex = tab.activeLayerIndex || 0;
   state.pageLinks = tab.pageLinks || {};
-  state.hoveredLink = null;
   state._strokesBySheet = null;
   state._strokesById = null;
-  state.selectedStrokes = [];
-  state.selectedImages = [];
-  state.selectedTextObjects = [];
+  resetTransientDocumentState();
+  state.navHistory = [];
+  state.navIndex = -1;
   state.leftSheet = tab.leftSheet || 0;
   state.rightSheet = tab.rightSheet || 0;
   history.restoreHistory(tab.historySnap);
@@ -211,8 +211,8 @@ export function applyTabToState(tab, viewport = null) {
   emit('tabsChanged', { activeTabId: _activeTabId, tabs: listTabs() });
 }
 
-export function registerAndActivateTab(init = {}, viewport = null) {
-  if (_activeTabId) {
+export function registerAndActivateTab(init = {}, viewport = null, { syncPrevious = true } = {}) {
+  if (syncPrevious && _activeTabId) {
     syncActiveTabFromState(viewport);
   }
   const tab = createTab(init);

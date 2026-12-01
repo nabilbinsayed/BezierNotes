@@ -46,11 +46,17 @@ function plural(n, one, many = one + 's') {
 /** Look for conflict copies of the open file; show the banner for the newest. */
 export async function checkForConflictCopies() {
   if (!state.currentDocPath || !ipc.getInvoke()) return null;
+  const gen = state.docGeneration;
+  const sid = state.activeSessionId;
+  const path = state.currentDocPath;
   let siblings;
   try {
     siblings = await ipc.findConflictSiblings();
   } catch (err) {
     console.warn('[inkwell/merge] conflict copy scan failed:', err);
+    return null;
+  }
+  if (state.docGeneration !== gen || state.activeSessionId !== sid || state.currentDocPath !== path) {
     return null;
   }
   const next = (siblings || []).find(s => !_dismissed.has(s.path));

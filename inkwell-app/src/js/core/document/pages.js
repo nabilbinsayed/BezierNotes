@@ -14,6 +14,28 @@ import {
   shiftSheetLayersOnReorder,
 } from './layers.js';
 
+export function resetTransientDocumentState() {
+  state.pageTextData = {};
+  state.pageTextSpans = {};
+  state.pageTextLoading = {};
+  state.selectedTextSpans = [];
+  state.selectedTextString = '';
+  state.textSelection = null;
+  state.textSelectAnchor = null;
+  state.textSelectPending = null;
+  state.isSelectingText = false;
+  state.activeTextEditorObj = null;
+  state.searchQuery = '';
+  state.searchResults = [];
+  state.activeSearchMatch = 0;
+  state.isSearching = false;
+  state.mergeHighlight = null;
+  state.hoveredLink = null;
+  state.selectedStrokes = [];
+  state.selectedImages = [];
+  state.selectedTextObjects = [];
+}
+
 export function setDocument({ pageInfos = [], strokes = [], images = [], textObjects = [], outline = [], bookmarks = [], sheetLayers = null } = {}) {
   state.docGeneration += 1;
   state.pageInfos = pageInfos;
@@ -54,25 +76,9 @@ export function setDocument({ pageInfos = [], strokes = [], images = [], textObj
   });
   state.outline = outline;
   state.bookmarks = bookmarks;
-  state.selectedStrokes = [];
-  state.selectedImages = [];
-  state.selectedTextObjects = [];
   state.isDirty = false;
 
-  // Clear PDF text layer caches, selection, and search state
-  state.pageTextData = {};
-  state.pageTextSpans = {};
-  state.pageTextLoading = {};
-  state.selectedTextSpans = [];
-  state.selectedTextString = '';
-  state.textSelection = null;
-  state.textSelectAnchor = null;
-  state.textSelectPending = null;
-  state.isSelectingText = false;
-  state.searchQuery = '';
-  state.searchResults = [];
-  state.activeSearchMatch = 0;
-  state.isSearching = false;
+  resetTransientDocumentState();
 
   rebuildStrokesBySheet();
   history.clearHistory();

@@ -708,13 +708,19 @@ export function redrawAll() {
     _dctx.restore();
   }
 
+  const activeTabId = sessions.getActiveTabId();
+  const activePanes = visiblePanes().filter(pane => {
+    const paneTab = sessions.getTabForPane(pane);
+    return !paneTab || !activeTabId || paneTab.id === activeTabId;
+  });
+
   // 4. Persistent text selection and search highlights
-  overlays.drawPersistentTextSelectionHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
-  overlays.drawSearchHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
-  overlays.drawMergeHighlights(_dctx, state, _viewport, state.dpr, visiblePanes(), clipToPane);
+  overlays.drawPersistentTextSelectionHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
+  overlays.drawSearchHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
+  overlays.drawMergeHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
 
   // Draw selection / lasso & hovered link overlays on wet layer (clipped per visible pane)
-  for (const pane of visiblePanes()) {
+  for (const pane of activePanes) {
     overlays.drawSelectionOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
     overlays.drawHoveredLinkOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
   }

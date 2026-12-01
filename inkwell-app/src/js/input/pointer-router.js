@@ -85,30 +85,36 @@ export function attachPointerHandlers(wetCanvas) {
     }
   }
 
-  function ensureTabFocusedForPane(pane) {
+  async function ensureTabFocusedForPane(pane) {
     const vp = getViewport();
     if (!vp || !vp.splitMode) return;
     const paneTab = sessions.getTabForPane(pane);
     if (paneTab && paneTab.id !== sessions.getActiveTabId()) {
       sessions.activateTab(paneTab.id, vp);
-      ipc.setActiveSession(paneTab.id);
+      ipc.seedJournalSeq(paneTab.journalSeqBase || 0);
       toolbar.syncDocumentChrome();
       toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+      try {
+        await ipc.setActiveSession(paneTab.id);
+      } catch (err) {
+        console.warn('[inkwell/pointer] setActiveSession failed:', err);
+      }
+      emit('tabFocusedFromPane', { tab: paneTab });
     }
   }
 
-  function localXY(e, lockedPane = null) {
+  function localXY(e, lockedPane = null, { focusPane = false } = {}) {
     const vp = getViewport();
     const forceTabletLock = !!(state.tabletPaneLock && vp && vp.splitMode && e && e.pointerType === 'pen');
     const pane = lockedPane || (forceTabletLock ? (state.drawingPane || state.activePane || 'left') : compositor.paneForEvent(e));
-    if (!lockedPane && !forceTabletLock) {
+    if (focusPane && !lockedPane && !forceTabletLock) {
       ensureTabFocusedForPane(pane);
-    }
-    if (!lockedPane && !forceTabletLock && state.activePane !== pane) {
-      state.activePane = pane;
-      state.drawingPane = pane;
-      if (vp) vp.activePane = pane;
-      emit('activePaneChanged', { pane });
+      if (state.activePane !== pane) {
+        state.activePane = pane;
+        state.drawingPane = pane;
+        if (vp) vp.activePane = pane;
+        emit('activePaneChanged', { pane });
+      }
     }
     const r = compositor.getStageRect() || (($('stage') || wetCanvas).getBoundingClientRect());
     let relX = e.clientX - r.left;
@@ -168,7 +174,7 @@ export function attachPointerHandlers(wetCanvas) {
     if (e.pointerType === 'pen' && (e.button === 2 || e.buttons === 2 || (e.buttons & 2) !== 0)) {
       return;
     }
-    const { ptWorld, pane, screenPt } = localXY(e);
+    const { ptWorld, pane, screenPt } = localXY(e, null, { focusPane: true });
     const bounds = overlays.getSelectionBounds(state, getViewport());
     const hasSelection = !!((state.selectedStrokes && state.selectedStrokes.length) ||
                             (state.selectedImages && state.selectedImages.length) ||
@@ -269,7 +275,7 @@ export function attachPointerHandlers(wetCanvas) {
     compositor.updateStageRect();
     toolbar.hidePropPopover();
     try { wetCanvas.setPointerCapture(e.pointerId); } catch (_) {}
-    const { ptWorld, pane, screenPt } = localXY(e);
+    const { ptWorld, pane, screenPt } = localXY(e, null, { focusPane: true });
     _activeGesturePane = pane;
     _activeGesturePointerId = e.pointerId;
     state._lastPointerScreenPt = [e.clientX, e.clientY];

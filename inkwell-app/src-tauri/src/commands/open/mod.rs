@@ -161,10 +161,11 @@ pub async fn close_document(
     let target_id = doc_id
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| state.active_session_id());
-    let sess = state.session(Some(&target_id));
+    let sess = state.existing_session(Some(&target_id))?;
     let _switch_guard = begin_document_switch(&sess)?;
     sess.close_wal_and_wait(std::time::Duration::from_millis(500));
     sess.is_dirty.store(false, std::sync::atomic::Ordering::Release);
+    sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     *lock_or_recover(&sess.ink_locked, "ink_locked") = None;
     sess.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
     *lock_or_recover(&sess.pdf_password, "pdf_password") = None;

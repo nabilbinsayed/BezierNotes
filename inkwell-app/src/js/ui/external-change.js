@@ -85,9 +85,15 @@ export async function checkForExternalChanges() {
   if (!ipc.getInvoke()) return false;
   if (!state.currentDocPath || state.isSaving) return false;
   if (typeof document !== 'undefined' && document.hidden) return false;
+  const gen = state.docGeneration;
+  const sid = state.activeSessionId;
+  const path = state.currentDocPath;
   _externalCheckBusy = true;
   try {
     const changed = await ipc.checkExternalFileChange();
+    if (state.docGeneration !== gen || state.activeSessionId !== sid || state.currentDocPath !== path) {
+      return false;
+    }
     if (changed && state.currentDocPath) {
       state.externalChangePending = true;
       showExternalChangeBanner();

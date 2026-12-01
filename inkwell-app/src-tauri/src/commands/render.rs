@@ -342,7 +342,7 @@ pub async fn render_tile(
     let rgba_data = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         render_tile_blocking(&state, &sess, page, rect, px)
     })
     .await
@@ -362,7 +362,7 @@ pub async fn prefetch_page(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let px = px.clamp(64, 2048);
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     // Never fight a tile the user is actually waiting on: prefetch is idle work.
     if sess
         .active_tile_renders
