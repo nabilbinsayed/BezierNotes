@@ -174,6 +174,10 @@ export function addObjectsBatch({ strokes = [], images = [], textObjects = [] },
   return { strokes, images, textObjects };
 }
 
+/**
+ * @param {{ strokes?: StrokeRecord[], images?: ImageObject[], textObjects?: TextObject[] }} batch
+ * @param {{ recordHistory?: boolean }} [opts]
+ */
 export function deleteObjectsBatch({ strokes = [], images = [], textObjects = [] }, { recordHistory = true } = {}) {
   const deletedStrokes = [];
   const deletedImages = [];
@@ -254,7 +258,7 @@ export function applyTransformSnapshot(tx, isUndo) {
       if (snap.shape) s.shape = JSON.parse(JSON.stringify(snap.shape));
       s._cachedPath2D = null;
       if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
-        s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
+        s.bbox = window.Ink.computeStrokeBbox(s.points || [], s.base_width);
       }
       updatedStrokes.push(s);
     } else {

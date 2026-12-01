@@ -9,8 +9,9 @@ pub async fn open_pdf_dialog(
     new_session: Option<bool>,
     doc_id: Option<String>,
     window: tauri::Window,
-    state: State<'_, AppState>,
 ) -> Result<(String, OpenPdfResult), String> {
+    use tauri::Manager;
+    let app = window.app_handle().clone();
     let file_option = tauri::async_runtime::spawn_blocking(move || {
         window.dialog()
             .file()
@@ -23,7 +24,7 @@ pub async fn open_pdf_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        match open_pdf(path_str.clone(), None, None, new_session, doc_id, state).await {
+        match open_pdf(path_str.clone(), None, None, new_session, doc_id, app).await {
             Ok(result) => Ok((path_str, result)),
             Err(e) if e == "PASSWORD_REQUIRED" => Err(format!("PASSWORD_REQUIRED:{path_str}")),
             Err(e) => Err(e),
@@ -40,7 +41,24 @@ pub async fn open_pdf(
     password: Option<String>,
     new_session: Option<bool>,
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<OpenPdfResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        open_pdf_blocking(path_str, restore_shelved, password, new_session, doc_id, state.inner())
+    })
+    .await
+    .map_err(|e| format!("Open PDF task failed: {e}"))?
+}
+
+fn open_pdf_blocking(
+    path_str: String,
+    restore_shelved: Option<bool>,
+    password: Option<String>,
+    new_session: Option<bool>,
+    doc_id: Option<String>,
+    state: &AppState,
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
     let path = PathBuf::from(&path_str);
@@ -51,7 +69,7 @@ pub async fn open_pdf(
     let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read PDF file: {e}"))?;
     let arc_bytes = Arc::new(bytes);
     let (mut page_infos, outline, is_encrypted) =
-        extract_pdf_meta_checked(&arc_bytes, password.as_deref(), &state)?;
+        extract_pdf_meta_checked(&arc_bytes, password.as_deref(), state)?;
 
     // Temps from saves that were killed mid-write sit in the (synced) folder.
     inkwell_core::wal::sweep_orphan_temps(&path, std::time::Duration::from_secs(60));
@@ -115,7 +133,7 @@ pub async fn open_pdf(
 
     // Replay WAL entries if journal exists from a previous crash (never replay onto a locked session)
     let replayed = if locked_reason.is_none() {
-        replay_wal_journal(&state, &path, &arc_bytes, &mut doc, &mut page_infos)
+        replay_wal_journal(state, &path, &arc_bytes, &mut doc, &mut page_infos)
     } else {
         Replayed::default()
     };
@@ -150,7 +168,7 @@ pub async fn open_pdf(
     let doc_bookmarks = doc.bookmarks.clone();
     let loaded_layers = extract_frontend_layers(&doc);
 
-    let (session_id, sess) = resolve_target_session(state.inner(), doc_id.as_deref(), new_session);
+    let (session_id, sess) = resolve_target_session(state, doc_id.as_deref(), new_session);
     let _switch_guard = begin_document_switch(&sess)?;
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);

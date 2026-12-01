@@ -8,6 +8,7 @@ import * as documentOps from './document.js';
 import * as history from './history.js';
 import * as ipc from './ipc.js';
 
+/** @type {any} */
 let _clipboard = null;
 
 const SAFE_RASTER_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
@@ -213,6 +214,7 @@ export function deleteSelection() {
   return true;
 }
 
+/** @param {number} [activeSheet] @param {number} [offset] @param {any} [targetPagePt] */
 export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null) {
   if (!hasClipboardContent()) return false;
 
@@ -287,7 +289,7 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
     };
 
     if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
-      clone.bbox = window.Ink.computeStrokeBbox(clone.points, clone.base_width);
+      clone.bbox = window.Ink.computeStrokeBbox(clone.points || [], clone.base_width);
     }
     if (window.Ink && typeof window.Ink.getPath2D === 'function') {
       clone._cachedPath2D = window.Ink.getPath2D(clone);
@@ -295,11 +297,11 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
 
     documentOps.addStroke(clone, { recordHistory: false });
     ipc.commitStroke(
-      clone.sheet,
+      clone.sheet || 0,
       clone.kind || 'pen',
-      clone.rgb,
-      clone.base_width,
-      clone.points,
+      clone.rgb || [0.08, 0.09, 0.14],
+      clone.base_width || 1.6,
+      clone.points || [],
       clone.id,
       clone.gamma ?? null,
       clone.layer ?? null,
@@ -378,6 +380,11 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
 /**
  * Pastes an image given its Data URL onto the specified page.
  * Automatically computes proportional dimensions and centers at target point or page center.
+ * @param {string} dataUrl
+ * @param {number} [activeSheet]
+ * @param {any} [targetPagePt]
+ * @param {string | null} [customId]
+ * @param {any} [options]
  */
 export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt = null, customId = null, options = {}) {
   if (!isSafeRasterImageDataUrl(dataUrl)) return null;
@@ -466,6 +473,7 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
   return newImage;
 }
 
+/** @param {number} [activeSheet] @param {any} [targetPagePt] */
 export async function pasteFromSystemClipboard(activeSheet = 0, targetPagePt = null) {
   // 1. Try reading system clipboard via modern navigator.clipboard.read()
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.read === 'function') {
@@ -846,6 +854,7 @@ export async function copySelectionAsSvg() {
   }
 
   const bbox = getSelectionBbox();
+  if (!bbox) return false;
   const pad = 12;
   const minX = bbox[0] - pad;
   const minY = bbox[1] - pad;
@@ -854,6 +863,7 @@ export async function copySelectionAsSvg() {
   const w = Math.max(10, Math.round(maxX - minX));
   const h = Math.max(10, Math.round(maxY - minY));
 
+  /** @type {Blob | null} */
   let pngBlob = null;
   try {
     const dpr = 2.0;
@@ -890,7 +900,7 @@ export async function copySelectionAsSvg() {
         });
       }
 
-      pngBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      pngBlob = await /** @type {Promise<Blob | null>} */ (new Promise(resolve => canvas.toBlob(resolve, 'image/png')));
     }
   } catch (err) {
     console.warn('[inkwell/clipboard] PNG rasterization failed:', err);

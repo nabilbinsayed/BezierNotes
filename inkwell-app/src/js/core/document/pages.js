@@ -98,7 +98,8 @@ export function insertPageAtIndex(targetIndex, pageInfo, { recordHistory = true 
 
   // Shift sheet index of any existing strokes, images, text, bookmarks on or after insertIdx
   for (const s of state.strokes || []) {
-    if (s.sheet >= insertIdx) s.sheet += 1;
+    const sh = s.sheet ?? 0;
+    if (sh >= insertIdx) s.sheet = sh + 1;
   }
   for (const img of state.images || []) {
     if (img.sheet >= insertIdx) img.sheet += 1;
@@ -151,6 +152,7 @@ export function insertPage(afterIndex, pageInfo) {
 export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory = true } = {}) {
   if (!state.pageInfos || sourceIndex < 0 || sourceIndex >= state.pageInfos.length) return -1;
   const targetIndex = sourceIndex + 1;
+  /** @type {Partial<PageInfo>} */
   const srcPi = state.pageInfos[sourceIndex] || {};
   const pageInfo = newPageInfo ? {
     page_index: targetIndex,
@@ -176,7 +178,8 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
 
   // Shift existing objects on or after targetIndex
   for (const s of state.strokes || []) {
-    if (s.sheet >= targetIndex) s.sheet += 1;
+    const sh = s.sheet ?? 0;
+    if (sh >= targetIndex) s.sheet = sh + 1;
   }
   for (const img of state.images || []) {
     if (img.sheet >= targetIndex) img.sheet += 1;
@@ -271,8 +274,9 @@ export function deletePageAtIndex(pageIndex, { recordHistory = true } = {}) {
 
   // Remove objects on deleted sheet and decrement sheet index for succeeding pages
   state.strokes = (state.strokes || []).filter(s => {
-    if (s.sheet === pageIndex) return false;
-    if (s.sheet > pageIndex) s.sheet -= 1;
+    const sh = s.sheet ?? 0;
+    if (sh === pageIndex) return false;
+    if (sh > pageIndex) s.sheet = sh - 1;
     return true;
   });
 
@@ -397,7 +401,7 @@ export function rotatePageAtIndex(pageIndex, clockwise = true, { recordHistory =
         }
       }
       if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
-        s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width || 1.6);
+        s.bbox = window.Ink.computeStrokeBbox(s.points || [], s.base_width || 1.6);
       }
       s._cachedPath2D = null;
     }

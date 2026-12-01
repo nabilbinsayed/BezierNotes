@@ -152,6 +152,7 @@ export function deleteLayer(sheet, idx) {
   return true;
 }
 
+/** @param {number} insertIdx @param {any[] | null} [seedLayers] */
 export function shiftSheetLayersOnInsert(insertIdx, seedLayers = null) {
   const next = {};
   for (const k of Object.keys(state.sheetLayers || {})) {

@@ -393,6 +393,16 @@ export async function prefetchPage(pageIndex, px, docId = null) {
 
 // ---- Vector Stroke Persistence ----
 
+/**
+ * @param {number} sheet
+ * @param {string} tool
+ * @param {number[]} rgb
+ * @param {number} baseWidth
+ * @param {InkPoint[]} points
+ * @param {string | number | null} [clientId]
+ * @param {number | null} [gamma]
+ * @param {number | null} [layer]
+ */
 export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null, layer = null) {
   // Shapes ride in the stroke list (Plan 095). Every path that commits a
   // stroke (create, transform, erase, undo, paste) commits a shape through

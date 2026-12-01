@@ -132,7 +132,13 @@ pub(super) fn unlock_encrypted_session_inner(
 #[tauri::command]
 pub async fn unlock_encrypted_document(
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<UnlockPdfResult, String> {
-    unlock_encrypted_session_inner(doc_id.as_deref(), state.inner())
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        unlock_encrypted_session_inner(doc_id.as_deref(), state.inner())
+    })
+    .await
+    .map_err(|e| format!("Unlock PDF task failed: {e}"))?
 }

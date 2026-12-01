@@ -9,12 +9,7 @@ interface InkPoint {
   sk?: string;
 }
 
-interface StrokeBbox {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
+type StrokeBbox = [number, number, number, number];
 
 interface ShapeDescriptor {
   kind: string;
@@ -167,7 +162,7 @@ interface ViewportManagerInstance {
   clearRightDocumentLayout(): void;
   getPaneBounds(pane?: string): { x: number; y: number; width: number; height: number };
   getPageLayout(sheet: number, pane?: string): any;
-  getVisiblePages(pane?: string): number[];
+  getVisiblePages(pane?: string, margin?: number): number[];
   getActivePageInView(pane?: string): number;
   screenToWorld(sx: number, sy: number, pane?: string): number[];
   worldToScreen(wx: number, wy: number, pane?: string): number[];

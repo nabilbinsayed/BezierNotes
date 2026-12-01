@@ -1,0 +1,10 @@
+{
+  "extends": "./jsconfig.json",
+  "compilerOptions": {
+    "strictNullChecks": true
+  },
+  "include": [
+    "src/js/core/**/*.js",
+    "src/js/types.d.ts"
+  ]
+}

@@ -202,7 +202,7 @@ Every user-facing action is a named command accessible from the **Command Palett
 
 **Current status: `v0.4.0` — feature-complete daily-driver beta heading toward `v1.0`.**
 
-All core subsystems through Milestone M8 (Plans 001–106) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
+All core subsystems through Milestone M8 (Plans 001–112) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
 
 - **Shipped and verified:** Vector wet/dry inking pipeline, PDFium LOD tile cache, three-layer PDF format with native xref-stream incremental saves and bounded file growth, native incremental page edits, Sidecar v2 CRDT conflict-copy merge, crash-safe per-user WAL with torn-tail repair, `/InkList` fallback recovery, user-visible layers, parametric PDF vector shapes, AcroForm field filling, infinite canvas sheets, Unicode vector text notes, dual-pane split view, tablet area mapping and pressure gamma, annotation review, signature studio, presentation mode, file-backed customizable keymaps, and the `beziernotes` headless CLI.
 
@@ -220,26 +220,26 @@ The repository keeps the original `inkwell` crate and directory prefix while shi
 
 ```text
 InkWell/
-├── inkwell/                      # Core Rust Workspace
+├── Cargo.toml                    # Unified Root Cargo Workspace
+├── inkwell/                      # Core Rust Crates
 │   ├── crates/inkwell-core/      # Document model, ink geometry (One-Euro, RDP, Bézier ribbons),
 │   │                             # byte-level PDF reader & xref-stream incremental writer,
 │   │                             # Sidecar v2 CBOR codec, CRDT merge, AcroForms, parametric shapes,
 │   │                             # Unicode glyph shaping, WAL engine, spatial index, `beziernotes` CLI
-│   └── crates/inkwell-pdf/       # PDFium integration: LOD tile rasterizer, text/link extraction
-│                                 # & search, outline tree, damaged-PDF repair normalisation
+│   └── crates/inkwell-pdf/       # PDFium integration: damaged-PDF repair normalisation, outline tree,
+│                                 # text/link extraction & search
 ├── inkwell-app/                  # Desktop Application Host (Tauri v2)
-│   ├── src-tauri/                # Modular IPC commands (commands/ by domain), AppState,
-│   │                             # Linux evdev stylus thread (stylus_linux.rs)
+│   ├── src-tauri/                # Modular IPC commands (commands/ by domain, PDFium tile rasterizer),
+│   │                             # AppState (multi-tab sessions), Linux evdev stylus thread (`stylus_linux.rs`)
 │   └── src/                      # Vanilla ES modular frontend (strict layer boundaries)
 │       ├── js/main.js            # Startup coordination only
 │       ├── js/app/               # Command registry, UI bindings, document loading, journal sync, updates
 │       ├── js/input/             # Pointer/pen/touch routing, tablet pane mapping, keyboard/spring keys
-│       ├── js/core/              # Reactive state, document mutations, history, clipboard, IPC, shape model
+│       ├── js/core/              # Reactive state, sessions, document mutations, history, clipboard, IPC, shape model
 │       ├── js/tools/             # Pen, highlighter, eraser, lasso, shapes, text notes, laser
 │       ├── js/render/            # Compositor, PDFium tile blitter, wet/dry ink, overlays, templates
 │       ├── js/workspace/         # Viewport, text selection, search, outline, thumbnails, bookmarks, forms
 │       └── js/ui/                # Toolbar, drawers, radial menu, command palette, modals, merge/export UI
-├── inkwell-m0/                   # Early prototype & Playwright smoke harness
 ├── scripts/                      # Pinned PDFium fetcher, kill -9 save torture test, release tooling
 ├── tools/                        # Module-boundary linter, PDFium lockfile, fixture generators
 └── docs/                         # Latency methodology & release engineering guides
@@ -277,29 +277,27 @@ cargo run -p inkwell-app
 BezierNotes gates changes across core Rust tests, strict PDF conformance, crash torture, latency regression, and desktop smoke checks:
 
 ```bash
-# Core Rust workspace tests (203 tests + 1 doc-test) & clippy
-cd inkwell
+# Rust workspace tests (288 tests + 1 doc-test: 203 core/pdf + 85 app) & clippy
 cargo test --workspace -- --test-threads=1
-cargo clippy --all-targets -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 
-# Desktop app crate tests (74 tests) & clippy (from repo root)
-cd ..
-cargo test -p inkwell-app
-cargo clippy -p inkwell-app --all-targets -- -D warnings
+# QA-bridge feature tests (87 app tests) & clippy
+cargo test -p inkwell-app --features qa-bridge -- --test-threads=1
+cargo clippy -p inkwell-app --features qa-bridge --all-targets -- -D warnings
 
-# Frontend JS unit tests & module boundary linter
+# Frontend JS lint/typecheck (incl. strict core/), unit tests (14 tests), and boundary linter
+cd inkwell-app && npm run lint:ci && cd ..
 node --test inkwell-app/tests/*.test.mjs
 node tools/lint_boundaries.js
 
-# Desktop smoke suite (240 checks) & ink latency CI gate
+# Desktop smoke suite (249 checks) & ink latency CI gate
 cd inkwell-app
-python3 test_app_smoke.py
+npm test
 python3 test_latency.py --self-test && python3 test_latency.py
 
 # Strict PDF conformance (requires qpdf, Ghostscript, PDFium) & kill -9 crash torture
-cd ../inkwell
-BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff
 cd ..
+BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff
 ./scripts/torture_save.sh 200
 ```
 

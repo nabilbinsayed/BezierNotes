@@ -1,12 +1,51 @@
 //! Incremental page tree editing and infinite-canvas tile generation.
 
+use std::collections::BTreeMap;
+
 use super::{
-    canvas_bounds, fmt_coord, is_template_bg_image, refs_in_array, text_bounds, PdfFile,
+    fmt_coord, is_template_bg_image, refs_in_array, text_bounds, PdfFile,
     CANVAS_TILE,
 };
 use crate::doc;
 use crate::ink::Stroke;
 use crate::pdfobj::{self as po, Error, Result};
+use crate::shape::ShapeObject;
+
+const MAX_TILE_COORD: i64 = 10_000;
+
+#[derive(Default)]
+struct TileBucket<'a> {
+    images: Vec<&'a doc::ImageObject>,
+    strokes: Vec<&'a Stroke>,
+    shapes: Vec<&'a ShapeObject>,
+    texts: Vec<&'a doc::TextObject>,
+}
+
+fn for_each_tile_hit(bb: [f64; 4], tw: f64, th: f64, mut f: impl FnMut(i64, i64)) {
+    if !bb.iter().all(|v| v.is_finite()) || tw <= 0.0 || th <= 0.0 {
+        return;
+    }
+    let c0 = (bb[0] / tw).floor().clamp(-MAX_TILE_COORD as f64, MAX_TILE_COORD as f64) as i64;
+    let c1 = (((bb[2] - 1e-6).max(bb[0])) / tw)
+        .floor()
+        .clamp(-MAX_TILE_COORD as f64, MAX_TILE_COORD as f64) as i64;
+    let r0 = (bb[1] / th).floor().clamp(-MAX_TILE_COORD as f64, MAX_TILE_COORD as f64) as i64;
+    let r1 = (((bb[3] - 1e-6).max(bb[1])) / th)
+        .floor()
+        .clamp(-MAX_TILE_COORD as f64, MAX_TILE_COORD as f64) as i64;
+    for row in r0..=r1 {
+        let oy = row as f64 * th;
+        if !(bb[1] < oy + th && bb[3] > oy) {
+            continue;
+        }
+        for col in c0..=c1 {
+            let ox = col as f64 * tw;
+            if bb[0] < ox + tw && bb[2] > ox {
+                f(row, col);
+            }
+        }
+    }
+}
 
 impl PdfFile {
     /// Flatten `/Pages` so `pages_num` directly parents every page in `self.pages`,
@@ -176,62 +215,67 @@ impl PdfFile {
         let (tw, th) = CANVAS_TILE;
         let mut tiles = Vec::new();
         for sheet in canvases {
-            let Some(b) = canvas_bounds(sheet) else { continue };
-            let (c0, c1) = ((b[0] / tw).floor() as i64, ((b[2] - 1e-6) / tw).floor() as i64);
-            let (r0, r1) = ((b[1] / th).floor() as i64, ((b[3] - 1e-6) / th).floor() as i64);
-            for row in r0..=r1 {
-                for col in c0..=c1 {
-                    let (ox, oy) = (col as f64 * tw, row as f64 * th);
-                    let tile = [ox, oy, ox + tw, oy + th];
-                    let hit = |bb: [f64; 4]| bb[0] < tile[2] && bb[2] > tile[0] && bb[1] < tile[3] && bb[3] > tile[1];
-                    let pbox = [-ox, -1.0e6, 1.0e6, th + oy];
-                    let strokes: Vec<&Stroke> = sheet
-                        .layers
-                        .iter()
-                        .filter(|l| l.visible)
-                        .flat_map(|l| l.strokes.iter())
-                        .filter(|s| s.bbox().is_some_and(hit))
-                        .collect();
-                    let mut annots = Vec::new();
-                    for img in sheet
-                        .images
-                        .iter()
-                        .filter(|i| !is_template_bg_image(&i.id) && hit([i.x, i.y, i.x + i.width, i.y + i.height]))
-                    {
-                        if let Some(a) = self.emit_image_annot(img, pbox, 0) {
-                            annots.push(a);
-                        }
+            let mut buckets: BTreeMap<(i64, i64), TileBucket<'_>> = BTreeMap::new();
+            for img in sheet.images.iter().filter(|i| !is_template_bg_image(&i.id)) {
+                let bb = [img.x, img.y, img.x + img.width, img.y + img.height];
+                for_each_tile_hit(bb, tw, th, |row, col| {
+                    buckets.entry((row, col)).or_default().images.push(img);
+                });
+            }
+            for stroke in sheet.layers.iter().filter(|l| l.visible).flat_map(|l| l.strokes.iter()) {
+                let Some(bb) = stroke.bbox() else { continue };
+                for_each_tile_hit(bb, tw, th, |row, col| {
+                    buckets.entry((row, col)).or_default().strokes.push(stroke);
+                });
+            }
+            for s in &sheet.shapes {
+                for_each_tile_hit(s.bbox(), tw, th, |row, col| {
+                    buckets.entry((row, col)).or_default().shapes.push(s);
+                });
+            }
+            for t in sheet.text_objects.iter().filter(|t| !t.text.trim().is_empty()) {
+                for_each_tile_hit(text_bounds(t), tw, th, |row, col| {
+                    buckets.entry((row, col)).or_default().texts.push(t);
+                });
+            }
+            for ((row, col), bucket) in buckets {
+                let (ox, oy) = (col as f64 * tw, row as f64 * th);
+                let pbox = [-ox, -1.0e6, 1.0e6, th + oy];
+                let mut annots = Vec::new();
+                for img in bucket.images {
+                    if let Some(a) = self.emit_image_annot(img, pbox, 0) {
+                        annots.push(a);
                     }
-                    for chunk in strokes.chunks(group) {
-                        if let Some(a) = self.emit_group(chunk, pbox, 0) {
-                            annots.push(a);
-                        }
-                    }
-                    for s in sheet.shapes.iter().filter(|s| hit(s.bbox())) {
-                        if let Some(a) = self.emit_shape_annot(s, pbox, 0) {
-                            annots.push(a);
-                        }
-                    }
-                    for t in sheet.text_objects.iter().filter(|t| !t.text.trim().is_empty() && hit(text_bounds(t))) {
-                        if let Some(a) = self.emit_text_annot(t, pbox, 0) {
-                            annots.push(a);
-                        }
-                    }
-                    if annots.is_empty() {
-                        continue;
-                    }
-                    let refs = annots.iter().map(|a| format!("{a} 0 R")).collect::<Vec<_>>().join(" ");
-                    let page = self.add(
-                        format!(
-                            "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> /Annots [{refs}] /Inkw_CanvasTile [<{:032x}> {row} {col}] >>",
-                            fmt_coord(tw),
-                            fmt_coord(th),
-                            sheet.page_id
-                        )
-                        .into_bytes(),
-                    );
-                    tiles.push(page);
                 }
+                for chunk in bucket.strokes.chunks(group) {
+                    if let Some(a) = self.emit_group(chunk, pbox, 0) {
+                        annots.push(a);
+                    }
+                }
+                for s in bucket.shapes {
+                    if let Some(a) = self.emit_shape_annot(s, pbox, 0) {
+                        annots.push(a);
+                    }
+                }
+                for t in bucket.texts {
+                    if let Some(a) = self.emit_text_annot(t, pbox, 0) {
+                        annots.push(a);
+                    }
+                }
+                if annots.is_empty() {
+                    continue;
+                }
+                let refs = annots.iter().map(|a| format!("{a} 0 R")).collect::<Vec<_>>().join(" ");
+                let page = self.add(
+                    format!(
+                        "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> /Annots [{refs}] /Inkw_CanvasTile [<{:032x}> {row} {col}] >>",
+                        fmt_coord(tw),
+                        fmt_coord(th),
+                        sheet.page_id
+                    )
+                    .into_bytes(),
+                );
+                tiles.push(page);
             }
         }
         if removed == 0 && tiles.is_empty() {

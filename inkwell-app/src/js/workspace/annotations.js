@@ -49,9 +49,22 @@ const SVG_ICONS = {
 
 // ---- Geometry helpers -------------------------------------------------------
 
+function normalizeBbox(b) {
+  if (!b) return null;
+  if (Array.isArray(b)) {
+    return b.length >= 4 && Number.isFinite(b[0]) && Number.isFinite(b[1]) && Number.isFinite(b[2]) && Number.isFinite(b[3])
+      ? { x0: b[0], y0: b[1], x1: b[2], y1: b[3] }
+      : null;
+  }
+  return Number.isFinite(b.x0) && Number.isFinite(b.y0) && Number.isFinite(b.x1) && Number.isFinite(b.y1)
+    ? b
+    : null;
+}
+
 function strokeBounds(stroke) {
   if (!stroke || !stroke.points || !stroke.points.length) return null;
-  if (stroke.bbox && Number.isFinite(stroke.bbox.x0)) return stroke.bbox;
+  const cached = normalizeBbox(stroke.bbox);
+  if (cached) return cached;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const half = Math.max(1, (stroke.base_width || 1.6) / 2);
   for (const pt of stroke.points) {
@@ -134,7 +147,7 @@ function collectAllAnnotations() {
       order: index,
       // Bounding boxes are only needed when jumping to an item; computing them
       // for every stroke on every panel refresh made large notebooks expensive.
-      bbox: stroke.bbox && Number.isFinite(stroke.bbox.x0) ? stroke.bbox : null,
+      bbox: normalizeBbox(stroke.bbox),
       obj: stroke,
       icon: SVG_ICONS[kind.icon] || SVG_ICONS.pen,
     });

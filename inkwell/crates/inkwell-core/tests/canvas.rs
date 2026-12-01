@@ -134,3 +134,19 @@ fn template_bg_images_on_canvas_do_not_grow_bounds_or_emit_tiles() {
     let f_one = PdfFile::open(out_one).unwrap();
     assert_eq!(f_one.page_count() - f_one.real_page_count(), 1, "must emit exactly 1 tile instead of multi-tile growth");
 }
+
+#[test]
+fn sparse_far_apart_strokes_emit_only_occupied_tiles() {
+    let mut d = Document::for_pdf(PdfFile::open(base()).unwrap().page_count());
+    d.sheets.push(Sheet::canvas());
+    let ci = d.sheets.len() - 1;
+    d.push_stroke(ci, line(11, &[(50.0, 50.0), (150.0, 120.0)]));
+    d.push_stroke(ci, line(12, &[(100_000.0, 100_000.0), (100_120.0, 100_080.0)]));
+    let out = save(&base(), &d);
+    let f = PdfFile::open(out).unwrap();
+    assert_eq!(
+        f.page_count() - f.real_page_count(),
+        2,
+        "two strokes 100k pt apart must materialise only the 2 occupied tiles"
+    );
+}

@@ -543,6 +543,7 @@ function pointInPolygon(px, py, polygon) {
   return inside;
 }
 
+/** @returns {{ type: string, item: any } | null} */
 export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
   const pageCoord = viewport.worldToPage(wx, wy);
   const targetSheet = pageCoord.sheet;

@@ -184,6 +184,7 @@ export function convertStrokesToShapes(strokes, { recordHistory = true } = {}) {
       pts: rec.points,
       recognized: rec,
     });
+    if (!shape) continue;
     s.deleted = true;
     state.strokes.push(shape);
     pairs.push({ before: s, after: shape });

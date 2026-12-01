@@ -202,7 +202,23 @@ function paneModel(pane = 'left') {
     images: tab.images || [],
     textObjects: tab.textObjects || [],
     sheetLayers: tab.sheetLayers || {},
-    strokesForSheet: sheet => (tab.strokes || []).filter(s => s && !s.deleted && (s.sheet || 0) === sheet),
+    strokesForSheet: sheet => {
+      if (!tab._strokesBySheet) {
+        const bySheet = new Map();
+        for (const s of (tab.strokes || [])) {
+          if (!s || s.deleted) continue;
+          const k = s.sheet || 0;
+          let bucket = bySheet.get(k);
+          if (!bucket) {
+            bucket = [];
+            bySheet.set(k, bucket);
+          }
+          bucket.push(s);
+        }
+        tab._strokesBySheet = bySheet;
+      }
+      return tab._strokesBySheet.get(sheet) || [];
+    },
     isLayerVisible: (sheet, layerIdx) => {
       const list = tab.sheetLayers && tab.sheetLayers[sheet];
       if (!Array.isArray(list) || !list.length) return true;

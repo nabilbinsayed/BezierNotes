@@ -359,25 +359,31 @@ pub async fn prefetch_page(
     page: u32,
     px: u32,
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<bool, String> {
     let px = px.clamp(64, 2048);
-    let sess = state.existing_session(doc_id.as_deref())?;
-    // Never fight a tile the user is actually waiting on: prefetch is idle work.
-    if sess
-        .active_tile_renders
-        .load(std::sync::atomic::Ordering::Acquire)
-        > 0
-    {
-        return Ok(false);
-    }
     let scale = (px as f64) / 512.0;
-    let started = Instant::now();
-    page_bitmap_for_scale(state.inner(), &sess, page, scale)?;
-    if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
-        eprintln!("[inkwell/tile] prefetched page {page} at scale {scale:.3} in {} ms", started.elapsed().as_millis());
-    }
-    Ok(true)
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.existing_session(doc_id.as_deref())?;
+        // Never fight a tile the user is actually waiting on: prefetch is idle work.
+        if sess
+            .active_tile_renders
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0
+        {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        page_bitmap_for_scale(state.inner(), &sess, page, scale)?;
+        if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
+            eprintln!("[inkwell/tile] prefetched page {page} at scale {scale:.3} in {} ms", started.elapsed().as_millis());
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|e| format!("Prefetch task failed: {e}"))?
 }
 
 #[cfg(test)]

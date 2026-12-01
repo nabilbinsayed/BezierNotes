@@ -120,6 +120,14 @@ scanDir(path.join(JS_ROOT, 'core'), [
   'app.js',
 ]);
 
+// 2. Check render/ directory
+scanDir(path.join(JS_ROOT, 'render'), [
+  '/ui/',
+  '/tools/',
+  'main.js',
+  'app.js',
+]);
+
 if (violations.length > 0) {
   console.error('\n❌ Architectural boundary violations detected:');
   violations.forEach(v => {

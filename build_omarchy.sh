@@ -85,7 +85,7 @@ cd "$SCRIPT_DIR"
 ICON_512="$SCRIPT_DIR/inkwell-app/src-tauri/icons/icon.png"
 ICON_128="$SCRIPT_DIR/inkwell-app/src-tauri/icons/128x128.png"
 ICON_32="$SCRIPT_DIR/inkwell-app/src-tauri/icons/32x32.png"
-DESKTOP_SRC="$SCRIPT_DIR/dev.inkwell.app.desktop"
+DESKTOP_SRC="$SCRIPT_DIR/dev.inkwell.app.desktop.in"
 
 mkdir -p "$HOME/.local/share/icons/hicolor/512x512/apps"
 mkdir -p "$HOME/.local/share/icons/hicolor/128x128/apps"
@@ -102,7 +102,7 @@ if [ -f "$ICON_32" ]; then
     cp "$ICON_32" "$HOME/.local/share/icons/hicolor/32x32/apps/dev.inkwell.app.png"
 fi
 if [ -f "$DESKTOP_SRC" ]; then
-    cp "$DESKTOP_SRC" "$HOME/.local/share/applications/dev.inkwell.app.desktop"
+    sed "s|@SCRIPT_DIR@|${SCRIPT_DIR}|g" "$DESKTOP_SRC" > "$HOME/.local/share/applications/dev.inkwell.app.desktop"
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
     fi

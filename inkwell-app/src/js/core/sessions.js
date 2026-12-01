@@ -8,9 +8,13 @@ import { state, emit } from './state.js';
 import * as history from './history.js';
 import { resetTransientDocumentState } from './document/pages.js';
 
+/** @type {any[]} */
 const _tabs = [];
+/** @type {string | null} */
 let _activeTabId = null;
+/** @type {string | null} */
 let _leftPaneTabId = null;
+/** @type {string | null} */
 let _rightPaneTabId = null;
 let _fallbackNonce = 1;
 
@@ -106,6 +110,7 @@ export function getSplitPaneTabIds() {
   return { left: _leftPaneTabId, right: _rightPaneTabId };
 }
 
+/** @param {any} [viewport] */
 export function syncActiveTabFromState(viewport = null) {
   const tab = getActiveTab();
   if (!tab) return null;
@@ -119,6 +124,7 @@ export function syncActiveTabFromState(viewport = null) {
   tab.externalChangePending = !!state.externalChangePending;
   tab.pageInfos = Array.isArray(state.pageInfos) ? state.pageInfos : [];
   tab.strokes = Array.isArray(state.strokes) ? state.strokes : [];
+  tab._strokesBySheet = null;
   tab.images = Array.isArray(state.images) ? state.images : [];
   tab.textObjects = Array.isArray(state.textObjects) ? state.textObjects : [];
   tab.outline = Array.isArray(state.outline) ? state.outline : [];
@@ -153,6 +159,7 @@ export function syncActiveTabFromState(viewport = null) {
   return tab;
 }
 
+/** @param {any} tab @param {any} [viewport] */
 export function applyTabToState(tab, viewport = null) {
   if (!tab) return;
   _activeTabId = tab.id;
@@ -211,6 +218,7 @@ export function applyTabToState(tab, viewport = null) {
   emit('tabsChanged', { activeTabId: _activeTabId, tabs: listTabs() });
 }
 
+/** @param {any} [init] @param {any} [viewport] */
 export function registerAndActivateTab(init = {}, viewport = null, { syncPrevious = true } = {}) {
   if (syncPrevious && _activeTabId) {
     syncActiveTabFromState(viewport);
@@ -224,6 +232,7 @@ export function registerAndActivateTab(init = {}, viewport = null, { syncPreviou
   return tab;
 }
 
+/** @param {string} id @param {any} [viewport] */
 export function activateTab(id, viewport = null) {
   const target = getTab(id);
   if (!target) return null;
@@ -234,6 +243,7 @@ export function activateTab(id, viewport = null) {
   return target;
 }
 
+/** @param {string} pane @param {string | null} tabId @param {any} [viewport] */
 export function setSplitPaneTab(pane, tabId, viewport = null) {
   const validId = tabId && getTab(tabId) ? tabId : null;
   if (pane === 'right') {
@@ -268,12 +278,14 @@ export function getTabForPane(pane = 'left') {
   return getActiveTab();
 }
 
+/** @param {string} id @param {any} [viewport] */
 export function closeTab(id, viewport = null) {
   const idx = _tabs.findIndex(t => t.id === id);
   if (idx < 0) return { closed: false, nextTab: getActiveTab() };
   _tabs.splice(idx, 1);
   if (_leftPaneTabId === id) _leftPaneTabId = null;
   if (_rightPaneTabId === id) _rightPaneTabId = null;
+  /** @type {any} */
   let nextTab = null;
   if (_activeTabId === id) {
     nextTab = _tabs[idx] || _tabs[idx - 1] || null;

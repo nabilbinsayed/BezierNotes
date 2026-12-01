@@ -17,6 +17,8 @@
 //! `font-optical-sizing: auto`, `opsz` follows the font size, otherwise
 //! Latin lines drift wider than on the canvas.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::OnceLock;
 
@@ -53,12 +55,26 @@ fn faces() -> &'static Faces {
 }
 
 /// Inter instanced the way Chrome draws it: wght 400/700, opsz = size
-/// clamped to the axis range (14..32).
-fn inter_instance(size: f64, bold: bool, italic: bool) -> Face<'static> {
-    let mut f = Face::from_slice(if italic { INTER_ITALIC } else { INTER }, 0).expect("bundled font parses");
-    f.set_variation(rustybuzz::ttf_parser::Tag::from_bytes(b"wght"), if bold { 700.0 } else { 400.0 });
-    f.set_variation(rustybuzz::ttf_parser::Tag::from_bytes(b"opsz"), size.clamp(14.0, 32.0) as f32);
-    f
+/// clamped to the axis range (14..32), cached per-thread by `(bold, italic, opsz_tenths)`.
+fn with_inter_instance<R>(size: f64, bold: bool, italic: bool, f: impl FnOnce(&Face<'static>) -> R) -> R {
+    thread_local! {
+        static CACHE: RefCell<HashMap<(bool, bool, u32), Face<'static>>> = RefCell::new(HashMap::new());
+    }
+    let opsz = size.clamp(14.0, 32.0);
+    let key = (bold, italic, (opsz * 10.0).round() as u32);
+    CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if !map.contains_key(&key) {
+            if map.len() >= 64 {
+                map.clear();
+            }
+            let mut face = Face::from_slice(if italic { INTER_ITALIC } else { INTER }, 0).expect("bundled font parses");
+            face.set_variation(rustybuzz::ttf_parser::Tag::from_bytes(b"wght"), if bold { 700.0 } else { 400.0 });
+            face.set_variation(rustybuzz::ttf_parser::Tag::from_bytes(b"opsz"), opsz as f32);
+            map.insert(key, face);
+        }
+        f(map.get(&key).expect("cached face"))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,12 +154,29 @@ impl Pdf<'_> {
     }
 }
 
-fn num(v: f64) -> String {
+fn push_num(out: &mut String, v: f64) {
+    if !v.is_finite() {
+        out.push('0');
+        return;
+    }
     let r = (v * 100.0).round() / 100.0;
-    if r == r.trunc() {
-        format!("{}", r as i64)
+    if r == 0.0 {
+        out.push('0');
+        return;
+    }
+    if r == r.trunc() && r.abs() < 9.0e18 {
+        let _ = write!(out, "{}", r as i64);
     } else {
-        format!("{r:.2}").trim_end_matches('0').to_string()
+        let start = out.len();
+        let _ = write!(out, "{r:.2}");
+        if out[start..].contains('.') {
+            while out.ends_with('0') {
+                out.pop();
+            }
+            if out.ends_with('.') {
+                out.pop();
+            }
+        }
     }
 }
 
@@ -151,12 +184,18 @@ impl OutlineBuilder for Pdf<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         let (x, y) = self.pt(x, y);
         self.last = (x, y);
-        let _ = writeln!(self.out, "{} {} m", num(x), num(y));
+        push_num(self.out, x);
+        self.out.push(' ');
+        push_num(self.out, y);
+        self.out.push_str(" m\n");
     }
     fn line_to(&mut self, x: f32, y: f32) {
         let (x, y) = self.pt(x, y);
         self.last = (x, y);
-        let _ = writeln!(self.out, "{} {} l", num(x), num(y));
+        push_num(self.out, x);
+        self.out.push(' ');
+        push_num(self.out, y);
+        self.out.push_str(" l\n");
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
         // TrueType quadratics as exact cubics (degree elevation).
@@ -166,21 +205,34 @@ impl OutlineBuilder for Pdf<'_> {
         self.last = (ex, ey);
         let c1 = (sx + 2.0 / 3.0 * (cx - sx), sy + 2.0 / 3.0 * (cy - sy));
         let c2 = (ex + 2.0 / 3.0 * (cx - ex), ey + 2.0 / 3.0 * (cy - ey));
-        let _ = writeln!(
-            self.out,
-            "{} {} {} {} {} {} c",
-            num(c1.0),
-            num(c1.1),
-            num(c2.0),
-            num(c2.1),
-            num(ex),
-            num(ey)
-        );
+        push_num(self.out, c1.0);
+        self.out.push(' ');
+        push_num(self.out, c1.1);
+        self.out.push(' ');
+        push_num(self.out, c2.0);
+        self.out.push(' ');
+        push_num(self.out, c2.1);
+        self.out.push(' ');
+        push_num(self.out, ex);
+        self.out.push(' ');
+        push_num(self.out, ey);
+        self.out.push_str(" c\n");
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
         let (a, b, c) = (self.pt(x1, y1), self.pt(x2, y2), self.pt(x, y));
         self.last = c;
-        let _ = writeln!(self.out, "{} {} {} {} {} {} c", num(a.0), num(a.1), num(b.0), num(b.1), num(c.0), num(c.1));
+        push_num(self.out, a.0);
+        self.out.push(' ');
+        push_num(self.out, a.1);
+        self.out.push(' ');
+        push_num(self.out, b.0);
+        self.out.push(' ');
+        push_num(self.out, b.1);
+        self.out.push(' ');
+        push_num(self.out, c.0);
+        self.out.push(' ');
+        push_num(self.out, c.1);
+        self.out.push_str(" c\n");
     }
     fn close(&mut self) {
         self.out.push_str("h\n");
@@ -193,60 +245,62 @@ impl OutlineBuilder for Pdf<'_> {
 /// `baseline_ratio() * size` below the top edge, like the canvas.
 pub fn note_paths(text: &str, size: f64, bold: bool, italic: bool, box_h: f64) -> String {
     let f = faces();
-    let inter = inter_instance(size, bold, italic);
-    let mut out = String::new();
-    let line_h = size * LINE_HEIGHT;
-    let first_baseline = box_h - baseline_ratio() * size;
+    with_inter_instance(size, bold, italic, |inter| {
+        let mut out = String::new();
+        let line_h = size * LINE_HEIGHT;
+        let first_baseline = box_h - baseline_ratio() * size;
 
-    for (li, line) in text.split('\n').enumerate() {
-        let baseline = first_baseline - li as f64 * line_h;
-        let mut pen = 0.0f64;
-        for (fam, run) in runs(line.trim_end_matches('\r')) {
-            let (face, shear) = match fam {
-                Family::Inter => (&inter, 0.0),
-                Family::Bengali => (&f.bengali[usize::from(bold)], if italic { SYNTHETIC_OBLIQUE } else { 0.0 }),
-            };
-            let scale = size / face.units_per_em() as f64;
-            let mut buf = UnicodeBuffer::new();
-            buf.push_str(run);
-            buf.guess_segment_properties();
-            let shaped = rustybuzz::shape(face, &[], buf);
-            for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-                let mut b = Pdf {
-                    out: &mut out,
-                    ox: pen + pos.x_offset as f64 * scale,
-                    oy: baseline + pos.y_offset as f64 * scale,
-                    s: scale,
-                    shear,
-                    last: (0.0, 0.0),
+        for (li, line) in text.split('\n').enumerate() {
+            let baseline = first_baseline - li as f64 * line_h;
+            let mut pen = 0.0f64;
+            for (fam, run) in runs(line.trim_end_matches('\r')) {
+                let (face, shear) = match fam {
+                    Family::Inter => (inter, 0.0),
+                    Family::Bengali => (&f.bengali[usize::from(bold)], if italic { SYNTHETIC_OBLIQUE } else { 0.0 }),
                 };
-                face.outline_glyph(GlyphId(info.glyph_id as u16), &mut b);
-                pen += pos.x_advance as f64 * scale;
+                let scale = size / face.units_per_em() as f64;
+                let mut buf = UnicodeBuffer::new();
+                buf.push_str(run);
+                buf.guess_segment_properties();
+                let shaped = rustybuzz::shape(face, &[], buf);
+                for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+                    let mut b = Pdf {
+                        out: &mut out,
+                        ox: pen + pos.x_offset as f64 * scale,
+                        oy: baseline + pos.y_offset as f64 * scale,
+                        s: scale,
+                        shear,
+                        last: (0.0, 0.0),
+                    };
+                    face.outline_glyph(GlyphId(info.glyph_id as u16), &mut b);
+                    pen += pos.x_advance as f64 * scale;
+                }
             }
         }
-    }
-    out
+        out
+    })
 }
 
 /// Advance width of one line in points (for tests and layout checks).
 pub fn line_width(line: &str, size: f64, bold: bool, italic: bool) -> f64 {
     let f = faces();
-    let inter = inter_instance(size, bold, italic);
-    runs(line)
-        .into_iter()
-        .map(|(fam, run)| {
-            let face = match fam {
-                Family::Inter => &inter,
-                Family::Bengali => &f.bengali[usize::from(bold)],
-            };
-            let mut buf = UnicodeBuffer::new();
-            buf.push_str(run);
-            buf.guess_segment_properties();
-            let shaped = rustybuzz::shape(face, &[], buf);
-            let units: i32 = shaped.glyph_positions().iter().map(|p| p.x_advance).sum();
-            units as f64 * size / face.units_per_em() as f64
-        })
-        .sum()
+    with_inter_instance(size, bold, italic, |inter| {
+        runs(line)
+            .into_iter()
+            .map(|(fam, run)| {
+                let face = match fam {
+                    Family::Inter => inter,
+                    Family::Bengali => &f.bengali[usize::from(bold)],
+                };
+                let mut buf = UnicodeBuffer::new();
+                buf.push_str(run);
+                buf.guess_segment_properties();
+                let shaped = rustybuzz::shape(face, &[], buf);
+                let units: i32 = shaped.glyph_positions().iter().map(|p| p.x_advance).sum();
+                units as f64 * size / face.units_per_em() as f64
+            })
+            .sum()
+    })
 }
 
 /// Glyph ids for `text` in the family that would draw it (shaping tests).

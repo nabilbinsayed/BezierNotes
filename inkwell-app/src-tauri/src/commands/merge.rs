@@ -124,12 +124,18 @@ pub(crate) fn siblings_of(target: &Path, base: &[u8; 32]) -> Vec<ConflictSibling
 #[tauri::command]
 pub async fn find_conflict_siblings(
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<ConflictSibling>, String> {
-    let sess = state.session(doc_id.as_deref());
-    let Ok(target) = current_path(&sess) else { return Ok(Vec::new()) };
-    let base = session_base(&sess)?;
-    Ok(siblings_of(&target, &base))
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.session(doc_id.as_deref());
+        let Ok(target) = current_path(&sess) else { return Ok(Vec::new()) };
+        let base = session_base(&sess)?;
+        Ok(siblings_of(&target, &base))
+    })
+    .await
+    .map_err(|e| format!("Conflict sibling scan task failed: {e}"))?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -308,13 +314,19 @@ pub async fn preview_merge(
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<MergePreview, String> {
-    let sess = state.session(doc_id.as_deref());
-    let other = resolve_other(&sess, other_path)?;
-    let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let (result, _) = merged_with(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes))?;
-    Ok(preview_of(display_name(&other), &result.report, &result.doc))
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.session(doc_id.as_deref());
+        let other = resolve_other(&sess, other_path)?;
+        let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+        let (result, _) = merged_with(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes))?;
+        Ok(preview_of(display_name(&other), &result.report, &result.doc))
+    })
+    .await
+    .map_err(|e| format!("Preview merge task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -329,19 +341,25 @@ pub async fn apply_merge(
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<MergeApplied, String> {
-    let sess = state.session(doc_id.as_deref());
-    let other = resolve_other(&sess, other_path.clone())?;
-    let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-    refuse_if_ink_locked(&sess)?;
-    let applied = apply_merge_locked(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes), take_ours, take_theirs)?;
-    if other_path.is_none() {
-        // The merge now includes what changed on disk: the next save may
-        // replace it without raising the change banner again.
-        sess.record_disk_stamp(&other);
-    }
-    Ok(applied)
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.session(doc_id.as_deref());
+        let other = resolve_other(&sess, other_path.clone())?;
+        let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
+        refuse_if_ink_locked(&sess)?;
+        let applied = apply_merge_locked(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes), take_ours, take_theirs)?;
+        if other_path.is_none() {
+            // The merge now includes what changed on disk: the next save may
+            // replace it without raising the change banner again.
+            sess.record_disk_stamp(&other);
+        }
+        Ok(applied)
+    })
+    .await
+    .map_err(|e| format!("Apply merge task failed: {e}"))?
 }
 
 pub(crate) fn apply_merge_locked(

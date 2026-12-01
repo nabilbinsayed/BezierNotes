@@ -8,6 +8,7 @@ const MAX_HISTORY_DEPTH = 100;
 const _undoStack = [];
 const _redoStack = [];
 
+/** @type {Function | null} */
 let _uiUpdateCallback = null;
 
 export function setUndoRedoUiCallback(cb) {

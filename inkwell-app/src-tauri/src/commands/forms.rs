@@ -96,17 +96,23 @@ pub(crate) fn form_dto(bytes: &[u8], pending: &std::collections::BTreeMap<String
 #[tauri::command]
 pub async fn get_form_fields(
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<FormDto, String> {
-    let sess = state.existing_session(doc_id.as_deref())?;
-    let Some(bytes) = sess.pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone() else {
-        return Ok(FormDto::default());
-    };
-    let pending = lock_or_recover(&sess.doc, "doc")
-        .as_ref()
-        .map(|d| d.form_values.clone())
-        .unwrap_or_default();
-    Ok(form_dto(&bytes, &pending))
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.existing_session(doc_id.as_deref())?;
+        let Some(bytes) = sess.pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone() else {
+            return Ok(FormDto::default());
+        };
+        let pending = lock_or_recover(&sess.doc, "doc")
+            .as_ref()
+            .map(|d| d.form_values.clone())
+            .unwrap_or_default();
+        Ok(form_dto(&bytes, &pending))
+    })
+    .await
+    .map_err(|e| format!("Get form fields task failed: {e}"))?
 }
 
 /// Set a field's value (journalled); the next save writes it into the PDF.

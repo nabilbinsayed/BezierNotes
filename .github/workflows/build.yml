@@ -15,12 +15,12 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -47,7 +47,15 @@ jobs:
       - name: Cargo Tests & Clippy
         run: |
           cargo test --workspace --locked -- --test-threads=1
+          cargo test -p inkwell-app --features qa-bridge --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p inkwell-app --features qa-bridge --all-targets --locked -- -D warnings
+
+      - name: Frontend Lint & Typecheck
+        working-directory: inkwell-app
+        run: |
+          npm ci
+          npm run lint:ci
 
       - name: Module Boundaries
         run: node tools/lint_boundaries.js
@@ -71,12 +79,12 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: x86_64-pc-windows-msvc
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -99,7 +107,7 @@ jobs:
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: |
-          npm install
+          npm ci
           npx @tauri-apps/cli build --bundles nsis
 
       - name: Upload Windows Artifacts
@@ -132,12 +140,12 @@ jobs:
             squashfs-tools
 
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: x86_64-unknown-linux-gnu
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -173,6 +181,12 @@ jobs:
         # VERSION drives every manifest; scripts/bump_version.sh syncs them.
         run: scripts/bump_version.sh --check
 
+      - name: Frontend Lint & Typecheck
+        working-directory: inkwell-app
+        run: |
+          npm ci
+          npm run lint:ci
+
       - name: Module Boundaries (Plan 093)
         run: node tools/lint_boundaries.js
 
@@ -185,7 +199,9 @@ jobs:
           BEZIER_CONFORMANCE_STRICT: '1'
         run: |
           cargo test --workspace --locked -- --test-threads=1
+          cargo test -p inkwell-app --features qa-bridge --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p inkwell-app --features qa-bridge --all-targets --locked -- -D warnings
 
       - name: Crash Torture (kill -9 mid-save)
         # Full 200-kill run on main; a quicker 50 on pull requests.
@@ -196,8 +212,7 @@ jobs:
         run: python test_app_smoke.py
 
       - name: Focused Regression Suites (Plan 093 triage)
-        # Every standalone test_*.py script besides the smoke suite
-        # (test_image_copypaste runs in the Windows job). Decisions per
+        # Every standalone test_*.py script besides the smoke suite. Decisions per
         # script are recorded in plans/093.
         working-directory: inkwell-app
         run: |
@@ -207,6 +222,7 @@ jobs:
           python test_resize_no_black_hole.py
           python test_viewport_and_pressure.py
           python test_m2_touch_a11y.py
+          python test_image_copypaste.py
 
       - name: Ink Latency Gate (Plan 094)
         # Replays recorded and synthetic pen input through the real pointer
@@ -230,7 +246,7 @@ jobs:
       - name: Build Linux App (AppImage & DEB)
         working-directory: inkwell-app
         run: |
-          npm install
+          npm ci
           npx @tauri-apps/cli build
 
       - name: Upload Linux Artifacts

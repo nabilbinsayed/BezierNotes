@@ -4,15 +4,15 @@ Product name: BezierNotes (crate/folder names keep the `inkwell` prefix)
 
 ## Architecture
 InkWell is a high-performance, low-latency, PDF-native annotator and digital ink workspace.
-The architecture is partitioned into:
-1. **Core Rust Workspace (`inkwell/crates/`)**:
-   - `inkwell-core`: Document model (`doc.rs`), ink math (One-Euro filter, Streamline, RDP simplification, ribbon outline generation, `ink.rs`), Write-Ahead Log engine (`wal.rs`), spatial AABB indexing (`spatial.rs`), tile cache (`tiles.rs`), binary `IWSC` codec (`codec.rs`), byte-level PDF parser & xref/object-stream incremental writer (`pdf.rs`, `pdfobj.rs`, `xref.rs`), CRDT merge (`merge.rs`), AcroForm parser/filler (`forms.rs`), parametric shapes (`shape.rs`), and text-note glyph shaping (`text_shape.rs`).
-   - `inkwell-pdf`: PDFium integration, repair normalisation (`normalise.rs`), outline extraction (`outline.rs`), tile rasteriser (`rasterizer.rs`), and text/link extraction & search (`text.rs`).
+The architecture is partitioned into a unified root Cargo workspace:
+1. **Core Rust Crates (`inkwell/crates/`)**:
+   - `inkwell-core`: Document model (`doc.rs`), ink math (One-Euro filter, Streamline, RDP simplification, ribbon outline generation, `ink.rs`), Write-Ahead Log engine (`wal.rs`), spatial AABB indexing (`spatial.rs`), binary `IWSC` codec (`codec.rs`), byte-level PDF parser & xref/object-stream incremental writer (`pdf.rs`, `pdfobj.rs`, `xref.rs`), CRDT merge (`merge.rs`), AcroForm parser/filler (`forms.rs`), parametric shapes (`shape.rs`), and text-note glyph shaping (`text_shape.rs`).
+   - `inkwell-pdf`: PDFium integration, repair normalisation (`normalise.rs`), outline extraction (`outline.rs`), and text/link extraction & search (`text.rs`).
 2. **Desktop Application Host (`inkwell-app/`)**:
-   - `src-tauri/`: Tauri v2 IPC commands (`commands/`, one module per area), application state (`state.rs`), Linux evdev stylus thread (`stylus_linux.rs`), and entry point (`main.rs`).
+   - `src-tauri/`: Tauri v2 IPC commands (`commands/`, one module per area), tile rasteriser (`commands/render.rs`), application state (`state.rs`), Linux evdev stylus thread (`stylus_linux.rs`), and entry point (`main.rs`).
    - `src/`: Web frontend UI:
      - `index.html`, `styles.css`
-     - `js/core/`: `state.js`, `document.js`, `ipc.js`, `commands.js`, `history.js`, `clipboard.js`, `shapes-model.js`
+     - `js/core/`: `state.js`, `sessions.js`, `document.js`, `ipc.js`, `commands.js`, `history.js`, `clipboard.js`, `shapes-model.js`, `note-font.js`
      - `js/tools/`: `tool-manager.js`, `pen.js`, `eraser.js`, `lasso.js`, `shapes.js`, `text.js`, `laser.js`
      - `js/render/`: `compositor.js`, `tiles.js`, `overlays.js`, `templates.js`, `ink.js`
      - `js/ui/`: `toolbar.js`, `drawers.js`, `command-palette.js`, `context-menu.js`, `toast.js`, `export-modal.js`, `shortcuts-editor.js`, `signature.js`, `merge.js`, `external-change.js`, `reading-mode.js`, `layout-controls.js`, `welcome.js`
@@ -40,7 +40,7 @@ The architecture is partitioned into:
 | F14 | Glassmorphic Toast & Focus Rings | Polished glassmorphic notifications, accessible `:focus-visible` rings, and zero UI regressions | M2 | Survey |
 | F15 | 60+ FPS Rendering & Inking Pipeline | Triple-canvas pipeline (`tiles`, `dry`, `wet`), Path2D caching, AABB viewport culling, One-Euro filtering | M2 | Survey |
 | F16 | Smoke Test Suite Expansion | Comprehensive test cases in `test_app_smoke.py` covering Spacebar toggle/pan, text selection, and context menu | M3 | Survey |
-| F17 | Rust Workspace Test Suite Verification | Full verification of workspace unit/integration tests (`203` + `1` doc-test in `inkwell/`, `74` in `inkwell-app`) with zero failures/panics | M3, M8 | Survey |
+| F17 | Rust Workspace Test Suite Verification | Full verification of workspace unit/integration tests (`203` + `1` doc-test in `inkwell-core`/`inkwell-pdf`, `85` default / `87` `qa-bridge` in `inkwell-app`) with zero failures/panics | M3, M8 | Survey |
 | F18 | Clippy & Static Analysis Cleanliness | Zero compiler warnings and clean static analysis across all crates | M3 | Survey |
 | F19 | Annotation Review Drawer | Page-grouped, filterable, searchable audit of all annotations with jump-to-selection, undoable delete and Markdown summary export | M4 | Plan 077 |
 | F20 | Signature & Stamp Studio | Draw/type signatures and eight professional stamp presets inserted as native PDF images with local recents | M4 | Plan 077 |

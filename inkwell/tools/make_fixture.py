@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate the test fixture: a plain 'downloaded lecture notes' PDF.
 
-Deliberately written by reportlab (classic xref table) so the Rust appender can
-operate on it directly. Real-world PDFs often use xref streams; PdfFile::open
-refuses those explicitly rather than corrupting them, and normalising them is
-the job of the PDFium layer in `inkwell-pdf`.
+Deliberately written by reportlab (classic xref table) as a clean baseline
+lecture PDF fixture (`PdfFile::open` handles both classic xref tables and
+modern PDF 1.5+ xref streams directly via `xref.rs`, while `inkwell-pdf`
+normalises damaged/corrupt files when needed).
 """
 import os
 from reportlab.pdfgen import canvas

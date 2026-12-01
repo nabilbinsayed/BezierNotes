@@ -7,9 +7,10 @@
   "scripts": {
     "dev": "node node_modules/@tauri-apps/cli/tauri.js dev",
     "build": "node node_modules/@tauri-apps/cli/tauri.js build",
-    "test": "py -3 test_app_smoke.py",
+    "test": "node -e \"const { spawnSync } = require('node:child_process'); const [bin, args] = process.platform === 'win32' ? ['py', ['-3', 'test_app_smoke.py']] : ['python3', ['test_app_smoke.py']]; const r = spawnSync(bin, args, { stdio: 'inherit' }); process.exit(r.status ?? 1);\"",
     "typecheck": "tsc -p jsconfig.json --noEmit",
-    "lint:ci": "node --check src/js/main.js && node --check src/js/core/ipc.js && npm run typecheck"
+    "typecheck:core": "tsc -p jsconfig.core.json --noEmit",
+    "lint:ci": "node --check src/js/main.js && node --check src/js/core/ipc.js && npm run typecheck && npm run typecheck:core"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.4",

@@ -23,25 +23,22 @@ if ! groups "$USER" | grep -q "\binput\b"; then
   echo "    (Note: You may need to log out and log back in to activate group membership)"
 fi
 
-echo "==> [2/4] Fetching prebuilt Linux PDFium shared library..."
+echo "==> [2/4] Fetching pinned Linux PDFium shared library..."
 PDFIUM_DIR="target/release"
 mkdir -p "$PDFIUM_DIR"
-if [ ! -f "$PDFIUM_DIR/libpdfium.so" ]; then
-  TEMP_DL=$(mktemp -d)
-  wget -q --show-progress -O "$TEMP_DL/pdfium.tgz" https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-linux-x64.tgz
-  tar -xzf "$TEMP_DL/pdfium.tgz" -C "$TEMP_DL"
-  cp "$TEMP_DL/lib/libpdfium.so" "$PDFIUM_DIR/"
-  sudo cp "$TEMP_DL/lib/libpdfium.so" /usr/lib64/ || true
-  rm -rf "$TEMP_DL"
+if [ ! -f "bin/libpdfium.so" ]; then
+  ./scripts/fetch_pdfium.sh linux-x64 .
 fi
+cp -u "bin/libpdfium.so" "$PDFIUM_DIR/libpdfium.so" 2>/dev/null || cp "bin/libpdfium.so" "$PDFIUM_DIR/libpdfium.so"
+sudo cp "bin/libpdfium.so" /usr/lib64/libpdfium.so || true
 
 echo "==> [3/4] Building BezierNotes Core Engine..."
 cargo test --workspace -- --test-threads=1
 
 echo "==> [4/4] Bundling Fedora Native Packages (.rpm & .AppImage)..."
 cd inkwell-app
-npm install
-npx @tauri-apps/cli build
+npm ci
+npx @tauri-apps/cli build --bundles rpm,appimage
 
 echo "=============================================================================="
 echo "Build Complete! Built Linux packages are located in:"

@@ -11,7 +11,7 @@ pub async fn create_blank_document(
     height_pt: Option<f64>,
     new_session: Option<bool>,
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<OpenPdfResult, String> {
     let doc_title = title.unwrap_or_else(|| "Untitled Whiteboard.pdf".to_string());
     let w = width_pt.unwrap_or(841.89);
@@ -20,37 +20,43 @@ pub async fn create_blank_document(
         return Err(format!("Invalid whiteboard dimensions: {w} x {h} pt (must be between 72 and 14400)"));
     }
 
-    let pdf_bytes = {
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        if let Some(pdfium) = pdfium_guard.as_ref() {
-            use pdfium_render::prelude::*;
-            let mut doc = pdfium.create_new_pdf().map_err(|e| e.to_string())?;
-            doc.pages_mut().create_page_at_index(
-                PdfPagePaperSize::Custom(PdfPoints::new(w as f32), PdfPoints::new(h as f32)),
-                0,
-            ).map_err(|e| e.to_string())?;
-            doc.save_to_bytes().map_err(|e| e.to_string())?
-        } else {
-            let header = "%PDF-1.7\n";
-            let obj1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
-            let obj2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
-            let obj3 = format!(
-                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources <<>> >>\nendobj\n",
-                w, h
-            );
-            let off1 = header.len();
-            let off2 = off1 + obj1.len();
-            let off3 = off2 + obj2.len();
-            let startxref = off3 + obj3.len();
-            let xref_and_trailer = format!(
-                "xref\n0 4\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \n{:010} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-                off1, off2, off3, startxref
-            );
-            format!("{header}{obj1}{obj2}{obj3}{xref_and_trailer}").into_bytes()
-        }
-    };
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let pdf_bytes = {
+            let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+            if let Some(pdfium) = pdfium_guard.as_ref() {
+                use pdfium_render::prelude::*;
+                let mut doc = pdfium.create_new_pdf().map_err(|e| e.to_string())?;
+                doc.pages_mut().create_page_at_index(
+                    PdfPagePaperSize::Custom(PdfPoints::new(w as f32), PdfPoints::new(h as f32)),
+                    0,
+                ).map_err(|e| e.to_string())?;
+                doc.save_to_bytes().map_err(|e| e.to_string())?
+            } else {
+                let header = "%PDF-1.7\n";
+                let obj1 = "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n";
+                let obj2 = "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n";
+                let obj3 = format!(
+                    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources <<>> >>\nendobj\n",
+                    w, h
+                );
+                let off1 = header.len();
+                let off2 = off1 + obj1.len();
+                let off3 = off2 + obj2.len();
+                let startxref = off3 + obj3.len();
+                let xref_and_trailer = format!(
+                    "xref\n0 4\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \n{:010} 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+                    off1, off2, off3, startxref
+                );
+                format!("{header}{obj1}{obj2}{obj3}{xref_and_trailer}").into_bytes()
+            }
+        };
 
-    open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, new_session, doc_id, state.inner())
+        open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, new_session, doc_id, state.inner())
+    })
+    .await
+    .map_err(|e| format!("Create blank document task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -60,9 +66,15 @@ pub async fn open_pdf_bytes(
     password: Option<String>,
     new_session: Option<bool>,
     doc_id: Option<String>,
-    state: State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<OpenPdfResult, String> {
-    open_pdf_bytes_inner(name, bytes, false, password, new_session, doc_id, state.inner())
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        open_pdf_bytes_inner(name, bytes, false, password, new_session, doc_id, state.inner())
+    })
+    .await
+    .map_err(|e| format!("Open PDF bytes task failed: {e}"))?
 }
 
 pub(super) fn open_pdf_bytes_inner(

@@ -4,6 +4,7 @@
 
 import { state, emit } from '../state.js';
 
+/** @type {Function | null} */
 let _mutationListener = null;
 
 /**
