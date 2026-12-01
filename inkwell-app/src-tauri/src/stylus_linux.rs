@@ -11,10 +11,10 @@ use std::fs::{self, OpenOptions};
 use std::io::Read;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt;
-#[cfg(not(target_os = "linux"))]
-use std::os::unix::fs::OpenOptionsExt as _;
+#[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
 
+#[cfg(target_os = "linux")]
 mod posix {
     #[repr(C)]
     pub struct PollFd {
@@ -23,6 +23,9 @@ mod posix {
         pub revents: i16,
     }
     pub const POLLIN: i16 = 0x0001;
+    pub const POLLERR: i16 = 0x0008;
+    pub const POLLHUP: i16 = 0x0010;
+    pub const POLLNVAL: i16 = 0x0020;
     pub const O_NONBLOCK: i32 = 0o4000;
 
     extern "C" {
@@ -97,16 +100,22 @@ const EVIOCGABS_TILT_Y: std::os::raw::c_ulong = 0x8018455b; // 0x40 + ABS_TILT_Y
 
 #[cfg(target_os = "linux")]
 const CLOCK_MONOTONIC: i32 = 1;
-#[cfg(target_os = "linux")]
-const O_NONBLOCK: i32 = 0x800; // Linux O_NONBLOCK (octal 04000)
 
 // Event constants
-#[cfg(target_os = "linux")]
 /// Combine independent rubber & barrel button flags into active stylus tool (`1 = pen, 2 = eraser`).
 pub(crate) fn resolve_stylus_tool(rubber_active: bool, stylus1_active: bool, stylus2_active: bool) -> u8 {
     if rubber_active || stylus1_active || stylus2_active { 2 } else { 1 }
 }
 
+pub(crate) fn poll_revents_disconnected(revents: i16) -> bool {
+    #[cfg(target_os = "linux")]
+    let mask = posix::POLLERR | posix::POLLHUP | posix::POLLNVAL;
+    #[cfg(not(target_os = "linux"))]
+    let mask = 0x0008 | 0x0010 | 0x0020;
+    (revents & mask) != 0
+}
+
+#[cfg(target_os = "linux")]
 fn sleep_interruptible(is_running: &AtomicBool, dur: Duration) {
     let deadline = std::time::Instant::now() + dur;
     while is_running.load(Ordering::Relaxed) {
@@ -118,7 +127,9 @@ fn sleep_interruptible(is_running: &AtomicBool, dur: Duration) {
     }
 }
 
+#[cfg(target_os = "linux")]
 const EV_SYN: u16 = 0x00;
+#[cfg(target_os = "linux")]
 const SYN_DROPPED: u16 = 3;
 #[cfg(target_os = "linux")]
 const EV_KEY: u16 = 0x01;
@@ -355,7 +366,7 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
         }
 
         let path_str = path.to_string_lossy().to_string();
-        let file = match OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(&path) {
+        let file = match OpenOptions::new().read(true).custom_flags(posix::O_NONBLOCK).open(&path) {
             Ok(f) => f,
             Err(err) => {
                 if err.kind() == std::io::ErrorKind::PermissionDenied {
@@ -562,11 +573,27 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                         active_device = None;
                         break;
                     }
+                    if poll_revents_disconnected(pfd.revents) && (pfd.revents & posix::POLLIN) == 0 {
+                        eprintln!(
+                            "[inkwell/stylus] Device {} disconnected (revents={:#x}). Rescanning devices...",
+                            dev.path, pfd.revents
+                        );
+                        active_device = None;
+                        break;
+                    }
 
                     let mut read_error = false;
                     loop {
                         match reader.read(&mut raw_buf) {
-                            Ok(0) => break,
+                            Ok(0) => {
+                                eprintln!(
+                                    "[inkwell/stylus] EOF on {}. Rescanning devices...",
+                                    dev.path
+                                );
+                                active_device = None;
+                                read_error = true;
+                                break;
+                            }
                             Ok(n) => {
                                 let count = n / event_size;
                                 for idx in 0..count {
@@ -717,7 +744,17 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                     }
                                 }
                             }
-                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                if poll_revents_disconnected(pfd.revents) {
+                                    eprintln!(
+                                        "[inkwell/stylus] Device {} disconnected after drain (revents={:#x}). Rescanning devices...",
+                                        dev.path, pfd.revents
+                                    );
+                                    active_device = None;
+                                    read_error = true;
+                                }
+                                break;
+                            }
                             Err(e) => {
                                 eprintln!("[inkwell/stylus] Read error on {}: {e}. Rescanning devices...", dev.path);
                                 active_device = None;
@@ -842,5 +879,15 @@ mod tests {
         assert_eq!(barrel_button_mask(true, false), 1);
         assert_eq!(barrel_button_mask(false, true), 2);
         assert_eq!(barrel_button_mask(true, true), 3);
+    }
+
+    #[test]
+    fn poll_disconnect_helper_detects_hup_err_nval() {
+        assert!(poll_revents_disconnected(0x0008));
+        assert!(poll_revents_disconnected(0x0010));
+        assert!(poll_revents_disconnected(0x0020));
+        assert!(poll_revents_disconnected(0x0001 | 0x0010));
+        assert!(!poll_revents_disconnected(0));
+        assert!(!poll_revents_disconnected(0x0001));
     }
 }
