@@ -585,58 +585,6 @@ pub(super) fn apply_frontend_payload(
     Ok(())
 }
 
-#[tauri::command]
-pub async fn erase_strokes_near(
-    sheet: usize,
-    px: f64,
-    py: f64,
-    radius: f64,
-    seq: Option<u64>,
-    doc_id: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
-    let sess = state.session(doc_id.as_deref());
-    refuse_if_ink_locked(&sess)?;
-    let seq = journal_seq(&sess, seq);
-    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
-    let doc = doc_guard.as_mut().ok_or("No document open")?;
-    let removed = doc.erase_strokes_near(sheet, px, py, radius);
-    if !removed.is_empty() {
-        for &id in &removed {
-            journal(&sess, &state.journal_alarm, WalEntry::Removed(id), seq);
-        }
-        sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(removed.into_iter().map(|id| id.to_string()).collect())
-}
-
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn erase_strokes_in_rect(
-    sheet: usize,
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
-    seq: Option<u64>,
-    doc_id: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<Vec<String>, String> {
-    let sess = state.session(doc_id.as_deref());
-    refuse_if_ink_locked(&sess)?;
-    let seq = journal_seq(&sess, seq);
-    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
-    let doc = doc_guard.as_mut().ok_or("No document open")?;
-    let removed = doc.erase_strokes_in_rect(sheet, x0, y0, x1, y1);
-    if !removed.is_empty() {
-        for &id in &removed {
-            journal(&sess, &state.journal_alarm, WalEntry::Removed(id), seq);
-        }
-        sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    Ok(removed.into_iter().map(|id| id.to_string()).collect())
-}
-
 pub(crate) fn compute_document_info(sess: &DocSession) -> Result<serde_json::Value, String> {
     let doc_stats = sess.doc.lock().ok().and_then(|g| {
         g.as_ref().map(|doc| {

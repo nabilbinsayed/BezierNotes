@@ -44,18 +44,10 @@ jobs:
           pip install playwright pytest
           playwright install chromium
 
-      - name: Cargo Tests
-        working-directory: inkwell
-        run: cargo test --workspace --locked -- --test-threads=1
-
-      - name: Cargo Clippy
-        working-directory: inkwell
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: App Crate Tests & Clippy
+      - name: Cargo Tests & Clippy
         run: |
-          cargo test -p inkwell-app --locked
-          cargo clippy -p inkwell-app --all-targets --locked -- -D warnings
+          cargo test --workspace --locked -- --test-threads=1
+          cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Module Boundaries
         run: node tools/lint_boundaries.js
@@ -70,10 +62,6 @@ jobs:
       - name: Image Copy-Paste Suite
         working-directory: inkwell-app
         run: python test_image_copypaste.py
-
-      - name: M0 Prototype Smoke Suite
-        working-directory: inkwell-m0
-        run: python test_smoke.py
 
   build-windows:
     name: Build Windows Packages
@@ -105,7 +93,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path "bin"
           New-Item -ItemType Directory -Force -Path "target/release"
           Copy-Item "bin/pdfium.dll" -Destination "target/release/pdfium.dll" -Force
-          New-Item -ItemType File -Force -Path "bin/libpdfium.so"
 
       - name: Build Windows App
         working-directory: inkwell-app
@@ -166,7 +153,6 @@ jobs:
           cp lib/libpdfium.so target/release/libpdfium.so
           sudo cp lib/libpdfium.so /usr/local/lib/libpdfium.so
           sudo ldconfig || true
-          touch bin/pdfium.dll
           rm -rf lib include args.gn
 
       - name: Setup Python
@@ -220,11 +206,6 @@ jobs:
           python test_palette_dismissal.py
           python test_resize_no_black_hole.py
           python test_viewport_and_pressure.py
-          python test_adversarial_m3.py
-          python test_app_adversarial_stress.py
-          python test_m1_adversarial.py
-          python test_m1_challenger_stress.py
-          python test_m1_iter2_challenger_deep.py
           python test_m2_touch_a11y.py
 
       - name: Ink Latency Gate (Plan 094)

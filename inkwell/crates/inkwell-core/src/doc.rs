@@ -144,19 +144,6 @@ impl Sheet {
         }
     }
 
-    pub fn blank() -> Self {
-        Self {
-            kind: SheetKind::BoundedPage { source_pdf_page: usize::MAX },
-            layers: vec![Layer::new("Ink")],
-            images: Vec::new(),
-            text_objects: Vec::new(),
-            template: None,
-            shapes: Vec::new(),
-            stroke_markups: BTreeMap::new(),
-            page_id: 0,
-            order_key: String::new(),
-        }
-    }
     pub fn strokes(&self) -> impl Iterator<Item = &Stroke> {
         self.layers.iter().flat_map(|l| l.strokes.iter())
     }

@@ -1,6 +1,5 @@
-use inkwell_pdf::{init_pdfium, normalise, extract_text, PdfiumRasterizer};
+use inkwell_pdf::{init_pdfium, normalise, extract_page_text_data};
 use inkwell_core::pdf::PdfFile;
-use inkwell_core::tiles::PageRasterizer;
 use std::path::PathBuf;
 
 fn get_fixture_path() -> PathBuf {
@@ -38,27 +37,21 @@ fn test_pdfium_integration_or_graceful_skip() {
             
             // Text extraction test
             let doc = pdfium.load_pdf_from_byte_slice(&bytes, None).expect("load pdf");
-            let text = extract_text(&doc, 0).expect("extract text page 0");
-            assert!(text.contains("Fourier Series"), "Extracted text should contain 'Fourier Series'");
-            
-            // Rasterizer test
-            let rasterizer = PdfiumRasterizer::new(doc);
-            let size = rasterizer.page_size_pt(0);
-            assert!(size.is_some(), "Page size pt should be valid");
-            
-            let (page_w, page_h) = size.unwrap();
-            let tile = rasterizer.rasterize(0, [0.0, 0.0, page_w, page_h], 256);
-            assert!(tile.is_some(), "Tile rasterize should produce 256x256 tile");
-            let t = tile.unwrap();
-            assert_eq!(t.w.max(t.h), 256);
-            assert_eq!(t.data.len(), (t.w * t.h * 3) as usize);
+            let text_data = extract_page_text_data(&doc, 0, None, 0);
+            assert!(text_data.text.contains("Fourier Series"), "Extracted text should contain 'Fourier Series'");
+
+            // Direct PDFium render check (replacing removed PdfiumRasterizer)
+            use pdfium_render::prelude::*;
+            let page0 = doc.pages().get(0).expect("page 0");
+            let cfg = PdfRenderConfig::new().set_target_width(256).set_maximum_height(256);
+            let bmp = page0.render_with_config(&cfg).expect("render tile");
+            assert_eq!(bmp.width().max(bmp.height()), 256);
             assert!(
-                t.data.as_chunks::<3>().0.iter().any(|rgb| rgb != &[255, 255, 255]),
-                "A text-bearing fixture must not rasterize to an all-white tile"
+                bmp.as_raw_bytes().as_chunks::<4>().0.iter().any(|px| px[..3] != [255, 255, 255]),
+                "A text-bearing fixture must not rasterize to an all-white bitmap"
             );
 
             // Test inserting a blank page
-            use pdfium_render::prelude::*;
             let mut mut_doc = pdfium.load_pdf_from_byte_slice(&bytes, None).expect("load for insert");
             let initial_count = mut_doc.pages().len();
             let new_page = mut_doc.pages_mut().create_page_at_index(
@@ -263,18 +256,18 @@ fn test_color_fidelity() {
     page_img.objects_mut().add_image_object(img_obj).expect("add img obj");
     let img_pdf_bytes = doc_img.save_to_bytes().expect("save img pdf");
 
-    // 3. Test PdfiumRasterizer on the vector and image docs
-    let rasterizer_v = PdfiumRasterizer::new(doc_v);
-    let tile_v = rasterizer_v.rasterize(0, [0.0, 0.0, 100.0, 100.0], 50).expect("rasterize vector");
-    println!("Rasterized vector RGB: ({}, {}, {})", tile_v.data[0], tile_v.data[1], tile_v.data[2]);
+    // 3. Render the vector and image docs directly with PDFium and check pixel RGB
+    let p_v = &bitmap_v.as_raw_bytes()[0..4];
+    let rgb_v = (p_v[0], p_v[1], p_v[2]);
 
     let doc_i = pdfium.load_pdf_from_byte_slice(&img_pdf_bytes, None).expect("load img pdf");
-    let rasterizer_i = PdfiumRasterizer::new(doc_i);
-    let tile_i = rasterizer_i.rasterize(0, [0.0, 0.0, 100.0, 100.0], 50).expect("rasterize image");
-    println!("Rasterized image RGB: ({}, {}, {})", tile_i.data[0], tile_i.data[1], tile_i.data[2]);
+    let page_i = doc_i.pages().get(0).expect("get img page");
+    let bitmap_i = page_i.render_with_config(&config).expect("render image page");
+    let p_i = &bitmap_i.as_raw_bytes()[0..4];
+    let rgb_i = (p_i[0], p_i[1], p_i[2]);
 
-    assert_eq!((tile_v.data[0], tile_v.data[1], tile_v.data[2]), (15, 23, 42), "Vector fill color must be (15, 23, 42)");
-    assert_eq!((tile_i.data[0], tile_i.data[1], tile_i.data[2]), (15, 23, 42), "Image color must be (15, 23, 42)");
+    assert_eq!(rgb_v, (15, 23, 42), "Vector fill color must be (15, 23, 42)");
+    assert_eq!(rgb_i, (15, 23, 42), "Image color must be (15, 23, 42)");
 }
 
 #[test]

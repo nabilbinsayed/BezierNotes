@@ -176,12 +176,6 @@ impl Stroke {
         }
         if self.samples.is_empty() { None } else { Some(b) }
     }
-
-    /// Centreline, decimated for the `/InkList` interop layer.
-    pub fn centreline(&self, stride: usize) -> Vec<(f64, f64)> {
-        let stride = stride.max(1);
-        self.samples.iter().step_by(stride).map(|s| (s.x, s.y)).collect()
-    }
 }
 
 // ---------------------------------------------------------------------------

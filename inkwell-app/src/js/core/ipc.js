@@ -87,11 +87,6 @@ export async function closeSession(docId) {
   return await invokeTauri('close_session', { docId });
 }
 
-export async function listSessions() {
-  if (!getInvoke()) return { active: 'primary', sessions: ['primary'] };
-  return await invokeTauri('list_sessions', {});
-}
-
 export async function getDocumentInfo(docId = null) {
   return await invokeTauri('get_document_info', { docId });
 }
@@ -353,10 +348,6 @@ export async function insertBlankPage(afterIndex = 0, widthPt = 595.0, heightPt 
   return await invokeTauri('insert_blank_page', { index: afterIndex, widthPt, heightPt, seq: nextJournalSeq(), docId: state.activeSessionId || null });
 }
 
-export async function extractOutline(docId = null) {
-  return await invokeTauri('get_pdf_outline', { docId: docId || state.activeSessionId || null });
-}
-
 export async function getPageLinks(pageIndex, docId = null) {
   if (!getInvoke()) return [];
   try {
@@ -604,11 +595,6 @@ export async function setWindowTitle(title) {
 export async function revealInFileManager(pathStr) {
   if (!pathStr) return false;
   return await invokeTauri('reveal_in_file_manager', { pathStr });
-}
-
-export async function checkPdfiumStatus() {
-  const res = await invokeTauri('check_pdfium_status');
-  return res === true;
 }
 
 export function setDocumentDirty(dirty, docId = null) {

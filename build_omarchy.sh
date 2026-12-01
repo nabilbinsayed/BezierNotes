@@ -85,13 +85,11 @@ cd "$SCRIPT_DIR"
 ICON_512="$SCRIPT_DIR/inkwell-app/src-tauri/icons/icon.png"
 ICON_128="$SCRIPT_DIR/inkwell-app/src-tauri/icons/128x128.png"
 ICON_32="$SCRIPT_DIR/inkwell-app/src-tauri/icons/32x32.png"
-ICON_SVG="$SCRIPT_DIR/inkwell-app/src/assets/logo.svg"
 DESKTOP_SRC="$SCRIPT_DIR/dev.inkwell.app.desktop"
 
 mkdir -p "$HOME/.local/share/icons/hicolor/512x512/apps"
 mkdir -p "$HOME/.local/share/icons/hicolor/128x128/apps"
 mkdir -p "$HOME/.local/share/icons/hicolor/32x32/apps"
-mkdir -p "$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$HOME/.local/share/applications"
 
 if [ -f "$ICON_512" ]; then
@@ -102,9 +100,6 @@ if [ -f "$ICON_128" ]; then
 fi
 if [ -f "$ICON_32" ]; then
     cp "$ICON_32" "$HOME/.local/share/icons/hicolor/32x32/apps/dev.inkwell.app.png"
-fi
-if [ -f "$ICON_SVG" ]; then
-    cp "$ICON_SVG" "$HOME/.local/share/icons/hicolor/scalable/apps/dev.inkwell.app.svg"
 fi
 if [ -f "$DESKTOP_SRC" ]; then
     cp "$DESKTOP_SRC" "$HOME/.local/share/applications/dev.inkwell.app.desktop"

@@ -61,7 +61,7 @@ export function updateToolbarUI() {
   };
 
   document.querySelectorAll('.dock-btn').forEach(btn => {
-    if (btn.id !== 'btnDockAddPreset' && btn.id !== 'btnDockStylusOptions') {
+    if (btn.id !== 'btnDockAddPreset') {
       btn.classList.remove('active');
     }
   });
@@ -410,7 +410,6 @@ function bindDockButtons() {
   });
 
   $('btnDockAddPreset') && $('btnDockAddPreset').addEventListener('click', () => togglePropPopover());
-  $('btnDockStylusOptions') && $('btnDockStylusOptions').addEventListener('click', () => openSettingsModal());
 
   const quickPresets = $('quickColorPresets');
   if (quickPresets) {
@@ -500,7 +499,7 @@ function bindPropertyControls() {
   });
 
   // Stroke width sliders
-  const sliders = [$('propWidthSlider'), $('widthSlider'), $('popoverWidthSlider')];
+  const sliders = [$('widthSlider'), $('popoverWidthSlider')];
   sliders.forEach(slider => {
     if (slider) {
       slider.addEventListener('input', e => {
@@ -961,8 +960,6 @@ export function syncColorUI(rgb) {
   const activeWidth = state.baseWidth || 1.6;
   const popSlider = $input('popoverWidthSlider');
   if (popSlider) popSlider.value = String(activeWidth);
-  const propSlider = $input('propWidthSlider');
-  if (propSlider) propSlider.value = String(activeWidth);
   const mainSlider = $input('widthSlider');
   if (mainSlider) mainSlider.value = String(activeWidth);
 

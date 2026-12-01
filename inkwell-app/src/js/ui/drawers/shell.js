@@ -35,7 +35,6 @@ function bindRailButtons() {
   $('btnCloseDrawer') && $('btnCloseDrawer').addEventListener('click', () => closeDrawer());
 
   $('btnToggleSidebar') && $('btnToggleSidebar').addEventListener('click', () => toggleDrawer('thumbnails'));
-  $('btnCollapseSidebar') && $('btnCollapseSidebar').addEventListener('click', () => closeDrawer());
 
   // Listen for hardware diagnostics events
   on('hardwareDiagnostics', payload => updateHardwareDiagnosticsUI(payload));

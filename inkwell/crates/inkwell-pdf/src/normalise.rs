@@ -1,11 +1,9 @@
 use inkwell_core::pdf::PdfFile;
 use inkwell_core::pdfobj::Error as PdfObjError;
 use pdfium_render::prelude::*;
-use log::debug;
 
 #[derive(Debug)]
 pub enum NormaliseError {
-    PdfiumInit,
     PdfiumLoad,
     PdfiumSave,
     ParseFailed(PdfObjError),
@@ -22,14 +20,8 @@ pub enum NormaliseError {
 /// If the input already parses, it is returned unchanged.
 pub fn normalise(pdfium: &Pdfium, input: &[u8]) -> Result<Vec<u8>, NormaliseError> {
     // 1. First try opening with our parser
-    match PdfFile::open(input.to_vec()) {
-        Ok(_) => {
-            debug!("PDF parses natively; no repair needed.");
-            return Ok(input.to_vec());
-        }
-        Err(e) => {
-            debug!("PDF parsing failed ({:?}). Repairing with PDFium...", e);
-        }
+    if PdfFile::open(input.to_vec()).is_ok() {
+        return Ok(input.to_vec());
     }
 
     // 2. Load with PDFium

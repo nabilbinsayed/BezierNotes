@@ -55,7 +55,6 @@ pub mod pdf;
 pub mod pdfobj;
 pub mod shape;
 pub mod text_shape;
-pub mod tiles;
 pub mod wal;
 pub mod xref;
 

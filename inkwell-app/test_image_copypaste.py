@@ -60,7 +60,6 @@ with sync_playwright() as pw:
         return new Array(tileW * tileH * 4).fill(128);
       },
       get_page_text_data: async () => ({ page_index: 0, text: '', lines: [] }),
-      get_page_text_spans: async () => [],
       get_document_info: async () => ({
         n_pages: 1,
         page_infos: [{ page_index: 0, width_pt: 595.28, height_pt: 841.89 }],

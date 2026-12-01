@@ -156,7 +156,6 @@ export function bindAllUIEvents() {
   // File Open triggers
   $('btnHeaderOpen') && $('btnHeaderOpen').addEventListener('click', openFileTrigger);
   $('btnWelcomeOpen') && $('btnWelcomeOpen').addEventListener('click', openFileTrigger);
-  $('btnOpen') && $('btnOpen').addEventListener('click', openFileTrigger);
 
   // File New triggers
   $('btnHeaderNewNote') && $('btnHeaderNewNote').addEventListener('click', () => createNewWhiteboard());
@@ -207,7 +206,6 @@ export function bindAllUIEvents() {
 
   // Save triggers
   $('btnHeaderSave') && $('btnHeaderSave').addEventListener('click', () => commandsModule.commands.execute('file.save'));
-  $('btnExportShare') && $('btnExportShare').addEventListener('click', () => commandsModule.commands.execute('file.save'));
 
   // Window Controls (minimize, maximize, close)
   $('btnWinMin') && $('btnWinMin').addEventListener('click', () => ipc.minimizeWindow().catch(() => {}));
@@ -613,7 +611,6 @@ export function bindAllUIEvents() {
   });
   $('btnHeaderAddPage') && $('btnHeaderAddPage').addEventListener('click', openInsertPageModal);
   $('btnAddPage') && $('btnAddPage').addEventListener('click', openInsertPageModal);
-  $('btnInsertBlank') && $('btnInsertBlank').addEventListener('click', openInsertPageModal);
   $('btnCloseInsertPageModal') && $('btnCloseInsertPageModal').addEventListener('click', closeInsertPageModal);
   $('btnCancelInsertPage') && $('btnCancelInsertPage').addEventListener('click', closeInsertPageModal);
   $('insertPageModal') && $('insertPageModal').addEventListener('click', e => {

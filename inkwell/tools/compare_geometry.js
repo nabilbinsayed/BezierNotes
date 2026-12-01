@@ -7,8 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 
-// Load ink.js from inkwell-m0/src/ink.js
-const inkJsPath = path.join(__dirname, '..', '..', 'inkwell-m0', 'src', 'ink.js');
+// Load ink.js from inkwell-app/src/js/ink.js
+const inkJsPath = path.join(__dirname, '..', '..', 'inkwell-app', 'src', 'js', 'ink.js');
 const inkJsContent = fs.readFileSync(inkJsPath, 'utf8');
 
 // Evaluate ink.js in node context

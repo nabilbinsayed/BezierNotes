@@ -29,16 +29,13 @@ export function closeCommandPalette() {
 export function initCommandPalette() {
   const modal = $('cmdPaletteModal');
   const input = /** @type {HTMLInputElement | null} */ ($('cmdPaletteInput'));
-  const backdrop = $('cmdPaletteBackdrop') || modal;
   if (!modal || !input) return;
 
-  if (backdrop) {
-    backdrop.addEventListener('click', e => {
-      if (e.target === modal || e.target === backdrop) {
-        closeCommandPalette();
-      }
-    });
-  }
+  modal.addEventListener('click', e => {
+    if (e.target === modal) {
+      closeCommandPalette();
+    }
+  });
 
   input.addEventListener('input', e => {
     _selectedIndex = 0;
@@ -79,7 +76,7 @@ export function initCommandPalette() {
 }
 
 function updateSelectionHighlight() {
-  const list = $('cmdPaletteResults') || $('cmdPaletteList');
+  const list = $('cmdPaletteResults');
   if (!list) return;
   const items = list.querySelectorAll('.cmd-item');
   items.forEach((item, idx) => {
@@ -92,7 +89,7 @@ function updateSelectionHighlight() {
 }
 
 export function filterCommands(query) {
-  const list = $('cmdPaletteResults') || $('cmdPaletteList');
+  const list = $('cmdPaletteResults');
   if (!list) return;
 
   const allCmds = commandsModule.commands.getAll();

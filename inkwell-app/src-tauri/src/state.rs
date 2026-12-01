@@ -462,14 +462,6 @@ impl AppState {
         }
     }
 
-    /// Snapshot all currently tracked session ids.
-    pub fn list_session_ids(&self) -> Vec<String> {
-        let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let mut keys: Vec<String> = map.keys().cloned().collect();
-        keys.sort();
-        keys
-    }
-
     /// True if any open session has unsaved changes.
     pub fn any_session_dirty(&self) -> bool {
         let sessions: Vec<Arc<DocSession>> = {

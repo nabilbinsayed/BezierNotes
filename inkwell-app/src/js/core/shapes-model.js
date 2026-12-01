@@ -88,11 +88,6 @@ export function fromBackendShape(o) {
   });
 }
 
-/** A deep copy of a shape descriptor. */
-export function cloneShape(d) {
-  return d ? JSON.parse(JSON.stringify(d)) : d;
-}
-
 /**
  * Build a parametric shape stroke from recognized geometry (`{ kind, corners, points }`)
  * and control/outline samples (`pts`). Reused by hold-to-snap and Convert to Shape.

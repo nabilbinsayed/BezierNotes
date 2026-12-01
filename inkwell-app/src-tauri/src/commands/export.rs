@@ -228,9 +228,8 @@ fn export_blocking(
 /// The live `pdf_bytes`, `original_pdf_bytes`, document path, WAL and dirty
 /// flag are deliberately left untouched: an export must never corrupt or
 /// re-point the session that is currently open.
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn export_pdf_custom(
+pub(crate) async fn export_pdf_custom(
     out_path_str: String,
     images: Option<Vec<FrontendImage>>,
     strokes: Option<Vec<FrontendStroke>>,
@@ -326,8 +325,7 @@ fn export_original_blocking(sess: &DocSession, path: PathBuf) -> Result<String, 
     Ok(path.to_string_lossy().to_string())
 }
 
-#[tauri::command]
-pub async fn export_original_pdf(
+pub(crate) async fn export_original_pdf(
     out_path_str: String,
     doc_id: Option<String>,
     app: tauri::AppHandle,

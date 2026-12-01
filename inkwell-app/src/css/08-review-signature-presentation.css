@@ -667,8 +667,7 @@ body.presentation-mode .stage {
   .present-hud-text-btn { min-width: 38px; padding: 0 8px; }
 }
 
-/* Thumbnail polish: lazy canvases, annotation badges, action anchoring */
-.thumb-card { position: relative; overflow: hidden; }
+/* Thumbnail polish: lazy canvases, annotation badges */
 .thumb-canvas {
   width: 100% !important;
   height: auto !important;
@@ -700,63 +699,6 @@ body.presentation-mode .stage {
   pointer-events: none;
   font-variant-numeric: tabular-nums;
 }
-
-/* Toast v2: icon, life bar, stack polish */
-.toast {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 12px 15px 13px 13px;
-  overflow: hidden;
-  cursor: pointer;
-  border-radius: 12px;
-  min-height: 44px;
-}
-.toast-label { flex: 1; min-width: 0; }
-.toast::before {
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1;
-  margin-top: 1px;
-  color: #fff;
-  background: #2563eb;
-}
-.toast.toast-success::before { content: '✓'; background: #10b981; }
-.toast.toast-error::before { content: '!'; background: #ef4444; }
-.toast.toast-warning::before { content: '!'; background: #f59e0b; }
-.toast.toast-info::before { content: 'i'; background: #2563eb; font-family: Georgia, serif; font-style: italic; }
-.toast-life {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  width: 100%;
-  background: #2563eb;
-  transform-origin: left center;
-  animation: toastLife 3.2s linear forwards;
-  opacity: 0.85;
-}
-.toast-success .toast-life { background: #10b981; }
-.toast-error .toast-life { background: #ef4444; }
-.toast-warning .toast-life { background: #f59e0b; }
-.toast.toast-leaving {
-  opacity: 0;
-  transform: translateY(10px) scale(0.98);
-}
-@keyframes toastLife {
-  from { transform: scaleX(1); }
-  to { transform: scaleX(0); }
-}
-.toast:hover { background: rgba(38, 34, 30, 0.95); border-color: rgba(255, 255, 255, 0.2); }
-.toast:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
 
 .annotation-footer-row {
   display: flex;
@@ -878,5 +820,4 @@ body.presentation-mode .stage {
   opacity: 0.75;
 }
 .annotation-card { content-visibility: auto; contain-intrinsic-size: auto 48px; }
-.thumb-card { content-visibility: auto; contain-intrinsic-size: auto 196px; }
 

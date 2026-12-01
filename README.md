@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![BezierNotes Workspace](inkwell-m0/screenshot2.png)
+![BezierNotes Workspace](docs/assets/workspace.png)
 
 [![Version](https://img.shields.io/badge/Version-0.4.0--beta-2563eb?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)

@@ -55,7 +55,8 @@
   display: block;
 }
 
-.form-select {
+.form-select,
+.settings-select {
   -webkit-appearance: none !important;
   appearance: none !important;
   background-color: #1a1e2b !important;
@@ -65,7 +66,7 @@
   background-size: 14px 14px !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
   border-radius: 9px;
-  color: #f8fafc !important;
+  color: var(--text-main, #f8fafc) !important;
   padding: 10px 38px 10px 14px;
   font-size: 13.5px;
   font-weight: 500;
@@ -76,12 +77,14 @@
   cursor: pointer;
 }
 
-.form-select:hover {
+.form-select:hover,
+.settings-select:hover {
   background-color: #212637 !important;
   border-color: rgba(255, 255, 255, 0.25) !important;
 }
 
-.form-select option {
+.form-select option,
+.settings-select option {
   background-color: #161a24 !important;
   color: #f8fafc !important;
   padding: 10px 14px;
@@ -100,7 +103,9 @@
   box-sizing: border-box;
 }
 
-.form-select:focus, .form-input:focus {
+.form-select:focus,
+.settings-select:focus,
+.form-input:focus {
   border-color: #3b82f6 !important;
   background-color: #242a3d !important;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3) !important;
@@ -890,42 +895,6 @@
   gap: 12px;
 }
 
-.settings-select {
-  -webkit-appearance: none !important;
-  appearance: none !important;
-  width: 100%;
-  padding: 10px 38px 10px 14px;
-  border-radius: 10px;
-  background-color: #1a1e2b !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: right 14px center !important;
-  background-size: 14px 14px !important;
-  color: var(--text-main, #f8fafc) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  font-size: 13px;
-  cursor: pointer;
-  outline: none;
-  transition: all 0.15s ease;
-}
-
-.settings-select:hover {
-  background-color: #212637 !important;
-  border-color: rgba(255, 255, 255, 0.25) !important;
-}
-
-.settings-select option {
-  background-color: #161a24 !important;
-  color: #f8fafc !important;
-  padding: 10px 14px;
-}
-
-.settings-select:focus {
-  border-color: #3b82f6 !important;
-  background-color: #242a3d !important;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3) !important;
-}
-
 .settings-shortcuts-table-wrap {
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -962,17 +931,8 @@
 /* ============================================================================
  * Additional Styles for Upgraded Toolbar, Colors & Modals
  * ========================================================================== */
-#wet.tool-highlighter {
-  mix-blend-mode: multiply;
-}
-
 #wet.tool-textSelect {
   cursor: text;
-}
-
-.color-swatches-grid {
-  grid-template-columns: repeat(6, 1fr) !important;
-  gap: 8px !important;
 }
 
 .swatch.swatch-white {
@@ -1042,8 +1002,7 @@
   border-color: rgba(255, 255, 255, 0.5);
 }
 
-.swatch.swatch-custom.active,
-.color-swatches-grid .swatch.active {
+.swatch.swatch-custom.active {
   transform: scale(1.15);
   border-color: #ffffff;
   box-shadow: 0 0 0 2px #2563eb, 0 4px 12px rgba(0, 0, 0, 0.5);

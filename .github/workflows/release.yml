@@ -79,12 +79,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist
           New-Item -ItemType Directory -Force -Path "$dist/bin"
           Copy-Item "target/release/beziernotes.exe" -Destination "$dist/beziernotes.exe"
-          # the old name, for one release (Plan 098)
-          Copy-Item "target/release/beziernotes.exe" -Destination "$dist/inkwell-app.exe"
           Copy-Item "bin/pdfium.dll" -Destination "$dist/"
           Copy-Item "bin/pdfium.dll" -Destination "$dist/bin/"
           Copy-Item "Launch BezierNotes.bat" -Destination "$dist/"
-          Copy-Item "Launch Inkwell.bat" -Destination "$dist/"
           Copy-Item "README.md" -Destination "$dist/"
           Compress-Archive -Path "$dist/*" -DestinationPath "$dist.zip"
 
@@ -142,7 +139,6 @@ jobs:
           cp lib/libpdfium.so target/release/libpdfium.so
           sudo cp lib/libpdfium.so /usr/local/lib/libpdfium.so
           sudo ldconfig || true
-          touch bin/pdfium.dll
           rm -rf lib include args.gn
 
       - name: Build Linux App & Bundles
@@ -161,11 +157,9 @@ jobs:
           DIST="inkwell-linux-x64-portable"
           mkdir -p "$DIST/bin"
           cp target/release/beziernotes "$DIST/beziernotes"
-          # the old name, for one release (Plan 098)
-          ln -s beziernotes "$DIST/inkwell-app"
           cp bin/libpdfium.so "$DIST/"
           cp bin/libpdfium.so "$DIST/bin/"
-          cp "Launch BezierNotes.sh" "Launch Inkwell.sh" "$DIST/"
+          cp "Launch BezierNotes.sh" "$DIST/"
           cp README.md "$DIST/"
           tar -czf "$DIST.tar.gz" "$DIST"
 

@@ -284,9 +284,3 @@ export function initPresentation() {
   // Keep the HUD page number honest while the user scrolls with a pen/touch.
   window.addEventListener('inkwell:active-page', updatePresentationHud);
 }
-
-export function presentationPageChanged() {
-  if (!_active) return;
-  fitCurrentPage();
-  updatePresentationHud();
-}

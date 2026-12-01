@@ -47,15 +47,6 @@ pub fn close_session(doc_id: String, state: State<'_, AppState>) -> Result<Strin
     Ok(state.active_session_id())
 }
 
-/// List all open session ids and the currently active id.
-#[tauri::command]
-pub fn list_sessions(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({
-        "active": state.active_session_id(),
-        "sessions": state.list_session_ids(),
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

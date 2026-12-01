@@ -44,10 +44,6 @@ export async function ensurePageTextData(sheet) {
   return loadPromise;
 }
 
-export async function loadPageTextData(sheet) {
-  return ensurePageTextData(sheet);
-}
-
 export function preloadNearbyPageText(centerSheet, viewport = null) {
   if (centerSheet == null || centerSheet < 0) centerSheet = state.leftSheet || 0;
   const numPages = state.pageInfos ? state.pageInfos.length : 1;
@@ -78,76 +74,6 @@ export function preloadNearbyPageText(centerSheet, viewport = null) {
       ensurePageTextData(s);
     }
   }
-}
-
-export function sortTextSpans(spans) {
-  if (!spans || !spans.length) return [];
-  return spans.slice().sort((a, b) => {
-    const sheetA = a.page_index !== undefined ? a.page_index : (a.sheet || 0);
-    const sheetB = b.page_index !== undefined ? b.page_index : (b.sheet || 0);
-    if (sheetA !== sheetB) return sheetA - sheetB;
-
-    const midYa = (a.rect[1] + a.rect[3]) / 2;
-    const midYb = (b.rect[1] + b.rect[3]) / 2;
-    const heightAvg = Math.max(8, ((a.rect[3] - a.rect[1]) + (b.rect[3] - b.rect[1])) / 2);
-    if (Math.abs(midYa - midYb) > heightAvg * 0.5) {
-      return a.rect[1] - b.rect[1];
-    }
-    return a.rect[0] - b.rect[0];
-  });
-}
-
-export function mergeTextSpansIntoLines(spans) {
-  if (!spans || !spans.length) return [];
-  const sorted = sortTextSpans(spans);
-  const lines = [];
-  let currentLine = null;
-
-  for (const span of sorted) {
-    const sheet = span.page_index !== undefined ? span.page_index : (span.sheet || 0);
-    const [x0, y0, x1, y1] = span.rect;
-    const midY = (y0 + y1) / 2;
-    const h = Math.max(8, y1 - y0);
-
-    if (!currentLine) {
-      currentLine = {
-        sheet,
-        rect: [x0, y0, x1, y1],
-        midY,
-        h,
-        text: span.text || '',
-        spans: [span]
-      };
-      lines.push(currentLine);
-    } else {
-      const isSameSheet = currentLine.sheet === sheet;
-      const isSameLine = Math.abs(currentLine.midY - midY) < Math.max(currentLine.h, h) * 0.6;
-      const isAdjacentX = x0 >= currentLine.rect[0] - 5 && x0 <= currentLine.rect[2] + 35;
-
-      if (isSameSheet && isSameLine && isAdjacentX) {
-        currentLine.rect[0] = Math.min(currentLine.rect[0], x0);
-        currentLine.rect[1] = Math.min(currentLine.rect[1], y0);
-        currentLine.rect[2] = Math.max(currentLine.rect[2], x1);
-        currentLine.rect[3] = Math.max(currentLine.rect[3], y1);
-        currentLine.midY = (currentLine.rect[1] + currentLine.rect[3]) / 2;
-        currentLine.h = currentLine.rect[3] - currentLine.rect[1];
-        currentLine.text += (currentLine.text.endsWith(' ') || span.text.startsWith(' ') ? '' : ' ') + (span.text || '');
-        currentLine.spans.push(span);
-      } else {
-        currentLine = {
-          sheet,
-          rect: [x0, y0, x1, y1],
-          midY,
-          h,
-          text: span.text || '',
-          spans: [span]
-        };
-        lines.push(currentLine);
-      }
-    }
-  }
-
-  return lines;
 }
 
 export function findCharAndOffsetAtPageCoord(sheet, px, py, { maxDist = 28 } = {}) {

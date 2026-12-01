@@ -7,15 +7,14 @@ set -euo pipefail
 
 iters="${1:-200}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$root/inkwell"
+cd "$root"
 cargo build -q --release -p inkwell-core --example save_loop
-bin="$root/inkwell/target/release/examples/save_loop"
-[ -x "$bin" ] || bin="$root/target/release/examples/save_loop"
+bin="$root/target/release/examples/save_loop"
 
 # On the real disk, not tmpfs: fsync must cost something or the kill never
 # lands inside a write.
-mkdir -p "$root/inkwell/target"
-work="$(mktemp -d "$root/inkwell/target/torture.XXXXXX")"
+mkdir -p "$root/target"
+work="$(mktemp -d "$root/target/torture.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 target="$work/notes.pdf"
 cp "$root/inkwell/fixtures/corpus/arxiv_attention.pdf" "$target"

@@ -444,26 +444,11 @@ impl PdfFile {
         Some((self.page_box(obj_num), self.page_rotate(obj_num)))
     }
 
-    pub fn page_height(&self, page_num: u32) -> f64 {
-        let b = self.page_box(page_num);
-        (b[3] - b[1]).abs()
-    }
-
     // -- writing generations ----------------------------------------------
 
     /// Write `doc` into the file as a new incremental generation.
     pub fn write_document(&mut self, document: &Document, group: usize) -> Result<()> {
         self.write_document_inner(document, group, None, false)
-    }
-
-    /// Write `doc` into the file with optional authoritative explicit page boxes.
-    pub fn write_document_with_boxes(
-        &mut self,
-        document: &Document,
-        group: usize,
-        explicit_boxes: Option<&std::collections::HashMap<usize, [f64; 4]>>,
-    ) -> Result<()> {
-        self.write_document_inner(document, group, explicit_boxes, false)
     }
 
     /// Write a **flattened** (read-only) export: every annotation is still a

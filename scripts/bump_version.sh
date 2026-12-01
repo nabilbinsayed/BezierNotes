@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-FILES=(Cargo.toml inkwell/Cargo.toml inkwell-app/src-tauri/Cargo.toml inkwell-app/src-tauri/tauri.conf.json inkwell-app/package.json)
+FILES=(Cargo.toml inkwell-app/src-tauri/Cargo.toml inkwell-app/src-tauri/tauri.conf.json inkwell-app/package.json)
 
 current() {
   # (tr: some manifests have CRLF line endings)

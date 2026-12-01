@@ -33,7 +33,7 @@ pub(super) fn lock_or_recover<'a, T>(
     name: &str,
 ) -> std::sync::MutexGuard<'a, T> {
     mutex.lock().unwrap_or_else(|e| {
-        log::error!("Recovered poisoned mutex: {name}");
+        eprintln!("[inkwell] Recovered poisoned mutex: {name}");
         e.into_inner()
     })
 }

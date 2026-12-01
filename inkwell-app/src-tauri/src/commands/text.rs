@@ -203,41 +203,6 @@ pub async fn search_pdf(
 }
 
 #[tauri::command]
-pub async fn get_page_text_spans(
-    page_index: usize,
-    doc_id: Option<String>,
-    app: tauri::AppHandle,
-) -> Result<Vec<inkwell_pdf::TextSpan>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        let sess = state.existing_session(doc_id.as_deref())?;
-        if let Some(cached) = cached_page_text(&sess, page_index as u32) {
-            return Ok(cached.spans.clone());
-        }
-
-        let bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
-        let Some(bytes) = bytes_opt else {
-            return Ok(Vec::new());
-        };
-
-        let (page_box, rotate) = page_box_and_rotate(&bytes, page_index);
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
-
-        let doc = load_pdfium_doc(pdfium, &bytes, &sess)
-            .map_err(|e| format!("PDFium load error: {e:?}"))?;
-
-        let data = inkwell_pdf::extract_page_text_data(&doc, page_index as u32, page_box, rotate);
-        let spans = data.spans.clone();
-        store_page_text(&sess, page_index as u32, data);
-        Ok(spans)
-    })
-    .await
-    .map_err(|e| format!("Text span task failed: {e}"))?
-}
-
-#[tauri::command]
 pub async fn get_page_text_data(
     page_index: usize,
     doc_id: Option<String>,
@@ -274,31 +239,6 @@ pub async fn get_page_text_data(
     })
     .await
     .map_err(|e| format!("Text data task failed: {e}"))?
-}
-
-#[tauri::command]
-pub async fn get_pdf_outline(
-    doc_id: Option<String>,
-    app: tauri::AppHandle,
-) -> Result<Vec<inkwell_pdf::TocItem>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        use tauri::Manager;
-        let state = app.state::<AppState>();
-        let sess = state.existing_session(doc_id.as_deref())?;
-        let bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
-            .clone()
-            .ok_or("No PDF loaded")?;
-
-        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
-        let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
-
-        let doc = load_pdfium_doc(pdfium, &bytes, &sess)
-            .map_err(|e| format!("PDFium load error: {e:?}"))?;
-
-        Ok(inkwell_pdf::extract_outline(&doc))
-    })
-    .await
-    .map_err(|e| format!("Outline task failed: {e}"))?
 }
 
 fn page_box_and_rotate(bytes: &[u8], page_index: usize) -> (Option<[f64; 4]>, i32) {

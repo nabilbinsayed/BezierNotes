@@ -164,11 +164,6 @@ pub async fn close_window(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn check_pdfium_status(state: State<AppState>) -> bool {
-    state.pdfium.lock().map(|guard| guard.is_some()).unwrap_or(false)
-}
-
 fn keymap_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     use tauri::Manager;
     app.path().app_config_dir().ok().map(|d| d.join("keymap.json"))

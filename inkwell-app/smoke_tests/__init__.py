@@ -10,6 +10,7 @@ from . import (
     suite_05_shapes_forms_waves,
     suite_06_waves_hygiene,
     suite_07_tabs_interop_stylus,
+    suite_08_adversarial,
 )
 from .harness import SmokeHarness
 
@@ -21,6 +22,7 @@ ALL_SUITES = (
     suite_05_shapes_forms_waves,
     suite_06_waves_hygiene,
     suite_07_tabs_interop_stylus,
+    suite_08_adversarial,
 )
 
 __all__ = ["ALL_SUITES", "SmokeHarness"]

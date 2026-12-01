@@ -1,31 +1,3 @@
-/* ============================================================================
- * Welcome & Clean Start Mode (Hide in-document HUDs on Welcome Screen)
- * ========================================================================== */
-body.welcome-active #floatingDock,
-body.welcome-active #zoomControl,
-body.welcome-active #zoomMenuPopover,
-body.welcome-active #pageNavCluster,
-body.welcome-active #splitPageNavCluster,
-body.welcome-active #pageNav,
-body.welcome-active #docScrollbar,
-body.welcome-active #btnScrollTop,
-body.welcome-active .canvas-edge-nav-btn,
-body.welcome-active #sidebar,
-body.welcome-active #docStatusBadge,
-body.welcome-active #quickColorPresets,
-body.welcome-active #btnHeaderUndo,
-body.welcome-active #btnHeaderRedo,
-body.welcome-active #btnHeaderSave,
-body.welcome-active #btnHeaderExport,
-body.welcome-active #btnHeaderLayout,
-body.welcome-active #btnHeaderFind {
-  display: none !important;
-}
-
-body.welcome-active .top-header {
-  border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-
 /* Welcome & Drag-and-Drop CTA Overlay */
 .welcome-dropzone {
   position: absolute;
@@ -193,27 +165,6 @@ body.welcome-active .top-header {
   font-size: 11.5px;
   color: #9ca3af;
   letter-spacing: 0.01em;
-}
-
-.btn-share-pill.is-saving {
-  opacity: 0.85;
-  pointer-events: none;
-  cursor: wait;
-}
-
-.btn-share-pill.is-saving .export-icon {
-  display: none;
-}
-
-.btn-share-pill.is-saving .btn-spinner {
-  display: inline-block !important;
-  width: 13px;
-  height: 13px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #ffffff;
-  border-radius: 50%;
-  animation: saveSpin 0.75s linear infinite;
-  margin-right: 4px;
 }
 
 .doc-status-badge.saving {
@@ -506,75 +457,6 @@ body.welcome-active .top-header {
   inset: 0;
   pointer-events: none;
   z-index: 20;
-}
-
-.floating-text-box {
-  position: absolute;
-  pointer-events: auto;
-  min-width: 180px;
-  max-width: 320px;
-  background: rgba(254, 240, 138, 0.95); /* Post-it yellow translucent */
-  color: #1c1917;
-  border: 1px solid rgba(234, 179, 8, 0.5);
-  border-radius: 10px;
-  padding: 10px 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  animation: popInText 0.15s cubic-bezier(0.16, 1, 0.3, 1);
-  transform-origin: top left;
-}
-
-@keyframes popInText {
-  from { opacity: 0; transform: scale(0.9); }
-  to   { opacity: 1; transform: scale(1); }
-}
-
-.floating-text-input {
-  width: 100%;
-  min-height: 54px;
-  background: transparent;
-  border: none;
-  outline: none;
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #1c1917;
-  resize: vertical;
-}
-
-.floating-text-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
-  padding-top: 6px;
-}
-
-.btn-text-save {
-  padding: 3px 10px;
-  background: #1c1917;
-  color: #ffffff;
-  border: none;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.btn-text-delete {
-  padding: 3px 6px;
-  background: transparent;
-  color: #78716c;
-  border: none;
-  border-radius: 6px;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.btn-text-delete:hover {
-  color: #dc2626;
 }
 
 .welcome-buttons-row {

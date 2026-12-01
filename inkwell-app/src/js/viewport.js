@@ -465,6 +465,7 @@ class ViewportManager {
   }
 
   setZoom(z, centerPx = null, pane = 'left') {
+    if (typeof z !== 'number' || !Number.isFinite(z) || z <= 0) return;
     const isRight = pane === 'right' && this.splitMode;
     const curZoom = isRight ? this.rightZoom : this.zoom;
     const curPanX = isRight ? this.rightPanX : this.panX;
