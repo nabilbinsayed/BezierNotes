@@ -2,6 +2,7 @@
  * ui/drawers/search.js — Document & Note Text Search Drawer
  * ========================================================================== */
 
+import { icon } from '../icons.js';
 import { state, $, $input, escapeHtml } from '../../core/state.js';
 import * as ipc from '../../core/ipc.js';
 import * as textSelection from '../../workspace/text-selection.js';
@@ -218,7 +219,7 @@ export function resetSearchUI() {
   if (container) {
     container.innerHTML = `
       <div class="drawer-empty-state">
-        <div class="empty-state-icon">🔍</div>
+        <div class="empty-state-icon">${icon('search', 28)}</div>
         <div class="empty-state-title">Search Document Text</div>
         <div class="empty-state-desc">Type any keyword above and press Enter to search across all pages.</div>
       </div>
@@ -372,7 +373,7 @@ export function renderSearchResults(searchItems) {
   if (!searchItems || !searchItems.length) {
     container.innerHTML = `
       <div class="drawer-empty-state">
-        <div class="empty-state-icon">🔍</div>
+        <div class="empty-state-icon">${icon('search', 28)}</div>
         <div class="empty-state-title">No Results Found</div>
         <div class="empty-state-desc">Try searching for a different term or keyword.</div>
       </div>

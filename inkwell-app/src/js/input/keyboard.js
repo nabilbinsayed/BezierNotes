@@ -14,6 +14,7 @@ import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
 import * as drawers from '../ui/drawers.js';
 import * as radialMenu from '../ui/radial-menu.js';
+import * as contextMenu from '../ui/context-menu.js';
 import { getViewport } from '../app/viewport-ref.js';
 
 export function attachKeyboardShortcuts() {
@@ -57,6 +58,20 @@ export function attachKeyboardShortcuts() {
         toolbar.closeZoomMenu();
         e.preventDefault();
         return;
+      }
+      const ctxMenu = $('canvasContextMenu');
+      if (ctxMenu && !ctxMenu.classList.contains('hidden')) {
+        contextMenu.hideContextMenu();
+        e.preventDefault();
+        return;
+      }
+      for (const menuId of ['moreOptionsMenu', 'newDocMenu']) {
+        const menu = $(menuId);
+        if (menu && !menu.classList.contains('hidden')) {
+          menu.classList.add('hidden');
+          e.preventDefault();
+          return;
+        }
       }
 
       // Dismiss text selection on Escape

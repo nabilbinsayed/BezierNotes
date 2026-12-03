@@ -3,6 +3,7 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
+import * as theme from '../ui/theme.js';
 import { state, $, $input, $select, $canvas, on, emit, emitZoomChanged } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
@@ -150,6 +151,42 @@ export function bindAllUIEvents() {
       } catch (err) {
         toast.showToast('Failed to read keymap file', 'error');
       }
+    });
+  }
+
+  // New-document menu (the + beside the tabs)
+  const newDocBtn = $('btnNewDocMenu');
+  const newDocMenu = $('newDocMenu');
+  if (newDocBtn && newDocMenu) {
+    const setOpen = (open) => {
+      if (open) {
+        // The tab strip scrolls horizontally, so anchor the menu to the
+        // viewport rather than letting the strip clip it.
+        const r = newDocBtn.getBoundingClientRect();
+        newDocMenu.style.left = `${Math.round(r.left)}px`;
+        newDocMenu.style.top = `${Math.round(r.bottom + 6)}px`;
+      }
+      newDocMenu.classList.toggle('hidden', !open);
+      newDocBtn.setAttribute('aria-expanded', String(open));
+      if (open) /** @type {HTMLElement | null} */ (newDocMenu.querySelector('button'))?.focus();
+    };
+    newDocBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      setOpen(newDocMenu.classList.contains('hidden'));
+    });
+    newDocMenu.addEventListener('click', () => setOpen(false));
+    document.addEventListener('pointerdown', e => {
+      const target = /** @type {HTMLElement | null} */ (e.target);
+      if (!newDocMenu.classList.contains('hidden') && !target?.closest('.new-doc-wrap')) setOpen(false);
+    });
+  }
+
+  // Theme
+  const selectTheme = $select('selectTheme');
+  if (selectTheme) {
+    selectTheme.value = theme.getThemePreference();
+    selectTheme.addEventListener('change', () => {
+      theme.setThemePreference(/** @type {'system' | 'light' | 'dark'} */ (selectTheme.value));
     });
   }
 

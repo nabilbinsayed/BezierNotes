@@ -3,6 +3,7 @@
  * Binds floating dock, tool switches, color pickers, width sliders, modals & zoom.
  * ========================================================================== */
 
+import { setActiveStock, stockForKey, stockForTab } from './cardstock.js';
 import { state, $, $input, $select, $canvas, escapeHtml, emit, on } from '../core/state.js';
 import * as ipc from '../core/ipc.js';
 import * as toolManager from '../tools/tool-manager.js';
@@ -145,6 +146,8 @@ export function syncQuickColorPresets() {
     ? QUICK_COLOR_PRESETS.highlighter
     : QUICK_COLOR_PRESETS.pen;
   const activeHex = rgbToHex(state.color || [0.08, 0.09, 0.14]).toLowerCase();
+  const inkSwatch = $('dockInkSwatch');
+  if (inkSwatch) inkSwatch.style.background = activeHex;
   wrap.querySelectorAll('.quick-color-chip').forEach((node, idx) => {
     const btn = /** @type {HTMLElement} */ (node);
     const hex = palette[idx % palette.length];
@@ -158,6 +161,7 @@ export function syncQuickColorPresets() {
 
 export function syncDocumentChrome() {
   const hasDoc = !state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length);
+  document.body.classList.toggle('welcome-mode', !hasDoc);
   const rawName = state.currentDocTitle
     || (state.currentDocPath ? state.currentDocPath.split(/[\\/]/).pop() : null)
     || 'Untitled.pdf';
@@ -173,12 +177,16 @@ export function syncDocumentChrome() {
     const multiTab = tabs.length > 1;
     if (!hasDoc && tabs.length === 0) {
       tabList.innerHTML = '';
+      setActiveStock('none');
     } else if (tabs.length === 0) {
       const fullTitle = state.currentDocPath || rawName;
+      const stock = stockForKey(fullTitle);
+      setActiveStock(stock);
       tabList.innerHTML = `
-        <div class="active-doc-pill" title="${escapeHtml(fullTitle)}">
+        <div class="active-doc-pill doc-tab active" title="${escapeHtml(fullTitle)}" data-stock="${stock}">
+          <span class="tab-stock" aria-hidden="true"></span>
           <span class="active-doc-pill-title">${escapeHtml(dirtyMark + rawName)}</span>
-          <button type="button" id="btnActiveTabClose" class="active-doc-pill-close" title="Close Document (Ctrl+W)" aria-label="Close document">✕</button>
+          <button type="button" id="btnActiveTabClose" class="active-doc-pill-close doc-tab-close" title="Close Document (Ctrl+W)" aria-label="Close document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
       `;
       const closeBtn = $('btnActiveTabClose');
@@ -189,8 +197,11 @@ export function syncDocumentChrome() {
         });
       }
     } else {
+      if (!hasDoc) setActiveStock('none');
       tabList.innerHTML = tabs.map(t => {
         const isActive = t.id === activeTabId;
+        const stock = stockForTab(t, tabs);
+        if (isActive && hasDoc) setActiveStock(stock);
         const tDirty = isActive ? !!state.isDirty : !!t.isDirty;
         const tMark = tDirty ? '* ' : '';
         const tName = t.title || (t.path ? t.path.split(/[\\/]/).pop() : 'Untitled.pdf');
@@ -199,13 +210,14 @@ export function syncDocumentChrome() {
         const cls = isActive ? 'active-doc-pill doc-tab active' : 'doc-tab';
         const closeId = isActive ? 'id="btnActiveTabClose"' : '';
         const splitBtnHtml = multiTab
-          ? `<button type="button" class="doc-tab-split${isPinnedRight ? ' pinned' : ''}" data-split-tab="${escapeHtml(t.id)}" title="${isPinnedRight ? 'Unpin from Right Split Pane' : 'Open Side-by-Side in Right Split Pane'}" aria-label="Split right pane">◫</button>`
+          ? `<button type="button" class="doc-tab-split${isPinnedRight ? ' pinned' : ''}" data-split-tab="${escapeHtml(t.id)}" title="${isPinnedRight ? 'Unpin from Right Split Pane' : 'Open Side-by-Side in Right Split Pane'}" aria-label="Split right pane"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg></button>`
           : '';
         return `
-          <div class="${cls}" data-tab-id="${escapeHtml(t.id)}" title="${escapeHtml(tFull)}">
+          <div class="${cls}" data-tab-id="${escapeHtml(t.id)}" title="${escapeHtml(tFull)}" data-stock="${stock}">
+            <span class="tab-stock" aria-hidden="true"></span>
             <span class="${isActive ? 'active-doc-pill-title' : 'doc-tab-title'}">${escapeHtml(tMark + tName)}</span>
             ${splitBtnHtml}
-            <button type="button" ${closeId} class="active-doc-pill-close doc-tab-close" data-close-tab="${escapeHtml(t.id)}" title="Close Tab (Ctrl+W)" aria-label="Close tab">✕</button>
+            <button type="button" ${closeId} class="active-doc-pill-close doc-tab-close" data-close-tab="${escapeHtml(t.id)}" title="Close Tab (Ctrl+W)" aria-label="Close tab"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
           </div>
         `;
       }).join('');
@@ -266,7 +278,7 @@ export function updateSaveStatusUI(status) {
     badge.classList.remove('dirty', 'saving');
     if (status === 'saving') {
       badge.classList.add('saving');
-      text.textContent = 'Saving...';
+      text.textContent = 'Saving…';
     } else if (status === 'dirty') {
       badge.classList.add('dirty');
       text.textContent = 'Unsaved';
@@ -274,7 +286,7 @@ export function updateSaveStatusUI(status) {
         ? 'Changes are journalled; autosave writes the PDF after 20 s idle or when you switch away'
         : 'Autosave is off; press Ctrl+S to save';
     } else {
-      text.textContent = 'Vector Ready';
+      text.textContent = 'Saved';
       if (state.lastSavedAt) {
         const at = new Date(state.lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const why = { idle: 'idle', focus: 'switched away', interval: '3-minute save', manual: 'saved by you' }[state.lastSaveReason] || '';

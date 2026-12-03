@@ -10,6 +10,7 @@ import * as ipc from './core/ipc.js';
 import * as latencyModule from './dev/latency.js';
 import * as forms from './workspace/forms.js';
 import { initFirstRun } from './ui/first-run.js';
+import { initTheme } from './ui/theme.js';
 import { initUpdates } from './app/updates.js';
 import * as compositor from './render/compositor.js';
 import * as tiles from './render/tiles.js';
@@ -132,6 +133,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   contextMenu.initContextMenu();
   commandPalette.initCommandPalette();
 
+  initTheme();
   bindAllUIEvents();
   initReadingMode();
   on('settingsModalOpened', () => renderShortcutsEditor());

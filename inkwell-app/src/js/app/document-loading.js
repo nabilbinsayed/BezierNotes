@@ -3,6 +3,7 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
+import { stockForKey } from '../ui/cardstock.js';
 import { state, $, escapeHtml, on, emitZoomChanged } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
@@ -93,7 +94,8 @@ export function renderRecentFiles() {
   }
   container.classList.remove('hidden');
   listEl.innerHTML = items.map(item => `
-    <div class="recent-file-item" role="button" tabindex="0" data-path="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}">
+    <div class="recent-file-item" role="button" tabindex="0" data-path="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}" data-stock="${stockForKey(item.path)}">
+      <span class="recent-file-stock" aria-hidden="true"></span>
       <div class="recent-file-info">
         <span class="recent-file-name">${escapeHtml(item.title || item.path.split(/[\\/]/).pop() || 'Document.pdf')}</span>
         <span class="recent-file-path">${escapeHtml(item.path)}</span>

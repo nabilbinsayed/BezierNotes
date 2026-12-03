@@ -2,6 +2,7 @@
  * ui/drawers/layers.js — Sheet Layers Drawer (F5)
  * ========================================================================== */
 
+import { icon } from '../icons.js';
 import { state, $, escapeHtml, on, warnDurability } from '../../core/state.js';
 import * as ipc from '../../core/ipc.js';
 import * as compositor from '../../render/compositor.js';
@@ -39,10 +40,10 @@ export function renderLayers() {
     return `
       <div class="layer-row${isActive ? ' active' : ''}" data-layer-idx="${idx}" role="listitem">
         <button type="button" class="layer-select-btn" data-layer-action="select" data-layer-idx="${idx}" aria-label="Select layer ${escapeHtml(layer.name)}">${escapeHtml(layer.name)}</button>
-        <button type="button" class="layer-action-btn layer-vis-btn" data-layer-action="toggle-vis" data-layer-idx="${idx}" aria-pressed="${!layer.visible}" title="${visLabel}" aria-label="${visLabel}">${layer.visible ? '👁' : '🚫'}</button>
-        <button type="button" class="layer-action-btn layer-lock-btn" data-layer-action="toggle-lock" data-layer-idx="${idx}" aria-pressed="${!!layer.locked}" title="${lockLabel}" aria-label="${lockLabel}">${layer.locked ? '🔒' : '🔓'}</button>
-        <button type="button" class="layer-action-btn layer-rename-btn" data-layer-action="rename" data-layer-idx="${idx}" title="Rename layer" aria-label="Rename layer ${escapeHtml(layer.name)}">✎</button>
-        <button type="button" class="layer-action-btn layer-del-btn" data-layer-action="delete" data-layer-idx="${idx}" title="Delete layer" aria-label="Delete layer ${escapeHtml(layer.name)}"${delDisabled}>✕</button>
+        <button type="button" class="layer-action-btn layer-vis-btn" data-layer-action="toggle-vis" data-layer-idx="${idx}" aria-pressed="${!layer.visible}" title="${visLabel}" aria-label="${visLabel}">${layer.visible ? icon('eye', 15) : icon('eyeOff', 15)}</button>
+        <button type="button" class="layer-action-btn layer-lock-btn" data-layer-action="toggle-lock" data-layer-idx="${idx}" aria-pressed="${!!layer.locked}" title="${lockLabel}" aria-label="${lockLabel}">${layer.locked ? icon('lock', 15) : icon('unlock', 15)}</button>
+        <button type="button" class="layer-action-btn layer-rename-btn" data-layer-action="rename" data-layer-idx="${idx}" title="Rename layer" aria-label="Rename layer ${escapeHtml(layer.name)}">${icon('pencil', 14)}</button>
+        <button type="button" class="layer-action-btn layer-del-btn" data-layer-action="delete" data-layer-idx="${idx}" title="Delete layer" aria-label="Delete layer ${escapeHtml(layer.name)}"${delDisabled}>${icon('x', 14)}</button>
       </div>
     `;
   }).join('');

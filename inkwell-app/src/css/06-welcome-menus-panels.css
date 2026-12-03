@@ -6,97 +6,42 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 30%, rgba(30, 41, 59, 0.45), rgba(12, 13, 16, 0.96) 75%);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  background: var(--desk);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   transition: opacity 0.25s cubic-bezier(0.23, 1, 0.32, 1);
 }
 .welcome-dropzone.hidden { display: none !important; }
 
 .welcome-card {
-  text-align: center;
-  background: rgba(20, 24, 36, 0.94);
-  backdrop-filter: blur(32px);
-  -webkit-backdrop-filter: blur(32px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 24px;
-  padding: 40px 48px;
-  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  max-width: 560px;
-  width: 90%;
-  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+  text-align: left; background: transparent; border: none; padding: 0; max-width: 560px; width: calc(100% - 48px);
 }
 .welcome-card.drag-over {
-  border-color: #3b82f6;
-  background: rgba(37, 99, 235, 0.12);
-  transform: scale(1.02);
-  box-shadow: 0 32px 80px rgba(37, 99, 235, 0.25);
+  outline: 2px dashed var(--accent-ink); outline-offset: 24px; border-radius: var(--r-lg);
 }
 
-.welcome-brand-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 9999px;
-  padding: 4px 12px;
-  margin-bottom: 14px;
-}
-.welcome-icon {
-  font-size: 20px;
-  line-height: 1;
-}
-.welcome-version-tag {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #38bdf8;
-}
 
 .welcome-card h2 {
-  font-size: 24px;
-  font-weight: 700;
-  margin-bottom: 8px;
-  color: #f9fafb;
-  letter-spacing: -0.025em;
+  font-size: 24px; font-weight: 600; margin-bottom: 6px; color: var(--text-main); letter-spacing: -0.015em;
 }
 .welcome-card p {
-  font-size: 13.5px;
-  color: #9ca3af;
-  margin-bottom: 22px;
-  line-height: 1.6;
+  font-size: 14px; color: var(--text-secondary); margin-bottom: 24px; line-height: 1.5;
 }
 .welcome-buttons-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 10px; margin-bottom: 32px;
 }
 .btn-hero {
-  padding: 11px 22px;
-  font-size: 13.5px;
-  font-weight: 600;
-  border-radius: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1), background 0.16s ease, box-shadow 0.16s ease;
+  min-height: 44px; padding: 0 14px; font-size: 14px; font-weight: 600; border-radius: var(--r-md); display: inline-flex; align-items: center; gap: 8px;
 }
 .btn-hero:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: none;
 }
 .btn-hero:active {
-  transform: scale(0.97);
+  background: var(--pressed);
 }
 
 .welcome-drop-hint {
-  font-size: 12px;
-  color: #6b7280;
-  padding: 6px 0 10px;
+  font-size: 12px; color: var(--text-dim); padding: 0 0 0 4px;
 }
 
 /* Save & Export Progress Indicator */
@@ -123,23 +68,23 @@
 }
 
 .save-progress-card {
-  background: rgba(22, 24, 34, 0.95);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(37, 99, 235, 0.4);
-  border-radius: 14px;
+  background: rgba(var(--panel-rgb), 0.95);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  border-radius: var(--r-xl);
   padding: 12px 20px;
   display: flex;
   align-items: center;
   gap: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow-color) 60%, transparent), 0 0 0 1px rgba(var(--fg-rgb), 0.05);
 }
 
 .save-spinner {
   width: 22px;
   height: 22px;
-  border: 2.5px solid rgba(37, 99, 235, 0.25);
-  border-top-color: #3b82f6;
+  border: 2.5px solid rgba(var(--accent-rgb), 0.25);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: saveSpin 0.75s linear infinite;
 }
@@ -157,35 +102,30 @@
 .save-progress-title {
   font-size: 13px;
   font-weight: 600;
-  color: #f3f4f6;
+  color: var(--text-main);
   letter-spacing: -0.01em;
 }
 
 .save-progress-msg {
-  font-size: 11.5px;
-  color: #9ca3af;
+  font-size: 12px;
+  color: var(--text-dim);
   letter-spacing: 0.01em;
 }
 
 .doc-status-badge.saving {
-  border-color: rgba(245, 158, 11, 0.4);
-  color: #fbbf24;
+  color: var(--warning-text);
 }
 
 .doc-status-badge.saving .status-indicator-dot {
-  background: #f59e0b;
-  box-shadow: 0 0 8px #f59e0b;
-  animation: pulseSaving 1s ease-in-out infinite;
+  background: var(--warning); animation: pulseSaving 1s ease-in-out infinite;
 }
 
 .doc-status-badge.dirty {
-  border-color: rgba(56, 189, 248, 0.35);
-  color: #7dd3fc;
+  color: var(--text-secondary);
 }
 
 .doc-status-badge.dirty .status-indicator-dot {
-  background: #38bdf8;
-  box-shadow: 0 0 8px #38bdf8;
+  background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-dim);
 }
 
 @keyframes pulseSaving {
@@ -197,22 +137,9 @@
  * 12. More Options Quick Context Menu
  * ========================================================================== */
 .more-options-menu {
-  position: absolute;
-  top: 155px;
-  left: 60px;
-  width: 240px;
-  background: rgba(18, 20, 28, 0.94);
-  backdrop-filter: blur(24px) saturate(190%);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  border: 1px solid var(--border-subtle);
-  border-radius: 14px;
-  padding: 8px;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  animation: popInMenu 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  position: absolute; top: 155px; left: 60px; width: 248px; background: var(--raised); border: 1px solid var(--line);
+  border-radius: var(--r-lg); padding: 5px; box-shadow: var(--shadow-float); z-index: 50; display: flex; flex-direction: column; gap: 0;
+  animation: popInMenu var(--dur-fast) var(--ease-out);
 }
 
 @keyframes popInMenu {
@@ -221,29 +148,12 @@
 }
 
 .more-menu-header {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
-  padding: 6px 10px 4px;
+  font-size: 12px; font-weight: 600; color: var(--text-dim); padding: 6px 10px 4px;
 }
 
 .more-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  background: transparent;
-  border: none;
-  border-radius: 8px;
-  color: var(--text-main);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.12s ease;
-  width: 100%;
+  display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; background: transparent; border: none;
+  border-radius: var(--r-md); color: var(--text-main); font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; width: 100%;
 }
 
 .more-menu-item svg {
@@ -252,38 +162,28 @@
 }
 
 .more-menu-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: var(--hover); color: var(--text-main);
 }
 
 .more-menu-item:hover svg {
-  color: var(--primary-accent);
+  color: var(--text-main);
 }
 
 .more-shortcut {
-  margin-left: auto;
-  font-size: 10px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  background: rgba(255, 255, 255, 0.06);
-  padding: 2px 5px;
-  border-radius: 4px;
+  margin-left: auto; font-size: 12px; font-weight: 500; font-family: var(--font-sans); color: var(--text-dim); background: transparent; padding: 0; font-variant-numeric: tabular-nums;
 }
 
 .more-menu-divider {
-  height: 1px;
-  background: var(--border-subtle);
-  margin: 4px 0;
+  height: 1px; background: var(--line); margin: 4px 6px;
 }
 
 /* ============================================================================
  * 13. Redesigned Document Info Dashboard
  * ========================================================================== */
 .doc-info-card {
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(var(--fg-rgb), 0.035);
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  border-radius: var(--r-xl);
   padding: 14px;
   margin-bottom: 16px;
 }
@@ -298,13 +198,13 @@
 .doc-file-icon {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
-  background: rgba(37, 99, 235, 0.15);
-  border: 1px solid rgba(37, 99, 235, 0.3);
+  border-radius: var(--r-lg);
+  background: rgba(var(--accent-rgb), 0.15);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #93c5fd;
+  color: var(--accent-ink);
   flex-shrink: 0;
 }
 
@@ -326,12 +226,12 @@
 }
 
 .doc-format-pill {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.12);
+  color: var(--success-text);
+  background: rgba(var(--success-rgb), 0.12);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-sm);
   width: fit-content;
 }
 
@@ -342,9 +242,9 @@
 }
 
 .doc-stat-item {
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  border-radius: 8px;
+  background: rgba(var(--scrim-rgb), 0.25);
+  border: 1px solid rgba(var(--fg-rgb), 0.04);
+  border-radius: var(--r-md);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -352,10 +252,8 @@
 }
 
 .stat-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--text-muted);
 }
 
@@ -377,9 +275,9 @@
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--fg-rgb), 0.05);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   color: var(--text-main);
   font-size: 13px;
   font-weight: 600;
@@ -388,36 +286,34 @@
 }
 
 .btn-doc-action:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-1px);
+  background: rgba(var(--fg-rgb), 0.09);
+  border-color: rgba(var(--fg-rgb), 0.2);
 }
 
 .btn-doc-action.primary {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  border-color: rgba(37, 99, 235, 0.5);
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
+  background: var(--accent-fill);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--on-fill);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.3);
 }
 
 .btn-doc-action.primary:hover {
   filter: brightness(1.1);
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
 }
 
 .btn-doc-action.danger {
-  color: #f87171;
+  color: var(--danger-text);
 }
 
 .btn-doc-action.danger:hover {
-  background: rgba(239, 68, 68, 0.12);
-  border-color: rgba(239, 68, 68, 0.3);
+  background: rgba(var(--danger-rgb), 0.12);
+  border-color: rgba(var(--danger-rgb), 0.3);
 }
 
 .diagnostics-card {
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(var(--scrim-rgb), 0.28);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -439,14 +335,14 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--text-main);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--fg-rgb), 0.08);
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 
 .diag-badge.green {
-  color: #10b981;
-  background: rgba(16, 185, 129, 0.15);
+  color: var(--success-text);
+  background: rgba(var(--success-rgb), 0.15);
 }
 
 /* ============================================================================
@@ -490,22 +386,22 @@
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-md);
   cursor: pointer;
-  color: #d1d5db;
-  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-size: 13px;
   line-height: 1.35;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
 .outline-header:hover {
-  background: rgba(255, 255, 255, 0.07);
-  color: #f9fafb;
+  background: rgba(var(--fg-rgb), 0.07);
+  color: var(--text-main);
 }
 
 .outline-item.active > .outline-header {
-  background: rgba(37, 99, 235, 0.18);
-  color: #93c5fd;
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -515,15 +411,15 @@
   justify-content: center;
   width: 18px;
   height: 18px;
-  border-radius: 4px;
-  color: #9ca3af;
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
   flex-shrink: 0;
   transition: transform 0.15s ease, background 0.15s ease;
 }
 
 .outline-toggle:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: rgba(var(--fg-rgb), 0.1);
+  color: var(--text-main);
 }
 
 .outline-toggle.collapsed svg {
@@ -544,10 +440,10 @@
 .outline-page-badge {
   font-size: 11px;
   font-weight: 600;
-  color: #9ca3af;
+  color: var(--text-dim);
   padding: 1px 6px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: var(--r-lg);
+  background: rgba(var(--fg-rgb), 0.06);
   flex-shrink: 0;
 }
 
@@ -556,7 +452,7 @@
   flex-direction: column;
   gap: 2px;
   padding-left: 16px;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 1px solid rgba(var(--fg-rgb), 0.08);
   margin-left: 9px;
 }
 
@@ -591,20 +487,20 @@
 .doc-scrollbar-track {
   width: 6px;
   height: 100%;
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border-radius: 10px;
+  background: rgba(var(--fg-rgb), 0.08);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-radius: var(--r-lg);
   position: relative;
   cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(var(--fg-rgb), 0.06);
   transition: width 0.15s ease;
 }
 
 .doc-scrollbar:hover .doc-scrollbar-track,
 .doc-scrollbar.dragging .doc-scrollbar-track {
   width: 8px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--fg-rgb), 0.14);
 }
 
 .doc-scrollbar-thumb {
@@ -612,35 +508,35 @@
   left: 0;
   right: 0;
   min-height: 28px;
-  background: #2563eb;
-  border-radius: 10px;
+  background: var(--accent-fill);
+  border-radius: var(--r-lg);
   cursor: grab;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--shadow-color) 40%, transparent);
   transition: background 0.15s ease;
 }
 
 .doc-scrollbar-thumb:hover {
-  background: #3b82f6;
+  background: var(--accent-fill);
 }
 
 .doc-scrollbar-thumb:active,
 .doc-scrollbar.dragging .doc-scrollbar-thumb {
   cursor: grabbing;
-  background: #60a5fa;
+  background: var(--accent-soft);
 }
 
 .doc-scrollbar-tooltip {
   position: absolute;
   right: 26px;
-  background: rgba(17, 24, 39, 0.92);
-  color: #ffffff;
+  background: rgba(var(--panel-rgb), 0.92);
+  color: var(--text-main);
   padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 11.5px;
+  border-radius: var(--r-md);
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow-color) 45%, transparent);
+  border: 1px solid rgba(var(--fg-rgb), 0.12);
   pointer-events: none;
   transform: translateY(-50%);
   z-index: 50;
@@ -656,12 +552,12 @@
   align-items: center;
   gap: 4px;
   padding: 4px 6px;
-  background: rgba(17, 24, 39, 0.94);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(37, 99, 235, 0.25);
+  background: rgba(var(--panel-rgb), 0.94);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(var(--fg-rgb), 0.14);
+  border-radius: var(--r-lg);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--shadow-color) 50%, transparent), 0 0 0 1px rgba(var(--accent-rgb), 0.25);
   animation: popInSel 0.15s cubic-bezier(0.16, 1, 0.3, 1);
   pointer-events: auto;
 }
@@ -677,29 +573,29 @@
   gap: 5px;
   padding: 5px 9px;
   background: transparent;
-  color: #e5e7eb;
+  color: var(--text-secondary);
   border: none;
-  border-radius: 6px;
-  font-size: 11.5px;
+  border-radius: var(--r-md);
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
 .sel-tool-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  background: rgba(var(--fg-rgb), 0.12);
+  color: var(--text-main);
 }
 
 .sel-tool-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
+  background: rgba(var(--danger-rgb), 0.2);
+  color: var(--danger-text);
 }
 
 .sel-tool-divider {
   width: 1px;
   height: 18px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(var(--fg-rgb), 0.12);
   margin: 0 2px;
 }
 
@@ -710,13 +606,13 @@
   position: fixed;
   z-index: var(--z-context-menu, 350);
   min-width: 170px;
-  background: rgba(17, 24, 39, 0.96);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
+  background: rgba(var(--panel-rgb), 0.96);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(var(--fg-rgb), 0.12);
+  border-radius: var(--r-lg);
   padding: 6px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--shadow-color) 60%, transparent);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -734,16 +630,16 @@
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
-  border-radius: 6px;
-  color: #e5e7eb;
+  border-radius: var(--r-md);
+  color: var(--text-secondary);
   font-size: 12px;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
 
 .ctx-menu-item:hover {
-  background: rgba(37, 99, 235, 0.2);
-  color: #ffffff;
+  background: rgba(var(--accent-rgb), 0.2);
+  color: var(--text-main);
 }
 
 .ctx-menu-item.disabled {
@@ -753,20 +649,47 @@
 }
 
 .ctx-menu-item.danger:hover {
-  background: rgba(239, 68, 68, 0.25);
-  color: #fca5a5;
+  background: rgba(var(--danger-rgb), 0.25);
+  color: var(--danger-text);
 }
 
 .ctx-menu-item kbd {
   margin-left: auto;
-  font-size: 10.5px;
-  color: #9ca3af;
+  font-size: 11px;
+  color: var(--text-dim);
   font-family: inherit;
 }
 
 .ctx-menu-divider {
   height: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--fg-rgb), 0.08);
   margin: 4px 2px;
 }
 
+.btn-kbd {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.65;
+  margin-left: 2px;
+}
+.btn-secondary-pill .btn-kbd { color: var(--text-dim); opacity: 1; }
+.welcome-buttons-row .drop-hint-text { font-size: 12px; color: var(--text-secondary); margin-left: 4px; }
+
+/* With no document open, hide controls that only act on a document. */
+body.welcome-mode .floating-dock,
+body.welcome-mode .zoom-control-dock,
+body.welcome-mode .floating-scroll-btn,
+body.welcome-mode .canvas-edge-nav-btn,
+body.welcome-mode #pageNavCluster,
+body.welcome-mode #quickColorPresets,
+body.welcome-mode #btnHeaderUndo,
+body.welcome-mode #btnHeaderRedo,
+body.welcome-mode #btnHeaderSave,
+body.welcome-mode #btnHeaderExport,
+body.welcome-mode #btnHeaderLayout,
+body.welcome-mode #btnHeaderFind,
+body.welcome-mode #docStatusBadge,
+body.welcome-mode .rail-badge {
+  display: none !important;
+}

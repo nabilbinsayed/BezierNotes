@@ -11,6 +11,7 @@
  * keep working exactly as they do for canvas-originated edits.
  * ========================================================================== */
 
+import { icon } from '../ui/icons.js';
 import { state, $, emit, escapeHtml } from '../core/state.js';
 import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
@@ -283,7 +284,7 @@ function renderEmptyState() {
   const isFiltered = _filter !== 'all' || !!_query;
   return `
     <div class="annotation-empty">
-      <div class="annotation-empty-icon">${isFiltered ? '🔎' : '🖋️'}</div>
+      <div class="annotation-empty-icon">${isFiltered ? icon('searchX', 28) : icon('pen', 28)}</div>
       <div class="annotation-empty-title">${isFiltered ? 'No matching annotations' : 'No annotations yet'}</div>
       <div class="annotation-empty-desc">${isFiltered
         ? 'Try a different filter or clear the search field.'

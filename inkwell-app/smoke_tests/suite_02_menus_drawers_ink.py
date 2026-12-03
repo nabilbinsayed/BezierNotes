@@ -181,10 +181,8 @@ def run(h: SmokeHarness) -> None:
         return rules.some(r =>
             r.selectorText &&
             r.selectorText.includes(':focus-visible') &&
-            (r.style.outline.includes('3b82f6') || r.style.outline.includes('rgb(59, 130, 246)') ||
-             r.style.outlineColor.includes('59, 130, 246') || r.style.outlineColor.includes('3b82f6') ||
-             r.style.outline.includes('2563eb') || r.style.outline.includes('rgb(37, 99, 235)') ||
-             r.style.outline.includes('7c3aed') || r.style.outline.includes('rgb(124, 58, 237)'))
+            r.style.outlineStyle === 'solid' && parseFloat(r.style.outlineWidth) >= 2 &&
+            r.style.outlineColor.includes('var(--text-main)')
         );
     }""")
     check("universal :focus-visible high-contrast outline rules present in stylesheet", focus_visible_rule_exists)

@@ -2,6 +2,7 @@
  * ui/drawers/bookmarks.js — User Bookmarks Drawer
  * ========================================================================== */
 
+import { icon } from '../icons.js';
 import { state, $, emit } from '../../core/state.js';
 import { getGoToPageCallback, getTargetNavPane } from './shared.js';
 
@@ -38,7 +39,7 @@ export function renderBookmarks() {
   if (!bookmarks.length) {
     list.innerHTML = `
       <div class="drawer-empty-state">
-        <div class="empty-state-icon">🔖</div>
+        <div class="empty-state-icon">${icon('bookmark', 28)}</div>
         <div class="empty-state-title">No Bookmarks Yet</div>
         <div class="empty-state-desc">Click "Bookmark Current Page" above to save quick reference points.</div>
       </div>

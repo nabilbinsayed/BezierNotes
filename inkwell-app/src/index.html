@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="css/07-extended-modals-settings.css">
 <link rel="stylesheet" href="css/08-review-signature-presentation.css">
 <link rel="stylesheet" href="css/09-features-print-layers.css">
+<script src="js/theme-boot.js"></script>
 <script src="js/early-log.js"></script>
 </head>
 <body>
@@ -133,7 +134,7 @@
   <aside id="navDrawer" class="nav-drawer hidden" aria-label="Secondary Navigation Panel">
     <div id="drawerHeader" class="drawer-header">
       <h3 id="drawerTitle">Thumbnails</h3>
-      <button id="btnCloseDrawer" class="drawer-close-btn" title="Close Panel" aria-label="Close panel">✕</button>
+      <button id="btnCloseDrawer" class="drawer-close-btn" title="Close Panel" aria-label="Close panel"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <!-- Thumbnails Drawer View -->
@@ -147,7 +148,7 @@
     <div id="drawerOutline" class="drawer-content hidden">
       <div id="outlineList" class="outline-list"></div>
       <div id="outlineEmptyState" class="drawer-empty-state">
-        <div class="empty-state-icon">📑</div>
+        <div class="empty-state-icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
         <div class="empty-state-title">No Table of Contents</div>
         <div class="empty-state-desc">This PDF does not contain embedded bookmarks or chapter outlines. You can create custom bookmarks for fast navigation.</div>
         <button id="btnOutlineAddBookmark" class="btn-add-bookmark-action">
@@ -171,13 +172,13 @@
         </div>
         <div class="search-nav-group">
           <span id="searchMatchCounter" class="search-match-counter" aria-live="polite">0 / 0</span>
-          <button type="button" id="btnSearchPrev" class="search-nav-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>↑</button>
-          <button type="button" id="btnSearchNext" class="search-nav-btn" title="Next match (Enter)" aria-label="Next match" disabled>↓</button>
+          <button type="button" id="btnSearchPrev" class="search-nav-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg></button>
+          <button type="button" id="btnSearchNext" class="search-nav-btn" title="Next match (Enter)" aria-label="Next match" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
       </div>
       <div id="drawerSearchResults" class="search-results-list">
         <div class="drawer-empty-state">
-          <div class="empty-state-icon">🔍</div>
+          <div class="empty-state-icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></div>
           <div class="empty-state-title">Search Document Text</div>
           <div class="empty-state-desc">Type any keyword above and press Enter to search across all pages.</div>
         </div>
@@ -210,7 +211,7 @@
       </div>
       <div id="annotationList" class="annotation-list">
         <div class="annotation-empty">
-          <div class="annotation-empty-icon">🖋️</div>
+          <div class="annotation-empty-icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/></svg></div>
           <div class="annotation-empty-title">No annotations yet</div>
           <div class="annotation-empty-desc">Use the pen, highlighter, text or stamp tools. Every mark you make will appear here for fast review.</div>
         </div>
@@ -359,19 +360,28 @@
         <button id="btnNavForward" class="header-icon-btn" title="Forward in navigation history" aria-label="Forward">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
         </button>
-        <button id="btnHeaderNewNote" class="btn-primary-accent" title="Start New Blank Whiteboard (Ctrl+N)" aria-label="New Whiteboard">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
-          <span class="btn-label">New Note</span>
-        </button>
-        <button id="btnHeaderOpen" class="btn-secondary-pill" title="Open PDF File (Ctrl+O)" aria-label="Open PDF File">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
-          <span class="btn-label">Open PDF</span>
-        </button>
       </div>
 
       <!-- Active Document Pill -->
       <div id="tabBar" class="tab-bar" data-tauri-drag-region>
         <div id="tabList" class="tab-list" data-tauri-drag-region></div>
+        <div class="new-doc-wrap">
+          <button id="btnNewDocMenu" class="header-icon-btn tab-add-btn" title="Open or create a document" aria-label="Open or create a document" aria-haspopup="menu" aria-expanded="false" aria-controls="newDocMenu">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <div id="newDocMenu" class="more-options-menu new-doc-menu hidden" role="menu" aria-label="New document">
+            <button id="btnHeaderOpen" class="more-menu-item" role="menuitem">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
+              <span>Open PDF…</span>
+              <span class="more-shortcut">Ctrl+O</span>
+            </button>
+            <button id="btnHeaderNewNote" class="more-menu-item" role="menuitem">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>New note</span>
+              <span class="more-shortcut">Ctrl+N</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Center: First-Class Page Navigation Suite -->
@@ -386,7 +396,7 @@
               <span class="page-pill-prefix">Page</span>
               <span id="pageNumDisplay">1</span>
               <span class="page-total-label">/ <span id="pageTotalDisplay">1</span></span>
-              <span class="caret">▼</span>
+              <span class="caret"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
             </button>
           </div>
 
@@ -452,9 +462,9 @@
         <button id="btnHeaderSettings" class="header-icon-btn" title="Preferences (Ctrl+,)" aria-label="Preferences">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
-        <div id="docStatusBadge" class="doc-status-badge" title="Vector Engine & WAL Journal Active">
+        <div id="docStatusBadge" class="doc-status-badge" title="Ink is journalled and saved into the PDF">
           <span class="status-indicator-dot"></span>
-          <span id="docStatusText">Vector Ready</span>
+          <span id="docStatusText">Saved</span>
         </div>
 
         <!-- Sleek Frameless Window Controls -->
@@ -477,36 +487,32 @@
       <!-- Welcome / Dropzone CTA Overlay -->
       <div id="welcomeDropzone" class="welcome-dropzone hidden">
         <div class="welcome-card">
-          <div class="welcome-brand-badge">
-            <img src="assets/logo.png" alt="BezierNotes" width="28" height="28">
-            <span class="welcome-version-tag">BezierNotes Studio</span>
-          </div>
-          <h2>Welcome to BezierNotes</h2>
-          <p>High-fidelity vector PDF annotation, ultra-low latency stylus inking, and infinite digital whiteboarding.</p>
+          <h2>Open a lecture and start writing</h2>
+          <p>Your ink is saved inside the PDF itself, so the file opens in any reader.</p>
           <div class="welcome-buttons-row">
             <button id="btnWelcomeOpen" class="btn-primary-accent btn-hero" aria-label="Open PDF Document">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
-              <span>Open PDF (Ctrl+O)</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
+              <span>Open PDF…</span>
+              <kbd class="btn-kbd">Ctrl O</kbd>
             </button>
             <button id="btnWelcomeNewNote" class="btn-secondary-pill btn-hero" aria-label="Start Blank Whiteboard">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
-              <span>New Whiteboard (Ctrl+N)</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>New note</span>
+              <kbd class="btn-kbd">Ctrl N</kbd>
             </button>
-          </div>
-          <div class="welcome-drop-hint">
-            <span class="drop-hint-text">or drag and drop any PDF file anywhere to open</span>
+            <span class="drop-hint-text">or drop a PDF anywhere in this window</span>
           </div>
           <section id="firstRunCards" class="first-run hidden" aria-label="Getting started">
             <div class="first-run-card">
-              <h4>1 · Open a PDF</h4>
+              <h3>1 · Open a PDF</h3>
               <p>Any PDF: lecture slides, a textbook, a form. Or start a blank whiteboard.</p>
             </div>
             <div class="first-run-card">
-              <h4>2 · Your notes live in the PDF</h4>
+              <h3>2 · Your notes live in the PDF</h3>
               <p>Ink, notes and shapes are saved inside the file itself, so every PDF reader shows them and cloud sync just works. No separate database.</p>
             </div>
             <div class="first-run-card">
-              <h4>3 · Set up your pen</h4>
+              <h3>3 · Set up your pen</h3>
               <p>Press harder and lighter here to check pressure:</p>
               <canvas id="firstRunPressure" class="first-run-pressure" width="240" height="48" aria-label="Pressure test area"></canvas>
               <button id="btnFirstRunLatency" type="button" class="btn-secondary-pill">Show the latency HUD</button>
@@ -515,8 +521,8 @@
           </section>
           <div id="recentFilesContainer" class="recent-files-section hidden">
             <div class="recent-files-header-row">
-              <h4 class="recent-files-title">Recent Documents</h4>
-              <button id="btnClearRecents" class="btn-clear-recents" title="Clear document history">Clear History</button>
+              <h4 class="recent-files-title">Recent</h4>
+              <button id="btnClearRecents" class="btn-clear-recents" title="Clear document history">Clear list</button>
             </div>
             <div id="recentFilesList" class="recent-files-list"></div>
           </div>
@@ -525,7 +531,7 @@
 
       <!-- External file modification banner (cloud sync / other editors) -->
       <div id="externalChangeBanner" class="external-change-banner hidden" role="status" aria-live="polite">
-        <span class="external-change-icon" aria-hidden="true">⚠️</span>
+        <span class="external-change-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3z"/><path d="M12 9v4M12 17h.01"/></svg></span>
         <span class="external-change-text">
           <strong id="externalChangeTitle">This PDF changed on disk</strong>
           <span id="externalChangeDetail">Another app or cloud sync updated the file. Your unsaved ink is safe.</span>
@@ -539,7 +545,7 @@
       </div>
 
       <div id="conflictCopyBanner" class="external-change-banner conflict-copy-banner hidden" role="status" aria-live="polite">
-        <span class="external-change-icon" aria-hidden="true">🔀</span>
+        <span class="external-change-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg></span>
         <span class="external-change-text">
           <strong id="conflictCopyTitle">Another version of this notebook was found</strong>
           <span id="conflictCopyDetail"></span>
@@ -551,7 +557,7 @@
       </div>
 
       <div id="encryptedPdfBanner" class="external-change-banner hidden" role="status" aria-live="polite">
-        <span class="external-change-icon" aria-hidden="true">🔒</span>
+        <span class="external-change-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
         <span class="external-change-text">
           <strong>Encrypted PDF (Read-Only)</strong>
           <span>Unlock an editable copy for annotating without overwriting the original, or export a password-protected copy.</span>
@@ -697,7 +703,7 @@
         </button>
         <button id="btnZoomMenu" class="zoom-display-btn" title="Zoom presets (Click for menu)" aria-label="Zoom presets menu">
           <span id="zoomLevelDisplay">100%</span>
-          <span class="zoom-caret">▾</span>
+          <span class="zoom-caret"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
         </button>
         <button id="btnZoomIn" class="zoom-dock-btn" title="Zoom In (Ctrl +)" aria-label="Zoom in (+)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
@@ -870,22 +876,22 @@
         <div class="dock-divider"></div>
 
         <button id="btnDockPen" class="dock-btn red-tip active" title="Fountain / Gel Pen (P)" aria-label="Pen tool">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><circle cx="11" cy="11" r="2" fill="#ef4444"/></svg>
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><circle cx="11" cy="11" r="2" fill="currentColor"/></svg>
           <span class="dock-shortcut">P</span>
         </button>
 
         <button id="btnDockHighlighter" class="dock-btn yellow-tip" title="Translucent Highlighter (M)" aria-label="Highlighter tool">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2"><path d="m9 11-6 6v3h3l6-6"/><path d="m22 7-3-3a2.5 2.5 0 0 0-3.5 0L7 12l5 5 8.5-8.5a2.5 2.5 0 0 0 0-3.5z"/></svg>
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11-6 6v3h3l6-6"/><path d="m22 7-3-3a2.5 2.5 0 0 0-3.5 0L7 12l5 5 8.5-8.5a2.5 2.5 0 0 0 0-3.5z"/></svg>
           <span class="dock-shortcut">M</span>
         </button>
 
         <button id="btnDockEraser" class="dock-btn" title="Vector Eraser (E)" aria-label="Eraser tool">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l12.4-12.4a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L9.7 22.3a1 1 0 0 1-1.4 0L7 21z"/><path d="M22 21H7"/></svg>
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l12.4-12.4a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L9.7 22.3a1 1 0 0 1-1.4 0L7 21z"/><path d="M22 21H7"/></svg>
           <span class="dock-shortcut">E</span>
         </button>
 
         <button id="btnDockLaser" class="dock-btn laser-tool" title="Laser Pointer (K)" aria-label="Laser pointer tool">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2"><circle cx="12" cy="12" r="3" fill="#ec4899"/><circle cx="12" cy="12" r="8" stroke-dasharray="2 4"/></svg>
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="8" stroke-dasharray="2 4"/></svg>
           <span class="dock-shortcut">K</span>
         </button>
 
@@ -912,7 +918,7 @@
         <div class="dock-divider"></div>
 
         <button id="btnDockAddPreset" class="dock-btn" title="Ink Color & Width Palette (C)" aria-label="Ink properties palette">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.563-2.512 5.563-5.563C22 6.5 17.5 2 12 2z"/></svg>
+          <span id="dockInkSwatch" class="dock-ink-swatch" aria-hidden="true"></span>
           <span class="dock-shortcut">C</span>
         </button>
       </div>
@@ -921,10 +927,10 @@
       <div id="propPopover" class="popover tool-inspector-popover hidden" role="dialog" aria-label="Tool Properties">
         <div class="inspector-header">
           <div class="inspector-title-wrap">
-            <span id="popoverToolIcon" class="inspector-tool-badge">🖊️</span>
+            <span id="popoverToolIcon" class="inspector-tool-badge" aria-hidden="true"></span>
             <span id="popoverToolTitle" class="inspector-title">Pen Properties</span>
           </div>
-          <button id="btnClosePropPopover" class="inspector-close-btn" title="Close" aria-label="Close properties">✕</button>
+          <button id="btnClosePropPopover" class="inspector-close-btn" title="Close" aria-label="Close properties"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
 
         <!-- Dynamic Live Stroke Preview Canvas -->
@@ -1034,7 +1040,7 @@
         <h3 id="exportModalTitle" class="modal-title">Save & Export PDF</h3>
         <p class="modal-subtitle">Choose how you would like to save your document</p>
       </div>
-      <button id="btnCloseExportModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog">✕</button>
+      <button id="btnCloseExportModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <div class="modal-options-list">
@@ -1110,7 +1116,7 @@
     </div>
 
     <div class="modal-footer-info">
-      <span class="footer-info-icon">🔒</span>
+      <span class="footer-info-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
       <span>Base document bytes are never corrupted or rasterised.</span>
     </div>
   </div>
@@ -1124,7 +1130,7 @@
         <h3 id="signatureModalTitle" class="modal-title">Signature &amp; Stamp Studio</h3>
         <p class="modal-subtitle">Draw, type, or stamp a mark that is embedded as a real PDF image</p>
       </div>
-      <button id="btnCloseSignatureModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog">✕</button>
+      <button id="btnCloseSignatureModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <div class="sig-tabs" role="tablist" aria-label="Signature source">
@@ -1210,32 +1216,32 @@
     <span id="radialLabel">BezierNotes</span>
   </div>
   <button class="radial-item" data-tool="pen" style="--angle: 0deg;" title="Pen (P)" aria-label="Pen tool">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><circle cx="11" cy="11" r="2" fill="#ef4444"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><circle cx="11" cy="11" r="2" fill="currentColor"/></svg>
     <span class="radial-shortcut">P</span>
     <span class="tip">Pen</span>
   </button>
   <button class="radial-item" data-tool="highlighter" style="--angle: 60deg;" title="Highlighter (M)" aria-label="Highlighter tool">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2"><path d="m9 11-6 6v3h3l6-6"/><path d="m22 7-3-3a2.5 2.5 0 0 0-3.5 0L7 12l5 5 8.5-8.5a2.5 2.5 0 0 0 0-3.5z"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11-6 6v3h3l6-6"/><path d="m22 7-3-3a2.5 2.5 0 0 0-3.5 0L7 12l5 5 8.5-8.5a2.5 2.5 0 0 0 0-3.5z"/></svg>
     <span class="radial-shortcut">M</span>
     <span class="tip">Highlighter</span>
   </button>
   <button class="radial-item" data-tool="eraser" style="--angle: 120deg;" title="Eraser (E)" aria-label="Eraser tool">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l12.4-12.4a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L9.7 22.3a1 1 0 0 1-1.4 0L7 21z"/><path d="M22 21H7"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l12.4-12.4a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L9.7 22.3a1 1 0 0 1-1.4 0L7 21z"/><path d="M22 21H7"/></svg>
     <span class="radial-shortcut">E</span>
     <span class="tip">Eraser</span>
   </button>
   <button class="radial-item" data-tool="lasso" style="--angle: 180deg;" title="Lasso (V)" aria-label="Lasso tool">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-dasharray="3 3" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-dasharray="3 3" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
     <span class="radial-shortcut">V</span>
     <span class="tip">Lasso</span>
   </button>
   <button class="radial-item" data-action="undo" style="--angle: 240deg;" title="Undo (Ctrl+Z)" aria-label="Undo">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
     <span class="radial-shortcut">Z</span>
     <span class="tip">Undo</span>
   </button>
   <button class="radial-item" data-action="palette" style="--angle: 300deg;" title="Command Palette (Ctrl+Shift+P)" aria-label="Command Palette">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
     <span class="radial-shortcut">⌘K</span>
     <span class="tip">Palette</span>
   </button>
@@ -1249,7 +1255,7 @@
         <h3 id="insertPageTitle" class="modal-title">Insert New Page</h3>
         <p class="modal-subtitle">Customize position, dimensions, orientation, and paper template</p>
       </div>
-      <button id="btnCloseInsertPageModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog">✕</button>
+      <button id="btnCloseInsertPageModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <form id="insertPageForm" class="modal-form">
@@ -1339,7 +1345,7 @@
         <h3 id="mergeTitle" class="modal-title">Merge <span id="mergeOtherName"></span></h3>
         <p class="modal-subtitle">Work from both copies is kept. Undo reverses the whole merge.</p>
       </div>
-      <button id="btnCloseMergeModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog">✕</button>
+      <button id="btnCloseMergeModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <ul id="mergeSummary" class="merge-summary"></ul>
     <div id="mergeConflicts" class="merge-conflicts hidden"></div>
@@ -1358,7 +1364,7 @@
       <div class="modal-title-group">
         <h3 id="goToPageTitle" class="modal-title">Go to Page</h3>
       </div>
-      <button id="btnCloseGoToPageModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog">✕</button>
+      <button id="btnCloseGoToPageModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <form id="goToPageForm" class="modal-form">
@@ -1386,7 +1392,7 @@
         <h3 id="shortcutsModalTitle" class="modal-title">Keyboard Shortcuts</h3>
         <p class="modal-subtitle">Fast productivity navigation and inking keybindings</p>
       </div>
-      <button id="btnCloseShortcutsModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog">✕</button>
+      <button id="btnCloseShortcutsModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <div class="shortcuts-grid">
@@ -1452,7 +1458,7 @@
     </div>
     <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
       <button id="btnConfirmCloseCancel" class="btn-secondary" style="min-height: 44px; padding: 0 16px;">Cancel</button>
-      <button id="btnConfirmCloseDiscard" class="btn-secondary" style="min-height: 44px; padding: 0 16px; color: #ef4444; border-color: rgba(239, 68, 68, 0.35);">Don't Save</button>
+      <button id="btnConfirmCloseDiscard" class="btn-secondary btn-danger-quiet" style="min-height: 44px; padding: 0 16px;">Don't Save</button>
       <button id="btnConfirmCloseSave" class="btn-primary" style="min-height: 44px; padding: 0 18px;">Save</button>
     </div>
   </div>
@@ -1466,7 +1472,7 @@
         <h3 id="passwordModalTitle" class="modal-title">Password Required</h3>
         <p id="passwordModalDocName" class="modal-subtitle">Enter password to unlock this PDF</p>
       </div>
-      <button type="button" id="btnClosePasswordModal" class="drawer-close-btn" title="Cancel" aria-label="Close password prompt">✕</button>
+      <button type="button" id="btnClosePasswordModal" class="drawer-close-btn" title="Cancel" aria-label="Close password prompt"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <form id="passwordForm" class="modal-form">
       <div class="form-group">
@@ -1493,7 +1499,7 @@
     </div>
     <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
       <button id="btnConfirmDeletePageCancel" class="btn-secondary" style="min-height: 38px; padding: 0 16px;">Cancel</button>
-      <button id="btnConfirmDeletePageConfirm" class="btn-primary" style="min-height: 38px; padding: 0 18px; background: #ef4444; border-color: #ef4444;">Delete</button>
+      <button id="btnConfirmDeletePageConfirm" class="btn-primary btn-danger" style="min-height: 38px; padding: 0 18px;">Delete</button>
     </div>
   </div>
 </div>
@@ -1525,13 +1531,13 @@
   <div class="settings-window">
     <div class="settings-window-header">
       <div class="settings-header-left">
-        <div class="settings-window-icon">⚙️</div>
+        <div class="settings-window-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></div>
         <div class="settings-window-titles">
           <h3 class="settings-window-title">Preferences</h3>
           <span class="settings-window-subtitle">BezierNotes Studio Configuration</span>
         </div>
       </div>
-      <button id="btnCloseSettingsModal" class="settings-close-btn" title="Close (Esc)" aria-label="Close settings">✕</button>
+      <button id="btnCloseSettingsModal" class="settings-close-btn" title="Close (Esc)" aria-label="Close settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <div class="settings-window-body">
@@ -1731,6 +1737,21 @@
           <div class="settings-tab-heading">Engine & Viewport Configuration</div>
 
           <div class="settings-group">
+            <div class="settings-card">
+              <div class="setting-header-row">
+                <div class="toggle-text">
+                  <span class="setting-title">Theme</span>
+                  <span class="setting-desc">Light, dark, or follow your system setting</span>
+                </div>
+              </div>
+              <div class="setting-select-wrap" style="margin-top: 10px;">
+                <select id="selectTheme" class="custom-select settings-select" aria-label="Theme">
+                  <option value="system" selected>Match system</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </div>
+            </div>
             <div class="settings-card">
               <label class="setting-toggle-row" for="cRestoreSession">
                 <div class="toggle-text">

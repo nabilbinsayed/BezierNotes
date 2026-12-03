@@ -4,6 +4,8 @@
  * Read-only with respect to document state.
  * ========================================================================== */
 
+import { selectionColor, selectionFill } from './theme-colors.js';
+
 export function getSelectionBounds(state, viewport) {
   if (!state || !viewport) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -189,8 +191,8 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', c
     const midSy = (minY + maxY) / 2;
 
     // Bounding rectangle
-    ctx.strokeStyle = '#2563eb';
-    ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
+    ctx.strokeStyle = selectionColor();
+    ctx.fillStyle = selectionFill();
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
@@ -203,7 +205,7 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', c
     const rotHandleY = minY - rotStalkLen;
 
     ctx.save();
-    ctx.strokeStyle = '#2563eb';
+    ctx.strokeStyle = selectionColor();
     ctx.lineWidth = 1.5;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -211,7 +213,7 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', c
     ctx.lineTo(midSx, rotHandleY);
     ctx.stroke();
 
-    ctx.fillStyle = '#2563eb';
+    ctx.fillStyle = selectionColor();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.setLineDash([]);
@@ -250,7 +252,7 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', c
     ];
 
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#1d4ed8';
+    ctx.strokeStyle = selectionColor();
     ctx.lineWidth = 2;
     ctx.setLineDash([]);
 
@@ -415,7 +417,9 @@ export function drawLaserPointer(ctx, state, viewport, dpr, pane = 'left') {
 }
 
 export function drawZoomIndicator(ctx, viewport, dpr, panes, paneBoundsFn) {
-  if (!ctx || !viewport) return;
+  // Single view already shows zoom in the zoom control; only split panes,
+  // which zoom independently, need a per-pane label.
+  if (!ctx || !viewport || !viewport.splitMode) return;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(dpr, dpr);
@@ -427,7 +431,7 @@ export function drawZoomIndicator(ctx, viewport, dpr, panes, paneBoundsFn) {
     const z = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
     const pct = Math.round(z * 100) + '%';
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillStyle = 'rgba(128, 130, 136, 0.9)';
     ctx.fillText(pct, bounds.x + bounds.width - 12, bounds.y + bounds.height - 8);
   }
   ctx.restore();

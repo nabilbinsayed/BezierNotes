@@ -3,6 +3,7 @@
  * Selects strokes, images, and text objects; performs 2D affine scaling and dragging.
  * ========================================================================== */
 
+import { selectionColor, selectionFill } from '../render/theme-colors.js';
 import { state, emit } from '../core/state.js';
 import * as documentOps from '../core/document.js';
 import * as overlays from '../render/overlays.js';
@@ -911,8 +912,8 @@ function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, 
   }
 
   // Bounding rectangle
-  ctx.strokeStyle = '#2563eb';
-  ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
+  ctx.strokeStyle = selectionColor();
+  ctx.fillStyle = selectionFill();
   ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 4]);
   ctx.beginPath();
@@ -925,7 +926,7 @@ function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, 
   const rotHandleY = minY - rotStalkLen;
 
   ctx.save();
-  ctx.strokeStyle = '#2563eb';
+  ctx.strokeStyle = selectionColor();
   ctx.lineWidth = 1.5;
   ctx.setLineDash([3, 3]);
   ctx.beginPath();
@@ -933,7 +934,7 @@ function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, 
   ctx.lineTo(midSx, rotHandleY);
   ctx.stroke();
 
-  ctx.fillStyle = '#2563eb';
+  ctx.fillStyle = selectionColor();
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2;
   ctx.setLineDash([]);
@@ -971,7 +972,7 @@ function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, 
   ];
 
   ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#1d4ed8';
+  ctx.strokeStyle = selectionColor();
   ctx.lineWidth = 2;
   ctx.setLineDash([]);
 

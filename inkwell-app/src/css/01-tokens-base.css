@@ -1,6 +1,6 @@
 /* ============================================================================
- * Inkwell Styles — Dark-first, modern document-focused chrome
- * Model UI layout matching Figma/production specs
+ * BezierNotes — "Course Pack" design system (tokens + base)
+ * Figma reference: https://www.figma.com/design/yRrRtQEe75IqM7rWBGyZCc
  * ========================================================================== */
 
 /* Inter Variable Webfont (High-DPI crisp typography across Linux/Windows/macOS) */
@@ -46,30 +46,109 @@
 }
 
 :root {
+  /* ---- Course Pack design tokens ----------------------------------------
+   * Light is the base; [data-theme="dark"] overrides. The active document's
+   * cardstock ([data-stock] on <html>, set per tab) feeds the --accent-* set.
+   * --------------------------------------------------------------------- */
+  color-scheme: light;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Adwaita Sans', sans-serif;
   --font-mono: 'JetBrainsMono Nerd Font', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --bg-app: #0c0d10;
-  --bg-rail: #111317;
-  --bg-drawer: #15171c;
-  --bg-header: #14161b;
-  --bg-stage: #0c0d10;
-  --bg-panel: rgba(21, 23, 29, 0.94);
-  --bg-dock: rgba(19, 21, 27, 0.94);
-  --border: rgba(255, 255, 255, 0.09);
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --accent: #2563eb;
-  --accent-hover: #3b82f6;
-  --accent-active: #1d4ed8;
-  --accent-blue: #2563eb;
-  --accent-blue-hover: #1d4ed8;
-  --primary-accent: #2563eb;
-  --surface-raised: #1e222d;
-  --border-color: rgba(255, 255, 255, 0.12);
-  --text-main: #f3f4f6;
-  --text-secondary: #cbd5e1;
-  --text-dim: #94a3b8;
-  --text-muted: #94a3b8;
-  --paper-bg: #ffffff;
+
+  /* Surfaces */
+  --desk: #c6c9ce;          /* stage behind the page */
+  --chrome: #f7f7f5;        /* header, drawers, settings panes */
+  --raised: #ffffff;        /* dock, popovers, menus, dialogs */
+  --sunken: #ecece8;        /* inputs, segmented tracks, page navigator */
+  --hover: #e7e7e2;
+  --pressed: #dcdcd6;
+  --line: #dadad4;
+  --line-strong: #c2c2bb;
+  --paper: #ffffff;
+
+  /* Text */
+  --text-main: #1b1c1f;
+  --text-secondary: #4f5158;
+  --text-dim: #5d5f66;
+  --text-faint: #85878e;
+
+  /* Ink-filled controls (primary buttons, selected segments) */
+  --fill: #1b1c1f;
+  --fill-hover: #33353a;
+  --on-fill: #f7f7f5;
+
+  /* State */
+  --danger: #b8322a;
+  --danger-text: #a52a22;
+  --danger-rgb: 184, 50, 42;
+  --success: #2c8455;
+  --success-text: #23714a;
+  --success-rgb: 44, 132, 85;
+  --warning: #b7791f;
+  --warning-text: #8a5a10;
+  --warning-rgb: 183, 121, 31;
+
+  /* Channels for rgba() overlays and translucent panels */
+  --fg-rgb: 27, 28, 31;
+  --panel-rgb: 255, 255, 255;
+  --muted-rgb: 107, 109, 116;
+  --scrim-rgb: 38, 40, 46;
+  --shadow-color: rgba(18, 20, 26, 0.55);
+
+  /* Shape, depth, motion */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+  --r-xl: 12px;
+  --shadow-float: 0 1px 2px rgba(18, 20, 26, 0.08), 0 8px 24px -6px rgba(18, 20, 26, 0.18);
+  --shadow-page: 0 1px 2px rgba(18, 20, 26, 0.16), 0 12px 32px -8px rgba(18, 20, 26, 0.22);
+  --focus-ring: 0 0 0 2px var(--chrome), 0 0 0 4px var(--text-main);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur: 180ms;
+
+  /* Type scale (1.125) */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 24px;
+
+  /* Cardstock defaults (goldenrod); overridden by [data-stock] */
+  --stock: #e0ae3c;
+  --stock-rgb: 224, 174, 60;
+  --stock-soft-l: #f3e6c2;
+  --stock-soft-d: #3b321f;
+  --stock-ink-l: #5a4208;
+  --stock-ink-d: #f0cf7e;
+
+  --accent: var(--stock);
+  --accent-rgb: var(--stock-rgb);
+  --accent-soft: var(--stock-soft-l);
+  --accent-ink: var(--stock-ink-l);
+  --accent-fill: var(--fill);
+  --rail: var(--accent-soft);
+
+  /* Legacy aliases (kept so older rules resolve to the new system) */
+  --bg-app: var(--chrome);
+  --bg-rail: var(--rail);
+  --bg-drawer: var(--chrome);
+  --bg-header: var(--chrome);
+  --bg-stage: var(--desk);
+  --bg-panel: var(--raised);
+  --bg-dock: var(--raised);
+  --border: var(--line);
+  --border-subtle: var(--line);
+  --border-color: var(--line-strong);
+  --surface-raised: var(--raised);
+  --text-muted: var(--text-dim);
+  --accent-hover: var(--accent-ink);
+  --accent-active: var(--accent-ink);
+  --accent-blue: var(--accent);
+  --accent-blue-hover: var(--accent-ink);
+  --primary-accent: var(--accent);
+  --paper-bg: var(--paper);
+
   /* Strict stacking scale */
   --z-canvas: 1;
   --z-drawer: 25;
@@ -82,6 +161,63 @@
   --z-toast: 700;
   --z-hud: 900;
 }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --desk: #141518;
+  --chrome: #1e1f22;
+  --raised: #28292d;
+  --sunken: #17181b;
+  --hover: #2f3035;
+  --pressed: #38393e;
+  --line: #323338;
+  --line-strong: #45464c;
+  --text-main: #ececea;
+  --text-secondary: #b3b5bb;
+  --text-dim: #9a9ca3;
+  --text-faint: #75777e;
+  --fill: #ececea;
+  --fill-hover: #ffffff;
+  --on-fill: #1b1c1f;
+  --danger: #e5574b;
+  --danger-text: #f2877d;
+  --danger-rgb: 229, 87, 75;
+  --success: #4fb57d;
+  --success-text: #74cf9c;
+  --success-rgb: 79, 181, 125;
+  --warning: #d9a23a;
+  --warning-text: #ecc272;
+  --warning-rgb: 217, 162, 58;
+  --fg-rgb: 236, 236, 234;
+  --panel-rgb: 40, 41, 45;
+  --muted-rgb: 154, 156, 163;
+  --scrim-rgb: 0, 0, 0;
+  --shadow-color: rgba(0, 0, 0, 1);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px -6px rgba(0, 0, 0, 0.5);
+  --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px -8px rgba(0, 0, 0, 0.6);
+  --accent-soft: var(--stock-soft-d);
+  --accent-ink: var(--stock-ink-d);
+}
+
+/* Cardstock: one per open document (signature of the Course Pack system). */
+[data-stock="goldenrod"] { --stock: #e0ae3c; --stock-rgb: 224, 174, 60;  --stock-soft-l: #f3e6c2; --stock-soft-d: #3b321f; --stock-ink-l: #5a4208; --stock-ink-d: #f0cf7e; }
+[data-stock="sky"]       { --stock: #6fa4d6; --stock-rgb: 111, 164, 214; --stock-soft-l: #dde9f5; --stock-soft-d: #22303d; --stock-ink-l: #1f4a73; --stock-ink-d: #a9cbeb; }
+[data-stock="salmon"]    { --stock: #e58a72; --stock-rgb: 229, 138, 114; --stock-soft-l: #f7ddd5; --stock-soft-d: #3d2723; --stock-ink-l: #7a3324; --stock-ink-d: #f2b4a3; }
+[data-stock="mint"]      { --stock: #6dbb8f; --stock-rgb: 109, 187, 143; --stock-soft-l: #daefe2; --stock-soft-d: #213429; --stock-ink-l: #24603f; --stock-ink-d: #9fd8b7; }
+[data-stock="lilac"]     { --stock: #a893d6; --stock-rgb: 168, 147, 214; --stock-soft-l: #e8e2f5; --stock-soft-d: #2d283d; --stock-ink-l: #4c3a7e; --stock-ink-d: #c9bbea; }
+/* The accent set must be re-derived wherever a stock is (re)declared. */
+[data-stock] { --accent: var(--stock); --accent-rgb: var(--stock-rgb); --accent-soft: var(--stock-soft-l); --accent-ink: var(--stock-ink-l); }
+:root[data-theme="dark"] [data-stock], :root[data-theme="dark"][data-stock] { --accent-soft: var(--stock-soft-d); --accent-ink: var(--stock-ink-d); }
+/* Desk-neutral shell when no document is open (welcome). */
+:root[data-stock="none"] { --rail: var(--sunken); }
+
+::selection { background: rgba(var(--accent-rgb), 0.35); color: inherit; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--text-faint); }
+
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
