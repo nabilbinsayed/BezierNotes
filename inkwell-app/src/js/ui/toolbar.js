@@ -146,8 +146,6 @@ export function syncQuickColorPresets() {
     ? QUICK_COLOR_PRESETS.highlighter
     : QUICK_COLOR_PRESETS.pen;
   const activeHex = rgbToHex(state.color || [0.08, 0.09, 0.14]).toLowerCase();
-  const inkSwatch = $('dockInkSwatch');
-  if (inkSwatch) inkSwatch.style.background = activeHex;
   wrap.querySelectorAll('.quick-color-chip').forEach((node, idx) => {
     const btn = /** @type {HTMLElement} */ (node);
     const hex = palette[idx % palette.length];

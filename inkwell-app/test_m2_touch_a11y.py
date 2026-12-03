@@ -102,7 +102,7 @@ def run_tests():
             (".header-icon-btn", "#btnHeaderSave"),
             (".header-icon-btn", "#btnHeaderExport"),
             (".header-icon-btn", "#btnHeaderFind"),
-            (".header-icon-btn", "#btnHeaderSettings"),
+            (".header-icon-btn", "#btnNewDocMenu"),
             (".nav-cluster-btn", "#btnHeaderPrevPage"),
             (".nav-cluster-btn", "#btnHeaderNextPage"),
             (".nav-cluster-btn.mini", "#btnLeftPanePrev"),

@@ -23,6 +23,9 @@ colors:
   text-secondary-dark: "#b3b5bb"
   text-dim-dark: "#9a9ca3"
   paper: "#ffffff"
+  selected-light: "#e2e2dc"
+  selected-dark: "#36373c"
+  selection: "#2b5fc9"
   stock-goldenrod: "#e0ae3c"
   stock-goldenrod-soft-light: "#f3e6c2"
   stock-goldenrod-soft-dark: "#3b321f"
@@ -96,8 +99,8 @@ components:
     rounded: "{rounded.md}"
     size: "44px"
   tool-button-active:
-    backgroundColor: "{colors.stock-goldenrod-soft-light}"
-    textColor: "{colors.stock-goldenrod-ink-light}"
+    backgroundColor: "{colors.selected-light}"
+    textColor: "{colors.text-light}"
     rounded: "{rounded.md}"
     size: "44px"
   doc-tab-active:
@@ -121,14 +124,20 @@ Source of truth: `inkwell-app/src/css/01-tokens-base.css` (CSS custom properties
 
 Course Pack takes its look from the photocopied, spiral-bound lecture packs students carry: plain pages inside matte coloured cardstock covers. The page and the ink are the hero. The application chrome is flat and neutral, separated by 1px hairline seams. Only the PDF page casts a real shadow. Floating controls (dock, popovers, menus, dialogs) get one soft, offset shadow and nothing more.
 
-The signature move is the **cardstock**. Every open document gets a cover colour (goldenrod, sky, salmon, mint, lilac), derived from its file path so a file keeps its colour across sessions. When open tabs would collide, the next free colour is used. The active document's stock is written to `<html data-stock>` and tints the rail, the active tool, the current thumbnail, toggles, list selection and the on-page lasso selection. Recent files on the welcome screen carry the same swatch, so you recognise a pack before you open it.
+The signature move is the **cardstock**. Every open document gets a cover colour (goldenrod, sky, salmon, mint, lilac), derived from its file path so a file keeps its colour across sessions. When open tabs would collide, the next free colour is used. Cardstock does exactly one job: it **identifies a document**, wherever a document is named. It appears on the tab swatch, the recent-files swatch, each split pane's floating bar, and the 2px line over the active split pane. It never marks UI state, so with two documents on screen the chrome can't disagree with itself. All interaction states (active tool, selected row, toggles) are neutral ink.
 
 The app ships light and dark themes. The default follows the OS; users can force either in Preferences → Engine & View → Theme. `js/theme-boot.js` resolves the theme before first paint.
 
 ## Colors
 
 ### Primary
-The active cardstock (`--accent`, `--accent-soft`, `--accent-ink`). Base is for fills and rings, soft is for active backgrounds, ink is for text and icons on soft or on chrome. Each stock has light and dark soft/ink steps; base is shared.
+Ink. `--fill`/`--on-fill` for primary buttons and "on" toggles; `--selected` (#e2e2dc light / #36373c dark) for the active tool, selected rows and the current item. The legacy `--accent*` names alias these neutral values.
+
+### Identity
+Cardstock (`--stock`, set by `[data-stock]`): five swatch colours that name documents and nothing else.
+
+### Selection
+`--selection-ink` #2b5fc9 is one fixed colour for on-page selection, text selection and link hover. It always sits on white paper.
 
 ### Neutral
 Desk (stage behind the page), chrome (header, drawers), raised (dock, popovers, dialogs), sunken (inputs, page navigator), hover/pressed, two hairline weights and three text steps. Paper is always white.
@@ -137,7 +146,7 @@ Desk (stage behind the page), chrome (header, drawers), raised (dock, popovers, 
 Danger, success and warning carry meaning only: save state, destructive actions, alerts. They are never used for decoration.
 
 ### Named Rules
-- **The Cardstock Rule.** Colour identifies a document, never a tool. Tool icons are monochrome; the current tool is marked by the active document's soft fill.
+- **The Cardstock Rule.** Cardstock names a document and never marks state. If a colour isn't a document swatch, an ink colour, a state (danger, success, warning) or the on-page selection, it doesn't belong in the UI.
 - **The Ink Rule.** Primary buttons are solid ink (near-black in light, near-white in dark), never the cardstock colour.
 - **The Paper Rule.** Anything the user writes on (page, signature pad, stamp previews, text-note editors) stays white in both themes.
 
@@ -153,7 +162,7 @@ Title 24/600 for empty states and dialogs; heading 15/600 for drawer and modal t
 
 ## Layout
 
-The 56px rail on the left is tinted with the active stock's soft colour. Next to it, a 48px header holds the tabs, a "+" new-document menu, the centred page navigator, undo/redo, save/export/search, the save state and the window controls. The stage fills the rest. The tool dock floats bottom-centre and the zoom cluster bottom-right. When a drawer narrows the stage below 1120px, the zoom cluster and the scroll-to-top button lift above the dock (container query on `.stage`). Lower-priority header controls fold away at 1180px and 1000px so the window controls never clip.
+The 56px rail on the left is neutral chrome. The 48px header gives most of its width to the tabs, which are followed by a "+" new-document menu. Next come the page navigator (hidden in split view), undo/redo, search/export, a combined save button that shows "Saved"/"Unsaved", and the window controls. View controls (zoom, fit, page layout, split, fullscreen) live in the zoom cluster. Ink controls (tools, quick colours, palette) live in the dock. In split view, each pane gets a floating bar at its top-left (document swatch and name, page ‹ n ›, zoom − % + and Fit) that follows the divider through `--split-x`. The stage fills the rest. The tool dock floats bottom-centre and the zoom cluster bottom-right. When a drawer narrows the stage below 1120px, the zoom cluster and the scroll-to-top button lift above the dock (container query on `.stage`). Lower-priority header controls fold away at 1180px and 1000px so the window controls never clip.
 
 ## Elevation & Depth
 
@@ -172,7 +181,7 @@ Radii are 4 (swatches, chips), 6 (buttons, tabs, inputs, tool buttons), 10 (dock
 Primary is ink-filled; secondary is raised with a strong hairline. Destructive actions use `.btn-danger` (filled) or `.btn-danger-quiet` (outlined), set apart from their neighbours. Hover changes colour only, never position.
 
 ### Tool buttons (rail, dock, header)
-These are 44px hit targets (header icons are 32px visual with a 44px hit area), transparent at rest, with hover and pressed fills. In the dock the active state is the stock soft fill with stock ink. In the rail it is a raised chip with stock ink. The dock's last button shows the current ink as a swatch.
+These are 44px hit targets (header icons are 32px visual with a 44px hit area), transparent at rest, with hover and pressed fills. In the dock the active state is the neutral `--selected` fill. In the rail it is a raised chip. Quick ink colours sit in the dock just before the palette button.
 
 ### Tabs
 Each tab has a cardstock swatch (9×12px) before its title. The active tab is raised with a hairline. The close and split controls stay quiet until hover.
@@ -193,5 +202,6 @@ The page navigator is a sunken segment showing "12 / 48". The flippers at the st
 ### Don't:
 - Don't use emoji or Unicode glyphs as icons.
 - Don't add glassmorphism, gradients, hover lifts or glows.
-- Don't colour tool icons by tool; colour belongs to the document.
+- Don't colour tool icons by tool, and don't tint chrome with a document's colour; cardstock only names documents.
+- Don't put view or ink controls in the header; the header is for documents and file actions.
 - Don't let a theme surface replace paper where the user writes.

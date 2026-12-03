@@ -127,12 +127,12 @@
   pointer-events: none;
   z-index: 14;
   opacity: 0;
-  background: var(--accent, var(--accent-fill));
-  transition: opacity 0.15s ease;
+  background: var(--stock, var(--line-strong));
+  transition: opacity var(--dur) var(--ease-out);
 }
 
 .pane-highlight.pane-active {
-  opacity: 0.6;
+  opacity: 1;
 }
 
 /* Multi-Document Tab Strip */
@@ -292,66 +292,34 @@
 
 /* Split mode dual-pane page cluster */
 .split-page-nav-cluster {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  position: absolute; inset: 0 0 auto 0; height: 0; z-index: 22; pointer-events: none;
 }
 
 .pane-nav-subcluster {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  background: var(--sunken);
-  border: 1px solid rgba(var(--fg-rgb), 0.1);
-  border-radius: var(--r-lg);
-  padding: 2px 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
+  position: absolute; top: 12px; display: flex; align-items: center; gap: 2px; max-width: calc(50% - 24px);
+  height: 36px; padding: 0 4px 0 10px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float); pointer-events: auto; cursor: default; opacity: 0.72;
+  transition: opacity var(--dur) var(--ease-out);
 }
 
-.pane-nav-subcluster:first-child .pane-nav-tag {
-  color: var(--success-text);
-}
 
-.pane-nav-subcluster:last-child .pane-nav-tag {
-  color: var(--accent-ink);
-}
 
 .pane-nav-subcluster.active {
-  border-color: rgba(var(--fg-rgb), 0.4);
-  background: rgba(var(--fg-rgb), 0.08);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--shadow-color) 35%, transparent);
+  opacity: 1;
 }
 
-.pane-nav-subcluster:first-child.active {
-  border-color: rgba(var(--accent-rgb), 0.65);
-}
 
-.pane-nav-subcluster:last-child.active {
-  border-color: rgba(var(--accent-rgb), 0.65);
-}
 
 .pane-nav-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent-ink);
-  margin-right: 2px;
+  font-size: 12px; font-weight: 600; color: var(--text-main); margin: 0 4px 0 0; flex: 0 1 auto; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 
 .pane-page-num {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-main);
-  padding: 0 4px;
+  font-size: 12px; font-weight: 600; color: var(--text-main); padding: 0 2px; min-width: 18px; text-align: center; font-variant-numeric: tabular-nums;
 }
 
 .nav-cluster-btn.mini {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  font-size: 14px;
-  border-radius: var(--r-md);
+  width: 26px; height: 26px; min-width: 26px; min-height: 26px; font-size: 12px; font-weight: 600; border-radius: var(--r-sm);
 }
 
 @media (pointer: coarse) {
@@ -619,10 +587,34 @@
 
 /* Lower-priority header controls fold away on narrow windows instead of
  * pushing the window controls off-screen. */
-@media (max-width: 1180px) {
-  #quickColorPresets, #btnHeaderLayout { display: none; }
+@media (max-width: 900px) {
+  #btnNavBack, #btnNavForward { display: none; }
 }
-@media (max-width: 1000px) {
-  #btnNavBack, #btnNavForward, #btnHeaderExport, #btnHeaderSettings { display: none; }
-  .doc-status-badge #docStatusText { display: none; }
+
+/* Split view: each pane carries its own floating bar, anchored to the divider
+ * position (--split-x, set from the viewport's split ratio). */
+.pane-nav-subcluster[data-pane="left"] { left: 12px; max-width: calc(var(--split-x, 50%) - 24px); }
+.pane-nav-subcluster[data-pane="right"] { left: calc(var(--split-x, 50%) + 12px); max-width: calc(100% - var(--split-x, 50%) - 24px); }
+.pane-nav-subcluster:hover, .pane-nav-subcluster:focus-within { opacity: 1; }
+.pane-stock {
+  width: 9px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--stock);
+  box-shadow: inset 0 0 0 1px rgba(var(--scrim-rgb), 0.12);
+  flex-shrink: 0;
+  margin-right: 6px;
 }
+.pane-nav-subcluster:not([data-stock]) .pane-stock { display: none; }
+.pane-sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex-shrink: 0; }
+.pane-zoom { font-size: 12px; font-weight: 500; color: var(--text-secondary); min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+.pane-fit { width: auto !important; padding: 0 6px; color: var(--text-secondary); }
+
+/* The main page navigator drives a single view; split panes have their own. */
+body.split-mode #pageNavCluster { display: none; }
+
+.header-divider { width: 1px; height: 18px; background: var(--line); margin: 0 6px; flex-shrink: 0; }
+
+/* Save button doubles as the save-state readout ("Saved" / "Unsaved"). */
+.header-icon-btn.save-state-btn { width: auto; padding: 0 10px; }
+.save-state-btn .doc-status-badge { padding: 0; height: auto; pointer-events: none; }

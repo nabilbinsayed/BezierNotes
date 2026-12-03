@@ -279,9 +279,6 @@ export function redrawTiles() {
     if (!isCurrentEpoch()) return;
   }
 
-  if (!state.presentationMode) {
-    overlays.drawZoomIndicator(_tctx, _viewport, state.dpr, visiblePanes(), paneBounds);
-  }
   tiles.evictTileCache();
 
   if (missing.length) {

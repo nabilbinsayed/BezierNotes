@@ -803,7 +803,7 @@
 }
 
 .settings-shortcuts-table-wrap {
-  background: rgba(var(--scrim-rgb), 0.25);
+  background: var(--sunken);
   border: 1px solid rgba(var(--fg-rgb), 0.06);
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -930,13 +930,6 @@
   .header-left,
   .header-right {
     gap: 6px;
-  }
-  .pane-nav-subcluster {
-    padding: 2px 4px;
-    gap: 2px;
-  }
-  .pane-nav-tag {
-    display: none;
   }
 }
 

@@ -28,7 +28,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: rgba(var(--scrim-rgb), 0.12);
+  background: var(--sunken);
 }
 
 .annotation-search-wrap {
@@ -230,7 +230,7 @@
   gap: 2px;
   padding: 9px 14px 11px;
   border-top: 1px solid var(--border-subtle);
-  background: rgba(var(--scrim-rgb), 0.14);
+  background: var(--sunken);
 }
 .annotation-count-label {
   font-size: 11px;
@@ -282,7 +282,7 @@
   gap: 4px;
   padding: 4px;
   border-radius: var(--r-lg);
-  background: rgba(var(--scrim-rgb), 0.28);
+  background: var(--sunken);
   border: 1px solid var(--border-subtle);
 }
 .sig-tab {

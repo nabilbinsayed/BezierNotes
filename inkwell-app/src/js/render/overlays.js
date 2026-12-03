@@ -416,27 +416,6 @@ export function drawLaserPointer(ctx, state, viewport, dpr, pane = 'left') {
   ctx.restore();
 }
 
-export function drawZoomIndicator(ctx, viewport, dpr, panes, paneBoundsFn) {
-  // Single view already shows zoom in the zoom control; only split panes,
-  // which zoom independently, need a per-pane label.
-  if (!ctx || !viewport || !viewport.splitMode) return;
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.scale(dpr, dpr);
-  ctx.font = '11px system-ui, -apple-system, sans-serif';
-  ctx.textBaseline = 'bottom';
-
-  for (const pane of panes) {
-    const bounds = typeof paneBoundsFn === 'function' ? paneBoundsFn(pane) : { x: 0, y: 0, width: 800, height: 600 };
-    const z = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
-    const pct = Math.round(z * 100) + '%';
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(128, 130, 136, 0.9)';
-    ctx.fillText(pct, bounds.x + bounds.width - 12, bounds.y + bounds.height - 8);
-  }
-  ctx.restore();
-}
-
 export function drawPersistentTextSelectionHighlights(ctx, state, viewport, dpr, panes, clipPaneFn) {
   if (!ctx || !state || !state.textSelection || !state.textSelection.rects || !state.textSelection.rects.length || !viewport) return;
   const sel = state.textSelection;
@@ -456,8 +435,8 @@ export function drawPersistentTextSelectionHighlights(ctx, state, viewport, dpr,
       const w = sx1 - sx0;
       const h = sy1 - sy0;
 
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.32)';
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+      ctx.fillStyle = selectionFill(0.28);
+      ctx.strokeStyle = selectionFill(0.7);
       ctx.lineWidth = 1;
       ctx.beginPath();
       if (typeof ctx.roundRect === 'function') {
@@ -549,8 +528,8 @@ export function drawHoveredLinkOverlay(ctx, state, viewport, dpr, pane = 'left',
   if (typeof clipPaneFn === 'function') clipPaneFn(ctx, pane);
   const [sx0, sy0] = viewport.worldToScreen(pl.x + link.rect[0], pl.y + link.rect[1], pane);
   const [sx1, sy1] = viewport.worldToScreen(pl.x + link.rect[2], pl.y + link.rect[3], pane);
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+  ctx.fillStyle = selectionFill(0.1);
+  ctx.strokeStyle = selectionFill(0.65);
   ctx.lineWidth = 1.25;
   ctx.beginPath();
   if (typeof ctx.roundRect === 'function') {

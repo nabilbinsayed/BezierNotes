@@ -48,7 +48,7 @@
 :root {
   /* ---- Course Pack design tokens ----------------------------------------
    * Light is the base; [data-theme="dark"] overrides. The active document's
-   * cardstock ([data-stock] on <html>, set per tab) feeds the --accent-* set.
+   * Cardstock ([data-stock]) colours a document's swatch and nothing else.
    * --------------------------------------------------------------------- */
   color-scheme: light;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Adwaita Sans', sans-serif;
@@ -122,12 +122,20 @@
   --stock-ink-l: #5a4208;
   --stock-ink-d: #f0cf7e;
 
-  --accent: var(--stock);
-  --accent-rgb: var(--stock-rgb);
-  --accent-soft: var(--stock-soft-l);
-  --accent-ink: var(--stock-ink-l);
+  /* Interaction states are neutral ink. Cardstock (--stock*) only ever
+   * identifies a document (tab, recent file, split-pane chip); it never marks
+   * UI state, so two open documents can never make the chrome disagree. */
+  --selected: #e2e2dc;      /* active tool, selected row, current item */
+  --accent: var(--fill);
+  --accent-rgb: var(--fg-rgb);
+  --accent-soft: var(--selected);
+  --accent-ink: var(--text-main);
   --accent-fill: var(--fill);
-  --rail: var(--accent-soft);
+  --rail: var(--chrome);
+  /* On-page selection (lasso, text, search hits) sits on white paper in both
+   * themes, so it is one fixed colour. */
+  --selection-ink: #2b5fc9;
+  --selection-rgb: 43, 95, 201;
 
   /* Legacy aliases (kept so older rules resolve to the new system) */
   --bg-app: var(--chrome);
@@ -195,8 +203,7 @@
   --shadow-color: rgba(0, 0, 0, 1);
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px -6px rgba(0, 0, 0, 0.5);
   --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px -8px rgba(0, 0, 0, 0.6);
-  --accent-soft: var(--stock-soft-d);
-  --accent-ink: var(--stock-ink-d);
+  --selected: #36373c;
 }
 
 /* Cardstock: one per open document (signature of the Course Pack system). */
@@ -205,13 +212,9 @@
 [data-stock="salmon"]    { --stock: #e58a72; --stock-rgb: 229, 138, 114; --stock-soft-l: #f7ddd5; --stock-soft-d: #3d2723; --stock-ink-l: #7a3324; --stock-ink-d: #f2b4a3; }
 [data-stock="mint"]      { --stock: #6dbb8f; --stock-rgb: 109, 187, 143; --stock-soft-l: #daefe2; --stock-soft-d: #213429; --stock-ink-l: #24603f; --stock-ink-d: #9fd8b7; }
 [data-stock="lilac"]     { --stock: #a893d6; --stock-rgb: 168, 147, 214; --stock-soft-l: #e8e2f5; --stock-soft-d: #2d283d; --stock-ink-l: #4c3a7e; --stock-ink-d: #c9bbea; }
-/* The accent set must be re-derived wherever a stock is (re)declared. */
-[data-stock] { --accent: var(--stock); --accent-rgb: var(--stock-rgb); --accent-soft: var(--stock-soft-l); --accent-ink: var(--stock-ink-l); }
-:root[data-theme="dark"] [data-stock], :root[data-theme="dark"][data-stock] { --accent-soft: var(--stock-soft-d); --accent-ink: var(--stock-ink-d); }
-/* Desk-neutral shell when no document is open (welcome). */
-:root[data-stock="none"] { --rail: var(--sunken); }
 
-::selection { background: rgba(var(--accent-rgb), 0.35); color: inherit; }
+
+::selection { background: rgba(var(--selection-rgb), 0.28); color: inherit; }
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }

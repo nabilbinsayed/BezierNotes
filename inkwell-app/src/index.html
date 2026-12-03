@@ -258,11 +258,11 @@
             <span class="stat-label">Format</span>
             <span id="docStatDimensions" class="stat-value">A4 Portrait</span>
           </div>
-          <div class="stat-card">
+          <div class="doc-stat-item">
             <span class="stat-label">Shapes & Notes</span>
             <span id="docStatNotesShapes" class="stat-value">0</span>
           </div>
-          <div class="stat-card">
+          <div class="doc-stat-item">
             <span class="stat-label">File Size</span>
             <span id="docStatFileSize" class="stat-value">—</span>
           </div>
@@ -411,61 +411,30 @@
           </button>
         </div>
 
-        <!-- Split mode dual-pane page cluster -->
-        <div id="splitPageNavCluster" class="split-page-nav-cluster hidden">
-          <div class="pane-nav-subcluster">
-            <span class="pane-nav-tag">Left</span>
-            <button id="btnLeftPanePrev" class="nav-cluster-btn mini" title="Previous page (left pane)">‹</button>
-            <span id="leftPanePageNum" class="pane-page-num">1</span>
-            <button id="btnLeftPaneNext" class="nav-cluster-btn mini" title="Next page (left pane)">›</button>
-            <button id="btnLeftZoomOut" class="nav-cluster-btn mini" title="Zoom out (left pane)" aria-label="Zoom out left pane">−</button>
-            <button id="btnLeftZoomIn" class="nav-cluster-btn mini" title="Zoom in (left pane)" aria-label="Zoom in left pane">+</button>
-            <button id="btnLeftZoomFit" class="nav-cluster-btn mini" title="Fit page (left pane)" aria-label="Fit left pane">Fit</button>
-          </div>
-          <div class="pane-nav-subcluster">
-            <span class="pane-nav-tag">Right</span>
-            <button id="btnRightPanePrev" class="nav-cluster-btn mini" title="Previous page (right pane)">‹</button>
-            <span id="rightPanePageNum" class="pane-page-num">2</span>
-            <button id="btnRightPaneNext" class="nav-cluster-btn mini" title="Next page (right pane)">›</button>
-            <button id="btnRightZoomOut" class="nav-cluster-btn mini" title="Zoom out (right pane)" aria-label="Zoom out right pane">−</button>
-            <button id="btnRightZoomIn" class="nav-cluster-btn mini" title="Zoom in (right pane)" aria-label="Zoom in right pane">+</button>
-            <button id="btnRightZoomFit" class="nav-cluster-btn mini" title="Fit page (right pane)" aria-label="Fit right pane">Fit</button>
-          </div>
-        </div>
       </div>
 
       <!-- Right Action Tools -->
       <div class="header-right" data-tauri-drag-region>
-        <div id="quickColorPresets" class="quick-color-presets" role="group" aria-label="Quick Ink Colors">
-          <button type="button" class="quick-color-chip active" data-slot="0" title="Quick Color 1" aria-label="Quick Color 1"><span class="quick-color-dot"></span></button>
-          <button type="button" class="quick-color-chip" data-slot="1" title="Quick Color 2" aria-label="Quick Color 2"><span class="quick-color-dot"></span></button>
-          <button type="button" class="quick-color-chip" data-slot="2" title="Quick Color 3" aria-label="Quick Color 3"><span class="quick-color-dot"></span></button>
-        </div>
         <button id="btnHeaderUndo" class="header-icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
         </button>
         <button id="btnHeaderRedo" class="header-icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
         </button>
-        <button id="btnHeaderSave" class="header-icon-btn" title="Save Document (Ctrl+S)" aria-label="Save PDF">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        <span class="header-divider" aria-hidden="true"></span>
+        <button id="btnHeaderFind" class="header-icon-btn" title="Search Text in Document (Ctrl+F)" aria-label="Search text">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </button>
         <button id="btnHeaderExport" class="header-icon-btn" title="Export & Share PDF" aria-label="Export PDF">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
         </button>
-        <button id="btnHeaderLayout" class="header-icon-btn" data-layout-mode="continuous" title="Page Layout: Continuous Scroll (Click to cycle)" aria-label="Cycle page layout mode">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/></svg>
+        <span class="header-divider" aria-hidden="true"></span>
+        <button id="btnHeaderSave" class="header-icon-btn save-state-btn" title="Save (Ctrl+S)" aria-label="Save PDF">
+          <span id="docStatusBadge" class="doc-status-badge">
+            <span class="status-indicator-dot"></span>
+            <span id="docStatusText">Saved</span>
+          </span>
         </button>
-        <button id="btnHeaderFind" class="header-icon-btn" title="Search Text in Document (Ctrl+F)" aria-label="Search text">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        </button>
-        <button id="btnHeaderSettings" class="header-icon-btn" title="Preferences (Ctrl+,)" aria-label="Preferences">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
-        <div id="docStatusBadge" class="doc-status-badge" title="Ink is journalled and saved into the PDF">
-          <span class="status-indicator-dot"></span>
-          <span id="docStatusText">Saved</span>
-        </div>
 
         <!-- Sleek Frameless Window Controls -->
         <div id="windowControls" class="window-controls" aria-label="Window Controls">
@@ -712,6 +681,9 @@
         <button id="btnZoomFit" class="zoom-dock-btn" title="Fit Page (Ctrl 0)" aria-label="Fit page">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
         </button>
+        <button id="btnHeaderLayout" class="zoom-dock-btn" data-layout-mode="continuous" title="Page Layout: Continuous Scroll (Click to cycle)" aria-label="Cycle page layout mode">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/></svg>
+        </button>
         <button id="btnZoomSplit" class="zoom-dock-btn" title="Toggle Split View (Dual Pane)" aria-label="Toggle split view">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
         </button>
@@ -860,6 +832,35 @@
       <div id="splitDivider" class="split-divider hidden" role="separator" aria-orientation="vertical" aria-label="Resize split panes" tabindex="0"></div>
       <div id="paneHighlightLeft" class="pane-highlight hidden"></div>
       <div id="paneHighlightRight" class="pane-highlight hidden"></div>
+      <!-- Per-pane controls float over each split pane (positioned from --split-x) -->
+      <div id="splitPageNavCluster" class="split-page-nav-cluster hidden">
+        <div class="pane-nav-subcluster" data-pane="left">
+          <span class="pane-stock" aria-hidden="true"></span>
+          <span class="pane-nav-tag" id="leftPaneDocTitle">Left</span>
+          <span class="pane-sep" aria-hidden="true"></span>
+          <button id="btnLeftPanePrev" class="nav-cluster-btn mini" title="Previous page (left pane)" aria-label="Previous page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+          <span id="leftPanePageNum" class="pane-page-num">1</span>
+          <button id="btnLeftPaneNext" class="nav-cluster-btn mini" title="Next page (left pane)" aria-label="Next page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <span class="pane-sep" aria-hidden="true"></span>
+          <button id="btnLeftZoomOut" class="nav-cluster-btn mini" title="Zoom out (left pane)" aria-label="Zoom out left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <span id="leftPaneZoom" class="pane-zoom">100%</span>
+          <button id="btnLeftZoomIn" class="nav-cluster-btn mini" title="Zoom in (left pane)" aria-label="Zoom in left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="btnLeftZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (left pane)" aria-label="Fit left pane">Fit</button>
+        </div>
+        <div class="pane-nav-subcluster" data-pane="right">
+          <span class="pane-stock" aria-hidden="true"></span>
+          <span class="pane-nav-tag" id="rightPaneDocTitle">Right</span>
+          <span class="pane-sep" aria-hidden="true"></span>
+          <button id="btnRightPanePrev" class="nav-cluster-btn mini" title="Previous page (right pane)" aria-label="Previous page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+          <span id="rightPanePageNum" class="pane-page-num">2</span>
+          <button id="btnRightPaneNext" class="nav-cluster-btn mini" title="Next page (right pane)" aria-label="Next page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <span class="pane-sep" aria-hidden="true"></span>
+          <button id="btnRightZoomOut" class="nav-cluster-btn mini" title="Zoom out (right pane)" aria-label="Zoom out right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <span id="rightPaneZoom" class="pane-zoom">100%</span>
+          <button id="btnRightZoomIn" class="nav-cluster-btn mini" title="Zoom in (right pane)" aria-label="Zoom in right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="btnRightZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (right pane)" aria-label="Fit right pane">Fit</button>
+        </div>
+      </div>
 
       <!-- 4. Bottom Floating Inking & Annotation Dock -->
       <div id="floatingDock" class="floating-dock" aria-label="Annotation Dock">
@@ -917,8 +918,13 @@
 
         <div class="dock-divider"></div>
 
+        <div id="quickColorPresets" class="quick-color-presets dock-quick-colors" role="group" aria-label="Quick Ink Colors">
+          <button type="button" class="quick-color-chip active" data-slot="0" title="Quick Color 1" aria-label="Quick Color 1"><span class="quick-color-dot"></span></button>
+          <button type="button" class="quick-color-chip" data-slot="1" title="Quick Color 2" aria-label="Quick Color 2"><span class="quick-color-dot"></span></button>
+          <button type="button" class="quick-color-chip" data-slot="2" title="Quick Color 3" aria-label="Quick Color 3"><span class="quick-color-dot"></span></button>
+        </div>
         <button id="btnDockAddPreset" class="dock-btn" title="Ink Color & Width Palette (C)" aria-label="Ink properties palette">
-          <span id="dockInkSwatch" class="dock-ink-swatch" aria-hidden="true"></span>
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r="1.2"/><circle cx="17.5" cy="10.5" r="1.2"/><circle cx="8.5" cy="7.5" r="1.2"/><circle cx="6.5" cy="12.5" r="1.2"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.96 6.01 17.46 2 12 2z"/></svg>
           <span class="dock-shortcut">C</span>
         </button>
       </div>

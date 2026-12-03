@@ -238,6 +238,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       el.textContent = Math.round(payload.zoom * 100) + '%';
     }
     toolbar.updateZoomMenuActive();
+    if (_viewport && _viewport.splitMode) updatePaneHighlights();
   });
   on('selectionChanged', () => {
     updateTextSelectionPopover();

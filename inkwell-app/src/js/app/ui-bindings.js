@@ -3,6 +3,7 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
+import { stockForTab } from '../ui/cardstock.js';
 import * as theme from '../ui/theme.js';
 import { state, $, $input, $select, $canvas, on, emit, emitZoomChanged } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
@@ -46,10 +47,38 @@ import { cycleReadingMode, setReadingMode } from '../ui/reading-mode.js';
 import { exportKeymapJson, importKeymapFromText, renderShortcutsEditor } from '../ui/shortcuts-editor.js';
 import { setAutosaveEnabled } from './autosave.js';
 
+/** Label each split pane's floating bar with its document, page and zoom. */
+function syncPaneBars(vp, ratio) {
+  const stage = $('stage');
+  if (stage) stage.style.setProperty('--split-x', `${(ratio * 100).toFixed(2)}%`);
+  const tabs = sessions.listTabs();
+  for (const pane of /** @type {const} */ (['left', 'right'])) {
+    const bar = /** @type {HTMLElement | null} */ (document.querySelector(`.pane-nav-subcluster[data-pane="${pane}"]`));
+    const hl = $(pane === 'left' ? 'paneHighlightLeft' : 'paneHighlightRight');
+    const tab = sessions.getTabForPane(pane);
+    const stock = tab ? stockForTab(tab, tabs) : null;
+    const title = tab ? (tab.title || (tab.path ? tab.path.split(/[\\/]/).pop() : '')) : '';
+    for (const el of [bar, hl]) {
+      if (!el) continue;
+      if (stock) el.setAttribute('data-stock', stock);
+      else el.removeAttribute('data-stock');
+    }
+    const titleEl = $(`${pane}PaneDocTitle`);
+    if (titleEl) {
+      titleEl.textContent = title || (pane === 'left' ? 'Left' : 'Right');
+      titleEl.title = (tab && tab.path) || title;
+    }
+    const zoomEl = $(`${pane}PaneZoom`);
+    const z = pane === 'right' ? vp.rightZoom : vp.zoom;
+    if (zoomEl && typeof z === 'number' && isFinite(z)) zoomEl.textContent = `${Math.round(z * 100)}%`;
+  }
+}
+
 export function updatePaneHighlights() {
   const hlLeft = $('paneHighlightLeft');
   const hlRight = $('paneHighlightRight');
   if (!hlLeft || !hlRight) return;
+  document.body.classList.toggle('split-mode', !!(getViewport() && getViewport().splitMode));
   if (!getViewport() || !getViewport().splitMode) {
     hlLeft.classList.add('hidden');
     hlRight.classList.add('hidden');
@@ -64,6 +93,7 @@ export function updatePaneHighlights() {
   hlLeft.style.width = `${(ratio * 100).toFixed(2)}%`;
   hlRight.style.left = `${(ratio * 100).toFixed(2)}%`;
   hlRight.style.width = `${((1 - ratio) * 100).toFixed(2)}%`;
+  syncPaneBars(getViewport(), ratio);
 
   const active = state.drawingPane || 'left';
   hlLeft.classList.toggle('pane-active', active === 'left');
@@ -493,7 +523,7 @@ export function bindAllUIEvents() {
         ctx.lineTo(w - 4, 4);
         ctx.stroke();
 
-        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--text-main').trim() || '#1b1c1f';
         ctx.lineWidth = 2;
         ctx.beginPath();
         const steps = 24;
