@@ -49,8 +49,10 @@ import { setAutosaveEnabled } from './autosave.js';
 
 /** Label each split pane's floating bar with its document, page and zoom. */
 function syncPaneBars(vp, ratio) {
+  const pct = (ratio * 100).toFixed(2);
+  const remPct = ((1 - ratio) * 100).toFixed(2);
   const stage = $('stage');
-  if (stage) stage.style.setProperty('--split-x', `${(ratio * 100).toFixed(2)}%`);
+  if (stage) stage.style.setProperty('--split-x', `${pct}%`);
   const tabs = sessions.listTabs();
   for (const pane of /** @type {const} */ (['left', 'right'])) {
     const bar = /** @type {HTMLElement | null} */ (document.querySelector(`.pane-nav-subcluster[data-pane="${pane}"]`));
@@ -58,6 +60,18 @@ function syncPaneBars(vp, ratio) {
     const tab = sessions.getTabForPane(pane);
     const stock = tab ? stockForTab(tab, tabs) : null;
     const title = tab ? (tab.title || (tab.path ? tab.path.split(/[\\/]/).pop() : '')) : '';
+    if (bar) {
+      // Set left/max-width directly on the bar in addition to --split-x:
+      // WebKitGTK can defer invalidating descendant `calc(var(--split-x) ...)`
+      // during fast pointer drags, leaving the right bar visually stranded.
+      if (pane === 'left') {
+        bar.style.left = '12px';
+        bar.style.maxWidth = `calc(${pct}% - 24px)`;
+      } else {
+        bar.style.left = `calc(${pct}% + 12px)`;
+        bar.style.maxWidth = `calc(${remPct}% - 24px)`;
+      }
+    }
     for (const el of [bar, hl]) {
       if (!el) continue;
       if (stock) el.setAttribute('data-stock', stock);
@@ -89,9 +103,15 @@ export function updatePaneHighlights() {
   hlLeft.classList.remove('hidden');
   hlRight.classList.remove('hidden');
   const ratio = getViewport().splitRatio || 0.5;
+  const pct = (ratio * 100).toFixed(2);
+  const divider = $('splitDivider');
+  if (divider) {
+    divider.style.left = `${pct}%`;
+    divider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+  }
   hlLeft.style.left = '0%';
-  hlLeft.style.width = `${(ratio * 100).toFixed(2)}%`;
-  hlRight.style.left = `${(ratio * 100).toFixed(2)}%`;
+  hlLeft.style.width = `${pct}%`;
+  hlRight.style.left = `${pct}%`;
   hlRight.style.width = `${((1 - ratio) * 100).toFixed(2)}%`;
   syncPaneBars(getViewport(), ratio);
 
@@ -317,44 +337,113 @@ export function bindAllUIEvents() {
 
   window.updatePaneHighlights = updatePaneHighlights;
 
-  // Split Divider Dragging and Double-Click Reset
+  // Split Divider Dragging, Keyboard Resize, and Double-Click Reset
   const splitDivider = $('splitDivider');
   if (splitDivider) {
     let isDraggingDivider = false;
-    splitDivider.addEventListener('pointerdown', e => {
-      e.preventDefault();
-      isDraggingDivider = true;
-      try { splitDivider.setPointerCapture(e.pointerId); } catch (_) {}
-    });
-    splitDivider.addEventListener('pointermove', e => {
+    /** @type {number | null} */
+    let activePointerId = null;
+    /** @type {{ left: number, right: number } | null} */
+    let dragAnchors = null;
+    /** @type {{ left: number, width: number } | null} */
+    let dragStageRect = null;
+
+    const applySplitRatio = (rawRatio, anchors = null) => {
+      const vp = getViewport();
+      if (!vp) return;
+      const ratio = typeof vp.setSplitRatio === 'function'
+        ? vp.setSplitRatio(rawRatio, anchors)
+        : (vp.splitRatio = Math.max(0.2, Math.min(0.8, rawRatio)));
+      splitDivider.style.left = `${(ratio * 100).toFixed(2)}%`;
+      splitDivider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+      updatePaneHighlights();
+      forms.positionFormOverlays();
+      compositor.scheduleFrame({ tiles: true, dry: true });
+    };
+
+    const onDividerMove = e => {
       if (!isDraggingDivider || !getViewport()) return;
-      const stageRect = compositor.getStageRect() || { left: 0, width: window.innerWidth };
+      if (activePointerId !== null && typeof e.pointerId === 'number' && e.pointerId !== activePointerId) return;
+      e.preventDefault();
+      const stageRect = dragStageRect || compositor.getStageRect() || { left: 0, width: window.innerWidth };
       const relX = e.clientX - stageRect.left;
       const totalW = stageRect.width || 800;
-      const ratio = Math.max(0.2, Math.min(0.8, relX / totalW));
-      getViewport().splitRatio = ratio;
-      splitDivider.style.left = `${(ratio * 100).toFixed(2)}%`;
-      updatePaneHighlights();
-      forms.positionFormOverlays();
-      compositor.scheduleRedrawTiles();
-      compositor.redrawAll();
-    });
+      applySplitRatio(relX / totalW, dragAnchors);
+    };
+
     const stopDividerDrag = e => {
-      if (isDraggingDivider) {
-        isDraggingDivider = false;
-        try { splitDivider.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (!isDraggingDivider) return;
+      if (e && activePointerId !== null && typeof e.pointerId === 'number' && e.pointerId !== activePointerId) return;
+      isDraggingDivider = false;
+      const pid = activePointerId;
+      activePointerId = null;
+      dragAnchors = null;
+      dragStageRect = null;
+      splitDivider.classList.remove('dragging');
+      document.body.classList.remove('split-resizing');
+      window.removeEventListener('pointermove', onDividerMove, true);
+      window.removeEventListener('pointerup', stopDividerDrag, true);
+      window.removeEventListener('pointercancel', stopDividerDrag, true);
+      window.removeEventListener('blur', stopDividerDrag);
+      if (pid !== null) {
+        try { splitDivider.releasePointerCapture(pid); } catch (_) {}
       }
     };
-    splitDivider.addEventListener('pointerup', stopDividerDrag);
-    splitDivider.addEventListener('pointercancel', stopDividerDrag);
-    splitDivider.addEventListener('dblclick', () => {
-      if (!getViewport()) return;
-      getViewport().splitRatio = 0.5;
-      splitDivider.style.left = '50%';
-      updatePaneHighlights();
-      forms.positionFormOverlays();
-      compositor.scheduleRedrawTiles();
-      compositor.redrawAll();
+
+    splitDivider.addEventListener('dragstart', e => e.preventDefault());
+    splitDivider.addEventListener('selectstart', e => e.preventDefault());
+    splitDivider.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    splitDivider.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const vp = getViewport();
+      if (!vp || !vp.splitMode) return;
+      compositor.updateStageRect();
+      vp.updateStageRect();
+      dragStageRect = compositor.getStageRect() || vp.stageRect || { left: 0, width: window.innerWidth };
+      dragAnchors = typeof vp.captureSplitWorldCenters === 'function' ? vp.captureSplitWorldCenters() : null;
+      isDraggingDivider = true;
+      activePointerId = typeof e.pointerId === 'number' ? e.pointerId : null;
+      splitDivider.classList.add('dragging');
+      document.body.classList.add('split-resizing');
+      window.addEventListener('pointermove', onDividerMove, true);
+      window.addEventListener('pointerup', stopDividerDrag, true);
+      window.addEventListener('pointercancel', stopDividerDrag, true);
+      window.addEventListener('blur', stopDividerDrag);
+      if (activePointerId !== null) {
+        try { splitDivider.setPointerCapture(activePointerId); } catch (_) {}
+      }
+    });
+    splitDivider.addEventListener('dblclick', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const vp = getViewport();
+      if (!vp) return;
+      compositor.updateStageRect();
+      vp.updateStageRect();
+      applySplitRatio(0.5);
+    });
+    splitDivider.addEventListener('keydown', e => {
+      const vp = getViewport();
+      if (!vp || !vp.splitMode) return;
+      const step = e.shiftKey ? 0.1 : 0.05;
+      let next = null;
+      if (e.key === 'ArrowLeft') next = (vp.splitRatio || 0.5) - step;
+      else if (e.key === 'ArrowRight') next = (vp.splitRatio || 0.5) + step;
+      else if (e.key === 'Home') next = 0.2;
+      else if (e.key === 'End') next = 0.8;
+      else if (e.key === 'Enter' || e.key === ' ') next = 0.5;
+      if (next === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      compositor.updateStageRect();
+      vp.updateStageRect();
+      applySplitRatio(next);
     });
   }
 

@@ -161,6 +161,8 @@ interface ViewportManagerInstance {
   setRightDocumentLayout(pageInfos: PageInfo[]): void;
   clearRightDocumentLayout(): void;
   getPaneBounds(pane?: string): { x: number; y: number; width: number; height: number };
+  captureSplitWorldCenters(): { left: number; right: number };
+  setSplitRatio(ratio: number, anchors?: { left: number; right: number } | null): number;
   getPageLayout(sheet: number, pane?: string): any;
   getVisiblePages(pane?: string, margin?: number): number[];
   getActivePageInView(pane?: string): number;

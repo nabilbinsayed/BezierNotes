@@ -268,12 +268,17 @@ export function redrawTiles() {
     models[pane] = model;
     const visiblePages = _viewport.getVisiblePages(pane);
     visibleByPane[pane] = visiblePages;
+    _tctx.save();
+    _tctx.setTransform(1, 0, 0, 1, 0, 0);
+    _tctx.scale(state.dpr, state.dpr);
+    clipToPane(_tctx, pane);
     for (const pl of visiblePages) {
       sawAnyPage = true;
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
       if (!pi || pi.template !== 'dark') allVisibleDarkTemplate = false;
       templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane);
     }
+    _tctx.restore();
   }
   const nativeDark = sawAnyPage && allVisibleDarkTemplate ? 'true' : 'false';
   if (nativeDark !== _lastNativeDark) {

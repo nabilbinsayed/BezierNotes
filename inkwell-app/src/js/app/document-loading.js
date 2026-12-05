@@ -405,8 +405,8 @@ export async function pinTabToRightPane(tabId) {
   const cluster = $('splitPageNavCluster');
   if (cluster) cluster.classList.remove('hidden');
   toolbar.syncDocumentChrome();
-  compositor.scheduleRedrawTiles();
-  compositor.redrawAll();
+  if (typeof window.updatePaneHighlights === 'function') window.updatePaneHighlights();
+  compositor.scheduleFrame({ tiles: true, dry: true });
   return true;
 }
 

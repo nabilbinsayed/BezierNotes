@@ -95,6 +95,30 @@
   pointer-events: auto;
   cursor: col-resize;
   transform: translateX(-50%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.split-divider:hover,
+.split-divider.dragging,
+.split-divider:focus-visible {
+  background: var(--accent-soft);
+}
+
+.split-divider:hover::after,
+.split-divider.dragging::after,
+.split-divider:focus-visible::after {
+  background: var(--accent);
+}
+
+body.split-resizing,
+body.split-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 
 .split-divider::before {
@@ -298,7 +322,7 @@
 .pane-nav-subcluster {
   position: absolute; top: 12px; display: flex; align-items: center; gap: 2px; max-width: calc(50% - 24px);
   height: 36px; padding: 0 4px 0 10px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg);
-  box-shadow: var(--shadow-float); pointer-events: auto; cursor: default; opacity: 0.72;
+  box-shadow: var(--shadow-float); pointer-events: auto; cursor: default; opacity: 0.72; overflow: hidden;
   transition: opacity var(--dur) var(--ease-out);
 }
 

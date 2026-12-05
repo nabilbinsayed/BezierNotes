@@ -345,33 +345,93 @@ def run(h: SmokeHarness) -> None:
     })()""")
     check("opening a drawer in split mode preserves .active on #btnRailSplit", drawer_split_ok)
 
-    # 3. Dragging #splitDivider updates _viewport.splitRatio and compositor.paneBounds('left').width
+    # 3. Dragging #splitDivider updates _viewport.splitRatio, re-centers both panes,
+    #    moves the right pane header bar with the divider, clips page backgrounds cleanly,
+    #    and supports dblclick reset + keyboard resizing.
     divider_drag_ok = pg.evaluate("""(() => {
         const divider = document.getElementById('splitDivider');
         const stage = document.getElementById('stage');
+        const rightBar = document.querySelector('.pane-nav-subcluster[data-pane="right"]');
+        const vp = window.getViewport();
         const rect = stage.getBoundingClientRect();
-        // Simulate dragging to 60%
-        const targetX = rect.left + rect.width * 0.6;
-        divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: rect.left + rect.width * 0.5, bubbles: true }));
-        divider.dispatchEvent(new PointerEvent('pointermove', { clientX: targetX, bubbles: true }));
-        divider.dispatchEvent(new PointerEvent('pointerup', { clientX: targetX, bubbles: true }));
+        const initialLeftCenterWx = vp.screenToWorld(vp.getPaneBounds('left').width / 2, rect.height / 2, 'left')[0];
+        const initialRightBounds = vp.getPaneBounds('right');
+        const initialRightCenterWx = vp.screenToWorld(initialRightBounds.x + initialRightBounds.width / 2, rect.height / 2, 'right')[0];
+        const initialRightPanX = vp.rightPanX;
+        const paneBeforeDrag = window.state.drawingPane || 'left';
 
-        const ratioAfterDrag = window.getViewport().splitRatio;
+        // Simulate dragging to 25% (narrow left pane, wide right pane)
+        const targetX25 = rect.left + rect.width * 0.25;
+        divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: rect.left + rect.width * 0.5, bubbles: true }));
+        divider.dispatchEvent(new PointerEvent('pointermove', { clientX: targetX25, bubbles: true }));
+        const ratioAt25 = vp.splitRatio;
+        const rightPanAt25 = vp.rightPanX;
+        const rightBarRectAt25 = rightBar ? rightBar.getBoundingClientRect() : null;
+        const dividerRectAt25 = divider.getBoundingClientRect();
+        const bLeft25 = vp.getPaneBounds('left');
+        const bRight25 = vp.getPaneBounds('right');
+        const leftCenterWx25 = vp.screenToWorld(bLeft25.x + bLeft25.width / 2, rect.height / 2, 'left')[0];
+        const rightCenterWx25 = vp.screenToWorld(bRight25.x + bRight25.width / 2, rect.height / 2, 'right')[0];
+
+        // Force synchronous tiles redraw at 25% to verify left page paper does not bleed into right pane
+        window.compositor.redrawTiles();
+        const tilesCanvas = document.getElementById('tiles');
+        const tctx = tilesCanvas ? tilesCanvas.getContext('2d') : null;
+        let paperBleedDetected = false;
+        if (tctx && tilesCanvas) {
+            const dpr = window.state.dpr || 1;
+            const probeX = Math.min(tilesCanvas.width - 2, Math.round((bLeft25.width + 6) * dpr));
+            const probeY = Math.round((rect.height * 0.5) * dpr);
+            const [pr, pgc, pb, pa] = tctx.getImageData(probeX, probeY, 1, 1).data;
+            // Right pane page is centered far to the right of divider+6px; probe pixel must be transparent (no left paper bleed)
+            const [rPageX0] = vp.worldToScreen(vp.getPageLayout(window.state.rightSheet || 0, 'right').x, 0, 'right');
+            if (bLeft25.width + 12 < rPageX0 && pa > 20 && pr > 200 && pgc > 200 && pb > 200) {
+                paperBleedDetected = true;
+            }
+        }
+
+        // Continue dragging to 60%
+        const targetX60 = rect.left + rect.width * 0.6;
+        divider.dispatchEvent(new PointerEvent('pointermove', { clientX: targetX60, bubbles: true }));
+        divider.dispatchEvent(new PointerEvent('pointerup', { clientX: targetX60, bubbles: true }));
+
+        const ratioAfterDrag = vp.splitRatio;
         const leftWidthAfterDrag = window.compositor.paneBounds('left').width;
         const expectedW = Math.round(rect.width * 0.6);
+        const rightBarRectAt60 = rightBar ? rightBar.getBoundingClientRect() : null;
+        const dividerRectAt60 = divider.getBoundingClientRect();
+        const paneUnchanged = (window.state.drawingPane || 'left') === paneBeforeDrag;
+
+        // Keyboard ArrowLeft step from 0.60 -> 0.55
+        divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        const ratioAfterKey = vp.splitRatio;
 
         // Test double-click reset to 0.5
         divider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-        const ratioAfterDblClick = window.getViewport().splitRatio;
+        const ratioAfterDblClick = vp.splitRatio;
 
         return {
+            dragRatioNear25: Math.abs(ratioAt25 - 0.25) < 0.05,
             dragRatioNear60: Math.abs(ratioAfterDrag - 0.6) < 0.05,
             widthMatchesDrag: Math.abs(leftWidthAfterDrag - expectedW) < 5,
-            resetToHalf: ratioAfterDblClick === 0.5
+            rightPanShifted: Math.abs(rightPanAt25 - initialRightPanX) > 20,
+            centersPreserved: Math.abs(leftCenterWx25 - initialLeftCenterWx) < 5 && Math.abs(rightCenterWx25 - initialRightCenterWx) < 5,
+            rightBarTracksDivider: !!rightBarRectAt25 && !!rightBarRectAt60 &&
+                rightBarRectAt25.left >= dividerRectAt25.left &&
+                rightBarRectAt60.left >= dividerRectAt60.left &&
+                (rightBarRectAt60.left - rightBarRectAt25.left) > rect.width * 0.25,
+            noPaperBleed: !paperBleedDetected,
+            paneUnchanged,
+            keyMovedLeft: Math.abs(ratioAfterKey - 0.55) < 0.02,
+            resetToHalf: ratioAfterDblClick === 0.5,
         };
     })()""")
-    check("dragging #splitDivider updates splitRatio and left pane bounds, dblclick resets to 0.5",
-          divider_drag_ok["dragRatioNear60"] and divider_drag_ok["widthMatchesDrag"] and divider_drag_ok["resetToHalf"],
+    check("dragging #splitDivider updates splitRatio, centers panes, tracks header bars, clips paper, and resets on dblclick",
+          divider_drag_ok["dragRatioNear25"] and divider_drag_ok["dragRatioNear60"] and
+          divider_drag_ok["widthMatchesDrag"] and divider_drag_ok["rightPanShifted"] and
+          divider_drag_ok["centersPreserved"] and divider_drag_ok["rightBarTracksDivider"] and
+          divider_drag_ok["noPaperBleed"] and divider_drag_ok["paneUnchanged"] and
+          divider_drag_ok["keyMovedLeft"] and divider_drag_ok["resetToHalf"],
           f"res={divider_drag_ok}")
 
     # 4. Navigating panes and per-pane independent zoom

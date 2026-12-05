@@ -328,6 +328,47 @@ class ViewportManager {
       : { x: 0, y: 0, width: Math.max(100, splitX), height: totalH };
   }
 
+  /** Capture each pane's horizontal world center before resizing the split divider. */
+  captureSplitWorldCenters() {
+    if (!this.stageRect) this.updateStageRect();
+    const centers = { left: 0, right: 0 };
+    for (const pane of ['left', 'right']) {
+      const b = this.getPaneBounds(pane);
+      const cx = b.x + b.width / 2;
+      const cy = b.y + b.height / 2;
+      centers[pane] = this.screenToWorld(cx, cy, pane)[0];
+    }
+    return centers;
+  }
+
+  /**
+   * Update splitRatio (clamped to [0.2, 0.8]) and keep both panes' horizontal
+   * world centers anchored inside their resized bounds so dragging the divider
+   * never opens dead voids or pushes pages off-center.
+   */
+  setSplitRatio(ratio, anchors = null) {
+    if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return this.splitRatio;
+    const clamped = Math.max(0.2, Math.min(0.8, ratio));
+    if (!this.stageRect) this.updateStageRect();
+    const centers = anchors || (this.splitMode ? this.captureSplitWorldCenters() : null);
+    this.splitRatio = clamped;
+    if (this.splitMode && centers) {
+      this._cancelWheelGlide();
+      for (const pane of ['left', 'right']) {
+        const anchorWx = centers[pane];
+        if (typeof anchorWx !== 'number' || !Number.isFinite(anchorWx)) continue;
+        const b = this.getPaneBounds(pane);
+        const isRight = pane === 'right';
+        const z = isRight ? this.rightZoom : this.zoom;
+        const targetPanX = b.x + b.width / 2 - anchorWx * z;
+        const clampedX = this.clampPanX(targetPanX, pane);
+        if (isRight) this.rightPanX = clampedX;
+        else this.panX = clampedX;
+      }
+    }
+    return clamped;
+  }
+
   paneAtScreenX(relX) {
     if (!this.splitMode) return 'left';
     const totalW = this.stageRect ? this.stageRect.width : 800;
