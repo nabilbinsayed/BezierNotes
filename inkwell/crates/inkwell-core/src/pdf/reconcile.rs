@@ -39,13 +39,15 @@ pub struct ReconcileReport {
 }
 
 pub fn read_sidecar(bytes: &[u8]) -> Result<SidecarStatus> {
-    let d = bytes;
-    if ::memchr::memmem::find(d, b"/Inkw_Doc").is_none() {
+    if ::memchr::memmem::find(bytes, b"/Inkw_Doc").is_none() {
         return Ok(SidecarStatus::Absent);
     }
-    let mut view = d.to_vec();
+    let mut view = bytes.to_vec();
     let index = ObjIndex::build(&mut view)?;
-    let d = &view[..];
+    read_sidecar_in(&view, &index)
+}
+
+pub(crate) fn read_sidecar_in(d: &[u8], index: &ObjIndex) -> Result<SidecarStatus> {
     let root = index.trailer.root.ok_or(Error::NoRoot)?;
     let (bs, _) = index.find(d, root).ok_or(Error::MissingObject(root))?;
     let cat = po::dict_inner(d, bs)?;
@@ -60,7 +62,7 @@ pub fn read_sidecar(bytes: &[u8]) -> Result<SidecarStatus> {
         Some(n) => n,
         None => return Ok(SidecarStatus::Absent),
     };
-    let raw = match read_stream_in(d, &index, ef) {
+    let raw = match read_stream_in(d, index, ef) {
         Ok(v) => v,
         Err(e) => return Ok(SidecarStatus::Corrupt(e.to_string())),
     };
@@ -95,6 +97,12 @@ struct PageLiveAnnots {
 }
 
 impl PdfFile {
+    /// Read and verify the embedded sidecar using this already-opened `PdfFile`'s
+    /// xref index, avoiding a redundant full-PDF clone and `ObjIndex::build`.
+    pub fn read_sidecar_status(&self) -> Result<SidecarStatus> {
+        read_sidecar_in(&self.view, &self.index)
+    }
+
     /// Inspect live Layer 2 page `/Annots` and reconcile them against an optional
     /// Layer 3 sidecar `Document`. Live PDF annotations remain authoritative for
     /// existence, external deletions, position/content edits, and newly added

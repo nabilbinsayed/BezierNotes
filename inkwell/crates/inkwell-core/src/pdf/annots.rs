@@ -5,7 +5,8 @@ use std::io::Write;
 use base64::Engine;
 
 use super::{
-    canvas_rect_to_pdf, canvas_to_pdf_pt, fmt_coord, fmt_rect, upright_ap_matrix, PdfFile,
+    canvas_rect_to_pdf, canvas_to_pdf_pt, fmt_coord, fmt_rect, upright_ap_matrix, write_coord,
+    PdfFile,
 };
 use crate::doc;
 use crate::ink::{ribbon_path, PathCmd, Stroke, ToolKind};
@@ -21,7 +22,8 @@ impl PdfFile {
         }
         let page_rect = [llx, lly, urx, ury];
 
-        let mut content = Vec::new();
+        let est_cmds: usize = strokes.iter().map(|s| s.samples.len() * 2 + 36).sum();
+        let mut content = Vec::with_capacity(est_cmds * 32 + 64);
         let mut needs_multiply = false;
         let mut min_x = f64::INFINITY;
         let mut min_y = f64::INFINITY;
@@ -54,29 +56,40 @@ impl PdfFile {
                 match cmd {
                     PathCmd::MoveTo(p) => {
                         let (xp, yp) = pt_out(p.0, p.1);
-                        let _ = writeln!(content, "{} {} m", fmt_coord(xp), fmt_coord(yp));
+                        write_coord(&mut content, xp);
+                        content.push(b' ');
+                        write_coord(&mut content, yp);
+                        content.extend_from_slice(b" m\n");
                     }
                     PathCmd::LineTo(p) => {
                         let (xp, yp) = pt_out(p.0, p.1);
-                        let _ = writeln!(content, "{} {} l", fmt_coord(xp), fmt_coord(yp));
+                        write_coord(&mut content, xp);
+                        content.push(b' ');
+                        write_coord(&mut content, yp);
+                        content.extend_from_slice(b" l\n");
                     }
                     PathCmd::CurveTo([c1, c2, end]) => {
                         let (x1, y1) = pt_out(c1.0, c1.1);
                         let (x2, y2) = pt_out(c2.0, c2.1);
                         let (x3, y3) = pt_out(end.0, end.1);
-                        let _ = writeln!(
-                            content,
-                            "{} {} {} {} {} {} c",
-                            fmt_coord(x1), fmt_coord(y1),
-                            fmt_coord(x2), fmt_coord(y2),
-                            fmt_coord(x3), fmt_coord(y3)
-                        );
+                        write_coord(&mut content, x1);
+                        content.push(b' ');
+                        write_coord(&mut content, y1);
+                        content.push(b' ');
+                        write_coord(&mut content, x2);
+                        content.push(b' ');
+                        write_coord(&mut content, y2);
+                        content.push(b' ');
+                        write_coord(&mut content, x3);
+                        content.push(b' ');
+                        write_coord(&mut content, y3);
+                        content.extend_from_slice(b" c\n");
                     }
                     PathCmd::CloseSubpath => {
-                        let _ = writeln!(content, "h");
+                        content.extend_from_slice(b"h\n");
                     }
                     PathCmd::Close => {
-                        let _ = writeln!(content, "h f Q");
+                        content.extend_from_slice(b"h f Q\n");
                     }
                 }
             }
@@ -109,46 +122,45 @@ impl PdfFile {
             true,
         );
 
-        let mut inklist = String::new();
+        let mut inklist = Vec::with_capacity(strokes.len() * 128);
         for s in strokes {
             let is_rect = crate::ink::is_axis_aligned_rect(&s.samples).is_some();
-            let simplified = if !is_rect && s.samples.len() > 3 {
-                crate::ink::simplify(&s.samples, 0.5)
+            let simplified_owned;
+            let simplified: &[crate::ink::Sample] = if !is_rect && s.samples.len() > 3 {
+                simplified_owned = crate::ink::simplify(&s.samples, 0.5);
+                &simplified_owned
             } else {
-                s.samples.clone()
+                &s.samples
             };
-            let centreline: Vec<(f64, f64)> = if simplified.len() <= 2 {
-                simplified.iter().map(|sm| (sm.x, sm.y)).collect()
-            } else {
-                simplified.iter().step_by(2).map(|sm| (sm.x, sm.y)).collect()
-            };
-            inklist.push('[');
-            for (x, y) in centreline {
-                let (x_pdf, y_pdf) = canvas_to_pdf_pt(x, y, page_box, rotate);
-                inklist.push_str(&fmt_coord(x_pdf));
-                inklist.push(' ');
-                inklist.push_str(&fmt_coord(y_pdf));
-                inklist.push(' ');
+            inklist.push(b'[');
+            let step = if simplified.len() <= 2 { 1 } else { 2 };
+            let mut wrote_any = false;
+            for sm in simplified.iter().step_by(step) {
+                if wrote_any {
+                    inklist.push(b' ');
+                }
+                let (x_pdf, y_pdf) = canvas_to_pdf_pt(sm.x, sm.y, page_box, rotate);
+                write_coord(&mut inklist, x_pdf);
+                inklist.push(b' ');
+                write_coord(&mut inklist, y_pdf);
+                wrote_any = true;
             }
-            if inklist.ends_with(' ') {
-                inklist.pop();
-            }
-            inklist.push(']');
+            inklist.push(b']');
         }
         let head = strokes[0];
+        let head_hex = head.id_hex();
+        let inklist_str = unsafe { std::str::from_utf8_unchecked(&inklist) };
         let annot = self.add(
             format!(
                 "<< /Type /Annot /Subtype /Ink /F 4 /Rect [{}] \
-                 /InkList [{inklist}] /C [{:.3} {:.3} {:.3}] \
-                 /BS << /W {:.2} /S /S >> /T (Inkwell) /NM ({}) \
-                 /AP << /N {ap} 0 R >> /Inkw_Sid ({}) /Inkw_N {} >>",
+                 /InkList [{inklist_str}] /C [{:.3} {:.3} {:.3}] \
+                 /BS << /W {:.2} /S /S >> /T (Inkwell) /NM ({head_hex}) \
+                 /AP << /N {ap} 0 R >> /Inkw_Sid ({head_hex}) /Inkw_N {} >>",
                 fmt_rect(&annot_rect),
                 head.rgb[0],
                 head.rgb[1],
                 head.rgb[2],
                 head.brush.base_width,
-                head.id_hex(),
-                head.id_hex(),
                 strokes.len(),
             )
             .into_bytes(),

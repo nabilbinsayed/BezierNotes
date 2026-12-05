@@ -375,6 +375,9 @@
   overflow: hidden;
   background: var(--bg-stage);
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 #stage > canvas {
@@ -383,6 +386,9 @@
   width: 100% !important;
   height: 100% !important;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 #tiles { z-index: 1; }

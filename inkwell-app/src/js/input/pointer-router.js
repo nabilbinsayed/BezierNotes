@@ -233,11 +233,38 @@ export function attachPointerHandlers(wetCanvas) {
     });
   }
 
+  function blurActiveInput() {
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && activeEl !== document.body && activeEl !== wetCanvas) {
+      activeEl.blur();
+    }
+    if (typeof window.getSelection === 'function') {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) sel.removeAllRanges();
+    }
+  }
+
   wetCanvas.addEventListener('contextmenu', handleCanvasContextMenu);
+  wetCanvas.addEventListener('dragstart', e => e.preventDefault());
+  wetCanvas.addEventListener('selectstart', e => e.preventDefault());
+  wetCanvas.addEventListener('mousedown', e => {
+    if (e.button !== 2) {
+      blurActiveInput();
+      // Prevents WebKitGTK native HTML5 canvas/selection drag-and-drop from
+      // hijacking pen, highlighter, eraser, lasso, and pan drags.
+      e.preventDefault();
+    }
+  });
 
   const stage = $('stage');
   if (stage) {
     stage.addEventListener('contextmenu', handleCanvasContextMenu);
+    stage.addEventListener('dragstart', e => {
+      const tgt = e.target;
+      if (!(tgt instanceof Element) || !tgt.closest('input, textarea, [contenteditable="true"]')) {
+        e.preventDefault();
+      }
+    });
     stage.addEventListener('pointerdown', e => {
       const pane = compositor.paneForEvent(e);
       ensureTabFocusedForPane(pane);
@@ -272,6 +299,8 @@ export function attachPointerHandlers(wetCanvas) {
       // Right-click: do not initiate drawing, erasing, or lasso drag
       return;
     }
+    blurActiveInput();
+    if (typeof e.preventDefault === 'function') e.preventDefault();
     compositor.updateStageRect();
     toolbar.hidePropPopover();
     try { wetCanvas.setPointerCapture(e.pointerId); } catch (_) {}

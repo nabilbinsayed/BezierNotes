@@ -275,27 +275,41 @@ fn rdp(pts: &[Sample], first: usize, last: usize, tol: f64, keep: &mut [bool]) {
     }
     let (a, b) = (pts[first], pts[last]);
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let len = dx.hypot(dy);
+    let len_sq = dx * dx + dy * dy;
     let mut worst = 0.0;
     let mut idx = first;
-    // indexed on purpose: we need to remember WHICH point was farthest, not just
-    // its value, so RDP can recurse around it.
-    #[allow(clippy::needless_range_loop)]
-    for i in first + 1..last {
-        let d = if len < 1e-9 {
-            (pts[i].x - a.x).hypot(pts[i].y - a.y)
-        } else {
-            ((pts[i].x - a.x) * dy - (pts[i].y - a.y) * dx).abs() / len
-        };
-        if d > worst {
-            worst = d;
-            idx = i;
+    if len_sq < 1e-18 {
+        let tol_sq = tol * tol;
+        #[allow(clippy::needless_range_loop)]
+        for i in first + 1..last {
+            let ex = pts[i].x - a.x;
+            let ey = pts[i].y - a.y;
+            let d_sq = ex * ex + ey * ey;
+            if d_sq > worst {
+                worst = d_sq;
+                idx = i;
+            }
         }
-    }
-    if worst > tol {
-        keep[idx] = true;
-        rdp(pts, first, idx, tol, keep);
-        rdp(pts, idx, last, tol, keep);
+        if worst > tol_sq {
+            keep[idx] = true;
+            rdp(pts, first, idx, tol, keep);
+            rdp(pts, idx, last, tol, keep);
+        }
+    } else {
+        let tol_len = tol * len_sq.sqrt();
+        #[allow(clippy::needless_range_loop)]
+        for i in first + 1..last {
+            let cross = ((pts[i].x - a.x) * dy - (pts[i].y - a.y) * dx).abs();
+            if cross > worst {
+                worst = cross;
+                idx = i;
+            }
+        }
+        if worst > tol_len {
+            keep[idx] = true;
+            rdp(pts, first, idx, tol, keep);
+            rdp(pts, idx, last, tol, keep);
+        }
     }
 }
 
@@ -309,8 +323,9 @@ pub fn is_axis_aligned_rect(pts: &[Sample]) -> Option<([f64; 4], f64)> {
         return None;
     }
     let n = pts.len();
-    let is_closed = (pts[0].x - pts[n - 1].x).hypot(pts[0].y - pts[n - 1].y) < 2.0;
-    if !is_closed {
+    let cdx = pts[0].x - pts[n - 1].x;
+    let cdy = pts[0].y - pts[n - 1].y;
+    if cdx * cdx + cdy * cdy >= 4.0 {
         return None;
     }
     let mut min_x = f64::INFINITY;
@@ -358,8 +373,9 @@ pub fn is_closed_loop(pts: &[Sample], brush_width: f64) -> bool {
     if n < 8 {
         return false;
     }
-    let d_close = (pts[0].x - pts[n - 1].x).hypot(pts[0].y - pts[n - 1].y);
-    if d_close >= 2.5 {
+    let cdx = pts[0].x - pts[n - 1].x;
+    let cdy = pts[0].y - pts[n - 1].y;
+    if cdx * cdx + cdy * cdy >= 6.25 {
         return false;
     }
     let mut min_x = f64::INFINITY;
@@ -374,9 +390,11 @@ pub fn is_closed_loop(pts: &[Sample], brush_width: f64) -> bool {
         min_y = min_y.min(pts[i].y);
         max_y = max_y.max(pts[i].y);
         if i > 0 {
-            path_len += (pts[i].x - pts[i - 1].x).hypot(pts[i].y - pts[i - 1].y);
+            let dx = pts[i].x - pts[i - 1].x;
+            let dy = pts[i].y - pts[i - 1].y;
+            path_len += (dx * dx + dy * dy).sqrt();
         }
-        let j = (i + 1) % n;
+        let j = if i + 1 < n { i + 1 } else { 0 };
         area2 += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
     }
     // Perimeter must exceed a circle of radius 1.5 * width
@@ -549,15 +567,17 @@ pub fn open_polyline_to_cubics(p: &[(f64, f64)]) -> Vec<Cubic> {
     // centripetal knots
     let mut t = vec![0.0f64; n];
     for i in 1..n {
-        let d = (p[i].0 - p[i - 1].0).hypot(p[i].1 - p[i - 1].1);
+        let dx = p[i].0 - p[i - 1].0;
+        let dy = p[i].1 - p[i - 1].1;
+        let d = (dx * dx + dy * dy).sqrt();
         t[i] = t[i - 1] + d.sqrt().max(1e-6);
     }
 
     // tangents dp/dt
     let mut m = vec![(0.0f64, 0.0f64); n];
     for i in 1..n - 1 {
-        let dt = t[i + 1] - t[i - 1];
-        m[i] = ((p[i + 1].0 - p[i - 1].0) / dt, (p[i + 1].1 - p[i - 1].1) / dt);
+        let inv_dt = 1.0 / (t[i + 1] - t[i - 1]);
+        m[i] = ((p[i + 1].0 - p[i - 1].0) * inv_dt, (p[i + 1].1 - p[i - 1].1) * inv_dt);
     }
     // three-point one-sided derivatives at the ends
     m[0] = one_sided(p[0], p[1], p[2], t[0], t[1], t[2]);
@@ -565,29 +585,37 @@ pub fn open_polyline_to_cubics(p: &[(f64, f64)]) -> Vec<Cubic> {
     let (ta, tb, tc) = (t[n - 1], t[n - 2], t[n - 3]);
     m[n - 1] = one_sided(a, b, c, ta, tb, tc);
 
-    (0..n - 1)
-        .map(|i| {
-            let dt = t[i + 1] - t[i];
-            let seg_len = (p[i + 1].0 - p[i].0).hypot(p[i + 1].1 - p[i].1);
-            let max_handle = seg_len * 0.45;
-            let clamp_handle = |hx: f64, hy: f64| -> (f64, f64) {
-                let len = hx.hypot(hy);
-                if len > max_handle && len > 1e-9 {
-                    let scale = max_handle / len;
-                    (hx * scale, hy * scale)
-                } else {
-                    (hx, hy)
-                }
-            };
-            let (h1x, h1y) = clamp_handle(m[i].0 * dt / 3.0, m[i].1 * dt / 3.0);
-            let (h2x, h2y) = clamp_handle(m[i + 1].0 * dt / 3.0, m[i + 1].1 * dt / 3.0);
-            [
-                (p[i].0 + h1x, p[i].1 + h1y),
-                (p[i + 1].0 - h2x, p[i + 1].1 - h2y),
-                p[i + 1],
-            ]
-        })
-        .collect()
+    let mut out = Vec::with_capacity(n - 1);
+    const INV3: f64 = 1.0 / 3.0;
+    for i in 0..n - 1 {
+        let dt3 = (t[i + 1] - t[i]) * INV3;
+        let sdx = p[i + 1].0 - p[i].0;
+        let sdy = p[i + 1].1 - p[i].1;
+        let max_handle = (sdx * sdx + sdy * sdy).sqrt() * 0.45;
+        let max_handle_sq = max_handle * max_handle;
+        let mut h1x = m[i].0 * dt3;
+        let mut h1y = m[i].1 * dt3;
+        let h1_sq = h1x * h1x + h1y * h1y;
+        if h1_sq > max_handle_sq && h1_sq > 1e-18 {
+            let scale = max_handle / h1_sq.sqrt();
+            h1x *= scale;
+            h1y *= scale;
+        }
+        let mut h2x = m[i + 1].0 * dt3;
+        let mut h2y = m[i + 1].1 * dt3;
+        let h2_sq = h2x * h2x + h2y * h2y;
+        if h2_sq > max_handle_sq && h2_sq > 1e-18 {
+            let scale = max_handle / h2_sq.sqrt();
+            h2x *= scale;
+            h2y *= scale;
+        }
+        out.push([
+            (p[i].0 + h1x, p[i].1 + h1y),
+            (p[i + 1].0 - h2x, p[i + 1].1 - h2y),
+            p[i + 1],
+        ]);
+    }
+    out
 }
 
 /// Derivative at `p0` of the parabola through `(t0,p0) (t1,p1) (t2,p2)`.
@@ -672,7 +700,7 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
 
     let n = pts.len();
     let is_closed = is_closed_loop(pts, s.brush.base_width);
-    let (left, right) = ribbon_edges(s);
+    let (left, mut right) = ribbon_edges_inner(s, is_closed);
 
     if is_closed {
         let mut out = Vec::with_capacity(2 * n + 4);
@@ -680,16 +708,16 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
         out.extend(open_polyline_to_cubics(&left).into_iter().map(PathCmd::CurveTo));
         out.push(PathCmd::CloseSubpath);
 
-        let right_rev: Vec<(f64, f64)> = right.iter().rev().copied().collect();
-        out.push(PathCmd::MoveTo(right_rev[0]));
-        out.extend(open_polyline_to_cubics(&right_rev).into_iter().map(PathCmd::CurveTo));
+        right.reverse();
+        out.push(PathCmd::MoveTo(right[0]));
+        out.extend(open_polyline_to_cubics(&right).into_iter().map(PathCmd::CurveTo));
         out.push(PathCmd::Close);
         return out;
     }
 
     let end_cap = arc((pts[n - 1].x, pts[n - 1].y), left[n - 1], right[n - 1], cap_steps);
     let start_cap = arc((pts[0].x, pts[0].y), right[0], left[0], cap_steps);
-    let right_rev: Vec<(f64, f64)> = right.iter().rev().copied().collect();
+    right.reverse();
 
     let mut out = Vec::with_capacity(2 * n + 2 * cap_steps + 4);
     out.push(PathCmd::MoveTo(left[0]));
@@ -697,8 +725,8 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
     for p in end_cap {
         out.push(PathCmd::LineTo(p));
     }
-    out.push(PathCmd::LineTo(right_rev[0]));
-    out.extend(open_polyline_to_cubics(&right_rev).into_iter().map(PathCmd::CurveTo));
+    out.push(PathCmd::LineTo(right[0]));
+    out.extend(open_polyline_to_cubics(&right).into_iter().map(PathCmd::CurveTo));
     for p in start_cap {
         out.push(PathCmd::LineTo(p));
     }
@@ -709,6 +737,12 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
 /// The two offset curves, before caps are attached.
 #[allow(clippy::type_complexity)]
 pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
+    let is_closed = is_closed_loop(&s.samples, s.brush.base_width);
+    ribbon_edges_inner(s, is_closed)
+}
+
+#[allow(clippy::type_complexity)]
+fn ribbon_edges_inner(s: &Stroke, is_closed: bool) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
     let pts = &s.samples;
     let n = pts.len();
     if n == 0 {
@@ -719,30 +753,30 @@ pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
         return (vec![(pts[0].x, pts[0].y + h)], vec![(pts[0].x, pts[0].y - h)]);
     }
 
-    let is_closed = is_closed_loop(pts, s.brush.base_width);
-
     // Segment unit normals
     let mut seg_normals = Vec::with_capacity(n);
+    let mut prev_norm = (0.0, 1.0);
     for i in 0..n - 1 {
         let dx = pts[i + 1].x - pts[i].x;
         let dy = pts[i + 1].y - pts[i].y;
-        let l = dx.hypot(dy);
-        if l < 1e-6 {
-            let prev = seg_normals.last().copied().unwrap_or((0.0, 1.0));
-            seg_normals.push(prev);
+        let l_sq = dx * dx + dy * dy;
+        if l_sq < 1e-12 {
+            seg_normals.push(prev_norm);
         } else {
-            seg_normals.push((-dy / l, dx / l));
+            let inv_l = 1.0 / l_sq.sqrt();
+            prev_norm = (-dy * inv_l, dx * inv_l);
+            seg_normals.push(prev_norm);
         }
     }
     if is_closed {
         let dx = pts[0].x - pts[n - 1].x;
         let dy = pts[0].y - pts[n - 1].y;
-        let l = dx.hypot(dy);
-        if l < 1e-6 {
-            let prev = seg_normals.last().copied().unwrap_or((0.0, 1.0));
-            seg_normals.push(prev);
+        let l_sq = dx * dx + dy * dy;
+        if l_sq < 1e-12 {
+            seg_normals.push(prev_norm);
         } else {
-            seg_normals.push((-dy / l, dx / l));
+            let inv_l = 1.0 / l_sq.sqrt();
+            seg_normals.push((-dy * inv_l, dx * inv_l));
         }
     }
 
@@ -750,13 +784,14 @@ pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
         let dot = n0.0 * n1.0 + n0.1 * n1.1;
         let nx = n0.0 + n1.0;
         let ny = n0.1 + n1.1;
-        let l = nx.hypot(ny);
+        let l = (nx * nx + ny * ny).sqrt();
         if l < 1e-4 || dot < -0.55 {
             return n0;
         }
         let miter = (1.0 / (l * 0.5).max(0.65)).min(1.18);
-        let bx = nx / l * miter;
-        let by = ny / l * miter;
+        let inv_l = miter / l;
+        let bx = nx * inv_l;
+        let by = ny * inv_l;
         if dot < -0.25 {
             let blend = ((-0.25 - dot) / 0.30).min(1.0);
             (bx * (1.0 - blend) + n0.0 * blend, by * (1.0 - blend) + n0.1 * blend)
@@ -770,7 +805,8 @@ pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
 
     for i in 0..n {
         let norm = if is_closed {
-            join_normal(seg_normals[(i + n - 1) % n], seg_normals[i])
+            let i0 = if i == 0 { n - 1 } else { i - 1 };
+            join_normal(seg_normals[i0], seg_normals[i])
         } else if i == 0 {
             seg_normals[0]
         } else if i == n - 1 {
@@ -779,9 +815,11 @@ pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
             join_normal(seg_normals[i - 1], seg_normals[i])
         };
 
-        let h = s.brush.width_for(pts[i].p) / 2.0;
-        left.push((pts[i].x + norm.0 * h, pts[i].y + norm.1 * h));
-        right.push((pts[i].x - norm.0 * h, pts[i].y - norm.1 * h));
+        let h = s.brush.width_for(pts[i].p) * 0.5;
+        let ox = norm.0 * h;
+        let oy = norm.1 * h;
+        left.push((pts[i].x + ox, pts[i].y + oy));
+        right.push((pts[i].x - ox, pts[i].y - oy));
     }
 
     (left, right)

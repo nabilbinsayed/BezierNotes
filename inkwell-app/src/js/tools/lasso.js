@@ -173,8 +173,23 @@ export function onLassoMove(e, ptWorld, screenPt, pane, viewport) {
   }
 
   if (state.lassoPath) {
-    state.lassoPath.push([ptWorld[0], ptWorld[1]]);
-    compositor.redrawAll();
+    const lp = state.lassoPath;
+    const last = lp[lp.length - 1];
+    const z = (pane === 'right' && viewport && viewport.splitMode) ? viewport.rightZoom : (viewport ? viewport.zoom : 1);
+    const minStep = 2.0 / Math.max(0.25, z || 1);
+    const dx = ptWorld[0] - last[0];
+    const dy = ptWorld[1] - last[1];
+    if (dx * dx + dy * dy < minStep * minStep) return;
+    lp.push([ptWorld[0], ptWorld[1]]);
+    // Lasso loop lives solely on #wet — repaint #wet directly instead of
+    // re-compositing #dry on every 240 Hz pointerrawupdate.
+    compositor.clearWet();
+    const { wctx } = compositor.getContexts();
+    if (wctx && viewport) {
+      for (const p of compositor.visiblePanes()) {
+        overlays.drawSelectionOverlay(wctx, state, viewport, state.dpr, p, compositor.clipToPane);
+      }
+    }
   }
 }
 
@@ -481,25 +496,45 @@ function selectObjectsInPolygon(polygon, viewport) {
     if (py > polyMaxY) polyMaxY = py;
   }
 
-  for (const s of (state.strokes || [])) {
-    if (!documentOps.isStrokeInteractable(s)) continue;
-    const pl = viewport.getPageLayout(s.sheet || 0);
-    if (!s.bbox && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
-      s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
-    }
-    if (s.bbox) {
-      if (pl.x + s.bbox[2] < polyMinX || pl.x + s.bbox[0] > polyMaxX ||
-          pl.y + s.bbox[3] < polyMinY || pl.y + s.bbox[1] > polyMaxY) {
-        continue;
+  // Only inspect sheets whose vertical range overlaps the lasso polygon AABB
+  const layouts = viewport.layoutsForPane ? viewport.layoutsForPane(state.drawingPane || 'left') : (viewport.pageLayouts || []);
+  const candidateSheets = [];
+  if (layouts && layouts.length) {
+    for (let i = 0; i < layouts.length; i++) {
+      const pl = layouts[i];
+      if (pl.y + pl.height >= polyMinY - 120 && pl.y <= polyMaxY + 120) {
+        candidateSheets.push(pl.sheet);
       }
     }
-    const pts = window.Ink && window.Ink.hitPoints ? window.Ink.hitPoints(s) : (s.points || s._pts || []);
-    for (const pt of pts) {
-      const wx = pl.x + pt.x;
-      const wy = pl.y + pt.y;
-      if (pointInPolygon(wx, wy, polygon)) {
-        selectedStrokes.push(s);
-        break;
+  }
+  const strokeGroups = candidateSheets.length
+    ? candidateSheets.map(sh => documentOps.getStrokesForSheet(sh))
+    : [state.strokes || []];
+
+  for (let g = 0; g < strokeGroups.length; g++) {
+    const list = strokeGroups[g];
+    for (let si = 0; si < list.length; si++) {
+      const s = list[si];
+      if (!documentOps.isStrokeInteractable(s)) continue;
+      const pl = viewport.getPageLayout(s.sheet || 0);
+      if (!s.bbox && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+        s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
+      }
+      if (s.bbox) {
+        if (pl.x + s.bbox[2] < polyMinX || pl.x + s.bbox[0] > polyMaxX ||
+            pl.y + s.bbox[3] < polyMinY || pl.y + s.bbox[1] > polyMaxY) {
+          continue;
+        }
+      }
+      const pts = window.Ink && window.Ink.hitPoints ? window.Ink.hitPoints(s) : (s.points || s._pts || []);
+      for (let pi = 0; pi < pts.length; pi++) {
+        const pt = pts[pi];
+        const wx = pl.x + pt.x;
+        const wy = pl.y + pt.y;
+        if (pointInPolygon(wx, wy, polygon)) {
+          selectedStrokes.push(s);
+          break;
+        }
       }
     }
   }
@@ -574,12 +609,13 @@ export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
     }
   }
 
-  // 3. Strokes
+  // 3. Strokes (sheet-indexed — O(page strokes) instead of scanning entire document)
   const px = wx - pl.x;
   const py = wy - pl.y;
-  for (let i = (state.strokes || []).length - 1; i >= 0; i--) {
-    const s = state.strokes[i];
-    if (s.sheet !== targetSheet || !documentOps.isStrokeInteractable(s)) continue;
+  const sheetStrokes = documentOps.getStrokesForSheet(targetSheet);
+  for (let i = sheetStrokes.length - 1; i >= 0; i--) {
+    const s = sheetStrokes[i];
+    if (!documentOps.isStrokeInteractable(s)) continue;
     if (!s.bbox && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
       s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
     }
@@ -593,20 +629,24 @@ export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
 
     // a filled shape is hit anywhere inside it
     let hit = !!(s.shape && window.Ink && window.Ink.shapeContains && window.Ink.shapeContains(s, px, py));
-    for (let j = 0; j < pts.length; j++) {
-      const sx = pl.x + pts[j].x;
-      const sy = pl.y + pts[j].y;
-      const w = pts[j].w || s.base_width || 2;
-      if (Math.hypot(wx - sx, wy - sy) <= radius + w / 2) {
-        hit = true;
-        break;
-      }
-      if (j < pts.length - 1) {
-        const sx2 = pl.x + pts[j + 1].x;
-        const sy2 = pl.y + pts[j + 1].y;
-        if (distToSegment(wx, wy, sx, sy, sx2, sy2) <= radius + w / 2) {
+    if (!hit) {
+      const defaultW = s.base_width || 2;
+      for (let j = 0; j < pts.length; j++) {
+        const sx = pts[j].x;
+        const sy = pts[j].y;
+        const er = radius + (pts[j].w || defaultW) * 0.5;
+        const er2 = er * er;
+        const dx = px - sx;
+        const dy = py - sy;
+        if (dx * dx + dy * dy <= er2) {
           hit = true;
           break;
+        }
+        if (j < pts.length - 1) {
+          if (distToSegmentSq(px, py, sx, sy, pts[j + 1].x, pts[j + 1].y) <= er2) {
+            hit = true;
+            break;
+          }
         }
       }
     }
@@ -618,12 +658,21 @@ export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
   return null;
 }
 
-function distToSegment(px, py, x1, y1, x2, y2) {
-  const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
-  if (l2 === 0) return Math.hypot(px - x1, py - y1);
-  let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+function distToSegmentSq(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const l2 = vx * vx + vy * vy;
+  if (l2 === 0) {
+    const dx = px - x1;
+    const dy = py - y1;
+    return dx * dx + dy * dy;
+  }
+  let t = ((px - x1) * vx + (py - y1) * vy) / l2;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const dx = px - (x1 + t * vx);
+  const dy = py - (y1 + t * vy);
+  return dx * dx + dy * dy;
 }
 
 function applyInteractiveTransform(ptWorld, viewport, e) {

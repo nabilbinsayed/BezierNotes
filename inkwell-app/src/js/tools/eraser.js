@@ -16,6 +16,71 @@ let erasedStrokesInGesture = new Set();
 // erase gesture (including repeated fragment splits) into ONE undo entry.
 let _gestureSnapshot = null;
 
+// ---- Uniform 2D spatial hash grid for O(1) eraser hit-testing ------------
+const GRID_CELL = 64;
+const GRID_INV = 1 / GRID_CELL;
+const GRID_MIN_STROKES = 48; // below this count, linear AABB is already sub-microsecond
+let _gridSheet = -1;
+let _gridEditSeq = -1;
+let _gridStrokeCount = -1;
+let _gridSourceRef = null;
+/** @type {Map<number, any[]> | null} */
+let _gridCells = null;
+let _queryStamp = 0;
+
+function cellKey(cx, cy) {
+  return ((cx + 32768) & 0xffff) | (((cy + 32768) & 0xffff) << 16);
+}
+
+function insertStrokeIntoGrid(grid, s) {
+  if (!s || s.deleted) return;
+  let b = s.bbox;
+  if (!b && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+    b = s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
+  }
+  if (!b || !Number.isFinite(b[0])) return;
+  const cx0 = Math.floor(b[0] * GRID_INV);
+  const cy0 = Math.floor(b[1] * GRID_INV);
+  const cx1 = Math.floor(b[2] * GRID_INV);
+  const cy1 = Math.floor(b[3] * GRID_INV);
+  // Guard against absurdly huge bounding boxes flooding the grid
+  if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096) return;
+  for (let cy = cy0; cy <= cy1; cy++) {
+    for (let cx = cx0; cx <= cx1; cx++) {
+      const k = cellKey(cx, cy);
+      let bucket = grid.get(k);
+      if (!bucket) {
+        bucket = [];
+        grid.set(k, bucket);
+      }
+      bucket.push(s);
+    }
+  }
+}
+
+function getGridForSheet(sheet, sheetStrokes) {
+  if (!sheetStrokes || sheetStrokes.length < GRID_MIN_STROKES) return null;
+  if (_gridCells && _gridSheet === sheet && _gridEditSeq === state.editSeq &&
+      _gridStrokeCount === sheetStrokes.length && _gridSourceRef === sheetStrokes) {
+    return _gridCells;
+  }
+  const grid = new Map();
+  for (let i = 0; i < sheetStrokes.length; i++) {
+    insertStrokeIntoGrid(grid, sheetStrokes[i]);
+  }
+  _gridCells = grid;
+  _gridSheet = sheet;
+  _gridEditSeq = state.editSeq;
+  _gridStrokeCount = sheetStrokes.length;
+  _gridSourceRef = sheetStrokes;
+  return grid;
+}
+
+function invalidateEraserGrid() {
+  _gridCells = null;
+  _gridSheet = -1;
+}
+
 export function onEraserDown(e, ptWorld, pane, viewport) {
   state.isErasing = true;
   erasedInGesture.clear();
@@ -108,6 +173,10 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
   const sheetStrokes = documentOps.getStrokesForSheet(activeSheet);
   if (!sheetStrokes || !sheetStrokes.length) return;
 
+  const pl = viewport.getPageLayout(activeSheet);
+  const pxLocal = wx - pl.x;
+  const pyLocal = wy - pl.y;
+
   const z = (pane === 'right' && viewport.splitMode) ? viewport.rightZoom : viewport.zoom;
   const radius = Math.max(8, 14 / z);
   const partial = state.eraserMode === 'partial';
@@ -115,45 +184,72 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
   let hitAny = false;
   let splitAny = false;
 
-  for (const s of sheetStrokes.slice()) {
-    if (!documentOps.isStrokeInteractable(s)) continue;
-    const pl = viewport.getPageLayout(s.sheet || 0);
+  // Gather candidate strokes via the 2D spatial hash grid (O(1) on dense pages)
+  const grid = getGridForSheet(activeSheet, sheetStrokes);
+  let candidates;
+  if (grid) {
+    _queryStamp += 1;
+    const stamp = _queryStamp;
+    candidates = [];
+    const cx0 = Math.floor((pxLocal - radius) * GRID_INV);
+    const cy0 = Math.floor((pyLocal - radius) * GRID_INV);
+    const cx1 = Math.floor((pxLocal + radius) * GRID_INV);
+    const cy1 = Math.floor((pyLocal + radius) * GRID_INV);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const bucket = grid.get(cellKey(cx, cy));
+        if (!bucket) continue;
+        for (let b = 0; b < bucket.length; b++) {
+          const s = bucket[b];
+          if (s._eraseStamp === stamp) continue;
+          s._eraseStamp = stamp;
+          candidates.push(s);
+        }
+      }
+    }
+  } else {
+    candidates = sheetStrokes;
+  }
 
-    // Fast AABB bounding box rejection
-    if (s.bbox) {
-      const sWorldMinX = pl.x + s.bbox[0];
-      const sWorldMinY = pl.y + s.bbox[1];
-      const sWorldMaxX = pl.x + s.bbox[2];
-      const sWorldMaxY = pl.y + s.bbox[3];
-      if (sWorldMaxX < wx - radius || sWorldMinX > wx + radius ||
-          sWorldMaxY < wy - radius || sWorldMinY > wy + radius) {
+  const newFragments = [];
+  const candLen = candidates.length;
+  for (let c = 0; c < candLen; c++) {
+    const s = candidates[c];
+    if (!documentOps.isStrokeInteractable(s)) continue;
+
+    // Fast AABB bounding box rejection in page-local coordinates
+    const b = s.bbox;
+    if (b) {
+      if (b[2] < pxLocal - radius || b[0] > pxLocal + radius ||
+          b[3] < pyLocal - radius || b[1] > pyLocal + radius) {
         continue;
       }
     }
 
-    // Precise segment proximity test (a shape is tested along its outline)
+    // Precise segment proximity test (squared distance — zero Math.hypot in hot loop)
     const pts = window.Ink && window.Ink.hitPoints ? window.Ink.hitPoints(s) : (s.points || []);
+    const defaultHalfW = (s.base_width || 1.6) * 0.5;
     let hit = false;
+    let prevX = 0, prevY = 0;
     for (let i = 0; i < pts.length; i++) {
       const pt = pts[i];
-      const sx = pl.x + (pt.x !== undefined ? pt.x : pt[0]);
-      const sy = pl.y + (pt.y !== undefined ? pt.y : pt[1]);
-      const effectiveR = radius + ((pt.w !== undefined ? pt.w : s.base_width || 1.6) / 2);
-
-      if (Math.hypot(wx - sx, wy - sy) <= effectiveR) {
+      const sx = pt.x !== undefined ? pt.x : pt[0];
+      const sy = pt.y !== undefined ? pt.y : pt[1];
+      const effectiveR = radius + (pt.w !== undefined ? pt.w * 0.5 : defaultHalfW);
+      const effR2 = effectiveR * effectiveR;
+      const dx = pxLocal - sx;
+      const dy = pyLocal - sy;
+      if (dx * dx + dy * dy <= effR2) {
         hit = true;
         break;
       }
 
-      if (i > 0) {
-        const prev = pts[i - 1];
-        const px = pl.x + (prev.x !== undefined ? prev.x : prev[0]);
-        const py = pl.y + (prev.y !== undefined ? prev.y : prev[1]);
-        if (distToSegment(wx, wy, px, py, sx, sy) <= effectiveR) {
-          hit = true;
-          break;
-        }
+      if (i > 0 && distToSegmentSq(pxLocal, pyLocal, prevX, prevY, sx, sy) <= effR2) {
+        hit = true;
+        break;
       }
+      prevX = sx;
+      prevY = sy;
     }
 
     if (!hit) continue;
@@ -161,12 +257,10 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
     // A shape is erased whole: splitting its control points would not split
     // the shape (Plan 095).
     if (partial && !s.shape) {
-      // The eraser works in page-local coordinates.
-      const fragments = splitStrokeByCircle(s, wx - pl.x, wy - pl.y, discRadius);
+      const fragments = splitStrokeByCircle(s, pxLocal, pyLocal, discRadius);
       if (fragments && fragments.length) {
         s.deleted = true;
-        for (const f of fragments) state.strokes.push(f);
-        documentOps.rebuildStrokesBySheet();
+        for (let fi = 0; fi < fragments.length; fi++) newFragments.push(fragments[fi]);
         erasedInGesture.add(s.id);
         erasedStrokesInGesture.add(s);
         hitAny = true;
@@ -174,7 +268,6 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
         continue;
       }
       if (fragments && fragments.length === 0) {
-        // Disc covers the whole stroke: behave like a whole-stroke erase.
         s.deleted = true;
         erasedInGesture.add(s.id);
         erasedStrokesInGesture.add(s);
@@ -189,10 +282,23 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
     hitAny = true;
   }
 
+  if (newFragments.length) {
+    for (let i = 0; i < newFragments.length; i++) {
+      const f = newFragments[i];
+      state.strokes.push(f);
+      sheetStrokes.push(f);
+      if (state._strokesById && f.id != null) state._strokesById.set(String(f.id), f);
+      if (grid) insertStrokeIntoGrid(grid, f);
+    }
+    _gridStrokeCount = sheetStrokes.length;
+  }
+
   if (hitAny) {
     if (!state.isErasing) {
+      invalidateEraserGrid();
       commitErasedStrokes();
     } else {
+      compositor.invalidateDryPageCache(activeSheet);
       compositor.scheduleRedrawAll();
       if (splitAny) compositor.scheduleRedrawTiles();
     }
@@ -319,10 +425,19 @@ export function splitStrokeByCircle(stroke, cx, cy, r) {
   return fragments;
 }
 
-function distToSegment(px, py, x1, y1, x2, y2) {
-  const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
-  if (l2 === 0) return Math.hypot(px - x1, py - y1);
-  let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+function distToSegmentSq(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const l2 = vx * vx + vy * vy;
+  if (l2 === 0) {
+    const dx = px - x1;
+    const dy = py - y1;
+    return dx * dx + dy * dy;
+  }
+  let t = ((px - x1) * vx + (py - y1) * vy) / l2;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const dx = px - (x1 + t * vx);
+  const dy = py - (y1 + t * vy);
+  return dx * dx + dy * dy;
 }

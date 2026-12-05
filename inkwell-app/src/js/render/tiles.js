@@ -1,20 +1,42 @@
 /* ============================================================================
- * render/tiles.js — Level-of-Detail (LOD) Tile Cache & Rasterizer for Inkwell
- * Calculates tile grids, manages LRU memory cache, and draws PDFium bitmaps.
+ * render/tiles.js — Level-of-Detail (LOD) Tile & Atomic Full-Page Cache
+ * Renders whole pages atomically up to 3072px (eliminating piecemeal 4-tile
+ * pop-in even on widescreen HiDPI slides), decodes compact lossless PNGs off
+ * the main thread, cancels stale epochs on fast flick-scrolling, and runs
+ * 2-tier directional lookahead (full-res nearest + wide 512px preview cushion).
  * ========================================================================== */
 
 import * as ipc from '../core/ipc.js';
 
 export const TILE_PT = 512;
-export const TILE_CACHE_MAX = 200;
+export const TILE_CACHE_MAX = 240;
+export const TILE_CACHE_MAX_BYTES = 192 * 1024 * 1024;
 export const THUMB_CACHE_MAX = 80;
+export const FULL_PAGE_MAX_PX = 3072;
+export const PREVIEW_PX = 512;
+const FULL_PAGE_LOD_STEPS = [512, 768, 1024, 1280, 1600, 1920, 2400, 3072];
+const TILE_LOD_STEPS = [256, 512, 768, 1024, 1536, 2048];
+const TILE_MAX_INFLIGHT = 4;
+const LOOKAHEAD_MAX_INFLIGHT = 2;
 
 const tileCache = new Map();
+const tileByteSizes = new Map();
+let tileCacheBytes = 0;
 const tilesPending = new Map();
+const lookaheadPending = new Map();
 const thumbCache = new Map();
 const thumbPending = new Map();
+const _backendPrefetchedAt = new Map();
 let tileRenderError = null;
 let _cacheGeneration = 0;
+let _visibleEpoch = 1;
+let _lastVisibleSig = '';
+let _tileQueue = [];
+let _lookaheadQueue = [];
+let _currentEpochInflight = 0;
+let _lookaheadInflight = 0;
+let _tileQueueReadyCb = null;
+let _lookaheadReadyCb = null;
 
 export function getTileCacheSize() {
   return tileCache.size;
@@ -24,44 +46,68 @@ export function getLastTileError() {
   return tileRenderError;
 }
 
-function evictMapCache(cacheMap, maxEntries) {
-  if (cacheMap.size <= maxEntries) return;
-  let count = cacheMap.size - maxEntries;
-  for (const [key, val] of cacheMap.entries()) {
-    if (count-- <= 0) break;
-    if (val && val._bitmap && typeof val._bitmap.close === 'function') {
-      val._bitmap.close();
-    } else if (val && typeof val.close === 'function') {
-      val.close();
+function closeBitmap(val) {
+  if (val && val._bitmap && typeof val._bitmap.close === 'function') {
+    val._bitmap.close();
+  } else if (val && typeof val.close === 'function') {
+    val.close();
+  }
+}
+
+function evictMapCache(cacheMap, maxEntries, isStageTile = false) {
+  if (!isStageTile) {
+    if (cacheMap.size <= maxEntries) return;
+    let count = cacheMap.size - maxEntries;
+    for (const [key, val] of cacheMap.entries()) {
+      if (count-- <= 0) break;
+      closeBitmap(val);
+      cacheMap.delete(key);
     }
+    return;
+  }
+  while (cacheMap.size > maxEntries || (cacheMap.size > 1 && tileCacheBytes > TILE_CACHE_MAX_BYTES)) {
+    const first = cacheMap.entries().next();
+    if (first.done) break;
+    const [key, val] = first.value;
+    closeBitmap(val);
     cacheMap.delete(key);
+    const sz = tileByteSizes.get(key) || 0;
+    tileByteSizes.delete(key);
+    tileCacheBytes = Math.max(0, tileCacheBytes - sz);
   }
 }
 
 export function evictTileCache() {
-  evictMapCache(tileCache, TILE_CACHE_MAX);
+  evictMapCache(tileCache, TILE_CACHE_MAX, true);
 }
 
-function clearBitmapMap(cacheMap, pendingMap) {
+function clearBitmapMap(cacheMap, pendingMap, isStageTile = false) {
   for (const val of cacheMap.values()) {
-    if (val && val._bitmap && typeof val._bitmap.close === 'function') {
-      val._bitmap.close();
-    } else if (val && typeof val.close === 'function') {
-      val.close();
-    }
+    closeBitmap(val);
   }
   cacheMap.clear();
   pendingMap.clear();
+  if (isStageTile) {
+    tileByteSizes.clear();
+    tileCacheBytes = 0;
+    lookaheadPending.clear();
+    _backendPrefetchedAt.clear();
+  }
 }
 
 export function clearThumbnailCache() {
-  clearBitmapMap(thumbCache, thumbPending);
+  clearBitmapMap(thumbCache, thumbPending, false);
 }
 
 export function clearTileCache() {
   _cacheGeneration += 1;
-  clearBitmapMap(tileCache, tilesPending);
-  clearBitmapMap(thumbCache, thumbPending);
+  _visibleEpoch += 1;
+  _lastVisibleSig = '';
+  _currentEpochInflight = 0;
+  _tileQueue.length = 0;
+  _lookaheadQueue.length = 0;
+  clearBitmapMap(tileCache, tilesPending, true);
+  clearBitmapMap(thumbCache, thumbPending, false);
 }
 
 export function tileGridForRect(rx0, ry0, rx1, ry1) {
@@ -82,7 +128,8 @@ export function tileGridForRect(rx0, ry0, rx1, ry1) {
 }
 
 export function quantizeTilePx(zoom, dpr) {
-  const targetPx = TILE_PT * zoom * dpr;
+  const effDpr = Math.min(2.0, Math.max(1.0, dpr || 1));
+  const targetPx = TILE_PT * zoom * effDpr;
   if (targetPx <= 384) return 256;
   if (targetPx <= 640) return 512;
   if (targetPx <= 896) return 768;
@@ -91,36 +138,102 @@ export function quantizeTilePx(zoom, dpr) {
   return 2048;
 }
 
+/**
+ * Compute the quantized max-side pixel resolution for an atomic full-page
+ * render. Returns `0` when the page exceeds `FULL_PAGE_MAX_PX` (3072px) at the
+ * current zoom/DPR so the caller switches cleanly to the 512pt sub-tile grid.
+ */
+export function quantizeFullPagePx(pageW, pageH, zoom, dpr) {
+  const rw = Math.max(1.0, pageW || 595);
+  const rh = Math.max(1.0, pageH || 842);
+  const effDpr = Math.min(2.0, Math.max(1.0, dpr || 1));
+  // Pages whose both dimensions <= 512pt share render_tile's 512pt base span.
+  if (rw <= TILE_PT && rh <= TILE_PT) {
+    const px = quantizeTilePx(zoom, effDpr);
+    return (Math.max(rw, rh) * (px / TILE_PT) <= FULL_PAGE_MAX_PX) ? px : 0;
+  }
+  const targetPx = Math.max(rw, rh) * zoom * effDpr;
+  if (targetPx > FULL_PAGE_MAX_PX) return 0;
+  for (let i = 0; i < FULL_PAGE_LOD_STEPS.length; i++) {
+    const step = FULL_PAGE_LOD_STEPS[i];
+    if (step >= targetPx * 0.94) return step;
+  }
+  return FULL_PAGE_MAX_PX;
+}
+
 function tileCacheKey(docId, page, rect, px) {
   const prefix = docId || 'active';
   return `${prefix}:${page}:${rect.join(',')}:${px}`;
 }
 
-export function findCachedTileFallback(sheetIdx, tr, docId = null) {
-  const lodSteps = [512, 768, 256, 1024, 1536, 2048];
-  for (const altPx of lodSteps) {
+export function findCachedTileFallback(sheetIdx, tr, docId = null, targetPx = 512, isFullPage = false) {
+  const lodSteps = isFullPage ? FULL_PAGE_LOD_STEPS : TILE_LOD_STEPS;
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < lodSteps.length; i++) {
+    const altPx = lodSteps[i];
+    if (altPx === targetPx) continue;
     const altKey = tileCacheKey(docId, sheetIdx, tr, altPx);
-    if (tileCache.has(altKey)) {
-      return tileCache.get(altKey);
+    const hit = tileCache.get(altKey);
+    if (!hit) continue;
+    // Prefer higher-res downscaling over blurry upscaling, and closest LOD first.
+    const diff = Math.abs(altPx - targetPx);
+    const score = altPx > targetPx ? diff * 0.8 : diff * 1.25;
+    if (score < bestScore) {
+      bestScore = score;
+      best = hit;
     }
   }
-  return null;
+  // Small full-page rects (<=512pt) also check TILE_LOD_STEPS (e.g. 256/1536/2048).
+  if (!best && isFullPage) {
+    for (let i = 0; i < TILE_LOD_STEPS.length; i++) {
+      const altPx = TILE_LOD_STEPS[i];
+      if (altPx === targetPx) continue;
+      const altKey = tileCacheKey(docId, sheetIdx, tr, altPx);
+      const hit = tileCache.get(altKey);
+      if (!hit) continue;
+      const diff = Math.abs(altPx - targetPx);
+      const score = altPx > targetPx ? diff * 0.8 : diff * 1.25;
+      if (score < bestScore) {
+        bestScore = score;
+        best = hit;
+      }
+    }
+  }
+  return best;
 }
 
-function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, docId = null) {
+function decodeBlobToImage(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
+function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, docId = null, { isStageTile = false, priority = null, epoch = null } = {}) {
   const key = tileCacheKey(docId, page, rect, px);
   if (cacheMap.has(key)) {
     const val = cacheMap.get(key);
     cacheMap.delete(key);
     cacheMap.set(key, val);
-    return Promise.resolve({ key, data: val });
+    return Promise.resolve({ key, page, data: val });
   }
   if (pendingMap.has(key)) return pendingMap.get(key);
 
   const generation = _cacheGeneration;
   const task = (async () => {
     try {
-      const raw = await ipc.fetchTile(page, rect, px, docId);
+      const raw = await ipc.fetchTile(page, rect, px, docId, priority, epoch);
       if (!raw || generation !== _cacheGeneration) return null;
 
       const rw = Math.max(1.0, rect[2] - rect[0]);
@@ -131,53 +244,87 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
       const tileH = Math.round(rh * scale) || 1;
       const expectedBytes = tileW * tileH * 4;
 
-      let rgbaData = raw;
-      if (rgbaData instanceof ArrayBuffer) {
-        rgbaData = new Uint8ClampedArray(rgbaData);
-      } else if (ArrayBuffer.isView(rgbaData)) {
-        rgbaData = new Uint8ClampedArray(rgbaData.buffer, rgbaData.byteOffset, rgbaData.byteLength);
-      } else if (Array.isArray(rgbaData)) {
-        rgbaData = Uint8ClampedArray.from(rgbaData);
-      } else if (rgbaData && typeof rgbaData === 'object' && rgbaData.buffer) {
-        rgbaData = new Uint8ClampedArray(rgbaData.buffer, rgbaData.byteOffset || 0, rgbaData.byteLength);
+      let bytesView = null;
+      if (raw instanceof ArrayBuffer) {
+        bytesView = new Uint8Array(raw);
+      } else if (ArrayBuffer.isView(raw)) {
+        bytesView = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+      } else if (Array.isArray(raw)) {
+        bytesView = Uint8Array.from(raw);
+      } else if (raw && typeof raw === 'object' && raw.buffer) {
+        bytesView = new Uint8Array(raw.buffer, raw.byteOffset || 0, raw.byteLength);
       }
 
-      const byteLen = rgbaData ? rgbaData.byteLength : 0;
-      if (!rgbaData || byteLen !== expectedBytes) {
-        throw new Error(`Invalid tile buffer: expected ${expectedBytes} RGBA bytes (${tileW}x${tileH}), got ${byteLen}`);
-      }
-
-      const imgData = new ImageData(rgbaData, tileW, tileH);
-      let bitmap = null;
-      if (typeof createImageBitmap === 'function') {
-        try {
-          bitmap = await createImageBitmap(imgData);
-        } catch (e) {
-          console.warn('[inkwell/tiles] createImageBitmap failed, falling back to canvas:', e);
-        }
-      }
-      if (!bitmap) {
-        const off = document.createElement('canvas');
-        off.width = tileW;
-        off.height = tileH;
-        const offCtx = off.getContext('2d');
-        if (offCtx) {
-          offCtx.putImageData(imgData, 0, 0);
-          bitmap = off;
-        }
-      }
-      if (generation !== _cacheGeneration) {
-        if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+      const byteLen = bytesView ? bytesView.byteLength : 0;
+      // Empty body signals that the Rust worker dropped a stale-epoch or
+      // preempted low-priority request; treat as a clean silent skip.
+      if (byteLen === 0) {
         return null;
       }
+
+      const isPng = byteLen >= 8 &&
+        bytesView[0] === 0x89 && bytesView[1] === 0x50 &&
+        bytesView[2] === 0x4E && bytesView[3] === 0x47;
+
+      let bitmap = null;
+      if (isPng) {
+        const blob = new Blob([bytesView], { type: 'image/png' });
+        if (typeof createImageBitmap === 'function') {
+          try {
+            bitmap = await createImageBitmap(blob);
+          } catch (_) {
+            bitmap = await decodeBlobToImage(blob);
+          }
+        } else {
+          bitmap = await decodeBlobToImage(blob);
+        }
+      } else {
+        if (!bytesView || byteLen !== expectedBytes) {
+          throw new Error(`Invalid tile buffer: expected ${expectedBytes} RGBA bytes (${tileW}x${tileH}), got ${byteLen}`);
+        }
+        const rgbaData = new Uint8ClampedArray(bytesView.buffer, bytesView.byteOffset, bytesView.byteLength);
+        const imgData = new ImageData(rgbaData, tileW, tileH);
+        if (typeof createImageBitmap === 'function') {
+          try {
+            bitmap = await createImageBitmap(imgData);
+          } catch (e) {
+            console.warn('[inkwell/tiles] createImageBitmap failed, falling back to canvas:', e);
+          }
+        }
+        if (!bitmap) {
+          const off = document.createElement('canvas');
+          off.width = tileW;
+          off.height = tileH;
+          const offCtx = off.getContext('2d');
+          if (offCtx) {
+            offCtx.putImageData(imgData, 0, 0);
+            bitmap = off;
+          }
+        }
+      }
+
+      if (generation !== _cacheGeneration) {
+        closeBitmap(bitmap);
+        return null;
+      }
+      if (cacheMap.has(key)) {
+        closeBitmap(bitmap);
+        return { key, page, data: cacheMap.get(key) };
+      }
       cacheMap.set(key, bitmap);
-      evictMapCache(cacheMap, maxEntries);
+      if (isStageTile) {
+        tileByteSizes.set(key, expectedBytes);
+        tileCacheBytes += expectedBytes;
+      }
+      evictMapCache(cacheMap, maxEntries, isStageTile);
       tileRenderError = null;
-      return { key, data: bitmap };
+      return { key, page, data: bitmap };
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
-      console.error('[inkwell/tiles] fetchTile error:', msg);
-      if (generation === _cacheGeneration) tileRenderError = msg;
+      if (priority !== 'low') {
+        console.error('[inkwell/tiles] fetchTile error:', msg);
+        if (generation === _cacheGeneration) tileRenderError = msg;
+      }
       return null;
     } finally {
       if (pendingMap.get(key) === task) pendingMap.delete(key);
@@ -188,12 +335,12 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
   return task;
 }
 
-export async function fetchTile(page, rect, px, docId = null) {
-  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX, docId);
+export async function fetchTile(page, rect, px, docId = null, epoch = null) {
+  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX, docId, { isStageTile: true, epoch });
 }
 
 export async function fetchThumbnailTile(page, pw, ph, px, docId = null) {
-  return fetchCachedTileInto(page, [0, 0, pw, ph], px, thumbCache, thumbPending, THUMB_CACHE_MAX, docId);
+  return fetchCachedTileInto(page, [0, 0, pw, ph], px, thumbCache, thumbPending, THUMB_CACHE_MAX, docId, { isStageTile: false });
 }
 
 /**
@@ -201,11 +348,12 @@ export async function fetchThumbnailTile(page, pw, ph, px, docId = null) {
  * transform, the pane clip and the page-rectangle clip, so this is a single
  * `drawImage` with a sub-pixel seam fudge — no per-tile save/clip/restore.
  */
-export function blitTileBitmap(ctx, data, tr, pl, pane, viewport) {
+export function blitTileBitmap(ctx, data, tr, pl, pane, viewport, seamlessFullPage = false) {
   const [sx0, sy0] = viewport.worldToScreen(pl.x + tr[0], pl.y + tr[1], pane);
   const [sx1, sy1] = viewport.worldToScreen(pl.x + tr[2], pl.y + tr[3], pane);
-  const dw = (sx1 - sx0) + 0.6;
-  const dh = (sy1 - sy0) + 0.6;
+  const fudge = seamlessFullPage ? 0 : 0.6;
+  const dw = (sx1 - sx0) + fudge;
+  const dh = (sy1 - sy0) + fudge;
   if (!(dw > 0) || !(dh > 0)) return;
   try {
     ctx.drawImage(data, sx0, sy0, dw, dh);
@@ -240,9 +388,9 @@ export function drawTileData(ctx, data, tr, pl, pane, pi, viewport, dpr, clipPan
 }
 
 /**
- * Synchronously blit every cached tile visible on `pl` and collect the misses
- * into `missingOut` for a background fetch. Returns immediately: no IPC, no
- * awaiting, so a pan/scroll frame can never be stalled by PDFium.
+ * Synchronously blit every cached tile (or atomic full-page bitmap) visible on
+ * `pl` and collect misses into `missingOut` for background fetch. Returns
+ * immediately: no IPC, no awaiting, so scroll frames never stall on PDFium.
  */
 export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, clipPaneFn, isCurrentEpoch = () => true, missingOut = null, docId = null) {
   if (!ctx || !viewport || !pl || !pi) return;
@@ -258,15 +406,13 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
   if (rx1 <= rx0 || ry1 <= ry0) return;
 
   const zoom = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
-  const gridTiles = tileGridForRect(rx0, ry0, rx1, ry1);
-  if (!gridTiles.length) return;
-  const px = quantizeTilePx(zoom, dpr);
+  const fullPx = quantizeFullPagePx(pi.width_pt, pi.height_pt, zoom, dpr);
+  const fullRect = [0, 0, pi.width_pt, pi.height_pt];
 
   const [pageX0, pageY0] = viewport.worldToScreen(pl.x, pl.y, pane);
   const [pageX1, pageY1] = viewport.worldToScreen(pl.x + pi.width_pt, pl.y + pi.height_pt, pane);
 
-  // Hoisted clipping: pane bounds + page rectangle, applied once per page
-  // instead of once per 256–512px tile (12–24x fewer clip operations/frame).
+  // Hoisted clipping: pane bounds + page rectangle, applied once per page.
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(dpr, dpr);
@@ -274,6 +420,71 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
   ctx.beginPath();
   ctx.rect(pageX0, pageY0, pageX1 - pageX0, pageY1 - pageY0);
   ctx.clip();
+
+  if (fullPx > 0) {
+    // Atomic full-page fast path: 1 IPC, 1 ImageBitmap, 1 drawImage — never
+    // renders halfway through in separate quadrants.
+    const fullKey = tileCacheKey(docId, pl.sheet, fullRect, fullPx);
+    const cached = tileCache.get(fullKey);
+    if (cached) {
+      tileCache.delete(fullKey);
+      tileCache.set(fullKey, cached);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, cached, fullRect, pl, pane, viewport, true);
+      ctx.restore();
+      return;
+    }
+
+    const fallback = findCachedTileFallback(pl.sheet, fullRect, docId, fullPx, true);
+    if (fallback && isCurrentEpoch()) {
+      blitTileBitmap(ctx, fallback, fullRect, pl, pane, viewport, true);
+    }
+
+    if (missingOut) {
+      const [scx, scy] = viewport.worldToScreen(pl.x + pi.width_pt * 0.5, pl.y + pi.height_pt * 0.5, pane);
+      const dx = scx - (bounds.x + bounds.width * 0.5);
+      const dy = scy - (bounds.y + bounds.height * 0.5);
+      const dist2 = dx * dx + dy * dy;
+      // Cold page jump at high resolution: queue a fast 512px preview first so
+      // the page snaps in within ~15 ms instead of showing blank white while
+      // full-res renders.
+      if (!fallback && fullPx >= 1280) {
+        missingOut.push({
+          sheet: pl.sheet,
+          rect: fullRect,
+          px: PREVIEW_PX,
+          docId,
+          drewFallback: false,
+          isPreview: true,
+          dist2,
+        });
+      }
+      missingOut.push({
+        sheet: pl.sheet,
+        rect: fullRect,
+        px: fullPx,
+        docId,
+        drewFallback: !!fallback,
+        isPreview: false,
+        dist2,
+      });
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Deep-zoom path (> 3072px full page): blit any cached full-page bitmap first
+  // as a seamless underlay so zooming in never flashes blank white.
+  const fullUnderlay = findCachedTileFallback(pl.sheet, fullRect, docId, FULL_PAGE_MAX_PX + 1, true);
+  if (fullUnderlay && isCurrentEpoch()) {
+    blitTileBitmap(ctx, fullUnderlay, fullRect, pl, pane, viewport, true);
+  }
+
+  const gridTiles = tileGridForRect(rx0, ry0, rx1, ry1);
+  if (!gridTiles.length) {
+    ctx.restore();
+    return;
+  }
+  const px = quantizeTilePx(zoom, dpr);
 
   for (const gt of gridTiles) {
     const tr = [
@@ -287,36 +498,174 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     const trKey = tileCacheKey(docId, pl.sheet, tr, px);
     const cached = tileCache.get(trKey);
     if (cached) {
-      // Refresh LRU recency without re-inserting the key.
       tileCache.delete(trKey);
       tileCache.set(trKey, cached);
       if (isCurrentEpoch()) blitTileBitmap(ctx, cached, tr, pl, pane, viewport);
       continue;
     }
 
-    const fallback = findCachedTileFallback(pl.sheet, tr, docId);
+    const fallback = findCachedTileFallback(pl.sheet, tr, docId, px, false);
     if (fallback && isCurrentEpoch()) blitTileBitmap(ctx, fallback, tr, pl, pane, viewport);
 
-    if (missingOut) missingOut.push({ sheet: pl.sheet, rect: tr, px, docId, drewFallback: !!fallback });
+    if (missingOut) {
+      const cx = (tr[0] + tr[2]) * 0.5;
+      const cy = (tr[1] + tr[3]) * 0.5;
+      const [scx, scy] = viewport.worldToScreen(pl.x + cx, pl.y + cy, pane);
+      const dx = scx - (bounds.x + bounds.width * 0.5);
+      const dy = scy - (bounds.y + bounds.height * 0.5);
+      missingOut.push({
+        sheet: pl.sheet,
+        rect: tr,
+        px,
+        docId,
+        drewFallback: !!(fallback || fullUnderlay),
+        isPreview: false,
+        dist2: dx * dx + dy * dy,
+      });
+    }
   }
 
   ctx.restore();
 }
 
+function pumpTileQueue() {
+  // Tier 0: visible pages/tiles for the current epoch always dispatch immediately
+  // without waiting on stale off-screen requests from earlier scroll epochs.
+  while (_currentEpochInflight < TILE_MAX_INFLIGHT && _tileQueue.length > 0) {
+    const next = _tileQueue.shift();
+    if (!next) break;
+    const key = tileCacheKey(next.docId, next.sheet, next.rect, next.px);
+    if (tileCache.has(key) || tilesPending.has(key)) continue;
+    const reqEpoch = _visibleEpoch;
+    _currentEpochInflight += 1;
+    const cb = _tileQueueReadyCb;
+    fetchTile(next.sheet, next.rect, next.px, next.docId, reqEpoch)
+      .then(result => {
+        if (result && result.data && typeof cb === 'function') cb(result);
+      })
+      .finally(() => {
+        if (reqEpoch === _visibleEpoch) {
+          _currentEpochInflight = Math.max(0, _currentEpochInflight - 1);
+        }
+        pumpTileQueue();
+      });
+  }
+
+  // Tier 1 & 2: continuous directional lookahead into frontend GPU ImageBitmap
+  // cache (nearest full-res pages first, then wide 512px preview cushion).
+  while (_tileQueue.length === 0 && _currentEpochInflight === 0 && _lookaheadInflight < LOOKAHEAD_MAX_INFLIGHT && _lookaheadQueue.length > 0) {
+    const next = _lookaheadQueue.shift();
+    if (!next) break;
+    const key = tileCacheKey(next.docId, next.sheet, next.rect, next.px);
+    if (tileCache.has(key) || tilesPending.has(key) || lookaheadPending.has(key)) continue;
+    const reqEpoch = _visibleEpoch;
+    _lookaheadInflight += 1;
+    const cb = _lookaheadReadyCb;
+    fetchCachedTileInto(next.sheet, next.rect, next.px, tileCache, lookaheadPending, TILE_CACHE_MAX, next.docId, {
+      isStageTile: true,
+      priority: 'low',
+      epoch: reqEpoch,
+    })
+      .then(result => {
+        if (result && result.data && typeof cb === 'function') cb(result);
+      })
+      .finally(() => {
+        _lookaheadInflight = Math.max(0, _lookaheadInflight - 1);
+        pumpTileQueue();
+      });
+  }
+}
+
 /**
- * Fire-and-forget tile fetches for the misses reported by `redrawTilesForPage`.
- * `onTileReady` is invoked once per arriving bitmap so the compositor can
- * schedule a cached redraw; the waiting itself never blocks a frame.
+ * Visible-first, epoch-cancelling tile fetch scheduler.
+ * When the visible page set changes, increments `_visibleEpoch` so the Rust
+ * RenderWorker drops all queued off-screen pages immediately and starts the
+ * newly visible page without waiting behind dead pages.
  */
 export function fetchMissingTiles(missing, onTileReady) {
-  if (!missing || !missing.length) return;
+  if (!missing || !missing.length) {
+    _tileQueue.length = 0;
+    pumpTileQueue();
+    return;
+  }
+  _tileQueueReadyCb = onTileReady;
   const seen = new Set();
-  for (const m of missing) {
+  const nextQueue = [];
+  for (let i = 0; i < missing.length; i++) {
+    const m = missing[i];
     const key = tileCacheKey(m.docId, m.sheet, m.rect, m.px);
     if (seen.has(key) || tileCache.has(key)) continue;
     seen.add(key);
-    fetchTile(m.sheet, m.rect, m.px, m.docId).then(result => {
-      if (result && result.data && typeof onTileReady === 'function') onTileReady(result);
-    });
+    nextQueue.push(m);
   }
+  // Instant cold-jump previews first, then blank pages, then fallback upgrades;
+  // closest to viewport center first within each tier.
+  nextQueue.sort((a, b) => {
+    if (!!a.isPreview !== !!b.isPreview) return a.isPreview ? -1 : 1;
+    if (!!a.drewFallback !== !!b.drewFallback) return a.drewFallback ? 1 : -1;
+    return (a.dist2 || 0) - (b.dist2 || 0);
+  });
+
+  const sig = nextQueue.map(m => `${m.docId || ''}:${m.sheet}:${m.px}`).join('|');
+  if (sig && sig !== _lastVisibleSig) {
+    _lastVisibleSig = sig;
+    _visibleEpoch += 1;
+    _currentEpochInflight = 0;
+  }
+  _tileQueue = nextQueue;
+  pumpTileQueue();
+}
+
+/**
+ * Continuously prefetch upcoming pages directly into the frontend GPU
+ * `tileCache` in scroll direction:
+ *   - `fullTargets`: nearest pages (`+1, +2, +3, -1`) at full target LOD.
+ *   - `previewTargets`: wider cushion (`+4..+8, -2..-3`) at fast `512px` LOD
+ *     so fast flick-scrolling lands on instant pages with zero white flashes.
+ */
+export function scheduleLookaheadPages(fullTargets, previewTargets = [], onLookaheadReady = null) {
+  _lookaheadReadyCb = onLookaheadReady;
+  const seen = new Set();
+  const nextQueue = [];
+  const now = Date.now();
+
+  if (Array.isArray(fullTargets)) {
+    for (let i = 0; i < fullTargets.length; i++) {
+      const t = fullTargets[i];
+      if (!t || t.sheet == null) continue;
+      const fullPx = quantizeFullPagePx(t.width_pt, t.height_pt, t.zoom, t.dpr);
+      if (fullPx <= 0) {
+        // Deep-zoom page (> 3072px): deduplicated/throttled backend cache warm.
+        const tilePx = quantizeTilePx(t.zoom, t.dpr);
+        const bkey = `${t.docId || 'active'}:${t.sheet}:${tilePx}`;
+        if (now - (_backendPrefetchedAt.get(bkey) || 0) >= 8000) {
+          _backendPrefetchedAt.set(bkey, now);
+          ipc.prefetchPage(t.sheet, tilePx, t.docId).catch(() => {});
+        }
+        continue;
+      }
+      const rect = [0, 0, t.width_pt, t.height_pt];
+      const key = tileCacheKey(t.docId, t.sheet, rect, fullPx);
+      if (seen.has(key) || tileCache.has(key) || tilesPending.has(key) || lookaheadPending.has(key)) continue;
+      seen.add(key);
+      nextQueue.push({ sheet: t.sheet, rect, px: fullPx, docId: t.docId });
+    }
+  }
+
+  if (Array.isArray(previewTargets)) {
+    for (let i = 0; i < previewTargets.length; i++) {
+      const t = previewTargets[i];
+      if (!t || t.sheet == null) continue;
+      const rect = [0, 0, t.width_pt, t.height_pt];
+      // Skip preview if this page already has ANY cached full-page LOD.
+      if (findCachedTileFallback(t.sheet, rect, t.docId, 0, true)) continue;
+      const key = tileCacheKey(t.docId, t.sheet, rect, PREVIEW_PX);
+      if (seen.has(key) || tileCache.has(key) || tilesPending.has(key) || lookaheadPending.has(key)) continue;
+      seen.add(key);
+      nextQueue.push({ sheet: t.sheet, rect, px: PREVIEW_PX, docId: t.docId });
+    }
+  }
+
+  _lookaheadQueue = nextQueue;
+  pumpTileQueue();
 }

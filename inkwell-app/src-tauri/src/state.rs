@@ -18,6 +18,8 @@ pub enum WalOp {
     Close(Option<std::sync::mpsc::SyncSender<()>>),
 }
 
+pub type PageBoxRotate = (Option<[f64; 4]>, i32);
+
 pub struct CachedPageBitmap {
     pub page: u32,
     pub target_w: i32,
@@ -102,9 +104,15 @@ pub struct DocSession {
     /// Memoized per-page text model (chars, lines, spans) so text selection,
     /// span lookups and full-document search never re-parse the PDF.
     pub page_text_cache: Mutex<HashMap<u32, Arc<inkwell_pdf::text::PageTextData>>>,
+    /// Cached `(page_box, rotate)` per 0-based page index extracted once from
+    /// `PdfFile`, avoiding cloning/parsing the full PDF on every text/link query.
+    pub page_box_rotate_cache: Mutex<HashMap<usize, PageBoxRotate>>,
     /// Number of in-flight visible-tile renders. Idle page prefetch checks this
     /// and yields immediately so it can never stall a tile the user is waiting on.
-    pub active_tile_renders: std::sync::atomic::AtomicUsize,
+    pub active_tile_renders: Arc<std::sync::atomic::AtomicUsize>,
+    /// Monotonic viewport render epoch sent by the frontend on visible page
+    /// changes so stale off-screen render jobs are dropped before touching PDFium.
+    pub render_epoch: Arc<std::sync::atomic::AtomicU64>,
     /// Pre-extracted page dimensions (width_pt, height_pt) for instant tile bounds calculation.
     pub page_dimensions: Mutex<HashMap<u32, (f64, f64)>>,
     /// Snapshot of the on-disk (modified_time, file_len) of the open document.
@@ -143,9 +151,11 @@ impl Default for DocSession {
             pdf_password: Mutex::new(None),
             original_pdf_bytes: Mutex::new(None),
             wal: Mutex::new(None),
-            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(16)),
+            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(64)),
             page_text_cache: Mutex::new(HashMap::new()),
-            active_tile_renders: std::sync::atomic::AtomicUsize::new(0),
+            page_box_rotate_cache: Mutex::new(HashMap::new()),
+            active_tile_renders: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            render_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             page_dimensions: Mutex::new(HashMap::new()),
             doc_disk_stamp: Mutex::new(None),
             is_dirty: std::sync::atomic::AtomicBool::new(false),
@@ -211,6 +221,9 @@ impl DocSession {
         if let Ok(mut cache) = self.page_text_cache.lock() {
             cache.clear();
         }
+        if let Ok(mut cache) = self.page_box_rotate_cache.lock() {
+            cache.clear();
+        }
     }
 
     /// Set or clear the session's ink lock reason and classification.
@@ -270,7 +283,7 @@ pub struct AppState {
     pub next_session_nonce: std::sync::atomic::AtomicU64,
     /// Cached PDFium instance — initialized once at startup.
     /// All commands borrow this instead of calling init_pdfium() per call.
-    pub pdfium: Mutex<Option<Pdfium>>,
+    pub pdfium: Arc<Mutex<Option<Pdfium>>>,
     /// This installation, for the clocks a save stamps (Plan 091). Loaded
     /// from the config dir at startup; a per-launch one until then.
     pub device: Mutex<inkwell_core::clock::DeviceIdentity>,
@@ -343,7 +356,7 @@ impl Default for AppState {
             sessions: Mutex::new(sessions),
             active_session_id: Mutex::new("primary".to_string()),
             next_session_nonce: std::sync::atomic::AtomicU64::new(2),
-            pdfium: Mutex::new(None),
+            pdfium: Arc::new(Mutex::new(None)),
             device: Mutex::new(crate::device::generate()),
             journal_alarm: Arc::new(JournalAlarm::default()),
             close_prompt_open: std::sync::atomic::AtomicBool::new(false),

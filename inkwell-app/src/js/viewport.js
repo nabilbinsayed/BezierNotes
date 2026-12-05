@@ -30,6 +30,7 @@ function computePageLayouts(pageInfos, layoutMode) {
     for (const r of rows) {
       const startX = (maxRowW - r.rowW) / 2;
       const leftY = curY + (r.rowH - r.lh) / 2;
+      const rowBottom = curY + r.rowH;
       layouts[r.i] = {
         sheet: r.i,
         x: startX,
@@ -38,6 +39,8 @@ function computePageLayouts(pageInfos, layoutMode) {
         height: r.lh,
         w: r.lw,
         h: r.lh,
+        _rowTop: curY,
+        _rowBottom: rowBottom,
       };
       if (r.rightPi) {
         const rightY = curY + (r.rowH - r.rh) / 2;
@@ -49,9 +52,11 @@ function computePageLayouts(pageInfos, layoutMode) {
           height: r.rh,
           w: r.rw,
           h: r.rh,
+          _rowTop: curY,
+          _rowBottom: rowBottom,
         };
       }
-      curY += r.rowH + PAGE_GAP;
+      curY = rowBottom + PAGE_GAP;
     }
     return { layouts, maxDocWidth: maxRowW, totalDocHeight: Math.max(curY - PAGE_GAP, 100) };
   }
@@ -68,7 +73,7 @@ function computePageLayouts(pageInfos, layoutMode) {
     const w = pi.width_pt || 595.0;
     const h = pi.height_pt || 842.0;
     const x = (maxW - w) / 2;
-    layouts.push({ sheet: i, x, y: curY, width: w, height: h, w, h });
+    layouts.push({ sheet: i, x, y: curY, width: w, height: h, w, h, _rowTop: curY, _rowBottom: curY + h });
     curY += h + PAGE_GAP;
   }
   return { layouts, maxDocWidth: maxW, totalDocHeight: Math.max(curY - PAGE_GAP, 100) };
@@ -113,6 +118,71 @@ class ViewportManager {
       : 'continuous';
     this.maxDocWidth = 595.0;
     this.totalDocHeight = 842.0;
+
+    // Smooth wheel-glide animation state for discrete notched mouse wheels
+    // (precision trackpads bypass this and apply 1:1 immediately).
+    this._wheelGlideRaf = 0;
+    this._wheelGlideLastMs = 0;
+    this._wheelGlidePane = 'left';
+    this._wheelTargetX = 0;
+    this._wheelTargetY = 0;
+    this._lastWheelEventMs = 0;
+  }
+
+  _cancelWheelGlide() {
+    if (this._wheelGlideRaf) {
+      cancelAnimationFrame(this._wheelGlideRaf);
+      this._wheelGlideRaf = 0;
+    }
+  }
+
+  _applyPanInternal(x, y, pane = 'left') {
+    const clampedY = this.clampPanY(y, pane);
+    const clampedX = this.clampPanX(x, pane);
+    if (pane === 'right' && this.splitMode) {
+      this.rightPanX = clampedX;
+      this.rightPanY = clampedY;
+    } else {
+      this.panX = clampedX;
+      this.panY = clampedY;
+    }
+    if (this.onChange) this.onChange();
+  }
+
+  _glideWheelBy(dx, dy, pane = 'left') {
+    const isRight = pane === 'right' && this.splitMode;
+    const curX = isRight ? this.rightPanX : this.panX;
+    const curY = isRight ? this.rightPanY : this.panY;
+    if (!this._wheelGlideRaf || this._wheelGlidePane !== pane) {
+      this._wheelTargetX = curX;
+      this._wheelTargetY = curY;
+      this._wheelGlidePane = pane;
+      this._wheelGlideLastMs = performance.now();
+    }
+    this._wheelTargetX = this.clampPanX(this._wheelTargetX - dx, pane);
+    this._wheelTargetY = this.clampPanY(this._wheelTargetY - dy, pane);
+
+    if (this._wheelGlideRaf) return;
+    const step = (now) => {
+      this._wheelGlideRaf = 0;
+      const p = this._wheelGlidePane;
+      const right = p === 'right' && this.splitMode;
+      const cx = right ? this.rightPanX : this.panX;
+      const cy = right ? this.rightPanY : this.panY;
+      const dt = Math.max(1, Math.min(34, now - (this._wheelGlideLastMs || now)));
+      this._wheelGlideLastMs = now;
+      // Exponential ease-out (~90ms settle, crisp Chrome-like wheel glide).
+      const alpha = 1 - Math.exp(-dt / 30);
+      const remX = this._wheelTargetX - cx;
+      const remY = this._wheelTargetY - cy;
+      if (Math.abs(remX) < 0.35 && Math.abs(remY) < 0.35) {
+        this._applyPanInternal(this._wheelTargetX, this._wheelTargetY, p);
+        return;
+      }
+      this._applyPanInternal(cx + remX * alpha, cy + remY * alpha, p);
+      this._wheelGlideRaf = requestAnimationFrame(step);
+    };
+    this._wheelGlideRaf = requestAnimationFrame(step);
   }
 
   layoutsForPane(pane = 'left') {
@@ -285,54 +355,72 @@ class ViewportManager {
     return [px + layout.x, py + layout.y];
   }
 
+  /** First index in `layouts` whose `_rowBottom + extra >= targetY` via binary search. */
+  _lowerBoundRowBottom(layouts, targetY, extra = 0) {
+    let lo = 0;
+    let hi = layouts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const pl = layouts[mid];
+      const rb = pl._rowBottom !== undefined ? pl._rowBottom : (pl.y + pl.height);
+      if (rb + extra < targetY) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
   worldToPage(wx, wy, pane = this.activePane || 'left') {
     const layouts = this.layoutsForPane(pane);
-    if (!layouts || !layouts.length) {
+    const n = layouts ? layouts.length : 0;
+    if (!n) {
       return { sheet: 0, px: wx, py: wy };
     }
-    // Collect pages whose vertical band encloses wy (more than one in facing spread mode)
-    const bandMatches = [];
-    for (let i = 0; i < layouts.length; i++) {
-      const pl = layouts[i];
-      if (wy >= pl.y && wy <= pl.y + pl.height + PAGE_GAP) {
-        bandMatches.push(pl);
-      }
+    if (wy < layouts[0].y) {
+      const pl = layouts[0];
+      return { sheet: 0, px: wx - pl.x, py: wy - pl.y };
     }
-    if (bandMatches.length > 0) {
-      let chosen = bandMatches[0];
-      if (bandMatches.length > 1) {
-        let bestDist = Infinity;
-        for (const cand of bandMatches) {
-          if (wx >= cand.x && wx <= cand.x + cand.width) {
-            chosen = cand;
-            break;
-          }
-          const hDist = wx < cand.x ? (cand.x - wx) : (wx - (cand.x + cand.width));
-          if (hDist < bestDist) {
-            bestDist = hDist;
-            chosen = cand;
-          }
+    const start = this._lowerBoundRowBottom(layouts, wy, PAGE_GAP);
+    let chosen = null;
+    let bestDist = Infinity;
+    for (let i = start; i < n; i++) {
+      const pl = layouts[i];
+      const rowTop = pl._rowTop !== undefined ? pl._rowTop : pl.y;
+      if (rowTop > wy) break;
+      if (wy >= pl.y && wy <= pl.y + pl.height + PAGE_GAP) {
+        if (wx >= pl.x && wx <= pl.x + pl.width) {
+          chosen = pl;
+          break;
+        }
+        const hDist = wx < pl.x ? (pl.x - wx) : (wx - (pl.x + pl.width));
+        if (!chosen || hDist < bestDist) {
+          bestDist = hDist;
+          chosen = pl;
         }
       }
+    }
+    if (chosen) {
       return {
         sheet: chosen.sheet,
         px: wx - chosen.x,
         py: Math.max(0, Math.min(chosen.height, wy - chosen.y)),
       };
     }
-    // If above first page
-    if (wy < layouts[0].y) {
-      const pl = layouts[0];
-      return { sheet: 0, px: wx - pl.x, py: wy - pl.y };
+    // If below last page (or in a facing-row margin above a shorter sibling)
+    if (start < n) {
+      const pl = layouts[start];
+      return { sheet: pl.sheet, px: wx - pl.x, py: Math.max(0, Math.min(pl.height, wy - pl.y)) };
     }
-    // If below last page
-    const last = layouts[layouts.length - 1];
+    const last = layouts[n - 1];
     return { sheet: last.sheet, px: wx - last.x, py: wy - last.y };
   }
 
   getVisiblePages(pane = 'left', margin = 300) {
     const layouts = this.layoutsForPane(pane);
-    if (!layouts || !layouts.length) return [];
+    const n = layouts ? layouts.length : 0;
+    if (!n) return [];
     if (this.layoutMode === 'single') {
       const idx = this.clampedSheetForPane(pane);
       return layouts[idx] ? [layouts[idx]] : [];
@@ -340,48 +428,60 @@ class ViewportManager {
     if (!this.stageRect) this.updateStageRect();
     const bounds = this.getPaneBounds(pane);
 
-    const [, topWy] = this.screenToWorld(bounds.x, bounds.y - margin, pane);
-    const [, bottomWy] = this.screenToWorld(bounds.x, bounds.y + bounds.height + margin, pane);
-    const minWy = Math.min(topWy, bottomWy);
-    const maxWy = Math.max(topWy, bottomWy);
+    const isRight = pane === 'right' && this.splitMode;
+    const z = isRight ? this.rightZoom : this.zoom;
+    const py = isRight ? this.rightPanY : this.panY;
+    const topWy = (bounds.y - margin - py) / z;
+    const bottomWy = (bounds.y + bounds.height + margin - py) / z;
+    const minWy = topWy < bottomWy ? topWy : bottomWy;
+    const maxWy = topWy < bottomWy ? bottomWy : topWy;
 
-    return layouts.filter(pl => {
-      const pageTop = pl.y;
-      const pageBottom = pl.y + pl.height;
-      return pageBottom >= minWy && pageTop <= maxWy;
-    });
+    const start = this._lowerBoundRowBottom(layouts, minWy, 0);
+    const visible = [];
+    for (let i = start; i < n; i++) {
+      const pl = layouts[i];
+      const rowTop = pl._rowTop !== undefined ? pl._rowTop : pl.y;
+      if (rowTop > maxWy) break;
+      if (pl.y + pl.height >= minWy && pl.y <= maxWy) {
+        visible.push(pl);
+      }
+    }
+    return visible;
   }
 
   getActivePageInView(pane = 'left') {
     const layouts = this.layoutsForPane(pane);
-    if (!layouts || !layouts.length) return 0;
+    const n = layouts ? layouts.length : 0;
+    if (!n) return 0;
     if (this.layoutMode === 'single') {
       return this.clampedSheetForPane(pane);
     }
     if (!this.stageRect) this.updateStageRect();
     const bounds = this.getPaneBounds(pane);
-    const centerY = bounds.y + bounds.height * 0.35; // upper third center of pane
-    const [centerWx, centerWy] = this.screenToWorld(bounds.x + bounds.width / 2, centerY, pane);
+    const isRight = pane === 'right' && this.splitMode;
+    const z = isRight ? this.rightZoom : this.zoom;
+    const px = isRight ? this.rightPanX : this.panX;
+    const py = isRight ? this.rightPanY : this.panY;
+    const centerWx = (bounds.x + bounds.width * 0.5 - px) / z;
+    const centerWy = (bounds.y + bounds.height * 0.35 - py) / z;
 
-    const rowMatches = [];
-    for (let i = 0; i < layouts.length; i++) {
+    if (centerWy < layouts[0].y) return 0;
+    const start = this._lowerBoundRowBottom(layouts, centerWy, PAGE_GAP);
+    let firstMatch = -1;
+    for (let i = start; i < n; i++) {
       const pl = layouts[i];
+      const rowTop = pl._rowTop !== undefined ? pl._rowTop : pl.y;
+      if (rowTop > centerWy) break;
       if (centerWy >= pl.y && centerWy <= pl.y + pl.height + PAGE_GAP) {
-        rowMatches.push(pl);
-      }
-    }
-    if (rowMatches.length > 0) {
-      if (rowMatches.length > 1) {
-        for (const pl of rowMatches) {
-          if (centerWx >= pl.x && centerWx <= pl.x + pl.width) {
-            return pl.sheet;
-          }
+        if (firstMatch < 0) firstMatch = pl.sheet;
+        if (centerWx >= pl.x && centerWx <= pl.x + pl.width) {
+          return pl.sheet;
         }
       }
-      return rowMatches[0].sheet;
     }
-    if (centerWy < layouts[0].y) return 0;
-    return layouts.length - 1;
+    if (firstMatch >= 0) return firstMatch;
+    if (start < n) return layouts[start].sheet;
+    return layouts[n - 1].sheet;
   }
 
   toggleSplitMode() {
@@ -452,19 +552,12 @@ class ViewportManager {
   }
 
   setPan(x, y, pane = 'left') {
-    const clampedY = this.clampPanY(y, pane);
-    const clampedX = this.clampPanX(x, pane);
-    if (pane === 'right' && this.splitMode) {
-      this.rightPanX = clampedX;
-      this.rightPanY = clampedY;
-    } else {
-      this.panX = clampedX;
-      this.panY = clampedY;
-    }
-    if (this.onChange) this.onChange();
+    this._cancelWheelGlide();
+    this._applyPanInternal(x, y, pane);
   }
 
   setZoom(z, centerPx = null, pane = 'left') {
+    this._cancelWheelGlide();
     if (typeof z !== 'number' || !Number.isFinite(z) || z <= 0) return;
     const isRight = pane === 'right' && this.splitMode;
     const curZoom = isRight ? this.rightZoom : this.zoom;
@@ -658,24 +751,27 @@ class ViewportManager {
         return;
       }
       const tgt = e.target;
-      if (tgt && tgt.closest && tgt.closest(
-        '.drawer-body, .left-drawer, .icon-rail, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, ' +
-        '#outlineList, #searchResultList, #bookmarksList, #propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, ' +
-        '#textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
-        '.modal-overlay, .welcome-dropzone, .toast, input, textarea, select, [contenteditable="true"]'
-      )) {
-        return;
-      }
-      if (
-        this.stageElement &&
-        tgt &&
-        tgt !== window &&
-        tgt !== document &&
-        tgt !== document.documentElement &&
-        tgt !== document.body &&
-        !this.stageElement.contains(tgt)
-      ) {
-        return;
+      const isStageCanvas = !!(tgt && (tgt.id === 'wet' || tgt.id === 'dry' || tgt.id === 'tiles' || tgt === this.stageElement));
+      if (!isStageCanvas) {
+        if (tgt && tgt.closest && tgt.closest(
+          '.drawer-body, .left-drawer, .icon-rail, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, ' +
+          '#outlineList, #searchResultList, #bookmarksList, #propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, ' +
+          '#textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
+          '.modal-overlay, .welcome-dropzone, .toast, input, textarea, select, [contenteditable="true"]'
+        )) {
+          return;
+        }
+        if (
+          this.stageElement &&
+          tgt &&
+          tgt !== window &&
+          tgt !== document &&
+          tgt !== document.documentElement &&
+          tgt !== document.body &&
+          !this.stageElement.contains(tgt)
+        ) {
+          return;
+        }
       }
 
       if (!this.stageRect) this.updateStageRect();
@@ -701,22 +797,37 @@ class ViewportManager {
         return;
       } else {
         e.preventDefault();
+        const now = performance.now();
+        const dt = now - (this._lastWheelEventMs || 0);
+        this._lastWheelEventMs = now;
+
         let dx = e.deltaX;
         let dy = e.deltaY;
         if (e.shiftKey && !dx && dy) {
           dx = dy;
           dy = 0;
         }
-        if (e.deltaMode === 1) { // DOM_DELTA_LINE on standard mouse wheel (e.g. 3 lines -> 120px)
+        const rawMode = e.deltaMode;
+        const absDy = Math.abs(dy);
+        const isNotchedMouseWheel = !!(e.isTrusted && (
+          rawMode === 1 ||
+          rawMode === 2 ||
+          (rawMode === 0 && dx === 0 && (absDy === 100 || absDy === 120 || absDy === 240) && (dt > 24 || this._wheelGlideRaf))
+        ));
+        if (rawMode === 1) { // DOM_DELTA_LINE on standard mouse wheel (e.g. 3 lines -> 120px)
           dx *= 40;
           dy *= 40;
-        } else if (e.deltaMode === 2) { // DOM_DELTA_PAGE
+        } else if (rawMode === 2) { // DOM_DELTA_PAGE
           dx *= 600;
           dy *= 600;
         }
-        const curPanX = pane === 'right' ? this.rightPanX : this.panX;
-        const curPanY = pane === 'right' ? this.rightPanY : this.panY;
-        this.setPan(curPanX - dx, curPanY - dy, pane);
+        if (isNotchedMouseWheel) {
+          this._glideWheelBy(dx, dy, pane);
+        } else {
+          const curPanX = pane === 'right' ? this.rightPanX : this.panX;
+          const curPanY = pane === 'right' ? this.rightPanY : this.panY;
+          this.setPan(curPanX - dx, curPanY - dy, pane);
+        }
       }
     };
 

@@ -1,22 +1,440 @@
-//! Page rasterisation for the tile compositor, with the full-page bitmap cache and idle prefetch.
+//! Page rasterisation for the tile compositor, with a persistent PDFium document
+//! worker, full-page bitmap LRU cache, and priority-scheduled lookahead prefetch.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::mpsc;
 
 use super::*;
+
+#[derive(Clone, PartialEq, Eq)]
+struct DocCacheKey {
+    bytes_ptr: usize,
+    bytes_len: usize,
+    password: Option<String>,
+    ink_locked: bool,
+    replace_imported: bool,
+}
+
+struct CachedPdfiumDoc<'a> {
+    key: DocCacheKey,
+    /// Keeps the original `Arc<Vec<u8>>` alive while cached so `bytes_ptr` can
+    /// never be reused by a different allocation (eliminates ABA pointer reuse).
+    _bytes_guard: Arc<Vec<u8>>,
+    doc: PdfDocument<'a>,
+    stripped_pages: HashSet<u32>,
+}
+
+enum RenderJobKind {
+    FullPage {
+        page: u32,
+        scale: f64,
+    },
+    SubRect {
+        page: u32,
+        rect: [f64; 4],
+        scale: f64,
+        out_w: u32,
+        out_h: u32,
+    },
+}
+
+enum RenderJobResult {
+    FullPage {
+        rgba: Arc<Vec<u8>>,
+        bitmap_w: u32,
+        bitmap_h: u32,
+        actual_w: f64,
+        actual_h: f64,
+        target_w: i32,
+        target_h: i32,
+    },
+    SubRect {
+        rgba: Vec<u8>,
+        actual_w: f64,
+        actual_h: f64,
+    },
+    Skipped,
+}
+
+struct RenderJob {
+    pdfium_lock: Arc<Mutex<Option<Pdfium>>>,
+    arc_bytes: Arc<Vec<u8>>,
+    password: Option<String>,
+    ink_locked: bool,
+    replace_imported: bool,
+    active_tile_renders: Arc<std::sync::atomic::AtomicUsize>,
+    session_epoch: Arc<std::sync::atomic::AtomicU64>,
+    epoch: u64,
+    is_low_priority: bool,
+    kind: RenderJobKind,
+    reply: mpsc::SyncSender<Result<RenderJobResult, String>>,
+}
+
+struct RenderQueues {
+    visible: VecDeque<RenderJob>,
+    prefetch: VecDeque<RenderJob>,
+}
+
+type SharedRenderQueues = Arc<(Mutex<RenderQueues>, Condvar)>;
+type PageBitmapData = (Arc<Vec<u8>>, u32, u32);
+
+struct SubRectRequest {
+    page: u32,
+    rect: [f64; 4],
+    scale: f64,
+    out_w: u32,
+    out_h: u32,
+    epoch: u64,
+    is_low_priority: bool,
+}
+
+struct RenderWorker {
+    queues: SharedRenderQueues,
+}
+
+impl RenderWorker {
+    fn global() -> &'static Self {
+        static WORKER: OnceLock<RenderWorker> = OnceLock::new();
+        WORKER.get_or_init(|| {
+            let queues: SharedRenderQueues = Arc::new((
+                Mutex::new(RenderQueues {
+                    visible: VecDeque::new(),
+                    prefetch: VecDeque::new(),
+                }),
+                Condvar::new(),
+            ));
+            let worker_queues = queues.clone();
+            std::thread::Builder::new()
+                .name("inkwell-pdfium-render".into())
+                .spawn(move || run_render_worker(worker_queues))
+                .expect("failed to spawn PDFium render worker thread");
+            Self { queues }
+        })
+    }
+
+    fn submit(&self, job: RenderJob) {
+        let (lock, cvar) = &*self.queues;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // Drop any stale queued jobs from older viewport epochs immediately so
+        // fast flick-scrolling across 20 pages never stalls behind dead pages.
+        if !job.is_low_priority && job.epoch > 0 {
+            let new_epoch = job.epoch;
+            let mut kept_visible = VecDeque::with_capacity(guard.visible.len() + 1);
+            while let Some(old) = guard.visible.pop_front() {
+                if Arc::ptr_eq(&old.session_epoch, &job.session_epoch)
+                    && old.epoch > 0
+                    && old.epoch < new_epoch
+                {
+                    let _ = old.reply.send(Ok(RenderJobResult::Skipped));
+                } else {
+                    kept_visible.push_back(old);
+                }
+            }
+            guard.visible = kept_visible;
+
+            let mut kept_prefetch = VecDeque::with_capacity(guard.prefetch.len());
+            while let Some(old) = guard.prefetch.pop_front() {
+                if Arc::ptr_eq(&old.session_epoch, &job.session_epoch)
+                    && old.epoch > 0
+                    && old.epoch < new_epoch
+                {
+                    let _ = old.reply.send(Ok(RenderJobResult::Skipped));
+                } else {
+                    kept_prefetch.push_back(old);
+                }
+            }
+            guard.prefetch = kept_prefetch;
+        }
+        if job.is_low_priority {
+            guard.prefetch.push_back(job);
+        } else {
+            guard.visible.push_back(job);
+        }
+        cvar.notify_one();
+    }
+}
+
+fn job_is_stale_or_preempted(job: &RenderJob) -> bool {
+    if job.epoch > 0
+        && job.epoch < job.session_epoch.load(std::sync::atomic::Ordering::Acquire)
+    {
+        return true;
+    }
+    if job.is_low_priority
+        && job
+            .active_tile_renders
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0
+    {
+        return true;
+    }
+    false
+}
+
+fn pop_next_job(queues: &(Mutex<RenderQueues>, Condvar)) -> RenderJob {
+    let (lock, cvar) = queues;
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        // LIFO for visible jobs: newest visible page / instant preview renders first.
+        if let Some(j) = guard.visible.pop_back() {
+            return j;
+        }
+        // FIFO for prefetch jobs: nearest lookahead pages (+1, +2, +3...) render in order.
+        if let Some(j) = guard.prefetch.pop_front() {
+            return j;
+        }
+        guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+fn run_render_worker(queues: SharedRenderQueues) {
+    // Wait until the first render job arrives while AppState::pdfium is ready,
+    // then initialize our thread-local Pdfium handle once so `cached_docs` can
+    // borrow `&pdfium` across all subsequent jobs without lifetime conflicts.
+    let (pdfium, first_job) = loop {
+        let job = pop_next_job(&queues);
+        if job_is_stale_or_preempted(&job) {
+            let _ = job.reply.send(Ok(RenderJobResult::Skipped));
+            continue;
+        }
+        let has_pdfium = match job.pdfium_lock.lock() {
+            Ok(g) => g.is_some(),
+            Err(e) => {
+                let _ = job.reply.send(Err(format!("Lock error: {e}")));
+                continue;
+            }
+        };
+        if !has_pdfium {
+            let _ = job.reply.send(Err(
+                "PDFium is not available (pdfium.dll was not found at startup). \
+                 PDF tiles cannot be rendered."
+                    .to_string(),
+            ));
+            continue;
+        }
+        match inkwell_pdf::init_pdfium() {
+            Ok(p) => break (p, job),
+            Err(e) => {
+                let _ = job.reply.send(Err(format!("PDFium init error: {e:?}")));
+            }
+        }
+    };
+
+    let mut cached_docs: Vec<CachedPdfiumDoc<'_>> = Vec::with_capacity(2);
+    let mut pending = Some(first_job);
+
+    loop {
+        let job = match pending.take() {
+            Some(j) => j,
+            None => pop_next_job(&queues),
+        };
+
+        // Drop stale off-screen jobs and yield low-priority lookahead before
+        // touching PDFium so the current page starts rendering immediately.
+        if job_is_stale_or_preempted(&job) {
+            let _ = job.reply.send(Ok(RenderJobResult::Skipped));
+            continue;
+        }
+
+        // Acquire the process-wide PDFium serialization lock so this thread
+        // never races with text extraction, page ops, save, or export.
+        let pdfium_guard = match job.pdfium_lock.lock() {
+            Ok(g) => g,
+            Err(e) => {
+                let _ = job.reply.send(Err(format!("Lock error: {e}")));
+                continue;
+            }
+        };
+        if pdfium_guard.is_none() {
+            let _ = job.reply.send(Err(
+                "PDFium is not available (pdfium.dll was not found at startup). \
+                 PDF tiles cannot be rendered."
+                    .to_string(),
+            ));
+            continue;
+        }
+
+        let key = DocCacheKey {
+            bytes_ptr: job.arc_bytes.as_ptr() as usize,
+            bytes_len: job.arc_bytes.len(),
+            password: job.password.clone(),
+            ink_locked: job.ink_locked,
+            replace_imported: job.replace_imported,
+        };
+
+        // Look up or load the persistent PdfDocument (2-slot LRU keeps split-view
+        // documents both open simultaneously without re-parsing fonts/XObjects).
+        let doc_idx = if let Some(pos) = cached_docs.iter().position(|c| c.key == key) {
+            if pos + 1 < cached_docs.len() {
+                let entry = cached_docs.remove(pos);
+                cached_docs.push(entry);
+            }
+            cached_docs.len() - 1
+        } else {
+            let owned_bytes = (*job.arc_bytes).clone();
+            match pdfium.load_pdf_from_byte_vec(owned_bytes, key.password.as_deref()) {
+                Ok(doc) => {
+                    if cached_docs.len() >= 2 {
+                        cached_docs.remove(0);
+                    }
+                    cached_docs.push(CachedPdfiumDoc {
+                        key,
+                        _bytes_guard: job.arc_bytes.clone(),
+                        doc,
+                        stripped_pages: HashSet::new(),
+                    });
+                    cached_docs.len() - 1
+                }
+                Err(e) => {
+                    let _ = job.reply.send(Err(format!("PDFium load error: {e:?}")));
+                    continue;
+                }
+            }
+        };
+
+        let cached = &mut cached_docs[doc_idx];
+        let result = execute_render_job(cached, job.kind, job.ink_locked, job.replace_imported);
+        drop(pdfium_guard);
+        let _ = job.reply.send(result);
+    }
+}
+
+fn execute_render_job(
+    cached: &mut CachedPdfiumDoc<'_>,
+    kind: RenderJobKind,
+    ink_locked: bool,
+    replace_imported: bool,
+) -> Result<RenderJobResult, String> {
+    match kind {
+        RenderJobKind::FullPage { page, scale } => {
+            let mut page_obj = cached
+                .doc
+                .pages_mut()
+                .get(page as i32)
+                .map_err(|e| format!("PDFium page error: {e:?}"))?;
+            if cached.stripped_pages.insert(page) {
+                strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
+            }
+
+            let actual_w = page_obj.width().value as f64;
+            let actual_h = page_obj.height().value as f64;
+            let target_w = ((actual_w * scale).round().max(1.0) as i32).min(4096);
+            let target_h = ((actual_h * scale).round().max(1.0) as i32).min(4096);
+
+            let expected_len = (target_w as usize)
+                .checked_mul(target_h as usize)
+                .and_then(|px| px.checked_mul(4))
+                .ok_or_else(|| format!("Page dimensions overflow: {target_w}x{target_h}"))?;
+
+            // Zero-copy direct render into our RGBA Vec<u8> pre-cleared to white:
+            // eliminates PDFium's C++ bitmap allocation + `as_raw_bytes()` memcpy.
+            let mut rgba = vec![255u8; expected_len];
+            let mut bitmap = PdfBitmap::from_bytes(
+                target_w as Pixels,
+                target_h as Pixels,
+                PdfBitmapFormat::BGRA,
+                &mut rgba,
+            )
+            .map_err(|e| format!("PDFium bitmap allocation failed: {e:?}"))?;
+
+            let config = PdfRenderConfig::new()
+                .set_fixed_size(target_w as Pixels, target_h as Pixels)
+                .clear_before_rendering(false)
+                .render_annotations(true);
+
+            page_obj
+                .render_into_bitmap_with_config(&mut bitmap, &config)
+                .map_err(|e| format!("PDFium failed to render page {page}: {e:?}"))?;
+            drop(bitmap);
+
+            normalize_page_rgba_in_place(&mut rgba);
+            Ok(RenderJobResult::FullPage {
+                rgba: Arc::new(rgba),
+                bitmap_w: target_w as u32,
+                bitmap_h: target_h as u32,
+                actual_w,
+                actual_h,
+                target_w,
+                target_h,
+            })
+        }
+        RenderJobKind::SubRect {
+            page,
+            rect,
+            scale,
+            out_w,
+            out_h,
+        } => {
+            let expected_len = (out_w as usize)
+                .checked_mul(out_h as usize)
+                .and_then(|px| px.checked_mul(4))
+                .ok_or_else(|| format!("Tile dimensions overflow: {out_w}x{out_h}"))?;
+            let mut rgba_data = vec![255u8; expected_len];
+
+            let mut page_obj = cached
+                .doc
+                .pages_mut()
+                .get(page as i32)
+                .map_err(|e| format!("PDFium page error: {e:?}"))?;
+            if cached.stripped_pages.insert(page) {
+                strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
+            }
+
+            let actual_w = page_obj.width().value as f64;
+            let actual_h = page_obj.height().value as f64;
+
+            let full_w = (actual_w * scale).round().max(1.0) as Pixels;
+            let full_h = (actual_h * scale).round().max(1.0) as Pixels;
+            let x0 = (rect[0] * scale).round().max(0.0) as Pixels;
+            let y0 = (rect[1] * scale).round().max(0.0) as Pixels;
+
+            let mut bitmap = PdfBitmap::from_bytes(
+                out_w as Pixels,
+                out_h as Pixels,
+                PdfBitmapFormat::BGRA,
+                &mut rgba_data,
+            )
+            .map_err(|e| format!("PDFium bitmap allocation failed: {e:?}"))?;
+
+            let config = PdfRenderConfig::new()
+                .set_fixed_size(full_w, full_h)
+                .set_origin(-x0, -y0)
+                .clear_before_rendering(false)
+                .render_annotations(true);
+
+            page_obj
+                .render_into_bitmap_with_config(&mut bitmap, &config)
+                .map_err(|e| format!("PDFium failed to render high-zoom tile on page {page}: {e:?}"))?;
+            drop(bitmap);
+
+            normalize_page_rgba_in_place(&mut rgba_data);
+            Ok(RenderJobResult::SubRect {
+                rgba: rgba_data,
+                actual_w,
+                actual_h,
+            })
+        }
+    }
+}
 
 /// Normalize a PDFium page buffer to opaque RGBA by compositing any residual
 /// alpha over the white page background. Runs once per rendered page, never per
 /// tile, so tile crops stay pure memcpy operations.
+///
+/// Fast-paths 4 opaque pixels (16 bytes) at a time with a bitwise AND on the
+/// four alpha bytes — PDFium clears to `PdfColor::WHITE`, so >99.9% of pixels
+/// skip per-channel blending completely.
 fn normalize_page_rgba_in_place(bytes: &mut [u8]) {
-    for px in bytes.as_chunks_mut::<4>().0 {
+    #[inline(always)]
+    fn blend_pixel(px: &mut [u8; 4]) {
         let a = px[3];
         if a == 255 {
-            continue;
+            return;
         }
         if a == 0 {
-            px[0] = 255;
-            px[1] = 255;
-            px[2] = 255;
-            px[3] = 255;
-            continue;
+            *px = [255, 255, 255, 255];
+            return;
         }
         let a16 = a as u16;
         let inv = 255 - a16;
@@ -24,6 +442,19 @@ fn normalize_page_rgba_in_place(bytes: &mut [u8]) {
         px[1] = ((px[1] as u16 * a16 + 255 * inv) / 255) as u8;
         px[2] = ((px[2] as u16 * a16 + 255 * inv) / 255) as u8;
         px[3] = 255;
+    }
+
+    let (chunks16, tail) = bytes.as_chunks_mut::<16>();
+    for blk in chunks16 {
+        if (blk[3] & blk[7] & blk[11] & blk[15]) == 255 {
+            continue;
+        }
+        for px in blk.as_chunks_mut::<4>().0 {
+            blend_pixel(px);
+        }
+    }
+    for px in tail.as_chunks_mut::<4>().0 {
+        blend_pixel(px);
     }
 }
 
@@ -69,15 +500,43 @@ fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_i
     }
 }
 
+/// Encode an opaque RGBA tile/page buffer as a fast lossless RGB PNG
+/// (`CompressionType::Fast`, `FilterType::Sub`). Runs outside the PDFium lock
+/// (~3-4 ms for a 1044x1368 page) and shrinks IPC transfers from 6-18 MB raw
+/// RGBA down to ~150-500 KB, allowing WebKitGTK to decode off the main thread.
+fn encode_rgba_as_fast_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+
+    let px_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| format!("PNG dimensions overflow: {width}x{height}"))?;
+    let mut rgb = Vec::with_capacity(px_count * 3);
+    for px in rgba.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let mut out = Vec::with_capacity((px_count / 8).max(4096));
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub)
+        .write_image(&rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("PNG tile encode failed: {e}"))?;
+    Ok(out)
+}
+
 /// Render (or fetch from the LRU cache) a full-page PDFium bitmap at `scale`.
 /// Used when the full scaled page fits within the 4096px dimension cap.
-/// Callers must not hold any state lock when invoking it.
-fn page_bitmap_for_scale(
+/// Returns `Ok(None)` when skipped due to a newer epoch or visible preemption.
+fn page_bitmap_for_scale_opts(
     state: &AppState,
     sess: &DocSession,
     page: u32,
     scale: f64,
-) -> Result<(Arc<Vec<u8>>, u32, u32), String> {
+    epoch: u64,
+    is_low_priority: bool,
+) -> Result<Option<PageBitmapData>, String> {
+    if epoch > 0 && epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(None);
+    }
+
     let arc_bytes = sess
         .pdf_bytes
         .lock()
@@ -98,61 +557,63 @@ fn page_bitmap_for_scale(
         cache_guard.get(page, target_w, target_h)
     };
     if let Some(cached_data) = cached {
-        return Ok(cached_data);
+        return Ok(Some(cached_data));
+    }
+
+    if is_low_priority
+        && sess
+            .active_tile_renders
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0
+    {
+        return Ok(None);
     }
 
     let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
     let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
-    let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let cached_inside = {
-        let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
-        cache_guard.get(page, target_w, target_h)
-    };
-    if let Some(cached_data) = cached_inside {
-        return Ok(cached_data);
-    }
-
-    let pdfium = pdfium_guard.as_ref().ok_or_else(|| {
-        "PDFium is not available (pdfium.dll was not found at startup). \
-         PDF tiles cannot be rendered.".to_string()
-    })?;
+    let password = sess.pdf_password.lock().ok().and_then(|g| g.clone());
 
     let started = Instant::now();
-    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, sess)
-        .map_err(|e| format!("PDFium load error: {e:?}"))?;
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    RenderWorker::global().submit(RenderJob {
+        pdfium_lock: state.pdfium.clone(),
+        arc_bytes,
+        password,
+        ink_locked,
+        replace_imported,
+        active_tile_renders: sess.active_tile_renders.clone(),
+        session_epoch: sess.render_epoch.clone(),
+        epoch,
+        is_low_priority,
+        kind: RenderJobKind::FullPage { page, scale },
+        reply: reply_tx,
+    });
 
-    let mut page_obj = doc.pages_mut().get(page as i32).map_err(|e| format!("PDFium page error: {e:?}"))?;
-    strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
+    let res = reply_rx
+        .recv()
+        .map_err(|e| format!("PDFium render worker disconnected: {e}"))??;
 
-    let actual_w = page_obj.width().value as f64;
-    let actual_h = page_obj.height().value as f64;
-    let target_w = ((actual_w * scale).round().max(1.0) as i32).min(4096);
-    let target_h = ((actual_h * scale).round().max(1.0) as i32).min(4096);
-
-    let config = PdfRenderConfig::new()
-        .set_target_width(target_w)
-        .set_maximum_height(target_h)
-        .set_clear_color(PdfColor::WHITE)
-        .render_annotations(true);
-
-    let bitmap = page_obj.render_with_config(&config).map_err(|e| {
-        format!("PDFium failed to render page {page}: {e:?}")
-    })?;
-
-    // PDFium renders with FPDF_REVERSE_BYTE_ORDER (pdfium-render's default), so
-    // the buffer is already RGBA. Composite any residual alpha over white ONCE
-    // here instead of re-blending every pixel of every tile crop.
-    let mut normalized = bitmap.as_raw_bytes();
-    normalize_page_rgba_in_place(&mut normalized);
-    let rgba = Arc::new(normalized);
-    let bw = bitmap.width() as u32;
-    let bh = bitmap.height() as u32;
+    let (rgba, bw, bh, actual_w, actual_h, actual_tw, actual_th) = match res {
+        RenderJobResult::FullPage {
+            rgba,
+            bitmap_w,
+            bitmap_h,
+            actual_w,
+            actual_h,
+            target_w,
+            target_h,
+        } => (rgba, bitmap_w, bitmap_h, actual_w, actual_h, target_w, target_h),
+        RenderJobResult::Skipped => return Ok(None),
+        RenderJobResult::SubRect { .. } => {
+            return Err("Unexpected subrect result for full-page render".to_string());
+        }
+    };
 
     let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
     cache_guard.put(CachedPageBitmap {
         page,
-        target_w,
-        target_h,
+        target_w: actual_tw,
+        target_h: actual_th,
         rgba_bytes: rgba.clone(),
         bitmap_w: bw,
         bitmap_h: bh,
@@ -163,10 +624,24 @@ fn page_bitmap_for_scale(
     }
 
     if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
-        eprintln!("[inkwell/tile] page {page} rendered {bw}x{bh} at scale {scale:.3} in {} ms", started.elapsed().as_millis());
+        eprintln!(
+            "[inkwell/tile] page {page} rendered {bw}x{bh} at scale {scale:.3} in {} ms (low={is_low_priority}, epoch={epoch})",
+            started.elapsed().as_millis()
+        );
     }
 
-    Ok((rgba, bw, bh))
+    Ok(Some((rgba, bw, bh)))
+}
+
+#[cfg(test)]
+fn page_bitmap_for_scale(
+    state: &AppState,
+    sess: &DocSession,
+    page: u32,
+    scale: f64,
+) -> Result<(Arc<Vec<u8>>, u32, u32), String> {
+    page_bitmap_for_scale_opts(state, sess, page, scale, 0, false)?
+        .ok_or_else(|| "Unexpected skipped render".to_string())
 }
 
 /// Render a high-zoom sub-rectangle tile directly when the full-page bitmap at
@@ -175,12 +650,11 @@ fn page_bitmap_for_scale(
 fn render_subrect_at_scale(
     state: &AppState,
     sess: &DocSession,
-    page: u32,
-    rect: [f64; 4],
-    scale: f64,
-    out_w: u32,
-    out_h: u32,
-) -> Result<Vec<u8>, String> {
+    req: SubRectRequest,
+) -> Result<Option<Vec<u8>>, String> {
+    if req.epoch > 0 && req.epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(None);
+    }
     let arc_bytes = sess
         .pdf_bytes
         .lock()
@@ -189,68 +663,87 @@ fn render_subrect_at_scale(
         .ok_or("No PDF loaded")?;
     let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
     let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
+    let password = sess.pdf_password.lock().ok().and_then(|g| g.clone());
+    let page = req.page;
 
-    let expected_len = (out_w as usize)
-        .checked_mul(out_h as usize)
-        .and_then(|px| px.checked_mul(4))
-        .ok_or_else(|| format!("Tile dimensions overflow: {out_w}x{out_h}"))?;
-    let mut rgba_data = vec![255u8; expected_len];
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    RenderWorker::global().submit(RenderJob {
+        pdfium_lock: state.pdfium.clone(),
+        arc_bytes,
+        password,
+        ink_locked,
+        replace_imported,
+        active_tile_renders: sess.active_tile_renders.clone(),
+        session_epoch: sess.render_epoch.clone(),
+        epoch: req.epoch,
+        is_low_priority: req.is_low_priority,
+        kind: RenderJobKind::SubRect {
+            page: req.page,
+            rect: req.rect,
+            scale: req.scale,
+            out_w: req.out_w,
+            out_h: req.out_h,
+        },
+        reply: reply_tx,
+    });
 
-    let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let pdfium = pdfium_guard.as_ref().ok_or_else(|| {
-        "PDFium is not available (pdfium.dll was not found at startup). \
-         PDF tiles cannot be rendered.".to_string()
-    })?;
+    let res = reply_rx
+        .recv()
+        .map_err(|e| format!("PDFium render worker disconnected: {e}"))??;
 
-    let mut doc = load_pdfium_doc(pdfium, &arc_bytes, sess)
-        .map_err(|e| format!("PDFium load error: {e:?}"))?;
-    let mut page_obj = doc
-        .pages_mut()
-        .get(page as i32)
-        .map_err(|e| format!("PDFium page error: {e:?}"))?;
-    strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
-
-    let actual_w = page_obj.width().value as f64;
-    let actual_h = page_obj.height().value as f64;
-    if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
-        dim_guard.insert(page, (actual_w, actual_h));
+    match res {
+        RenderJobResult::SubRect {
+            rgba,
+            actual_w,
+            actual_h,
+        } => {
+            if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
+                dim_guard.insert(page, (actual_w, actual_h));
+            }
+            Ok(Some(rgba))
+        }
+        RenderJobResult::Skipped => Ok(None),
+        RenderJobResult::FullPage { .. } => {
+            Err("Unexpected full-page result for subrect render".to_string())
+        }
     }
-
-    let full_w = (actual_w * scale).round().max(1.0) as Pixels;
-    let full_h = (actual_h * scale).round().max(1.0) as Pixels;
-    let x0 = (rect[0] * scale).round().max(0.0) as Pixels;
-    let y0 = (rect[1] * scale).round().max(0.0) as Pixels;
-
-    let mut bitmap = PdfBitmap::from_bytes(
-        out_w as Pixels,
-        out_h as Pixels,
-        PdfBitmapFormat::BGRA,
-        &mut rgba_data,
-    )
-    .map_err(|e| format!("PDFium bitmap allocation failed: {e:?}"))?;
-
-    let config = PdfRenderConfig::new()
-        .set_fixed_size(full_w, full_h)
-        .set_origin(-x0, -y0)
-        .clear_before_rendering(false)
-        .render_annotations(true);
-
-    page_obj
-        .render_into_bitmap_with_config(&mut bitmap, &config)
-        .map_err(|e| format!("PDFium failed to render high-zoom tile on page {page}: {e:?}"))?;
-    drop(bitmap);
-
-    normalize_page_rgba_in_place(&mut rgba_data);
-    Ok(rgba_data)
 }
 
-fn render_tile_blocking(
+enum TileRgbaOutput {
+    FullPageArc(Arc<Vec<u8>>),
+    Owned(Vec<u8>),
+}
+
+impl TileRgbaOutput {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            TileRgbaOutput::FullPageArc(a) => a.as_slice(),
+            TileRgbaOutput::Owned(v) => v.as_slice(),
+        }
+    }
+
+    #[cfg(test)]
+    fn into_vec(self) -> Vec<u8> {
+        match self {
+            TileRgbaOutput::FullPageArc(a) => (*a).clone(),
+            TileRgbaOutput::Owned(v) => v,
+        }
+    }
+}
+
+fn render_tile_rgba_opts(
     state: &AppState,
     sess: &DocSession,
     page: u32,
     rect: [f64; 4],
     px: u32,
-) -> Result<Vec<u8>, String> {
+    epoch: u64,
+    is_low_priority: bool,
+) -> Result<Option<(TileRgbaOutput, u32, u32)>, String> {
+    if epoch > 0 && epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(None);
+    }
+
     let rw = (rect[2] - rect[0]).max(1.0);
     let rh = (rect[3] - rect[1]).max(1.0);
     // Standardize scale against the 512pt grid tile size when rw/rh <= 512,
@@ -265,18 +758,38 @@ fn render_tile_blocking(
         dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
     };
 
-    // Track that a user-visible tile is waiting so the idle prefetcher can yield
-    // instead of holding the PDFium lock for an off-screen page.
-    sess
-        .active_tile_renders
-        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let _guard = ActiveTileRenderGuard(&sess.active_tile_renders);
+    // Track visible tile renders so low-priority lookahead/prefetch jobs yield
+    // immediately instead of holding the PDFium worker for an off-screen page.
+    let _guard = if !is_low_priority {
+        sess.active_tile_renders
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Some(ActiveTileRenderGuard(&sess.active_tile_renders))
+    } else {
+        None
+    };
 
     if (page_w * scale).round() > 4096.0 || (page_h * scale).round() > 4096.0 {
-        return render_subrect_at_scale(state, sess, page, rect, scale, out_w, out_h);
+        return Ok(render_subrect_at_scale(
+            state,
+            sess,
+            SubRectRequest {
+                page,
+                rect,
+                scale,
+                out_w,
+                out_h,
+                epoch,
+                is_low_priority,
+            },
+        )?
+        .map(|v| (TileRgbaOutput::Owned(v), out_w, out_h)));
     }
 
-    let (rgba_bytes, bitmap_w, bitmap_h) = page_bitmap_for_scale(state, sess, page, scale)?;
+    let Some((rgba_bytes, bitmap_w, bitmap_h)) =
+        page_bitmap_for_scale_opts(state, sess, page, scale, epoch, is_low_priority)?
+    else {
+        return Ok(None);
+    };
 
     // Check against actual page dimensions in case `page_dimensions` was unpopulated.
     let actual_w = {
@@ -284,13 +797,33 @@ fn render_tile_blocking(
         dim_guard.get(&page).copied().unwrap_or((page_w, page_h))
     };
     if (actual_w.0 * scale).round() > 4096.0 || (actual_w.1 * scale).round() > 4096.0 {
-        return render_subrect_at_scale(state, sess, page, rect, scale, out_w, out_h);
+        return Ok(render_subrect_at_scale(
+            state,
+            sess,
+            SubRectRequest {
+                page,
+                rect,
+                scale,
+                out_w,
+                out_h,
+                epoch,
+                is_low_priority,
+            },
+        )?
+        .map(|v| (TileRgbaOutput::Owned(v), out_w, out_h)));
     }
 
     let x0 = (rect[0] * scale).round().max(0.0) as u32;
     let y0 = (rect[1] * scale).round().max(0.0) as u32;
+    let expected_len = (out_w as usize) * (out_h as usize) * 4;
 
-    let mut rgba_data = vec![255u8; (out_w * out_h * 4) as usize];
+    // Zero-copy fast path for full-page atomic tiles: borrow Arc directly into
+    // PNG encoding without cloning 6-18 MB of RGBA.
+    if x0 == 0 && y0 == 0 && out_w == bitmap_w && out_h == bitmap_h && rgba_bytes.len() == expected_len {
+        return Ok(Some((TileRgbaOutput::FullPageArc(rgba_bytes), out_w, out_h)));
+    }
+
+    let mut rgba_data = vec![255u8; expected_len];
     if x0 < bitmap_w && y0 < bitmap_h {
         let copy_cols = out_w.min(bitmap_w.saturating_sub(x0));
         let copy_rows = out_h.min(bitmap_h.saturating_sub(y0));
@@ -307,7 +840,6 @@ fn render_tile_blocking(
         }
     }
 
-    let expected_len = (out_w as usize) * (out_h as usize) * 4;
     if rgba_data.len() != expected_len {
         return Err(format!(
             "PDFium returned an invalid tile buffer for page {page}: expected {expected_len} RGBA bytes ({out_w}x{out_h}), got {}",
@@ -315,7 +847,20 @@ fn render_tile_blocking(
         ));
     }
 
-    Ok(rgba_data)
+    Ok(Some((TileRgbaOutput::Owned(rgba_data), out_w, out_h)))
+}
+
+#[cfg(test)]
+fn render_tile_blocking(
+    state: &AppState,
+    sess: &DocSession,
+    page: u32,
+    rect: [f64; 4],
+    px: u32,
+) -> Result<Vec<u8>, String> {
+    render_tile_rgba_opts(state, sess, page, rect, px, 0, false)?
+        .map(|(out, _, _)| out.into_vec())
+        .ok_or_else(|| "Unexpected skipped render".to_string())
 }
 
 #[tauri::command]
@@ -324,10 +869,12 @@ pub async fn render_tile(
     rect: [f64; 4],
     px: u32,
     doc_id: Option<String>,
+    priority: Option<String>,
+    epoch: Option<u64>,
     app: tauri::AppHandle,
 ) -> Result<tauri::ipc::Response, String> {
-    // Cap tile resolution to bound the IPC payload size (RGBA = w*h*4 bytes).
-    let px = px.clamp(16, 2048);
+    // 3072 allows single-shot atomic full-page renders up to 3072px on widescreen HiDPI.
+    let px = px.clamp(16, 3072);
     if !(rect[0].is_finite() && rect[1].is_finite() && rect[2].is_finite() && rect[3].is_finite())
         || rect[2] <= rect[0]
         || rect[3] <= rect[1]
@@ -335,52 +882,71 @@ pub async fn render_tile(
         return Err(format!("Invalid tile rectangle: {rect:?}"));
     }
 
+    let is_low_priority = priority.as_deref() == Some("low");
+    let req_epoch = epoch.unwrap_or(0);
+
     if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
-        eprintln!("[inkwell/tile] request page {page} rect {rect:?} px {px}");
+        eprintln!(
+            "[inkwell/tile] request page {page} rect {rect:?} px {px} low={is_low_priority} epoch={req_epoch}"
+        );
     }
 
-    let rgba_data = tauri::async_runtime::spawn_blocking(move || {
+    let encoded = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
         let sess = state.existing_session(doc_id.as_deref())?;
-        render_tile_blocking(&state, &sess, page, rect, px)
+        if !is_low_priority && req_epoch > 0 {
+            sess.render_epoch
+                .fetch_max(req_epoch, std::sync::atomic::Ordering::AcqRel);
+        }
+        let Some((rgba_out, out_w, out_h)) =
+            render_tile_rgba_opts(&state, &sess, page, rect, px, req_epoch, is_low_priority)?
+        else {
+            return Ok(Vec::new());
+        };
+        // Re-check epoch before spending CPU on PNG encoding if user already scrolled past.
+        if req_epoch > 0 && req_epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        encode_rgba_as_fast_png(rgba_out.as_slice(), out_w, out_h)
     })
     .await
     .map_err(|e| format!("Tile worker task failed: {e}"))??;
 
-    Ok(tauri::ipc::Response::new(rgba_data))
+    // Empty body signals that a stale/low-priority request was cancelled; the
+    // frontend treats empty responses as skipped with no error.
+    Ok(tauri::ipc::Response::new(encoded))
 }
 
 /// Warm the full-page bitmap cache for an off-screen page without paying the
-/// cost of transferring its pixels to the webview. The frontend calls this from
-/// an idle callback for the next page so scrolling lands on a ready bitmap.
+/// cost of transferring its pixels to the webview. The frontend calls this for
+/// distant high-zoom lookahead pages so scrolling lands on a ready bitmap.
 #[tauri::command]
 pub async fn prefetch_page(
     page: u32,
     px: u32,
     doc_id: Option<String>,
+    scale: Option<f64>,
     app: tauri::AppHandle,
 ) -> Result<bool, String> {
-    let px = px.clamp(64, 2048);
-    let scale = (px as f64) / 512.0;
+    let px = px.clamp(64, 3072);
+    let resolved_scale = scale
+        .filter(|s| s.is_finite() && *s > 0.05 && *s <= 8.0)
+        .unwrap_or_else(|| (px as f64) / 512.0);
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
         let sess = state.existing_session(doc_id.as_deref())?;
-        // Never fight a tile the user is actually waiting on: prefetch is idle work.
-        if sess
-            .active_tile_renders
-            .load(std::sync::atomic::Ordering::Acquire)
-            > 0
-        {
-            return Ok(false);
-        }
         let started = Instant::now();
-        page_bitmap_for_scale(state.inner(), &sess, page, scale)?;
-        if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
-            eprintln!("[inkwell/tile] prefetched page {page} at scale {scale:.3} in {} ms", started.elapsed().as_millis());
+        let rendered =
+            page_bitmap_for_scale_opts(state.inner(), &sess, page, resolved_scale, 0, true)?.is_some();
+        if rendered && std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
+            eprintln!(
+                "[inkwell/tile] prefetched page {page} at scale {resolved_scale:.3} in {} ms",
+                started.elapsed().as_millis()
+            );
         }
-        Ok(true)
+        Ok(rendered)
     })
     .await
     .map_err(|e| format!("Prefetch task failed: {e}"))?
@@ -512,5 +1078,29 @@ mod tile_pipeline_tests {
             &[220, 20, 60, 255],
             "subrect must align at >4096px full-page scale and keep RGBA channel order"
         );
+    }
+
+    #[test]
+    fn fast_png_roundtrips_pixels_losslessly() {
+        let mut rgba = vec![255u8; 4 * 4 * 4];
+        rgba[0..4].copy_from_slice(&[220, 20, 60, 255]);
+        rgba[12..16].copy_from_slice(&[10, 80, 180, 255]);
+        let png_bytes = encode_rgba_as_fast_png(&rgba, 4, 4).expect("encode png");
+        assert_eq!(&png_bytes[0..4], &[0x89, b'P', b'N', b'G']);
+        let decoded = image::load_from_memory_with_format(&png_bytes, image::ImageFormat::Png)
+            .expect("decode png")
+            .to_rgba8();
+        assert_eq!(decoded.as_raw().as_slice(), rgba.as_slice());
+    }
+
+    #[test]
+    fn stale_epoch_render_is_skipped_immediately() {
+        let state = AppState::default();
+        let sess = state.active_session();
+        sess.render_epoch.store(10, std::sync::atomic::Ordering::Release);
+        // Should short-circuit before touching PDFium or pdf_bytes.
+        let res = render_tile_rgba_opts(&state, &sess, 0, [0.0, 0.0, 595.0, 842.0], 512, 5, false)
+            .expect("stale epoch returns Ok(None)");
+        assert!(res.is_none());
     }
 }

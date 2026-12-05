@@ -215,6 +215,7 @@ pub(super) fn save_blocking_with_layers(
     }
 
     // Update in-memory state with the written PDF bytes
+    let had_repair = norm_bytes.is_some();
     if let Some(nb) = norm_bytes {
         *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(nb));
     }
@@ -225,7 +226,13 @@ pub(super) fn save_blocking_with_layers(
         current_path.as_ref() != Some(&target_path)
     };
     *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(target_path.clone());
-    sess.clear_page_caches();
+    // Ordinary ink/text/image saves append only our own annotations, which
+    // `strip_own_annotations` already hides from base PDF tiles, and leave the
+    // base PDF text untouched. Only clear rendered page/text caches when the
+    // base PDF itself changed (repair, replaced foreign annotations, or form values).
+    if had_repair || replace_imported || !doc.form_values.is_empty() {
+        sess.clear_page_caches();
+    }
 
     if is_save_as {
         sess.set_owned_temp_path(None);

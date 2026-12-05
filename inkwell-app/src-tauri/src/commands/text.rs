@@ -140,7 +140,6 @@ fn search_pdf_blocking(
         return Ok(results);
     }
 
-    let pdf_meta = PdfFile::open(bytes.to_vec()).ok();
     let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
     let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
     let doc = load_pdfium_doc(pdfium, &bytes, sess)
@@ -156,11 +155,7 @@ fn search_pdf_blocking(
         let data = match cached_page_text(sess, page_index) {
             Some(cached) => cached,
             None => {
-                let (page_box, rotate) = pdf_meta
-                    .as_ref()
-                    .and_then(|pf| pf.page_box_and_rotate_at(i))
-                    .map(|(b, r)| (Some(b), r))
-                    .unwrap_or((None, 0));
+                let (page_box, rotate) = cached_page_box_and_rotate(sess, &bytes, i);
                 let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index, page_box, rotate);
                 store_page_text(sess, page_index, extracted)
             }
@@ -227,7 +222,7 @@ pub async fn get_page_text_data(
             });
         };
 
-        let (page_box, rotate) = page_box_and_rotate(&bytes, page_index);
+        let (page_box, rotate) = cached_page_box_and_rotate(&sess, &bytes, page_index);
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
 
@@ -241,12 +236,43 @@ pub async fn get_page_text_data(
     .map_err(|e| format!("Text data task failed: {e}"))?
 }
 
-fn page_box_and_rotate(bytes: &[u8], page_index: usize) -> (Option<[f64; 4]>, i32) {
-    PdfFile::open(bytes.to_vec())
-        .ok()
-        .and_then(|pf| pf.page_box_and_rotate_at(page_index))
-        .map(|(b, r)| (Some(b), r))
-        .unwrap_or((None, 0))
+/// Look up `(page_box, rotate)` from the per-session cache, populating all
+/// pages in a single `PdfFile::open` on the first miss instead of cloning and
+/// re-parsing the whole PDF on every page text/link query.
+fn cached_page_box_and_rotate(
+    sess: &DocSession,
+    bytes: &[u8],
+    page_index: usize,
+) -> (Option<[f64; 4]>, i32) {
+    if let Ok(guard) = sess.page_box_rotate_cache.lock() {
+        if let Some(&hit) = guard.get(&page_index) {
+            return hit;
+        }
+    }
+    let mut populated = Vec::new();
+    if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+        let count = pf.page_count();
+        populated.reserve(count);
+        for i in 0..count {
+            let val = pf
+                .page_box_and_rotate_at(i)
+                .map(|(b, r)| (Some(b), r))
+                .unwrap_or((None, 0));
+            populated.push((i, val));
+        }
+    }
+    let result = populated
+        .iter()
+        .find(|(i, _)| *i == page_index)
+        .map(|(_, v)| *v)
+        .unwrap_or((None, 0));
+    if let Ok(mut guard) = sess.page_box_rotate_cache.lock() {
+        for (i, v) in populated {
+            guard.insert(i, v);
+        }
+        guard.entry(page_index).or_insert(result);
+    }
+    result
 }
 
 #[tauri::command]
@@ -263,7 +289,7 @@ pub async fn get_page_links(
         let Some(bytes) = bytes_opt else {
             return Ok(Vec::new());
         };
-        let (page_box, rotate) = page_box_and_rotate(&bytes, page_index);
+        let (page_box, rotate) = cached_page_box_and_rotate(&sess, &bytes, page_index);
 
         let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
         let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;

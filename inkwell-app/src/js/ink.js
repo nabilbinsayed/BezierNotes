@@ -86,8 +86,9 @@ class Streamline {
 function isClosedLoop(pts, baseWidth = 2.0) {
   if (!pts || pts.length < 8) return false;
   const n = pts.length;
-  const dClose = Math.hypot(pts[0].x - pts[n - 1].x, pts[0].y - pts[n - 1].y);
-  if (dClose >= 2.5) return false;
+  const cdx = pts[0].x - pts[n - 1].x;
+  const cdy = pts[0].y - pts[n - 1].y;
+  if (cdx * cdx + cdy * cdy >= 6.25) return false;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   let pathLen = 0, area2 = 0;
   for (let i = 0; i < n; i++) {
@@ -97,7 +98,9 @@ function isClosedLoop(pts, baseWidth = 2.0) {
     if (p.y < minY) minY = p.y;
     if (p.y > maxY) maxY = p.y;
     if (i > 0) {
-      pathLen += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
+      const dx = p.x - pts[i - 1].x;
+      const dy = p.y - pts[i - 1].y;
+      pathLen += Math.sqrt(dx * dx + dy * dy);
     }
     const nextP = pts[(i + 1) % n];
     area2 += p.x * nextP.y - nextP.x * p.y;
@@ -539,8 +542,9 @@ function getChiselPath2D(rawPts, baseH = 16.0) {
 function isAxisAlignedRect(pts) {
   if (!pts || pts.length < 4) return null;
   const n = pts.length;
-  const isClosed = Math.hypot(pts[0].x - pts[n - 1].x, pts[0].y - pts[n - 1].y) < 2.0;
-  if (!isClosed) return null;
+  const cdx = pts[0].x - pts[n - 1].x;
+  const cdy = pts[0].y - pts[n - 1].y;
+  if (cdx * cdx + cdy * cdy >= 4.0) return null;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (let i = 0; i < n; i++) {
     const p = pts[i];
@@ -570,10 +574,113 @@ function isAxisAlignedRect(pts) {
   return null;
 }
 
+// Reusable typed-array scratch buffers for zero-allocation ribbon tessellation.
+let _ribCap = 0;
+let _snx = new Float64Array(0);
+let _sny = new Float64Array(0);
+let _lx = new Float64Array(0);
+let _ly = new Float64Array(0);
+let _rx = new Float64Array(0);
+let _ry = new Float64Array(0);
+let _kt = new Float64Array(0);
+let _mx = new Float64Array(0);
+let _my = new Float64Array(0);
+
+function ensureRibbonBuf(n) {
+  if (n <= _ribCap) return;
+  let cap = _ribCap || 128;
+  while (cap < n) cap *= 2;
+  _ribCap = cap;
+  _snx = new Float64Array(cap);
+  _sny = new Float64Array(cap);
+  _lx = new Float64Array(cap);
+  _ly = new Float64Array(cap);
+  _rx = new Float64Array(cap);
+  _ry = new Float64Array(cap);
+  _kt = new Float64Array(cap);
+  _mx = new Float64Array(cap);
+  _my = new Float64Array(cap);
+}
+
+/**
+ * Emit centripetal Catmull-Rom cubics for (xs[0..n], ys[0..n]) directly onto
+ * `target` (CanvasRenderingContext2D or Path2D) with zero heap allocations.
+ */
+function traceOpenCubicEdge(target, xs, ys, n) {
+  if (n < 2) return;
+  if (n === 2) {
+    const ax = xs[0], ay = ys[0], bx = xs[1], by = ys[1];
+    const dx = bx - ax, dy = by - ay;
+    target.bezierCurveTo(ax + dx / 3, ay + dy / 3, ax + (2 * dx) / 3, ay + (2 * dy) / 3, bx, by);
+    return;
+  }
+
+  _kt[0] = 0;
+  for (let i = 1; i < n; i++) {
+    const dx = xs[i] - xs[i - 1];
+    const dy = ys[i] - ys[i - 1];
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    const step = Math.sqrt(dist);
+    _kt[i] = _kt[i - 1] + (step > 1e-4 ? step : 1e-4);
+  }
+
+  for (let i = 1; i < n - 1; i++) {
+    const invDt = 1 / (_kt[i + 1] - _kt[i - 1]);
+    _mx[i] = (xs[i + 1] - xs[i - 1]) * invDt;
+    _my[i] = (ys[i + 1] - ys[i - 1]) * invDt;
+  }
+
+  const dt0 = _kt[1] - _kt[0];
+  const dt1 = _kt[2] - _kt[1];
+  const d01 = (dt0 + dt1) > 1e-4 ? (dt0 + dt1) : 1e-4;
+  const d1s = dt1 > 1e-4 ? dt1 : 1e-4;
+  const w0a = (2 * dt0 + dt1) / dt0;
+  const w0b = dt0 / d1s;
+  _mx[0] = (w0a * (xs[1] - xs[0]) - w0b * (xs[2] - xs[1])) / d01;
+  _my[0] = (w0a * (ys[1] - ys[0]) - w0b * (ys[2] - ys[1])) / d01;
+
+  const dtn2 = _kt[n - 1] - _kt[n - 2];
+  const dtn3 = _kt[n - 2] - _kt[n - 3];
+  const dn23 = (dtn2 + dtn3) > 1e-4 ? (dtn2 + dtn3) : 1e-4;
+  const dn3s = dtn3 > 1e-4 ? dtn3 : 1e-4;
+  const wna = (2 * dtn2 + dtn3) / dtn2;
+  const wnb = dtn2 / dn3s;
+  _mx[n - 1] = (wna * (xs[n - 1] - xs[n - 2]) - wnb * (xs[n - 2] - xs[n - 3])) / dn23;
+  _my[n - 1] = (wna * (ys[n - 1] - ys[n - 2]) - wnb * (ys[n - 2] - ys[n - 3])) / dn23;
+
+  const inv3 = 1 / 3;
+  for (let i = 0; i < n - 1; i++) {
+    const dt3 = (_kt[i + 1] - _kt[i]) * inv3;
+    const p1x = xs[i], p1y = ys[i];
+    const p2x = xs[i + 1], p2y = ys[i + 1];
+    const sdx = p2x - p1x, sdy = p2y - p1y;
+    const maxHandle = Math.sqrt(sdx * sdx + sdy * sdy) * 0.45;
+    const maxHandle2 = maxHandle * maxHandle;
+    let h1x = _mx[i] * dt3;
+    let h1y = _my[i] * dt3;
+    const h1Len2 = h1x * h1x + h1y * h1y;
+    if (h1Len2 > maxHandle2 && h1Len2 > 1e-18) {
+      const s = maxHandle / Math.sqrt(h1Len2);
+      h1x *= s;
+      h1y *= s;
+    }
+    let h2x = _mx[i + 1] * dt3;
+    let h2y = _my[i + 1] * dt3;
+    const h2Len2 = h2x * h2x + h2y * h2y;
+    if (h2Len2 > maxHandle2 && h2Len2 > 1e-18) {
+      const s = maxHandle / Math.sqrt(h2Len2);
+      h2x *= s;
+      h2y *= s;
+    }
+    target.bezierCurveTo(p1x + h1x, p1y + h1y, p2x - h2x, p2y - h2y, p2x, p2y);
+  }
+}
+
 function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = false) {
   if (!rawPts || !rawPts.length) return;
+  const n = rawPts.length;
 
-  if (rawPts.length === 1) {
+  if (n === 1) {
     const p = rawPts[0];
     const w = (p && p.w !== undefined && !isNaN(p.w)) ? p.w : ((p && p.p !== undefined) ? (isHighlighter ? baseWidth : p.p * 2.0) : baseWidth);
     const r = Math.max(0.1, w / 2);
@@ -582,10 +689,10 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
     return;
   }
 
-  if (rawPts.length === 2) {
+  if (n === 2) {
     const a = rawPts[0], b = rawPts[1];
     const dx = b.x - a.x, dy = b.y - a.y;
-    const l = Math.hypot(dx, dy) || 1e-6;
+    const l = Math.sqrt(dx * dx + dy * dy) || 1e-6;
     const nx = -dy / l, ny = dx / l;
     const wa = (a && a.w !== undefined && !isNaN(a.w)) ? a.w : ((a && a.p !== undefined) ? (isHighlighter ? baseWidth : a.p * 2.0) : baseWidth);
     const wb = (b && b.w !== undefined && !isNaN(b.w)) ? b.w : ((b && b.p !== undefined) ? (isHighlighter ? baseWidth : b.p * 2.0) : baseWidth);
@@ -626,122 +733,124 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
     return;
   }
 
-  const n = rawPts.length;
   const isClosed = isClosedLoop(rawPts, baseWidth);
+  ensureRibbonBuf(n);
 
-  // Segment unit normals
-  const segNormals = [];
+  // Segment unit normals into typed scratch arrays
+  let prevNx = 0, prevNy = 1;
   for (let i = 0; i < n - 1; i++) {
     const dx = rawPts[i + 1].x - rawPts[i].x;
     const dy = rawPts[i + 1].y - rawPts[i].y;
-    const l = Math.hypot(dx, dy);
-    if (l < 1e-6) {
-      segNormals.push(segNormals.length ? segNormals[segNormals.length - 1] : { nx: 0, ny: 1 });
+    const l2 = dx * dx + dy * dy;
+    if (l2 < 1e-12) {
+      _snx[i] = prevNx;
+      _sny[i] = prevNy;
     } else {
-      segNormals.push({ nx: -dy / l, ny: dx / l });
+      const invL = 1 / Math.sqrt(l2);
+      prevNx = -dy * invL;
+      prevNy = dx * invL;
+      _snx[i] = prevNx;
+      _sny[i] = prevNy;
     }
   }
   if (isClosed) {
     const dx = rawPts[0].x - rawPts[n - 1].x;
     const dy = rawPts[0].y - rawPts[n - 1].y;
-    const l = Math.hypot(dx, dy);
-    if (l < 1e-6) {
-      segNormals.push(segNormals.length ? segNormals[segNormals.length - 1] : { nx: 0, ny: 1 });
+    const l2 = dx * dx + dy * dy;
+    if (l2 < 1e-12) {
+      _snx[n - 1] = prevNx;
+      _sny[n - 1] = prevNy;
     } else {
-      segNormals.push({ nx: -dy / l, ny: dx / l });
+      const invL = 1 / Math.sqrt(l2);
+      _snx[n - 1] = -dy * invL;
+      _sny[n - 1] = dx * invL;
     }
   }
 
-  const joinNormal = (n0, n1) => {
-    const dot = n0.nx * n1.nx + n0.ny * n1.ny;
-    const nx = n0.nx + n1.nx;
-    const ny = n0.ny + n1.ny;
-    const l = Math.hypot(nx, ny);
-    if (l < 1e-4 || dot < -0.55) {
-      return n0;
-    }
-    const miter = Math.min(1.18, 1.0 / Math.max(0.65, l * 0.5));
-    const bx = (nx / l) * miter;
-    const by = (ny / l) * miter;
-    if (dot < -0.25) {
-      const blend = Math.min(1, (-0.25 - dot) / 0.30);
-      return {
-        nx: bx * (1 - blend) + n0.nx * blend,
-        ny: by * (1 - blend) + n0.ny * blend,
-      };
-    }
-    return { nx: bx, ny: by };
-  };
-
-  const left = [];
-  const right = [];
   for (let i = 0; i < n; i++) {
-    let norm;
-    if (isClosed) {
-      norm = joinNormal(segNormals[(i + n - 1) % n], segNormals[i]);
-    } else if (i === 0) {
-      norm = segNormals[0];
-    } else if (i === n - 1) {
-      norm = segNormals[n - 2];
+    let normX, normY;
+    if (!isClosed && i === 0) {
+      normX = _snx[0];
+      normY = _sny[0];
+    } else if (!isClosed && i === n - 1) {
+      normX = _snx[n - 2];
+      normY = _sny[n - 2];
     } else {
-      norm = joinNormal(segNormals[i - 1], segNormals[i]);
+      const i0 = isClosed ? (i === 0 ? n - 1 : i - 1) : (i - 1);
+      const n0x = _snx[i0], n0y = _sny[i0];
+      const n1x = _snx[i], n1y = _sny[i];
+      const dot = n0x * n1x + n0y * n1y;
+      const sx = n0x + n1x;
+      const sy = n0y + n1y;
+      const l = Math.sqrt(sx * sx + sy * sy);
+      if (l < 1e-4 || dot < -0.55) {
+        normX = n0x;
+        normY = n0y;
+      } else {
+        const halfL = l * 0.5;
+        let miter = 1.0 / (halfL > 0.65 ? halfL : 0.65);
+        if (miter > 1.18) miter = 1.18;
+        const bx = (sx / l) * miter;
+        const by = (sy / l) * miter;
+        if (dot < -0.25) {
+          let blend = (-0.25 - dot) / 0.30;
+          if (blend > 1) blend = 1;
+          normX = bx * (1 - blend) + n0x * blend;
+          normY = by * (1 - blend) + n0y * blend;
+        } else {
+          normX = bx;
+          normY = by;
+        }
+      }
     }
 
-    const w = (rawPts[i].w !== undefined && !isNaN(rawPts[i].w))
-      ? rawPts[i].w
-      : (isHighlighter ? baseWidth : ((rawPts[i].p !== undefined) ? rawPts[i].p * 2.0 : baseWidth));
-    const h = Math.max(0.05, w / 2);
-    left.push({ x: rawPts[i].x + norm.nx * h, y: rawPts[i].y + norm.ny * h, w: h });
-    right.push({ x: rawPts[i].x - norm.nx * h, y: rawPts[i].y - norm.ny * h, w: h });
+    const pt = rawPts[i];
+    const pw = pt.w;
+    const w = (pw !== undefined && pw === pw)
+      ? pw
+      : (isHighlighter ? baseWidth : (pt.p !== undefined ? pt.p * 2.0 : baseWidth));
+    const h = w * 0.5 > 0.05 ? w * 0.5 : 0.05;
+    const ox = normX * h;
+    const oy = normY * h;
+    _lx[i] = pt.x + ox;
+    _ly[i] = pt.y + oy;
+    // Store right edge already reversed at [n - 1 - i] so no second reverse pass is needed.
+    const ri = n - 1 - i;
+    _rx[ri] = pt.x - ox;
+    _ry[ri] = pt.y - oy;
   }
-
-  const leftCubics = openPolylineToCubics(left);
-  const rightRev = right.slice().reverse();
-  const rightCubics = openPolylineToCubics(rightRev);
 
   if (isClosed) {
-    target.moveTo(left[0].x, left[0].y);
-    for (let i = 0; i < leftCubics.length; i++) {
-      const c = leftCubics[i];
-      target.bezierCurveTo(c[0].x, c[0].y, c[1].x, c[1].y, c[2].x, c[2].y);
-    }
+    target.moveTo(_lx[0], _ly[0]);
+    traceOpenCubicEdge(target, _lx, _ly, n);
     target.closePath();
 
-    target.moveTo(rightRev[0].x, rightRev[0].y);
-    for (let i = 0; i < rightCubics.length; i++) {
-      const c = rightCubics[i];
-      target.bezierCurveTo(c[0].x, c[0].y, c[1].x, c[1].y, c[2].x, c[2].y);
-    }
+    target.moveTo(_rx[0], _ry[0]);
+    traceOpenCubicEdge(target, _rx, _ry, n);
     target.closePath();
     return;
   }
 
-  target.moveTo(left[0].x, left[0].y);
-  for (let i = 0; i < leftCubics.length; i++) {
-    const c = leftCubics[i];
-    target.bezierCurveTo(c[0].x, c[0].y, c[1].x, c[1].y, c[2].x, c[2].y);
-  }
+  target.moveTo(_lx[0], _ly[0]);
+  traceOpenCubicEdge(target, _lx, _ly, n);
 
-  // End cap: round cap bulging OUTWARDS from left to right edge
+  // End cap: round cap bulging OUTWARDS from left[n-1] to right[n-1] (= _rx[0], _ry[0])
   const lastPt = rawPts[n - 1];
-  const lastW = (lastPt.w !== undefined && !isNaN(lastPt.w)) ? lastPt.w : (isHighlighter ? baseWidth : baseWidth);
-  const endR = Math.max(0.05, lastW / 2);
-  const aLeftEnd = Math.atan2(left[n - 1].y - lastPt.y, left[n - 1].x - lastPt.x);
-  const aRightEnd = Math.atan2(right[n - 1].y - lastPt.y, right[n - 1].x - lastPt.x);
+  const lastW = (lastPt.w !== undefined && lastPt.w === lastPt.w) ? lastPt.w : baseWidth;
+  const endR = lastW * 0.5 > 0.05 ? lastW * 0.5 : 0.05;
+  const aLeftEnd = Math.atan2(_ly[n - 1] - lastPt.y, _lx[n - 1] - lastPt.x);
+  const aRightEnd = Math.atan2(_ry[0] - lastPt.y, _rx[0] - lastPt.x);
   target.arc(lastPt.x, lastPt.y, endR, aLeftEnd, aRightEnd, true);
 
-  // Right edge in reverse
-  for (let i = 0; i < rightCubics.length; i++) {
-    const c = rightCubics[i];
-    target.bezierCurveTo(c[0].x, c[0].y, c[1].x, c[1].y, c[2].x, c[2].y);
-  }
+  // Right edge in reverse (_rx, _ry are already reversed)
+  traceOpenCubicEdge(target, _rx, _ry, n);
 
-  // Start cap: round cap bulging OUTWARDS from right to left edge
+  // Start cap: round cap bulging OUTWARDS from right[0] (= _rx[n-1], _ry[n-1]) to left[0]
   const firstPt = rawPts[0];
-  const firstW = (firstPt.w !== undefined && !isNaN(firstPt.w)) ? firstPt.w : (isHighlighter ? baseWidth : baseWidth);
-  const startR = Math.max(0.05, firstW / 2);
-  const aRightStart = Math.atan2(right[0].y - firstPt.y, right[0].x - firstPt.x);
-  const aLeftStart = Math.atan2(left[0].y - firstPt.y, left[0].x - firstPt.x);
+  const firstW = (firstPt.w !== undefined && firstPt.w === firstPt.w) ? firstPt.w : baseWidth;
+  const startR = firstW * 0.5 > 0.05 ? firstW * 0.5 : 0.05;
+  const aRightStart = Math.atan2(_ry[n - 1] - firstPt.y, _rx[n - 1] - firstPt.x);
+  const aLeftStart = Math.atan2(_ly[0] - firstPt.y, _lx[0] - firstPt.x);
   target.arc(firstPt.x, firstPt.y, startR, aRightStart, aLeftStart, true);
 
   target.closePath();
@@ -805,79 +914,80 @@ function openPolylineToCubics(p) {
     ]];
   }
 
-  const t = new Array(n).fill(0);
+  ensureRibbonBuf(n);
+  const mw = new Float64Array(n);
+  _kt[0] = 0;
   for (let i = 1; i < n; i++) {
-    const dist = Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y);
-    t[i] = t[i - 1] + Math.max(1e-4, Math.sqrt(dist));
+    const dx = p[i].x - p[i - 1].x;
+    const dy = p[i].y - p[i - 1].y;
+    const step = Math.sqrt(Math.sqrt(dx * dx + dy * dy));
+    _kt[i] = _kt[i - 1] + (step > 1e-4 ? step : 1e-4);
   }
 
-  const m = new Array(n);
   for (let i = 1; i < n - 1; i++) {
-    const dt = t[i + 1] - t[i - 1];
+    const invDt = 1 / (_kt[i + 1] - _kt[i - 1]);
     const prevW = p[i - 1].w !== undefined ? p[i - 1].w : 2.0;
     const nextW = p[i + 1].w !== undefined ? p[i + 1].w : 2.0;
-    m[i] = {
-      x: (p[i + 1].x - p[i - 1].x) / dt,
-      y: (p[i + 1].y - p[i - 1].y) / dt,
-      w: (nextW - prevW) / dt,
-    };
+    _mx[i] = (p[i + 1].x - p[i - 1].x) * invDt;
+    _my[i] = (p[i + 1].y - p[i - 1].y) * invDt;
+    mw[i] = (nextW - prevW) * invDt;
   }
 
-  const dt0 = t[1] - t[0], dt1 = (n > 2) ? (t[2] - t[1]) : dt0;
+  const dt0 = _kt[1] - _kt[0], dt1 = _kt[2] - _kt[1];
+  const d01 = (dt0 + dt1) > 1e-4 ? (dt0 + dt1) : 1e-4;
+  const d1s = dt1 > 1e-4 ? dt1 : 1e-4;
+  const w0a = (2 * dt0 + dt1) / dt0;
+  const w0b = dt0 / d1s;
   const p0w = p[0].w !== undefined ? p[0].w : 2.0;
   const p1w = p[1].w !== undefined ? p[1].w : 2.0;
-  const p2w = (p[2] && p[2].w !== undefined) ? p[2].w : p1w;
-  m[0] = {
-    x: ((2 * dt0 + dt1) * (p[1].x - p[0].x) / dt0 - dt0 * ((p[2] ? p[2].x : p[1].x) - p[1].x) / Math.max(1e-4, dt1)) / Math.max(1e-4, dt0 + dt1),
-    y: ((2 * dt0 + dt1) * (p[1].y - p[0].y) / dt0 - dt0 * ((p[2] ? p[2].y : p[1].y) - p[1].y) / Math.max(1e-4, dt1)) / Math.max(1e-4, dt0 + dt1),
-    w: ((2 * dt0 + dt1) * (p1w - p0w) / dt0 - dt0 * (p2w - p1w) / Math.max(1e-4, dt1)) / Math.max(1e-4, dt0 + dt1),
-  };
+  const p2w = p[2].w !== undefined ? p[2].w : p1w;
+  _mx[0] = (w0a * (p[1].x - p[0].x) - w0b * (p[2].x - p[1].x)) / d01;
+  _my[0] = (w0a * (p[1].y - p[0].y) - w0b * (p[2].y - p[1].y)) / d01;
+  mw[0] = (w0a * (p1w - p0w) - w0b * (p2w - p1w)) / d01;
 
-  const dtn2 = t[n - 1] - t[n - 2];
-  const dtn3 = (n > 2) ? (t[n - 2] - t[n - 3]) : dtn2;
-  const pPrev2 = p[n - 3] || p[n - 2];
+  const dtn2 = _kt[n - 1] - _kt[n - 2], dtn3 = _kt[n - 2] - _kt[n - 3];
+  const dn23 = (dtn2 + dtn3) > 1e-4 ? (dtn2 + dtn3) : 1e-4;
+  const dn3s = dtn3 > 1e-4 ? dtn3 : 1e-4;
+  const wna = (2 * dtn2 + dtn3) / dtn2;
+  const wnb = dtn2 / dn3s;
   const pn1w = p[n - 1].w !== undefined ? p[n - 1].w : 2.0;
   const pn2w = p[n - 2].w !== undefined ? p[n - 2].w : 2.0;
-  const prev2w = (pPrev2 && pPrev2.w !== undefined) ? pPrev2.w : pn2w;
-  m[n - 1] = {
-    x: ((2 * dtn2 + dtn3) * (p[n - 1].x - p[n - 2].x) / dtn2 - dtn2 * (p[n - 2].x - pPrev2.x) / Math.max(1e-4, dtn3)) / Math.max(1e-4, dtn2 + dtn3),
-    y: ((2 * dtn2 + dtn3) * (p[n - 1].y - p[n - 2].y) / dtn2 - dtn2 * (p[n - 2].y - pPrev2.y) / Math.max(1e-4, dtn3)) / Math.max(1e-4, dtn2 + dtn3),
-    w: ((2 * dtn2 + dtn3) * (pn1w - pn2w) / dtn2 - dtn2 * (pn2w - prev2w) / Math.max(1e-4, dtn3)) / Math.max(1e-4, dtn2 + dtn3),
-  };
+  const prev2w = p[n - 3].w !== undefined ? p[n - 3].w : pn2w;
+  _mx[n - 1] = (wna * (p[n - 1].x - p[n - 2].x) - wnb * (p[n - 2].x - p[n - 3].x)) / dn23;
+  _my[n - 1] = (wna * (p[n - 1].y - p[n - 2].y) - wnb * (p[n - 2].y - p[n - 3].y)) / dn23;
+  mw[n - 1] = (wna * (pn1w - pn2w) - wnb * (pn2w - prev2w)) / dn23;
 
-  const cubics = [];
+  const cubics = new Array(n - 1);
+  const inv3 = 1 / 3;
   for (let i = 0; i < n - 1; i++) {
-    const dt = t[i + 1] - t[i];
-    const segLen = Math.hypot(p[i + 1].x - p[i].x, p[i + 1].y - p[i].y);
-    const maxHandle = segLen * 0.45;
-    let h1x = (m[i].x * dt) / 3;
-    let h1y = (m[i].y * dt) / 3;
-    const h1Len = Math.hypot(h1x, h1y);
-    if (h1Len > maxHandle && h1Len > 1e-9) {
-      const s = maxHandle / h1Len;
+    const dt3 = (_kt[i + 1] - _kt[i]) * inv3;
+    const pi = p[i], pn = p[i + 1];
+    const sdx = pn.x - pi.x, sdy = pn.y - pi.y;
+    const maxHandle = Math.sqrt(sdx * sdx + sdy * sdy) * 0.45;
+    const maxHandle2 = maxHandle * maxHandle;
+    let h1x = _mx[i] * dt3;
+    let h1y = _my[i] * dt3;
+    const h1Len2 = h1x * h1x + h1y * h1y;
+    if (h1Len2 > maxHandle2 && h1Len2 > 1e-18) {
+      const s = maxHandle / Math.sqrt(h1Len2);
       h1x *= s;
       h1y *= s;
     }
-    let h2x = (m[i + 1].x * dt) / 3;
-    let h2y = (m[i + 1].y * dt) / 3;
-    const h2Len = Math.hypot(h2x, h2y);
-    if (h2Len > maxHandle && h2Len > 1e-9) {
-      const s = maxHandle / h2Len;
+    let h2x = _mx[i + 1] * dt3;
+    let h2y = _my[i + 1] * dt3;
+    const h2Len2 = h2x * h2x + h2y * h2y;
+    if (h2Len2 > maxHandle2 && h2Len2 > 1e-18) {
+      const s = maxHandle / Math.sqrt(h2Len2);
       h2x *= s;
       h2y *= s;
     }
-    const pw = p[i].w !== undefined ? p[i].w : 2.0;
-    const c1 = {
-      x: p[i].x + h1x,
-      y: p[i].y + h1y,
-      w: pw + (m[i].w * dt) / 3,
-    };
-    const c2 = {
-      x: p[i + 1].x - h2x,
-      y: p[i + 1].y - h2y,
-      w: (p[i + 1].w !== undefined ? p[i + 1].w : 2.0) - (m[i + 1].w * dt) / 3,
-    };
-    cubics.push([c1, c2, p[i + 1]]);
+    const pw = pi.w !== undefined ? pi.w : 2.0;
+    const pnw = pn.w !== undefined ? pn.w : 2.0;
+    cubics[i] = [
+      { x: pi.x + h1x, y: pi.y + h1y, w: pw + mw[i] * dt3 },
+      { x: pn.x - h2x, y: pn.y - h2y, w: pnw - mw[i + 1] * dt3 },
+      pn,
+    ];
   }
   return cubics;
 }
@@ -985,7 +1095,12 @@ function drawStroke(ctx, stroke) {
     ctx.globalAlpha = 0.42;
   }
 
-  ctx.fillStyle = stroke.cssColor || (Array.isArray(stroke.rgb) ? `rgb(${stroke.rgb.map(v => Math.round(v * 255)).join(',')})` : (stroke.color || '#141724'));
+  if (!stroke.cssColor) {
+    stroke.cssColor = Array.isArray(stroke.rgb)
+      ? `rgb(${Math.round(stroke.rgb[0] * 255)},${Math.round(stroke.rgb[1] * 255)},${Math.round(stroke.rgb[2] * 255)})`
+      : (stroke.color || '#141724');
+  }
+  ctx.fillStyle = stroke.cssColor;
 
   if ((!stroke._cachedPath2D || !(stroke._cachedPath2D instanceof Path2D)) && typeof Path2D !== 'undefined') {
     stroke._cachedPath2D = getPath2D(stroke);

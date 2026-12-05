@@ -21,10 +21,12 @@ const WET_CHUNK_POINTS = 32;
 const WET_TAIL_KEEP = 3;
 
 let _wetLayer = null; // { canvas, ctx, scaleKey, psx, psy, covered, hasClipped }
+const _tailBuf = [];
 
 // ---- Hold-to-Snap (smart shape recognition) ------------------------------
 const HOLD_SNAP_MS = 380;
 const HOLD_SNAP_STILL_PX = 2.8;
+const HOLD_SNAP_STILL_PX2 = HOLD_SNAP_STILL_PX * HOLD_SNAP_STILL_PX;
 const HOLD_SNAP_ESCAPE_PX = 14;
 const HOLD_SNAP_LABELS = {
   line: 'line',
@@ -34,8 +36,10 @@ const HOLD_SNAP_LABELS = {
 };
 
 let _holdTimer = null;
-let _holdAnchor = null;
-let _holdContext = null; // { pane, viewport, baseW }
+let _holdAnchorX = NaN;
+let _holdAnchorY = NaN;
+let _holdLastMoveMs = 0;
+const _holdContext = { pane: null, viewport: null, baseW: 3.0 };
 
 function clearHoldSnapTimer() {
   if (_holdTimer) {
@@ -56,44 +60,63 @@ function canHoldSnap() {
 
 function resetHoldSnapState() {
   clearHoldSnapTimer();
-  _holdAnchor = null;
-  _holdContext = null;
+  _holdAnchorX = NaN;
+  _holdAnchorY = NaN;
+  _holdLastMoveMs = 0;
+  _holdContext.pane = null;
+  _holdContext.viewport = null;
   state.holdSnappedShape = null;
   state.preSnapRawPts = null;
+}
+
+function onHoldTimerFired() {
+  _holdTimer = null;
+  if (!canHoldSnap()) return;
+  const remaining = HOLD_SNAP_MS - (performance.now() - _holdLastMoveMs);
+  if (remaining > 8) {
+    _holdTimer = setTimeout(onHoldTimerFired, remaining);
+    return;
+  }
+  tryHoldSnap();
 }
 
 /**
  * Arm the dwell timer: it only fires after the pen has been stationary at the
  * same spot for HOLD_SNAP_MS, so fast writing and cursive can never snap.
+ * Uses a single lazily-rescheduled timer instead of clearTimeout/setTimeout on
+ * every 240 Hz raw pointer sample.
  */
 function updateHoldAnchor(px, py, pane, viewport, baseW) {
   if (!canHoldSnap()) return;
-  if (_holdAnchor && Math.hypot(px - _holdAnchor.x, py - _holdAnchor.y) <= HOLD_SNAP_STILL_PX) {
-    return;
+  if (_holdAnchorX === _holdAnchorX) {
+    const dx = px - _holdAnchorX;
+    const dy = py - _holdAnchorY;
+    if (dx * dx + dy * dy <= HOLD_SNAP_STILL_PX2) return;
   }
-  _holdAnchor = { x: px, y: py };
-  _holdContext = { pane, viewport, baseW };
-  clearHoldSnapTimer();
-  _holdTimer = setTimeout(() => {
-    _holdTimer = null;
-    tryHoldSnap();
-  }, HOLD_SNAP_MS);
+  _holdAnchorX = px;
+  _holdAnchorY = py;
+  _holdLastMoveMs = performance.now();
+  _holdContext.pane = pane;
+  _holdContext.viewport = viewport;
+  _holdContext.baseW = baseW;
+  if (_holdTimer === null) {
+    _holdTimer = setTimeout(onHoldTimerFired, HOLD_SNAP_MS);
+  }
 }
 
 function tryHoldSnap() {
-  const ctx = _holdContext;
-  if (!ctx || !ctx.viewport || !state.cur || state.holdSnappedShape) return;
+  if (!_holdContext.viewport || !state.cur || state.holdSnappedShape) return;
   const rawPts = state.cur.points;
   if (!rawPts || rawPts.length < 6) return;
   if (!window.Ink || typeof window.Ink.recognizeFreehandShape !== 'function') return;
 
-  const recognized = window.Ink.recognizeFreehandShape(rawPts, ctx.baseW);
+  const recognized = window.Ink.recognizeFreehandShape(rawPts, _holdContext.baseW);
   if (!recognized || !recognized.points || recognized.points.length < 2) return;
 
   const lastRaw = rawPts[rawPts.length - 1];
   state.preSnapRawPts = rawPts.map(p => ({ ...p }));
   state.cur.points = recognized.points.map(p => ({ ...p }));
-  state.cur.bbox = window.Ink.computeStrokeBbox(state.cur.points, ctx.baseW);
+  state.cur.bbox = window.Ink.computeStrokeBbox(state.cur.points, _holdContext.baseW);
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
   resetWetChunkLayer();
@@ -104,7 +127,7 @@ function tryHoldSnap() {
   };
   const label = HOLD_SNAP_LABELS[recognized.kind] || recognized.kind;
   emit('toast', { message: `Snapped to ${label} — lift to keep, Esc to undo`, type: 'success' });
-  renderActiveWetStroke(ctx.pane, ctx.viewport);
+  renderActiveWetStroke(_holdContext.pane, _holdContext.viewport);
 }
 
 /**
@@ -113,7 +136,7 @@ function tryHoldSnap() {
  */
 export function revertHoldSnap(viewport) {
   if (!state.cur || !state.holdSnappedShape) return false;
-  const vp = viewport || (_holdContext && _holdContext.viewport);
+  const vp = viewport || _holdContext.viewport;
   if (state.preSnapRawPts && state.preSnapRawPts.length) {
     state.cur.points = state.preSnapRawPts.map(p => ({ ...p }));
   }
@@ -122,7 +145,8 @@ export function revertHoldSnap(viewport) {
   resetWetChunkLayer();
   state.holdSnappedShape = null;
   state.preSnapRawPts = null;
-  _holdAnchor = null;
+  _holdAnchorX = NaN;
+  _holdAnchorY = NaN;
   if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
     state.cur.bbox = window.Ink.computeStrokeBbox(state.cur.points, state.cur.base_width);
   }
@@ -377,14 +401,19 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
   const z = zoom || (pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom) || 1.0;
   const zoomScale = Math.max(0.5, Math.min(3.0, z));
   const minStep = Math.max(0.10, Math.min(0.30, 0.22 / zoomScale));
-  if (lastPt && Math.hypot(px - lastPt.x, py - lastPt.y) < minStep) {
-    return;
+  if (lastPt) {
+    const sdx = px - lastPt.x;
+    const sdy = py - lastPt.y;
+    if (sdx * sdx + sdy * sdy < minStep * minStep) {
+      return;
+    }
   }
 
   const isHighlighter = state.cur.kind === 'highlighter';
   const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 3.0;
   const gamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
-  const c = Math.pow(Math.max(0, Math.min(1, p)), gamma);
+  const clampedP = p < 0 ? 0 : (p > 1 ? 1 : p);
+  const c = gamma === 1.0 ? clampedP : Math.pow(clampedP, gamma);
   const w = isHighlighter ? baseW : baseW * (0.30 + 0.70 * c);
   const pt = { x: px, y: py, p, w, t };
   if (!state.cur.points) state.cur.points = [];
@@ -393,36 +422,35 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
   // Smooth continuous corner-preserving tail fairing on pts[pts.length - 2]
   if (state.cur.points.length >= 3) {
     const curPts = state.cur.points;
-    const p0 = curPts[curPts.length - 3];
-    const p1 = curPts[curPts.length - 2];
-    const p2 = pt;
+    const len = curPts.length;
+    const p0 = curPts[len - 3];
+    const p1 = curPts[len - 2];
     const v0x = p1.x - p0.x, v0y = p1.y - p0.y;
-    const v1x = p2.x - p1.x, v1y = p2.y - p1.y;
-    const l0 = Math.hypot(v0x, v0y), l1 = Math.hypot(v1x, v1y);
-    const cosAngle = (l0 > 0.1 && l1 > 0.1) ? ((v0x * v1x + v0y * v1y) / (l0 * l1)) : 1.0;
+    const v1x = px - p1.x, v1y = py - p1.y;
+    const l0_2 = v0x * v0x + v0y * v0y;
+    const l1_2 = v1x * v1x + v1y * v1y;
+    const cosAngle = (l0_2 > 0.01 && l1_2 > 0.01) ? ((v0x * v1x + v0y * v1y) / Math.sqrt(l0_2 * l1_2)) : 1.0;
     const turnWeight = Math.max(0, Math.min(1, (cosAngle - 0.1) / 0.7));
     if (turnWeight > 0.01) {
       const fairAlpha = 0.72 * turnWeight;
-      const fx = 0.25 * p0.x + 0.5 * p1.x + 0.25 * p2.x;
-      const fy = 0.25 * p0.y + 0.5 * p1.y + 0.25 * p2.y;
+      const fx = 0.25 * p0.x + 0.5 * p1.x + 0.25 * px;
+      const fy = 0.25 * p0.y + 0.5 * p1.y + 0.25 * py;
       p1.x += (fx - p1.x) * fairAlpha;
       p1.y += (fy - p1.y) * fairAlpha;
-      const w0 = p0.w || baseW, w1 = p1.w || baseW, w2 = p2.w || baseW;
-      p1.w = 0.2 * w0 + 0.6 * w1 + 0.2 * w2;
+      const w0 = p0.w || baseW, w1 = p1.w || baseW;
+      p1.w = 0.2 * w0 + 0.6 * w1 + 0.2 * w;
     }
   }
 
-  if (state.cur.samples) {
-    state.cur.samples.push([+pt.x.toFixed(3), +pt.y.toFixed(3), +p.toFixed(4), +t.toFixed(1)]);
-  }
-  const r = w / 2;
+  const r = w * 0.5;
   if (!state.cur.bbox) {
     state.cur.bbox = [px - r, py - r, px + r, py + r];
   } else {
-    if (px - r < state.cur.bbox[0]) state.cur.bbox[0] = px - r;
-    if (py - r < state.cur.bbox[1]) state.cur.bbox[1] = py - r;
-    if (px + r > state.cur.bbox[2]) state.cur.bbox[2] = px + r;
-    if (py + r > state.cur.bbox[3]) state.cur.bbox[3] = py + r;
+    const b = state.cur.bbox;
+    if (px - r < b[0]) b[0] = px - r;
+    if (py - r < b[1]) b[1] = py - r;
+    if (px + r > b[2]) b[2] = px + r;
+    if (py + r > b[3]) b[3] = py + r;
   }
 
   if (shouldRender) {
@@ -488,8 +516,11 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
   // Highlighters are excluded: their 0.42-alpha multiply fills would double-
   // darken wherever consecutive chunks overlap.
   const useChunking = hasTracer && typeof Path2D !== 'undefined' && !isHighlighter;
+  const fillStyle = state.cur.cssColor || `rgb(${Math.round(state.cur.rgb[0] * 255)},${Math.round(state.cur.rgb[1] * 255)},${Math.round(state.cur.rgb[2] * 255)})`;
 
-  // 3. Render to wet canvas
+  // Full-canvas clearRect lets Chromium/Skia's overdraw optimization discard
+  // the prior unpresented PaintOpBuffer in O(1) at 240+ Hz instead of
+  // accumulating deferred ops across partial clears.
   compositor.clearWet();
   wctx.save();
   compositor.clipToPane(wctx, pane);
@@ -500,7 +531,6 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
     wctx.globalCompositeOperation = 'multiply';
     wctx.globalAlpha = 0.42;
   }
-  const fillStyle = state.cur.cssColor || `rgb(${state.cur.rgb.map(v => Math.round(v * 255)).join(',')})`;
   wctx.fillStyle = fillStyle;
 
   if (useChunking) {
@@ -536,26 +566,25 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
     state.cur._wetChunkedIndex = chunkedIndex;
 
     if (chunks.length) {
+      const dpr = state.dpr || 1;
+      const cw = wctx.canvas.width;
+      const ch = wctx.canvas.height;
       const layer = wetLayerFor(wctx);
-      // Key by scale/geometry only so pure pan translation shifts the cached
-      // bitmap via drawImage instead of re-rasterizing every chunk per sample.
       const scaleKey = layer
-        ? `${pane}|${z.toFixed(4)}|${state.dpr}|${wctx.canvas.width}x${wctx.canvas.height}`
+        ? `${pane}|${z.toFixed(4)}|${dpr}|${cw}x${ch}`
         : null;
 
       if (layer) {
-        const w = layer.canvas.width;
-        const h = layer.canvas.height;
         const panned = layer.psx !== psx || layer.psy !== psy;
         let needReset = layer.scaleKey !== scaleKey || (panned && layer.hasClipped);
 
         if (!needReset && panned && layer.covered < chunks.length) {
           for (let i = layer.covered; i < chunks.length; i++) {
             const c = chunks[i];
-            if ((layer.psx + c.minX * z) * state.dpr < 0 ||
-                (layer.psy + c.minY * z) * state.dpr < 0 ||
-                (layer.psx + c.maxX * z) * state.dpr > w ||
-                (layer.psy + c.maxY * z) * state.dpr > h) {
+            if ((layer.psx + c.minX * z) * dpr < 0 ||
+                (layer.psy + c.minY * z) * dpr < 0 ||
+                (layer.psx + c.maxX * z) * dpr > cw ||
+                (layer.psy + c.maxY * z) * dpr > ch) {
               needReset = true;
               break;
             }
@@ -564,7 +593,7 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
 
         if (needReset) {
           layer.ctx.setTransform(1, 0, 0, 1, 0, 0);
-          layer.ctx.clearRect(0, 0, w, h);
+          layer.ctx.clearRect(0, 0, cw, ch);
           layer.scaleKey = scaleKey;
           layer.psx = psx;
           layer.psy = psy;
@@ -576,7 +605,7 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
         if (layer.covered < chunks.length) {
           const lctx = layer.ctx;
           lctx.setTransform(1, 0, 0, 1, 0, 0);
-          lctx.scale(state.dpr, state.dpr);
+          lctx.scale(dpr, dpr);
           lctx.translate(layer.psx, layer.psy);
           lctx.scale(z, z);
           lctx.fillStyle = fillStyle;
@@ -584,10 +613,10 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
           lctx.globalAlpha = 1.0;
           for (let i = layer.covered; i < chunks.length; i++) {
             const c = chunks[i];
-            if ((layer.psx + c.minX * z) * state.dpr < 0 ||
-                (layer.psy + c.minY * z) * state.dpr < 0 ||
-                (layer.psx + c.maxX * z) * state.dpr > w ||
-                (layer.psy + c.maxY * z) * state.dpr > h) {
+            if ((layer.psx + c.minX * z) * dpr < 0 ||
+                (layer.psy + c.minY * z) * dpr < 0 ||
+                (layer.psx + c.maxX * z) * dpr > cw ||
+                (layer.psy + c.maxY * z) * dpr > ch) {
               layer.hasClipped = true;
             }
             try { lctx.fill(c.path); } catch (_) { /* keep the stroke live */ }
@@ -597,7 +626,7 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
         // Single device-space blit shifted by pan delta -> per-frame cost independent of stroke length.
         wctx.save();
         wctx.setTransform(1, 0, 0, 1, 0, 0);
-        wctx.drawImage(layer.canvas, (psx - layer.psx) * state.dpr, (psy - layer.psy) * state.dpr);
+        wctx.drawImage(layer.canvas, (psx - layer.psx) * dpr, (psy - layer.psy) * dpr);
         wctx.restore();
       } else {
         for (const chunk of chunks) {
@@ -606,15 +635,16 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
       }
     }
 
-    // Live tail only: 2-point back-overlap with the last frozen chunk plus unfrozen/predicted points.
+    // Live tail only into reusable buffer (zero slice allocation per sample)
     const tailStart = Math.max(0, chunkedIndex - 2);
-    const tailPts = rawPts.slice(tailStart);
+    _tailBuf.length = 0;
+    for (let i = tailStart; i < rawPts.length; i++) _tailBuf.push(rawPts[i]);
     if (predictedPts && predictedPts.length) {
-      for (let i = 0; i < predictedPts.length; i++) tailPts.push(predictedPts[i]);
+      for (let i = 0; i < predictedPts.length; i++) _tailBuf.push(predictedPts[i]);
     }
-    if (tailPts.length) {
+    if (_tailBuf.length) {
       wctx.beginPath();
-      window.Ink.traceRibbonContour(wctx, tailPts, baseW);
+      window.Ink.traceRibbonContour(wctx, _tailBuf, baseW);
       wctx.fill();
     }
     wctx.restore();

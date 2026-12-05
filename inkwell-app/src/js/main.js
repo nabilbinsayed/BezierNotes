@@ -71,14 +71,19 @@ window.addEventListener('DOMContentLoaded', async () => {
   const wetCanvas = $('wet');
 
   if (typeof window.ViewportManager === 'function') {
-    _viewport = new window.ViewportManager(() => {
-      navigation.syncActivePagesFromViewport(_viewport);
-      compositor.scheduleRedrawTiles();
-      compositor.scheduleRedrawAll();
+    const syncViewportOverlays = () => {
       scrollbar.updateDocScrollbar(_viewport);
       updateTextSelectionPopover();
       updateLassoSelectionPopover();
       forms.positionFormOverlays();
+    };
+    _viewport = new window.ViewportManager(() => {
+      navigation.syncActivePagesFromViewport(_viewport);
+      compositor.scheduleFrame({
+        tiles: true,
+        dry: true,
+        afterFrame: syncViewportOverlays,
+      });
     });
     setViewport(_viewport);
     _viewport.attachListeners($('stage'));

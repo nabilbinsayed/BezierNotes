@@ -18,13 +18,11 @@ let _tctx, _dctx, _wctx;
 let _viewport = null;
 let _stageRect = null;
 
-let _redrawTilesPending = false;
-let _redrawTilesQueued = false;
-let _redrawAllPending = false;
+let _frameRafPending = false;
+let _needTilesFrame = false;
+let _needDryFrame = false;
+const _afterFrameHooks = [];
 let _redrawTilesEpoch = 0;
-let _prefetchTimer = null;
-let _prefetchSeq = 0;
-const _prefetchedAt = new Map();
 
 export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) {
   _tilesCanvas = tilesCanvas;
@@ -46,9 +44,18 @@ export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) 
     redrawAll();
   });
 
-  on('documentChanged', (/** @type {{ type?: string }} */ { type } = {}) => {
-    // Every stroke/image/text/page mutation invalidates the cached #dry page
-    // bitmaps; pure pan/scroll/pinch frames reuse them untouched.
+  on('documentChanged', (/** @type {{ type?: string, payload?: any }} */ { type, payload } = {}) => {
+    // Fast O(1) incremental update for newly committed opaque pen strokes:
+    // paint the stroke straight into any cached #dry bitmap(s) for its sheet
+    // instead of blowing away a 2,000-stroke page cache on every pen-up.
+    if (type === 'add_stroke' && payload && payload.stroke) {
+      const s = payload.stroke;
+      if (s.kind !== 'highlighter' && !s.shape && paintStrokeIntoDryCache(s)) {
+        return;
+      }
+    }
+    // Every other stroke/image/text/page mutation invalidates the cached #dry
+    // page bitmaps; pure pan/scroll/pinch frames reuse them untouched.
     invalidateDryPageCache();
     if (type && type.includes('page')) {
       tiles.clearTileCache();
@@ -154,26 +161,42 @@ export function resize() {
   redrawAll();
 }
 
-export function scheduleRedrawTiles() {
-  if (_redrawTilesPending) {
-    _redrawTilesQueued = true;
-    return;
+/**
+ * Unified single-rAF frame scheduler: keeps `#tiles` (PDF), `#dry` (ink), and
+ * viewport chrome updates in exact pixel lockstep on the same vsync callback,
+ * preventing 1-frame ink-vs-PDF drift during fast scrolling.
+ */
+export function scheduleFrame({ tiles: wantTiles = false, dry: wantDry = false, afterFrame = null } = {}) {
+  if (wantTiles) _needTilesFrame = true;
+  if (wantDry) _needDryFrame = true;
+  if (typeof afterFrame === 'function' && !_afterFrameHooks.includes(afterFrame)) {
+    _afterFrameHooks.push(afterFrame);
   }
-  _redrawTilesPending = true;
+  if (_frameRafPending) return;
+  _frameRafPending = true;
   requestAnimationFrame(() => {
+    const doTiles = _needTilesFrame;
+    const doDry = _needDryFrame;
+    const hooks = _afterFrameHooks.length ? _afterFrameHooks.splice(0) : null;
+    _needTilesFrame = false;
+    _needDryFrame = false;
+    _frameRafPending = false;
     try {
-      // Strictly synchronous: cached tiles are blitted immediately and any
-      // misses are fetched in the background. Awaiting PDFium here used to
-      // freeze the #tiles underlay for 30–100 ms behind every scroll frame.
-      redrawTiles();
+      if (doTiles) redrawTiles();
+      if (doDry) redrawAll();
+      if (hooks) {
+        for (let i = 0; i < hooks.length; i++) hooks[i]();
+      }
     } finally {
-      _redrawTilesPending = false;
-      if (_redrawTilesQueued) {
-        _redrawTilesQueued = false;
-        scheduleRedrawTiles();
+      if ((_needTilesFrame || _needDryFrame || _afterFrameHooks.length) && !_frameRafPending) {
+        scheduleFrame();
       }
     }
   });
+}
+
+export function scheduleRedrawTiles() {
+  scheduleFrame({ tiles: true });
 }
 
 export function getTilesEpoch() {
@@ -235,18 +258,16 @@ export function redrawTiles() {
   _tctx.setTransform(1, 0, 0, 1, 0, 0);
   _tctx.clearRect(0, 0, _tilesCanvas.width, _tilesCanvas.height);
 
-  // Start the idle timer before tile IPC completes; waiting for every visible
-  // tile crop made the next-page prefetch land more than a second late.
-  scheduleAdjacentPrefetch();
-
   const panes = visiblePanes();
   const models = {};
+  const visibleByPane = {};
   let allVisibleDarkTemplate = panes.length > 0;
   let sawAnyPage = false;
   for (const pane of panes) {
     const model = paneModel(pane);
     models[pane] = model;
     const visiblePages = _viewport.getVisiblePages(pane);
+    visibleByPane[pane] = visiblePages;
     for (const pl of visiblePages) {
       sawAnyPage = true;
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
@@ -255,10 +276,13 @@ export function redrawTiles() {
     }
   }
   const nativeDark = sawAnyPage && allVisibleDarkTemplate ? 'true' : 'false';
-  for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
-    if (c && c.dataset) {
-      if (nativeDark === 'true') c.dataset.nativeDark = 'true';
-      else delete c.dataset.nativeDark;
+  if (nativeDark !== _lastNativeDark) {
+    _lastNativeDark = nativeDark;
+    for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
+      if (c && c.dataset) {
+        if (nativeDark === 'true') c.dataset.nativeDark = 'true';
+        else delete c.dataset.nativeDark;
+      }
     }
   }
 
@@ -266,8 +290,8 @@ export function redrawTiles() {
   const missing = [];
   for (const pane of panes) {
     const model = models[pane];
-    const visiblePages = _viewport.getVisiblePages(pane);
-    if (!visiblePages.length) continue;
+    const visiblePages = visibleByPane[pane];
+    if (!visiblePages || !visiblePages.length) continue;
     const bounds = paneBounds(pane);
     for (const pl of visiblePages) {
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
@@ -281,77 +305,117 @@ export function redrawTiles() {
 
   tiles.evictTileCache();
 
-  if (missing.length) {
-    tiles.fetchMissingTiles(missing, () => {
-      if (_viewport) scheduleRedrawTiles();
-    });
+  // Always update the visible queue (even when empty, so Tier-1 lookahead can
+  // immediately pump upcoming pages into GPU memory).
+  tiles.fetchMissingTiles(missing, () => {
+    if (_viewport) scheduleRedrawTiles();
+  });
+
+  // Continuously prefetch upcoming pages directly into frontend GPU memory
+  // in scroll direction (never debounced away by continuous scrolling).
+  scheduleLookaheadPrefetch(panes, visibleByPane, models);
+}
+
+let _lastNativeDark = null;
+let _lastPrefetchPanY = 0;
+let _lastScrollDir = 1; // +1 = down, -1 = up
+
+function isPageCurrentlyVisible(sheet) {
+  if (!_viewport || sheet == null) return false;
+  const panes = visiblePanes();
+  for (let i = 0; i < panes.length; i++) {
+    const vis = _viewport.getVisiblePages(panes[i]);
+    for (let j = 0; j < vis.length; j++) {
+      if (vis[j].sheet === sheet) return true;
+    }
   }
+  return false;
 }
 
 /**
- * After the visible page settles, render the next page's bitmap in the backend
- * cache during idle time. The user-visible tile path never waits on this.
+ * Continuously prefetch adjacent pages directly into the frontend GPU
+ * `ImageBitmap` cache in the active scroll direction:
+ *   - Tier 1 (full-res): `+1, +2, +3, -1` (or `-1, -2, -3, +1` scrolling up)
+ *   - Tier 2 (512px fast preview): `+4..+8, -2..-3` (or `-4..-8, +2..+3`)
+ * Visible misses always preempt lookahead.
  */
-function scheduleAdjacentPrefetch() {
-  if (!_viewport || state.presentationMode || state.cur) return;
-  const leftModel = paneModel('left');
-  const rightModel = _viewport.splitMode ? paneModel('right') : leftModel;
-
-  const leftActive = _viewport.getActivePageInView('left');
-  const leftPx = tiles.quantizeTilePx(_viewport.zoom, state.dpr);
-  const targets = [];
-  if (leftActive + 1 < leftModel.pageInfos.length) targets.push({ target: leftActive + 1, px: leftPx, pane: 'left', docId: leftModel.docId, pageInfos: leftModel.pageInfos });
-  if (!_viewport.splitMode && leftActive + 2 < leftModel.pageInfos.length) targets.push({ target: leftActive + 2, px: leftPx, pane: 'left', docId: leftModel.docId, pageInfos: leftModel.pageInfos });
-  if (_viewport.splitMode) {
-    const rightActive = _viewport.getActivePageInView('right');
-    const rightPx = tiles.quantizeTilePx(_viewport.rightZoom, state.dpr);
-    if (rightActive + 1 < rightModel.pageInfos.length) {
-      targets.push({ target: rightActive + 1, px: rightPx, pane: 'right', docId: rightModel.docId, pageInfos: rightModel.pageInfos });
-    }
+function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
+  if (!_viewport || state.presentationMode || state.cur) {
+    tiles.scheduleLookaheadPages([], []);
+    return;
   }
-  if (!targets.length) return;
 
-  if (_prefetchTimer) clearTimeout(_prefetchTimer);
-  const seq = ++_prefetchSeq;
+  const curPanY = _viewport.panY;
+  if (Math.abs(curPanY - _lastPrefetchPanY) > 0.5) {
+    _lastScrollDir = curPanY > _lastPrefetchPanY ? -1 : 1;
+    _lastPrefetchPanY = curPanY;
+  }
+  const scrollingUp = _lastScrollDir < 0;
 
-  const run = () => {
-    if (seq !== _prefetchSeq || !_viewport || state.presentationMode || state.cur) return;
-    const curLeft = _viewport.getActivePageInView('left');
-    const curRight = _viewport.splitMode ? _viewport.getActivePageInView('right') : curLeft;
-    const now = Date.now();
-    // Drop stale entries so the map cannot grow on long sessions.
-    if (_prefetchedAt.size > 80) {
-      for (const [key, at] of _prefetchedAt) {
-        if (now - at > 30000) _prefetchedAt.delete(key);
+  const fullTargets = [];
+  const previewTargets = [];
+  for (let p = 0; p < panes.length; p++) {
+    const pane = panes[p];
+    const model = models[pane];
+    const pageInfos = model && model.pageInfos;
+    if (!pageInfos || !pageInfos.length) continue;
+    const vis = visibleByPane[pane];
+    if (!vis || !vis.length) continue;
+
+    let firstVis = vis[0].sheet;
+    let lastVis = vis[0].sheet;
+    for (let i = 1; i < vis.length; i++) {
+      if (vis[i].sheet < firstVis) firstVis = vis[i].sheet;
+      if (vis[i].sheet > lastVis) lastVis = vis[i].sheet;
+    }
+
+    const zoom = (pane === 'right' && _viewport.splitMode) ? _viewport.rightZoom : _viewport.zoom;
+    const pushTarget = (arr, idx) => {
+      if (idx < 0 || idx >= pageInfos.length) return;
+      const pi = pageInfos[idx];
+      if (!pi || pi.canvas || pi.template === 'dark') return;
+      arr.push({
+        sheet: idx,
+        width_pt: pi.width_pt || 595,
+        height_pt: pi.height_pt || 842,
+        zoom,
+        dpr: state.dpr || 1,
+        docId: model.docId,
+      });
+    };
+
+    if (scrollingUp) {
+      pushTarget(fullTargets, firstVis - 1);
+      pushTarget(fullTargets, firstVis - 2);
+      if (!_viewport.splitMode) pushTarget(fullTargets, firstVis - 3);
+      pushTarget(fullTargets, lastVis + 1);
+      if (!_viewport.splitMode) {
+        for (let k = 4; k <= 8; k++) pushTarget(previewTargets, firstVis - k);
+        pushTarget(previewTargets, lastVis + 2);
+        pushTarget(previewTargets, lastVis + 3);
+      }
+    } else {
+      pushTarget(fullTargets, lastVis + 1);
+      pushTarget(fullTargets, lastVis + 2);
+      if (!_viewport.splitMode) pushTarget(fullTargets, lastVis + 3);
+      pushTarget(fullTargets, firstVis - 1);
+      if (!_viewport.splitMode) {
+        for (let k = 4; k <= 8; k++) pushTarget(previewTargets, lastVis + k);
+        pushTarget(previewTargets, firstVis - 2);
+        pushTarget(previewTargets, firstVis - 3);
       }
     }
-    for (const { target, px, pane, docId, pageInfos } of targets) {
-      const paneCur = pane === 'right' ? curRight : curLeft;
-      if (target < paneCur - 1 || target > paneCur + 2) continue;
-      if (pageInfos[target] && pageInfos[target].canvas) continue;
-      const key = `${docId}:${target}:${px}`;
-      if (now - (_prefetchedAt.get(key) || 0) < 8000) continue;
-      _prefetchedAt.set(key, now);
-      ipc.prefetchPage(target, px, docId).catch(() => {});
-    }
-  };
+  }
 
-  _prefetchTimer = setTimeout(() => {
-    _prefetchTimer = null;
-    // A plain short delay is deliberate: WebKitGTK may take its full idle
-    // timeout before running requestIdleCallback, which made the next page
-    // ready only long after the user had already scrolled to it.
-    run();
-  }, 480);
+  tiles.scheduleLookaheadPages(fullTargets, previewTargets, result => {
+    if (result && _viewport && isPageCurrentlyVisible(result.page)) {
+      scheduleRedrawTiles();
+    }
+  });
 }
 
 export function scheduleRedrawAll() {
-  if (_redrawAllPending) return;
-  _redrawAllPending = true;
-  requestAnimationFrame(() => {
-    _redrawAllPending = false;
-    redrawAll();
-  });
+  scheduleFrame({ dry: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -370,6 +434,74 @@ const DRY_CACHE_MAX_PAGES = 12;
 const DRY_CACHE_MAX_BYTES = 96 * 1024 * 1024;
 const DRY_CACHE_MAX_SCALE = 3.0; // device pixels per layout point
 const _lastPaneRenderScale = { left: 0, right: 0 };
+let _dryZoomSettleTimer = null;
+
+function scheduleDryZoomSettle() {
+  if (_dryZoomSettleTimer) clearTimeout(_dryZoomSettleTimer);
+  _dryZoomSettleTimer = setTimeout(() => {
+    _dryZoomSettleTimer = null;
+    if (_viewport) scheduleRedrawAll();
+  }, 110);
+}
+
+/**
+ * Incrementally paint a newly committed opaque pen stroke into any up-to-date
+ * cached offscreen #dry page bitmap(s) for its sheet. Returns true if the cache
+ * stays valid (either painted into cached bitmaps or no stale bitmap exists),
+ * avoiding full 2,000-stroke page re-rasterizations on every pen-up.
+ */
+function paintStrokeIntoDryCache(stroke) {
+  if (!stroke || !window.Ink || typeof window.Ink.drawStroke !== 'function') return false;
+  const sheet = stroke.sheet || 0;
+  if (!documentOps.isLayerVisible(sheet, stroke.layer || 0)) return true;
+  if (!_viewport) return false;
+  const pl = _viewport.getPageLayout(sheet);
+  if (!pl) return false;
+
+  // Check if the stroke fits inside the page rectangle; if it spills into the
+  // margin, it is rendered by the overflow vector pass on top of the cached
+  // in-bounds bitmap, so the cached in-bounds bitmap itself stays untouched!
+  const b = stroke.bbox;
+  const eps = 0.5;
+  const margin = (stroke.base_width || 2) / 2;
+  const fitsInPage = !!(b && Number.isFinite(b[0]) &&
+    (b[0] - margin) >= -eps && (b[1] - margin) >= -eps &&
+    (b[2] + margin) <= pl.width + eps && (b[3] + margin) <= pl.height + eps);
+  if (!fitsInPage) return true;
+
+  const docId = state.activeSessionId || 'primary';
+  const prefix = `${docId}:${sheet}:`;
+  for (const [key, entry] of _dryPageCache) {
+    if (!key.startsWith(prefix) || !entry || !entry.ctx) continue;
+    const offCtx = entry.ctx;
+    offCtx.save();
+    offCtx.setTransform(1, 0, 0, 1, 0, 0);
+    offCtx.scale(entry.scale, entry.scale);
+    offCtx.globalCompositeOperation = 'source-over';
+    offCtx.globalAlpha = 1.0;
+    window.Ink.drawStroke(offCtx, stroke);
+    offCtx.restore();
+    entry.lastUsed = performance.now();
+  }
+  return true;
+}
+
+/**
+ * Find any already-cached, version-fresh offscreen #dry bitmap for `(docId, sheet)`
+ * at another scale so active pinch/wheel zoom frames can GPU-scale the bitmap
+ * smoothly at 60/120 fps instead of re-rasterizing thousands of strokes per frame.
+ */
+function findCachedDryPageFallback(docId, sheet, pi) {
+  const prefix = `${docId || 'primary'}:${sheet}:`;
+  const expectedVerPrefix = `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${(pi && pi.template) ? pi.template : 'blank'}:`;
+  let best = null;
+  for (const [key, entry] of _dryPageCache) {
+    if (!key.startsWith(prefix) || !entry || !entry.canvas) continue;
+    if (!entry.versionKey || !entry.versionKey.startsWith(expectedVerPrefix)) continue;
+    if (!best || entry.scale > best.scale) best = entry;
+  }
+  return best;
+}
 
 /**
  * Invalidate the cached #dry page bitmap(s).
@@ -441,18 +573,38 @@ function dryCacheVersionKey(docId, sheet, pi, targetW, targetH) {
   return `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${template}:${targetW}x${targetH}`;
 }
 
+function itemWithinPage(x0, y0, x1, y1, w, h) {
+  const eps = 0.5;
+  return x0 >= -eps && y0 >= -eps && x1 <= w + eps && y1 <= h + eps;
+}
+
+function strokeWithinPage(s, w, h) {
+  if (!s.bbox || !Number.isFinite(s.bbox[0])) return false;
+  const margin = (s.base_width || 2) / 2;
+  return itemWithinPage(s.bbox[0] - margin, s.bbox[1] - margin, s.bbox[2] + margin, s.bbox[3] + margin, w, h);
+}
+
 /**
  * Render one page's annotations (template guidelines, images, text, ink) in
  * page-local coordinates. The caller applies the page translate/scale.
+ * When `filterMode` is `'inBounds'`, only items fitting inside `[0..w, 0..h]`
+ * are drawn (for the page-sized offscreen bitmap cache). When `'overflow'`,
+ * only items extending into the page margin are drawn (drawn as vectors
+ * alongside the cached bitmap so margin ink stays crisp without disqualifying
+ * the other 2,000 in-bounds strokes from caching).
  */
-function drawPageContent(ctx, pl, pi, model = null) {
+function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
   const active = !model || model.isActive;
   const imgList = active ? (state.images || []) : (model.images || []);
   const txtList = active ? (state.textObjects || []) : (model.textObjects || []);
+  const pageW = pl.width;
+  const pageH = pl.height;
+  const inBoundsOnly = filterMode === 'inBounds';
+  const overflowOnly = filterMode === 'overflow';
 
-  // 0. Page template guidelines
-  if (pi && pi.template && pi.template !== 'blank') {
-    templates.drawPageTemplateGuidelines(ctx, pi.template, pl.width, pl.height);
+  // 0. Page template guidelines (always inside page bounds)
+  if (!overflowOnly && pi && pi.template && pi.template !== 'blank') {
+    templates.drawPageTemplateGuidelines(ctx, pi.template, pageW, pageH);
   }
 
   // 1. Embedded images (rendered with clean source-over, never multiplied)
@@ -461,6 +613,10 @@ function drawPageContent(ctx, pl, pi, model = null) {
   if (imgList.length) {
     for (const img of imgList) {
       if (!img.deleted && img.sheet === pl.sheet) {
+        if (inBoundsOnly || overflowOnly) {
+          const fits = itemWithinPage(img.x, img.y, img.x + img.width, img.y + img.height, pageW, pageH);
+          if (inBoundsOnly ? !fits : fits) continue;
+        }
         if (active && state.transformMode && (state.selectedImages || []).some(si => String(si.id) === String(img.id))) {
           continue;
         }
@@ -491,14 +647,15 @@ function drawPageContent(ctx, pl, pi, model = null) {
   const layerVisible = active
     ? (sheet, layerIdx) => documentOps.isLayerVisible(sheet, layerIdx)
     : (sheet, layerIdx) => model.isLayerVisible(sheet, layerIdx);
-  const pageW = pl.width;
-  const pageH = pl.height;
 
   // 2. Optical highlighter strokes (drawn below text and opaque ink with multiply)
   for (const s of sheetStrokes) {
     if (s.deleted || s.kind !== 'highlighter') continue;
     if (!layerVisible(pl.sheet, s.layer || 0)) continue;
-    if (s.bbox) {
+    if (inBoundsOnly || overflowOnly) {
+      const fits = strokeWithinPage(s, pageW, pageH);
+      if (inBoundsOnly ? !fits : fits) continue;
+    } else if (s.bbox) {
       const margin = s.base_width || 16;
       if (
         s.bbox[2] < -margin ||
@@ -518,6 +675,12 @@ function drawPageContent(ctx, pl, pi, model = null) {
   if (txtList.length) {
     for (const t of txtList) {
       if (!t.deleted && t.sheet === pl.sheet && t.text) {
+        if (inBoundsOnly || overflowOnly) {
+          const tw = t.width || Math.max(120, (t.text || '').length * 8);
+          const th = t.height || 32;
+          const fits = itemWithinPage(t.x, t.y, t.x + tw, t.y + th, pageW, pageH);
+          if (inBoundsOnly ? !fits : fits) continue;
+        }
         if (active && state.transformMode && (state.selectedTextObjects || []).some(st => String(st.id) === String(t.id))) {
           continue;
         }
@@ -542,7 +705,10 @@ function drawPageContent(ctx, pl, pi, model = null) {
   for (const s of sheetStrokes) {
     if (s.deleted || s.kind === 'highlighter') continue;
     if (!layerVisible(pl.sheet, s.layer || 0)) continue;
-    if (s.bbox) {
+    if (inBoundsOnly || overflowOnly) {
+      const fits = strokeWithinPage(s, pageW, pageH);
+      if (inBoundsOnly ? !fits : fits) continue;
+    } else if (s.bbox) {
       const margin = s.base_width || 4;
       if (
         s.bbox[2] < -margin ||
@@ -557,42 +723,65 @@ function drawPageContent(ctx, pl, pi, model = null) {
   }
 }
 
+const _boundsMemo = new Map(); // `${docId}:${sheet}` -> { key, within }
+
 /**
- * Whether every annotation on this page lies inside the page rectangle. The
- * offscreen page bitmap is page-sized, so anything that spills into the margin
- * (which the vector path renders and the PDF stores) must use the exact vector
- * path instead of the cached bitmap.
+ * Whether every annotation on this page lies inside the page rectangle.
+ * Memoized by `(version, counts, page dims)` so cached pan frames check it in
+ * O(1) instead of scanning thousands of strokes per frame.
  */
 function pageContentWithinBounds(pl, model = null) {
   const active = !model || model.isActive;
   const w = pl.width;
   const h = pl.height;
-  const eps = 0.5;
-  const inside = (x0, y0, x1, y1) => x0 >= -eps && y0 >= -eps && x1 <= w + eps && y1 <= h + eps;
-
+  const docId = model ? model.docId : (state.activeSessionId || 'primary');
   const strokeList = active ? documentOps.getStrokesForSheet(pl.sheet) : model.strokesForSheet(pl.sheet);
-  for (const s of strokeList) {
-    if (s.deleted) continue;
-    if (!s.bbox || !Number.isFinite(s.bbox[0])) return false;
-    const margin = (s.base_width || 2) / 2;
-    if (!inside(s.bbox[0] - margin, s.bbox[1] - margin, s.bbox[2] + margin, s.bbox[3] + margin)) return false;
-  }
-
   const imgList = active ? (state.images || []) : (model.images || []);
-  for (const img of imgList) {
-    if (img.deleted || (img.sheet || 0) !== pl.sheet) continue;
-    if (!inside(img.x, img.y, img.x + img.width, img.y + img.height)) return false;
-  }
-
   const txtList = active ? (state.textObjects || []) : (model.textObjects || []);
-  for (const t of txtList) {
-    if (t.deleted || (t.sheet || 0) !== pl.sheet) continue;
-    const tw = t.width || Math.max(120, (t.text || '').length * 8);
-    const th = t.height || 32;
-    if (!inside(t.x, t.y, t.x + tw, t.y + th)) return false;
+
+  const memoSlot = `${docId}:${pl.sheet}`;
+  const memoKey = `${_dryGlobalVersion}:${_drySheetVersions.get(pl.sheet) || 0}:${strokeList.length}:${imgList.length}:${txtList.length}:${w}x${h}`;
+  const cached = _boundsMemo.get(memoSlot);
+  if (cached && cached.key === memoKey) {
+    return cached.within;
   }
 
-  return true;
+  let within = true;
+  for (let i = 0; i < strokeList.length; i++) {
+    const s = strokeList[i];
+    if (s.deleted) continue;
+    if (!strokeWithinPage(s, w, h)) {
+      within = false;
+      break;
+    }
+  }
+
+  if (within) {
+    for (let i = 0; i < imgList.length; i++) {
+      const img = imgList[i];
+      if (img.deleted || (img.sheet || 0) !== pl.sheet) continue;
+      if (!itemWithinPage(img.x, img.y, img.x + img.width, img.y + img.height, w, h)) {
+        within = false;
+        break;
+      }
+    }
+  }
+
+  if (within) {
+    for (let i = 0; i < txtList.length; i++) {
+      const t = txtList[i];
+      if (t.deleted || (t.sheet || 0) !== pl.sheet) continue;
+      const tw = t.width || Math.max(120, (t.text || '').length * 8);
+      const th = t.height || 32;
+      if (!itemWithinPage(t.x, t.y, t.x + tw, t.y + th, w, h)) {
+        within = false;
+        break;
+      }
+    }
+  }
+
+  _boundsMemo.set(memoSlot, { key: memoKey, within });
+  return within;
 }
 
 /**
@@ -634,7 +823,7 @@ function getOrRenderDryPage(pl, pi, z, model = null) {
   offCtx.clearRect(0, 0, targetW, targetH);
   offCtx.save();
   offCtx.scale(renderScale, renderScale);
-  drawPageContent(offCtx, pl, pi, model);
+  drawPageContent(offCtx, pl, pi, model, 'inBounds');
   offCtx.restore();
 
   const entry = {
@@ -663,11 +852,60 @@ export function isPageCacheable(sheetIndex) {
   return pageContentWithinBounds(pl);
 }
 
+let _dryCanvasHasContent = false;
+
 export function redrawAll() {
   if (!_dctx || !_dryCanvas || !_viewport) return;
+
+  const panes = visiblePanes();
+  const hasGlobalOverlays = !!(
+    state.textSelection ||
+    (state.searchMatches && state.searchMatches.length) ||
+    (state.mergeHighlights && state.mergeHighlights.length) ||
+    (state.selectedStrokes && state.selectedStrokes.length) ||
+    (state.selectedImages && state.selectedImages.length) ||
+    (state.selectedTextObjects && state.selectedTextObjects.length) ||
+    state.lassoPath ||
+    state.hoveredLink ||
+    state.transformMode
+  );
+
+  // Fast path for scrolling over plain/unannotated PDF pages: if nothing needs
+  // to be painted onto #dry and it is already clean, skip full-screen clearRect
+  // so WebKitGTK/Cairo does not re-composite the transparent #dry layer at 60Hz.
+  let anyDryContent = hasGlobalOverlays;
+  if (!anyDryContent && state.inkVisible) {
+    for (let p = 0; p < panes.length && !anyDryContent; p++) {
+      const model = paneModel(panes[p]);
+      const vis = _viewport.getVisiblePages(panes[p]);
+      if ((model.images && model.images.length) || (model.textObjects && model.textObjects.length)) {
+        anyDryContent = true;
+        break;
+      }
+      for (let i = 0; i < vis.length; i++) {
+        const pl = vis[i];
+        const pi = model.pageInfos && model.pageInfos[pl.sheet];
+        if (pi && pi.template && pi.template !== 'blank') {
+          anyDryContent = true;
+          break;
+        }
+        const strokes = model.strokesForSheet ? model.strokesForSheet(pl.sheet) : [];
+        if (strokes && strokes.length > 0) {
+          anyDryContent = true;
+          break;
+        }
+      }
+    }
+  }
+  if (!anyDryContent && !_dryCanvasHasContent) {
+    if (!state.cur) clearWet();
+    return;
+  }
+
   _dctx.setTransform(1, 0, 0, 1, 0, 0);
   _dctx.clearRect(0, 0, _dryCanvas.width, _dryCanvas.height);
   _dctx.scale(state.dpr, state.dpr);
+  _dryCanvasHasContent = anyDryContent;
 
   if (!state.cur) {
     clearWet();
@@ -680,7 +918,7 @@ export function redrawAll() {
   // cannot represent.
   const transformActive = !!state.transformMode;
 
-  for (const pane of visiblePanes()) {
+  for (const pane of panes) {
     const model = paneModel(pane);
     const visiblePages = _viewport.getVisiblePages(pane);
     const z = pane === 'right' && _viewport.splitMode ? _viewport.rightZoom : _viewport.zoom;
@@ -697,22 +935,56 @@ export function redrawAll() {
 
     for (const pl of visiblePages) {
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
+      const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
+      const withinBounds = !transformActive && pageContentWithinBounds(pl, model);
 
-      if (canUsePageCache && pageContentWithinBounds(pl, model)) {
+      if (canUsePageCache) {
+        // Hybrid cache: cache all in-bounds strokes into the page bitmap, and
+        // only vector-draw the rare strokes/objects spilling into the margin.
         const entry = getOrRenderDryPage(pl, pi, z, model);
         if (entry) {
-          const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
           _dctx.globalCompositeOperation = 'source-over';
           _dctx.globalAlpha = 1.0;
           try {
             _dctx.drawImage(entry.canvas, psx, psy, pl.width * z, pl.height * z);
           } catch (_) { /* disposed bitmap — next redraw re-renders */ }
+          if (!withinBounds) {
+            _dctx.save();
+            _dctx.translate(psx, psy);
+            _dctx.scale(z, z);
+            drawPageContent(_dctx, pl, pi, model, 'overflow');
+            _dctx.restore();
+          }
           continue;
+        }
+      } else if (!transformActive) {
+        // Actively zooming (or > max cache scale): GPU-scale an existing cached
+        // bitmap for this page at 60/120 fps and schedule a crisp settled pass.
+        const fallback = findCachedDryPageFallback(model.docId, pl.sheet, pi);
+        if (fallback) {
+          _dctx.globalCompositeOperation = 'source-over';
+          _dctx.globalAlpha = 1.0;
+          try {
+            _dctx.drawImage(fallback.canvas, psx, psy, pl.width * z, pl.height * z);
+          } catch (_) { /* disposed bitmap */ }
+          if (!withinBounds) {
+            _dctx.save();
+            _dctx.translate(psx, psy);
+            _dctx.scale(z, z);
+            drawPageContent(_dctx, pl, pi, model, 'overflow');
+            _dctx.restore();
+          }
+          if (!zoomSettled && renderScale <= DRY_CACHE_MAX_SCALE) {
+            scheduleDryZoomSettle();
+          }
+          continue;
+        }
+        if (!zoomSettled && renderScale <= DRY_CACHE_MAX_SCALE) {
+          scheduleDryZoomSettle();
         }
       }
 
       _dctx.save();
-      const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
       _dctx.translate(psx, psy);
       _dctx.scale(z, z);
       drawPageContent(_dctx, pl, pi, model);
@@ -741,9 +1013,14 @@ export function redrawAll() {
 
 export function drawCommittedStroke(stroke) {
   if (!_dctx || !_viewport || !stroke) return;
-  // Incremental dry draw bypasses the page cache; drop it so the next full
-  // redraw reflects the committed stroke exactly once.
-  invalidateDryPageCache(stroke.sheet || 0);
+  _dryCanvasHasContent = true;
+  // For highlighter/shape commits (which cannot be painted incrementally onto
+  // the top of the cached #dry page bitmap), drop the sheet cache. For opaque
+  // pen strokes, `documentChanged` already painted the stroke into any cached
+  // bitmap(s) for this sheet in O(1), so pan frames stay cached!
+  if (stroke.kind === 'highlighter' || stroke.shape) {
+    invalidateDryPageCache(stroke.sheet || 0);
+  }
   const activeTabId = sessions.getActiveTabId();
   for (const pane of visiblePanes()) {
     const tabForPane = sessions.getTabForPane(pane);

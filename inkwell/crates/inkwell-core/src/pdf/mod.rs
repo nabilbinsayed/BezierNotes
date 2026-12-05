@@ -19,8 +19,7 @@ pub use reconcile::{read_sidecar, ReconcileReport, SidecarStatus};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
+use flate2::{Compress, Compression, FlushCompress, Status};
 use sha2::{Digest, Sha256};
 
 use crate::doc::{self, Document};
@@ -165,6 +164,7 @@ pub struct PdfFile {
     pub(crate) pages: Vec<u32>,
     new_objs: BTreeMap<u32, Vec<u8>>,
     replace_imported_ink: bool,
+    deflate: Compress,
 }
 
 impl PdfFile {
@@ -194,6 +194,7 @@ impl PdfFile {
             pages: Vec::new(),
             new_objs: BTreeMap::new(),
             replace_imported_ink: false,
+            deflate: Compress::new(Compression::new(4), true),
         };
         f.pages = f.collect_pages()?;
         Ok(f)
@@ -306,16 +307,43 @@ impl PdfFile {
         self.new_objs.insert(num, body);
     }
 
+    fn compress_zlib(&mut self, data: &[u8]) -> Vec<u8> {
+        self.deflate.reset();
+        let mut out = Vec::with_capacity(data.len() / 2 + 64);
+        let mut in_pos = 0usize;
+        loop {
+            let before_in = self.deflate.total_in();
+            let before_out = self.deflate.total_out();
+            if out.capacity() - out.len() < 256 {
+                out.reserve(data.len().saturating_sub(in_pos).max(1024));
+            }
+            let status = self
+                .deflate
+                .compress_vec(&data[in_pos..], &mut out, FlushCompress::Finish)
+                .expect("in-memory zlib compress");
+            in_pos += (self.deflate.total_in() - before_in) as usize;
+            match status {
+                Status::StreamEnd => break,
+                Status::Ok | Status::BufError => {
+                    if self.deflate.total_out() == before_out && out.capacity() == out.len() {
+                        out.reserve(1024);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub(crate) fn add_stream(&mut self, dict_extra: &str, data: &[u8], compress: bool) -> u32 {
         let (payload, filter) = if compress {
-            let mut e = ZlibEncoder::new(Vec::new(), Compression::best());
-            e.write_all(data).expect("in-memory write");
-            (e.finish().expect("in-memory finish"), " /Filter /FlateDecode")
+            // Reusing a single `Compress` state avoids allocating and zeroing a
+            // ~64 KB deflate window per stroke appearance stream.
+            (self.compress_zlib(data), " /Filter /FlateDecode")
         } else {
             (data.to_vec(), "")
         };
-        let head = format!("<< {dict_extra}{filter} /Length {} >>\nstream\n", payload.len());
-        let mut body = head.into_bytes();
+        let mut body = Vec::with_capacity(dict_extra.len() + filter.len() + payload.len() + 48);
+        let _ = write!(body, "<< {dict_extra}{filter} /Length {} >>\nstream\n", payload.len());
         body.extend_from_slice(&payload);
         body.extend_from_slice(b"\nendstream");
         self.add(body)
@@ -522,22 +550,38 @@ impl PdfFile {
 
             // 3. Vector ink strokes and semantic text-markup annotations
             //    (/Highlight markups -> freehand strokes ordered HL-before-Pen -> /Underline & /StrikeOut)
-            let mut ordered_freehand: Vec<&Stroke> = strokes
-                .iter()
-                .filter(|s| !sheet.stroke_markups.contains_key(&s.id_hex()) && s.kind == ToolKind::Highlighter)
-                .copied()
-                .collect();
-            ordered_freehand.extend(
-                strokes
-                    .iter()
-                    .filter(|s| !sheet.stroke_markups.contains_key(&s.id_hex()) && s.kind != ToolKind::Highlighter)
-                    .copied(),
-            );
-            for s in &strokes {
-                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
-                    if meta.kind == doc::TextMarkupKind::Highlight {
-                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
-                            annots.push(a);
+            let has_markups = !sheet.stroke_markups.is_empty();
+            let mut ordered_freehand: Vec<&Stroke> = Vec::with_capacity(strokes.len());
+            if !has_markups {
+                for &s in &strokes {
+                    if s.kind == ToolKind::Highlighter {
+                        ordered_freehand.push(s);
+                    }
+                }
+                for &s in &strokes {
+                    if s.kind != ToolKind::Highlighter {
+                        ordered_freehand.push(s);
+                    }
+                }
+            } else {
+                for &s in &strokes {
+                    if s.kind == ToolKind::Highlighter && !sheet.stroke_markups.contains_key(&s.id_hex()) {
+                        ordered_freehand.push(s);
+                    }
+                }
+                for &s in &strokes {
+                    if s.kind != ToolKind::Highlighter && !sheet.stroke_markups.contains_key(&s.id_hex()) {
+                        ordered_freehand.push(s);
+                    }
+                }
+            }
+            if has_markups {
+                for s in &strokes {
+                    if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                        if meta.kind == doc::TextMarkupKind::Highlight {
+                            if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
+                                annots.push(a);
+                            }
                         }
                     }
                 }
@@ -547,11 +591,13 @@ impl PdfFile {
                     annots.push(a);
                 }
             }
-            for s in &strokes {
-                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
-                    if meta.kind != doc::TextMarkupKind::Highlight {
-                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
-                            annots.push(a);
+            if has_markups {
+                for s in &strokes {
+                    if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                        if meta.kind != doc::TextMarkupKind::Highlight {
+                            if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
+                                annots.push(a);
+                            }
                         }
                     }
                 }
@@ -653,7 +699,7 @@ impl PdfFile {
         body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots"]));
         body.extend_from_slice(b"/Annots [");
         for n in kept.iter().chain(annots.iter()) {
-            body.extend_from_slice(format!("{n} 0 R ").as_bytes());
+            let _ = write!(body, "{n} 0 R ");
         }
         body.extend_from_slice(b"] >>");
         self.replace(page_num, body);
@@ -754,16 +800,18 @@ impl PdfFile {
 
     /// Serialise the appended generation. The prefix is byte-identical to the
     /// input, always.
-    pub fn finish(self) -> Vec<u8> {
-        let mut buf = self.view;
+    pub fn finish(mut self) -> Vec<u8> {
+        let est_tail: usize = self.new_objs.values().map(|b| b.len() + 48).sum::<usize>() + 256;
+        let mut buf = std::mem::take(&mut self.view);
         buf.truncate(self.base_len); // drop materialised object-stream copies
+        buf.reserve(est_tail);
         if !buf.ends_with(b"\n") {
             buf.push(b'\n');
         }
         let mut offsets: BTreeMap<u32, usize> = BTreeMap::new();
         for (num, body) in &self.new_objs {
             offsets.insert(*num, buf.len());
-            buf.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+            let _ = writeln!(buf, "{num} 0 obj");
             buf.extend_from_slice(body);
             buf.extend_from_slice(b"\nendobj\n");
         }
@@ -784,10 +832,11 @@ impl PdfFile {
             let xnum = self.next_id;
             offsets.insert(xnum, xref_off);
             let wide = offsets.values().any(|o| *o > u32::MAX as usize);
-            let mut index = String::new();
+            let mut index = String::with_capacity(offsets.len() * 10);
             let mut rows = Vec::with_capacity(offsets.len() * if wide { 11 } else { 7 });
             for (num, off) in &offsets {
-                index.push_str(&format!("{num} 1 "));
+                use std::fmt::Write as _;
+                let _ = write!(index, "{num} 1 ");
                 rows.push(1u8);
                 if wide {
                     rows.extend_from_slice(&(*off as u64).to_be_bytes());
@@ -796,33 +845,29 @@ impl PdfFile {
                 }
                 rows.extend_from_slice(&[0, 0]);
             }
-            let mut z = ZlibEncoder::new(Vec::new(), Compression::best());
-            z.write_all(&rows).expect("in-memory write");
-            let packed = z.finish().expect("in-memory finish");
+            let packed = self.compress_zlib(&rows);
             let w_entry = if wide { "[1 8 2]" } else { "[1 4 2]" };
-            buf.extend_from_slice(
-                format!(
-                    "{xnum} 0 obj\n<< /Type /XRef /Size {} /W {w_entry} /Index [{}] ",
-                    xnum + 1,
-                    index.trim_end()
-                )
-                .as_bytes(),
+            let _ = write!(
+                buf,
+                "{xnum} 0 obj\n<< /Type /XRef /Size {} /W {w_entry} /Index [{}] ",
+                xnum + 1,
+                index.trim_end()
             );
             buf.extend_from_slice(&trailer);
-            buf.extend_from_slice(format!(" /Filter /FlateDecode /Length {} >>\nstream\n", packed.len()).as_bytes());
+            let _ = write!(buf, " /Filter /FlateDecode /Length {} >>\nstream\n", packed.len());
             buf.extend_from_slice(&packed);
             buf.extend_from_slice(b"\nendstream\nendobj\n");
         } else {
             buf.extend_from_slice(b"xref\n0 1\n0000000000 65535 f \n");
             // one subsection per object: valid, and avoids run-length bookkeeping
             for (num, off) in &offsets {
-                buf.extend_from_slice(format!("{num} 1\n{off:010} 00000 n \n").as_bytes());
+                let _ = write!(buf, "{num} 1\n{off:010} 00000 n \n");
             }
-            buf.extend_from_slice(format!("trailer\n<< /Size {} ", self.next_id).as_bytes());
+            let _ = write!(buf, "trailer\n<< /Size {} ", self.next_id);
             buf.extend_from_slice(&trailer);
             buf.extend_from_slice(b" >>\n");
         }
-        buf.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+        let _ = write!(buf, "startxref\n{xref_off}\n%%EOF\n");
         buf
     }
 }
@@ -955,17 +1000,58 @@ pub fn recover_truncated(data: &[u8]) -> Option<&[u8]> {
     Some(&data[..j])
 }
 
-pub(crate) fn fmt_coord(v: f64) -> String {
+/// Zero-allocation coordinate formatter matching `fmt_coord` byte-for-byte.
+#[inline]
+pub(crate) fn write_coord(out: &mut Vec<u8>, v: f64) {
     if !v.is_finite() {
-        return "0".to_string();
+        out.push(b'0');
+        return;
     }
-    let rounded = (v * 100.0).round() / 100.0;
-    if (rounded - rounded.round()).abs() < 1e-4 {
-        format!("{}", rounded.round() as i64)
+    let scaled = (v * 100.0).round();
+    if scaled.abs() > 4_000_000_000_000_000.0 {
+        out.extend_from_slice(fmt_coord(v).as_bytes());
+        return;
+    }
+    let cents = scaled as i64;
+    if cents == 0 {
+        out.push(b'0');
+        return;
+    }
+    if cents < 0 {
+        out.push(b'-');
+    }
+    let abs_c = cents.unsigned_abs();
+    let mut whole = abs_c / 100;
+    let frac = (abs_c % 100) as u8;
+    let mut digits = [0u8; 20];
+    let mut pos = 20;
+    if whole == 0 {
+        pos -= 1;
+        digits[pos] = b'0';
     } else {
-        let s = format!("{:.2}", rounded);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        while whole > 0 {
+            pos -= 1;
+            digits[pos] = b'0' + (whole % 10) as u8;
+            whole /= 10;
+        }
     }
+    out.extend_from_slice(&digits[pos..]);
+    if frac != 0 {
+        out.push(b'.');
+        let d1 = frac / 10;
+        let d2 = frac % 10;
+        out.push(b'0' + d1);
+        if d2 != 0 {
+            out.push(b'0' + d2);
+        }
+    }
+}
+
+pub(crate) fn fmt_coord(v: f64) -> String {
+    let mut buf = Vec::with_capacity(12);
+    write_coord(&mut buf, v);
+    // SAFETY: `write_coord` only emits ASCII digits, '-', and '.'.
+    unsafe { String::from_utf8_unchecked(buf) }
 }
 
 pub(crate) fn fmt_rect(b: &[f64; 4]) -> String {

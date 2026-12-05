@@ -379,16 +379,21 @@ export async function openExternalUrl(url) {
 
 // ---- LOD Tile Rasterization ----
 
-export async function fetchTile(pageIndex, rect, px, docId = null) {
-  return await invokeTauri('render_tile', { page: pageIndex, rect, px, docId: docId || state.activeSessionId || null });
+export async function fetchTile(pageIndex, rect, px, docId = null, priority = null, epoch = null) {
+  const args = { page: pageIndex, rect, px, docId: docId || state.activeSessionId || null };
+  if (priority) args.priority = priority;
+  if (epoch != null && epoch > 0) args.epoch = epoch;
+  return await invokeTauri('render_tile', args);
 }
 
 /**
  * Warm the backend full-page bitmap cache without transferring pixels.
- * Used for idle prefetch of the next page so scrolling lands on ready tiles.
+ * Used for high-zoom lookahead where individual sub-tiles are fetched on demand.
  */
-export async function prefetchPage(pageIndex, px, docId = null) {
-  return await invokeTauri('prefetch_page', { page: pageIndex, px, docId: docId || state.activeSessionId || null });
+export async function prefetchPage(pageIndex, px, docId = null, scale = null) {
+  const args = { page: pageIndex, px, docId: docId || state.activeSessionId || null };
+  if (scale != null && Number.isFinite(scale)) args.scale = scale;
+  return await invokeTauri('prefetch_page', args);
 }
 
 // ---- Vector Stroke Persistence ----

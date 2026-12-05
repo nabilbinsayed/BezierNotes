@@ -1634,6 +1634,7 @@ dependencies = [
 name = "inkwell-app"
 version = "0.4.0"
 dependencies = [
+ "image",
  "inkwell-core",
  "inkwell-pdf",
  "pdfium-render",

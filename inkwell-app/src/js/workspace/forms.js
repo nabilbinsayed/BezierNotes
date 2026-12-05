@@ -328,13 +328,18 @@ function positionPaneOverlays(list, pane, vp, clipSplit) {
   }
 }
 
+let _formLayerVisible = false;
+
 /** Follow pan and zoom (called from the viewport's change callback). */
 export function positionFormOverlays() {
   const vp = getViewport();
+  const active = isFillMode() && !!vp;
+  if (!active && !_formLayerVisible) return;
   const root = $('formLayer');
   if (!root) return;
-  root.classList.toggle('hidden', !isFillMode() || !vp);
-  if (!isFillMode() || !vp) return;
+  root.classList.toggle('hidden', !active);
+  _formLayerVisible = active;
+  if (!active) return;
   const leftClip = paneClip(root, 'left');
   const rightClip = paneClip(root, 'right');
   if (vp.splitMode) {

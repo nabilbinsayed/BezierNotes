@@ -216,6 +216,7 @@ pub enum StylusMessage {
 struct TargetDevice {
     path: String,
     name: String,
+    is_huion_or_otd: bool,
     score: i32,
     min_pressure: i32,
     max_pressure: i32,
@@ -262,12 +263,22 @@ pub(crate) fn normalize_tilt_deg(raw: i32, min: i32, max: i32, resolution: i32) 
 /// light spring activation curve where normal handwriting sits at 15-35% raw
 /// force; applying a 0.8% deadzone, 88% full-press ceiling, and soft-lift
 /// exponent makes light strokes legible while retaining full dynamic range.
-pub(crate) fn calibrate_tablet_pressure(
+#[inline]
+fn is_huion_or_otd_name(device_name: &str) -> bool {
+    let name_lower = device_name.to_lowercase();
+    name_lower.contains("huion")
+        || name_lower.contains("256c:006d")
+        || name_lower.contains("opentabletdriver")
+        || name_lower.contains("virtual artist")
+}
+
+#[inline]
+pub(crate) fn calibrate_tablet_pressure_fast(
     raw: i32,
     min_p: i32,
     max_p: i32,
     is_touch_down: bool,
-    device_name: &str,
+    is_huion_or_otd: bool,
 ) -> f32 {
     if raw <= min_p {
         return if is_touch_down { 0.08 } else { 0.0 };
@@ -275,11 +286,6 @@ pub(crate) fn calibrate_tablet_pressure(
     let raw_clamped = raw.clamp(min_p, max_p);
     let range = (max_p - min_p).max(1) as f32;
     let u = (raw_clamped - min_p) as f32 / range;
-    let name_lower = device_name.to_lowercase();
-    let is_huion_or_otd = name_lower.contains("huion")
-        || name_lower.contains("256c:006d")
-        || name_lower.contains("opentabletdriver")
-        || name_lower.contains("virtual artist");
     if is_huion_or_otd {
         let adj = ((u - 0.008) / (0.88 - 0.008)).clamp(0.0, 1.0);
         let lifted = adj.powf(0.72);
@@ -291,6 +297,17 @@ pub(crate) fn calibrate_tablet_pressure(
     } else {
         u
     }
+}
+
+#[cfg(test)]
+pub(crate) fn calibrate_tablet_pressure(
+    raw: i32,
+    min_p: i32,
+    max_p: i32,
+    is_touch_down: bool,
+    device_name: &str,
+) -> f32 {
+    calibrate_tablet_pressure_fast(raw, min_p, max_p, is_touch_down, is_huion_or_otd_name(device_name))
 }
 
 /// Device names that are never a pressure-sensitive pen tablet, even though
@@ -433,6 +450,7 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
 
         candidates.push(TargetDevice {
             path: path_str,
+            is_huion_or_otd: is_huion_or_otd_name(&name),
             name,
             score,
             min_pressure: min_p,
@@ -680,23 +698,25 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                         EV_SYN if ev.code == SYN_REPORT && state_changed => {
                                             let is_now_down = is_touch_down || (cur_raw_pressure > dev.min_pressure);
                                             let cur_barrel = barrel_button_mask(stylus1_active, stylus2_active);
-                                            let norm_p = calibrate_tablet_pressure(
+                                            let norm_p = calibrate_tablet_pressure_fast(
                                                 cur_raw_pressure,
                                                 dev.min_pressure,
                                                 dev.max_pressure,
                                                 is_touch_down,
-                                                &dev.name,
+                                                dev.is_huion_or_otd,
                                             );
 
+                                            let now_inst = std::time::Instant::now();
+                                            let elapsed = now_inst.saturating_duration_since(last_sent_time);
                                             let down_changed = is_now_down != last_sent_down;
                                             let tool_changed = cur_tool != last_sent_tool;
                                             let barrel_changed = cur_barrel != last_sent_barrel;
                                             let pressure_changed = (norm_p - last_sent_pressure).abs() >= 0.003;
                                             let motion_due = is_now_down
                                                 && pos_changed
-                                                && last_sent_time.elapsed() >= Duration::from_micros(3000);
-                                            let tilt_due = tilt_changed && last_sent_time.elapsed() >= Duration::from_millis(16);
-                                            let heartbeat_needed = is_now_down && last_sent_time.elapsed() >= Duration::from_millis(16);
+                                                && elapsed >= Duration::from_micros(3000);
+                                            let tilt_due = tilt_changed && elapsed >= Duration::from_millis(16);
+                                            let heartbeat_needed = is_now_down && elapsed >= Duration::from_millis(16);
 
                                             if down_changed || tool_changed || barrel_changed || pressure_changed || motion_due || tilt_due || heartbeat_needed {
                                                 let ts_us = get_kernel_monotonic_us();
@@ -733,7 +753,7 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                                 last_sent_down = is_now_down;
                                                 last_sent_tool = cur_tool;
                                                 last_sent_barrel = cur_barrel;
-                                                last_sent_time = std::time::Instant::now();
+                                                last_sent_time = now_inst;
                                                 tilt_changed = false;
                                             }
 

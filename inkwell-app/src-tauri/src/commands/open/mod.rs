@@ -40,9 +40,17 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
         d
     };
 
-    match inkwell_core::pdf::read_sidecar(bytes) {
+    // Open `PdfFile` ONCE so sidecar reading and live-annotation reconciliation
+    // share the same xref index instead of cloning and parsing the PDF twice.
+    let pf_opt = PdfFile::open(bytes.to_vec()).ok();
+    let sidecar_res = match pf_opt.as_ref() {
+        Some(pf) => pf.read_sidecar_status(),
+        None => inkwell_core::pdf::read_sidecar(bytes),
+    };
+
+    match sidecar_res {
         Ok(SidecarStatus::Ok(d)) => {
-            if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+            if let Some(ref pf) = pf_opt {
                 let (reconciled, report) = pf.reconcile_with_live_annots(Some(d));
                 return LoadedDoc {
                     doc: pad_sheets(reconciled),
@@ -65,7 +73,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
             }
         }
         Ok(SidecarStatus::Stale(d)) => {
-            if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+            if let Some(ref pf) = pf_opt {
                 let (reconciled, report) = pf.reconcile_with_live_annots(Some(d));
                 return LoadedDoc {
                     doc: pad_sheets(reconciled),
@@ -84,7 +92,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
             }
         }
         Ok(SidecarStatus::Absent) => {
-            if let Ok(pf) = PdfFile::open(bytes.to_vec()) {
+            if let Some(ref pf) = pf_opt {
                 let (recovered, report) = pf.reconcile_with_live_annots(None);
                 let imported_any = report.imported_foreign_any
                     || recovered.stroke_count() > 0

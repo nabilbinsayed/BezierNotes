@@ -7,6 +7,8 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
   if (!pl || !ctx || !viewport) return;
   const [sx0, sy0] = viewport.worldToScreen(pl.x, pl.y, pane);
   const [sx1, sy1] = viewport.worldToScreen(pl.x + pl.width, pl.y + pl.height, pane);
+  const w = sx1 - sx0;
+  const h = sy1 - sy0;
 
   const template = (pi && pi.template) ? pi.template : 'blank';
   const isDark = template === 'dark';
@@ -15,20 +17,24 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(dpr, dpr);
 
-  // Paper drop shadow
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = 20;
-  ctx.shadowOffsetY = 6;
-  ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
-  ctx.fillRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+  // Zero-blur layered soft paper elevation shadow: avoids WebKitGTK/Cairo's
+  // expensive per-frame CPU Gaussian blur (ctx.shadowBlur = 20 on 1200x1600+
+  // page rects took 10–25 ms/frame during scrolling).
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
+  ctx.fillRect(sx0 - 6, sy0 + 2, w + 12, h + 14);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.09)';
+  ctx.fillRect(sx0 - 3, sy0 + 3, w + 6, h + 8);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+  ctx.fillRect(sx0 - 1, sy0 + 2, w + 2, h + 4);
 
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
+  // Page paper surface
+  ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+  ctx.fillRect(sx0, sy0, w, h);
 
   // Subtle page border
-  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.15)';
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.12)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+  ctx.strokeRect(sx0, sy0, w, h);
 
   ctx.restore();
 }

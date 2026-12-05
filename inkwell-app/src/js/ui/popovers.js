@@ -31,11 +31,16 @@ function placePopover(pop, sx, syTop, syBottom, minPadX) {
   }
 }
 
+let _textPopVisible = false;
+let _lassoPopVisible = false;
+
 export function updateTextSelectionPopover() {
+  const sel = state.textSelection;
+  const active = !!(sel && sel.text && sel.text.trim() && (state.activeTool === 'textSelect' || state.activeTool === 'textselect') && sel.rects && sel.rects.length > 0);
+  if (!active && !_textPopVisible) return;
   const pop = $('textSelectionPopover');
   if (!pop) return;
-  const sel = state.textSelection;
-  if (sel && sel.text && sel.text.trim() && (state.activeTool === 'textSelect' || state.activeTool === 'textselect') && sel.rects && sel.rects.length > 0) {
+  if (active) {
     if (getViewport()) {
       const pl = getViewport().getPageLayout(sel.sheet);
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -49,6 +54,7 @@ export function updateTextSelectionPopover() {
       }
       if (!Number.isFinite(minX)) {
         pop.classList.add('hidden');
+        _textPopVisible = false;
         return;
       }
       const midX = (minX + maxX) / 2;
@@ -58,27 +64,33 @@ export function updateTextSelectionPopover() {
 
       if (syBottom < 30 || syTop > window.innerHeight - 30) {
         pop.classList.add('hidden');
+        _textPopVisible = false;
         return;
       }
 
       placePopover(pop, sx, syTop, syBottom, 120);
     }
     pop.classList.remove('hidden');
+    _textPopVisible = true;
   } else {
     pop.classList.add('hidden');
+    _textPopVisible = false;
   }
 }
 
 export function updateLassoSelectionPopover() {
+  const isLasso = state.activeTool === 'lasso';
+  const hasSelection = isLasso && ((state.selectedStrokes && state.selectedStrokes.some(s => !s.deleted)) ||
+                       (state.selectedImages && state.selectedImages.some(img => !img.deleted)) ||
+                       (state.selectedTextObjects && state.selectedTextObjects.some(t => !t.deleted)));
+  if (!hasSelection && !_lassoPopVisible) return;
   const pop = $('lassoSelectionPopover');
   if (!pop) return;
-  const hasSelection = (state.selectedStrokes && state.selectedStrokes.some(s => !s.deleted)) ||
-                       (state.selectedImages && state.selectedImages.some(img => !img.deleted)) ||
-                       (state.selectedTextObjects && state.selectedTextObjects.some(t => !t.deleted));
-  if (state.activeTool === 'lasso' && hasSelection && getViewport()) {
+  if (hasSelection && getViewport()) {
     const bounds = overlays.getSelectionBounds(state, getViewport());
     if (!bounds || !Number.isFinite(bounds.x0)) {
       pop.classList.add('hidden');
+      _lassoPopVisible = false;
       return;
     }
     const midX = (bounds.x0 + bounds.x1) / 2;
@@ -88,14 +100,17 @@ export function updateLassoSelectionPopover() {
 
     if (syBottom < 30 || syTop > window.innerHeight - 30) {
       pop.classList.add('hidden');
+      _lassoPopVisible = false;
       return;
     }
 
     placePopover(pop, sx, syTop, syBottom, 160);
     updateShapeStyleControls();
     pop.classList.remove('hidden');
+    _lassoPopVisible = true;
   } else {
     pop.classList.add('hidden');
+    _lassoPopVisible = false;
   }
 }
 
