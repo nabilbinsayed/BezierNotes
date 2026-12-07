@@ -151,7 +151,7 @@ def run(h: SmokeHarness) -> None:
     check("empty/single-char/reverse/OOB text selection and IPC failure degrade safely",
           text_res["emptyOk"]
           and text_res["singleOk"]
-          and text_res["revText"] == "ABC"
+          and text_res["revText"] == "AB\nC"
           and text_res["revRects"] == 2
           and text_res["oobLeftChar"] == "A"
           and text_res["oobRightChar"] == "B"

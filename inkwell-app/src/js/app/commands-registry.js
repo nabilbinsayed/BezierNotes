@@ -236,7 +236,8 @@ export function registerCoreCommands() {
     category: 'Edit',
     shortcut: 'Ctrl+C',
     execute: () => {
-      if ((state.activeTool === 'textSelect' || state.activeTool === 'textselect') && state.selectedTextString && textSelection.copySelectedPdfText()) {
+      const hasPdfText = !!(state.selectedTextString || (state.textSelection && state.textSelection.text));
+      if ((state.activeTool === 'textSelect' || state.activeTool === 'textselect') && hasPdfText && textSelection.copySelectedPdfText()) {
         return;
       }
       if (clipboard.copySelection()) {
@@ -569,7 +570,8 @@ export function registerCoreCommands() {
       try {
         const info = await ipc.diagnosticInfo();
         const text = `${info || ''}WebView: ${navigator.userAgent}\n`;
-        await navigator.clipboard.writeText(text);
+        const copied = await clipboard.writeTextToClipboard(text);
+        if (!copied) throw new Error('Clipboard unavailable');
         toast.showToast('Diagnostic info copied: paste it into your bug report.', 'success');
         return text;
       } catch (err) {

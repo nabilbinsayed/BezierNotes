@@ -22,6 +22,7 @@ let lastActiveNativePressure = 0.0;
 let lastActiveNativeTime = 0;
 let lastNativeCoord = null; // { xNorm, yNorm, t }
 let _clockOffsetMs = null;
+let _domClockOffsetMs = null;
 
 // Self-calibrating browser <-> native evdev bridge state (WebKitGTK 60Hz -> 233Hz recovery)
 let _bridgePrevAnchor = null;
@@ -32,6 +33,7 @@ let _bridgeScaleSamples = 0;
 let lastPointerTime = 0;
 let lastPointerX = 0;
 let lastPointerY = 0;
+let smoothedPointerSpeed = 0;
 let smoothedVelocityPressure = 0.5;
 let browserHasVariedPressure = false;
 
@@ -137,6 +139,8 @@ export function isNativeStylusDown() {
 }
 
 function findNearestRingSample(tMs, maxDeltaMs = 35) {
+  let before = null;
+  let after = null;
   let best = null;
   let bestDt = maxDeltaMs;
   for (let i = _nativeRing.length - 1; i >= 0; i--) {
@@ -146,15 +150,56 @@ function findNearestRingSample(tMs, maxDeltaMs = 35) {
     if (dt <= bestDt) {
       bestDt = dt;
       best = s;
-    } else if (s.tMs < tMs - maxDeltaMs) {
+    }
+    if (s.tMs >= tMs) {
+      if (!after || s.tMs < after.tMs) after = s;
+    } else {
+      before = s;
       break;
     }
+  }
+  if (before && after && (after.tMs - before.tMs) > 0.05 && (after.tMs - before.tMs) <= maxDeltaMs) {
+    const u = Math.max(0, Math.min(1, (tMs - before.tMs) / (after.tMs - before.tMs)));
+    return {
+      tMs,
+      xNorm: before.xNorm + (after.xNorm - before.xNorm) * u,
+      yNorm: before.yNorm + (after.yNorm - before.yNorm) * u,
+      pressure: (typeof before.pressure === 'number' && typeof after.pressure === 'number')
+        ? (before.pressure + (after.pressure - before.pressure) * u)
+        : (before.pressure ?? after.pressure ?? 0.5),
+      down: before.down || after.down,
+    };
   }
   return best;
 }
 
 export function resetNativeBridge() {
   _bridgePrevAnchor = null;
+}
+
+/**
+ * Align a DOM PointerEvent timestamp with the `performance.now()` clock used by
+ * the native Linux evdev ring buffer (WebKitGTK can report GTK event timestamps
+ * in a different epoch or offset) while ALWAYS preserving exact relative `dt`
+ * between consecutive events (crucial for OneEuro2D, coalesced batches, and
+ * deterministic replay tests).
+ */
+export function bridgeTimestampMs(e) {
+  const now = performance.now();
+  const ts = e && typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp) && e.timeStamp > 0
+    ? e.timeStamp
+    : null;
+  if (ts === null) return now;
+  if (Math.abs(now - ts) <= 150) {
+    _domClockOffsetMs = 0;
+    return ts;
+  }
+  // Event timestamps are in a different monotonic epoch (or deterministic replay clock):
+  // lock a constant epoch offset so `dt = t_i - t_{i-1}` stays exact instead of collapsing to 0.
+  if (_domClockOffsetMs === null || Math.abs((ts + _domClockOffsetMs) - now) > 2000) {
+    _domClockOffsetMs = now - ts;
+  }
+  return ts + _domClockOffsetMs;
 }
 
 function updateBridgeScale(prev, cur) {
@@ -166,14 +211,14 @@ function updateBridgeScale(prev, cur) {
   const dxC = cur.clientX - prev.clientX;
   const dyC = cur.clientY - prev.clientY;
   let updated = false;
-  if (Math.abs(dxN) > 0.004) {
+  if (Math.abs(dxN) > 0.002) {
     const sx = dxC / dxN;
     if (Number.isFinite(sx) && sx >= 200 && sx <= 10000) {
       _bridgeScaleX = _bridgeScaleX == null ? sx : (_bridgeScaleX * 0.75 + sx * 0.25);
       updated = true;
     }
   }
-  if (Math.abs(dyN) > 0.004) {
+  if (Math.abs(dyN) > 0.002) {
     const sy = dyC / dyN;
     if (Number.isFinite(sy) && sy >= 200 && sy <= 10000) {
       _bridgeScaleY = _bridgeScaleY == null ? sy : (_bridgeScaleY * 0.75 + sy * 0.25);
@@ -270,6 +315,7 @@ export function buildNativeBridgeSamples(ring, prev, cur, scale) {
       clientX: x,
       clientY: y,
       pressure: p,
+      _nativeBridgedPressure: true,
       timeStamp: s.tMs,
       pointerType: 'pen',
       buttons: 1,
@@ -279,7 +325,27 @@ export function buildNativeBridgeSamples(ring, prev, cur, scale) {
 }
 
 export function drainNativeSubSamples(prevAnchor, curClientX, curClientY, curTMs) {
-  const prev = prevAnchor || _bridgePrevAnchor;
+  let prev = _bridgePrevAnchor || prevAnchor;
+  if (prevAnchor && _bridgePrevAnchor && Math.abs(prevAnchor.tMs - _bridgePrevAnchor.tMs) > 2) {
+    // Caller supplied a newer explicit anchor; hydrate its normalized tablet coords if absent.
+    if (prevAnchor.xNorm == null || prevAnchor.yNorm == null) {
+      const pNear = findNearestRingSample(prevAnchor.tMs);
+      prev = {
+        clientX: prevAnchor.clientX,
+        clientY: prevAnchor.clientY,
+        tMs: prevAnchor.tMs,
+        xNorm: pNear ? pNear.xNorm : null,
+        yNorm: pNear ? pNear.yNorm : null,
+      };
+    } else {
+      prev = prevAnchor;
+    }
+  } else if (prev && (prev.xNorm == null || prev.yNorm == null)) {
+    const pNear = findNearestRingSample(prev.tMs);
+    if (pNear) {
+      prev = { ...prev, xNorm: pNear.xNorm, yNorm: pNear.yNorm };
+    }
+  }
   const nearest = findNearestRingSample(curTMs);
   const cur = {
     clientX: curClientX,
@@ -304,6 +370,7 @@ export function drainNativeSubSamples(prevAnchor, curClientX, curClientY, curTMs
 
 export function resetPressureDynamics() {
   lastPointerTime = 0;
+  smoothedPointerSpeed = 0;
   smoothedVelocityPressure = 0.5;
 }
 
@@ -404,6 +471,15 @@ function scheduleDiagnostics(pointerType, source, pressure) {
 }
 
 export function resolvePressure(e) {
+  // 0. Bridged native evdev sub-samples already carry their exact historical pressure
+  if (e && e._nativeBridgedPressure && typeof e.pressure === 'number' && Number.isFinite(e.pressure)) {
+    state.pressureSource = 'native';
+    state.lastPointerType = liveNativeTool || 'pen';
+    const p = Math.max(0.04, Math.min(1.0, e.pressure));
+    scheduleDiagnostics(state.lastPointerType, 'native', p);
+    return p;
+  }
+
   const now = performance.now();
   const isNativeRecent = (now - lastNativeSampleTime) < 350;
 
@@ -452,16 +528,21 @@ export function resolvePressure(e) {
   if (clientX !== null && clientY !== null) {
     const dt = Math.max(4, evtTime - lastPointerTime);
     if (dt > 300 || lastPointerTime === 0) {
+      smoothedPointerSpeed = 0;
       smoothedVelocityPressure = 0.5;
     } else {
       const dx = clientX - lastPointerX;
       const dy = clientY - lastPointerY;
       const dist = Math.hypot(dx, dy);
-      const speed = dist / dt; // pixels per millisecond
-      // Fast flick movements taper (~0.26), slow deliberate curves press thicker (~0.84)
-      const speedFactor = Math.exp(-speed / 0.9);
-      const targetPressure = 0.26 + 0.58 * speedFactor;
-      smoothedVelocityPressure = 0.65 * smoothedVelocityPressure + 0.35 * targetPressure;
+      const rawSpeed = dist / dt; // pixels per millisecond
+      // Low-pass filter speed before mapping to pressure to suppress 60 Hz frame-dt jitter
+      smoothedPointerSpeed = smoothedPointerSpeed === 0
+        ? rawSpeed
+        : (0.82 * smoothedPointerSpeed + 0.18 * rawSpeed);
+      // Fast flick movements taper (~0.30), slow deliberate curves press thicker (~0.84)
+      const speedFactor = Math.exp(-smoothedPointerSpeed / 0.92);
+      const targetPressure = 0.30 + 0.54 * speedFactor;
+      smoothedVelocityPressure = 0.82 * smoothedVelocityPressure + 0.18 * targetPressure;
     }
     lastPointerTime = evtTime;
     lastPointerX = clientX;
@@ -588,6 +669,18 @@ export function setWidth(widthPt) {
   }
 
   emit('toolPropertyChanged', { property: 'width', value: w });
+}
+
+export function setSmoothing(level) {
+  const s = Math.max(0.0, Math.min(1.0, Number.isFinite(Number(level)) ? Number(level) : 0.55));
+  state.inkSmoothing = s;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem('inkwell.inkSmoothing', s.toFixed(2));
+    }
+  } catch (_) {}
+  emit('toolPropertyChanged', { property: 'smoothing', value: s });
+  return s;
 }
 
 export function setShapeKind(kind) {

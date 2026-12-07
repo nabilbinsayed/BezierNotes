@@ -3,6 +3,7 @@
  * ========================================================================== */
 .rail-badge.annotation-badge {
   background: var(--accent-fill);
+  color: var(--on-fill);
   box-shadow: none;
   font-size: 11px;
   min-width: 15px;

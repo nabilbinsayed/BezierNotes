@@ -18,15 +18,17 @@ function stageOrigin() {
   return r ? [r.left, r.top] : [0, 0];
 }
 
-function placePopover(pop, sx, syTop, syBottom, minPadX) {
+function placePopover(pop, sx, syTop, syBottom, minPadX, { topGap = 10, bottomGap = 10 } = {}) {
   const [ox, oy] = stageOrigin();
-  const clampedX = Math.max(minPadX, Math.min(window.innerWidth - minPadX, ox + sx));
+  const halfW = Math.max(minPadX, Math.ceil((pop.offsetWidth || 0) / 2) + 12);
+  const clampedX = Math.max(halfW, Math.min(window.innerWidth - halfW, ox + sx));
   pop.style.left = clampedX + 'px';
-  if (syTop > 110) {
-    pop.style.top = (oy + syTop - 10) + 'px';
+  const popH = pop.offsetHeight || 44;
+  if (oy + syTop - topGap - popH >= 12) {
+    pop.style.top = (oy + syTop - topGap) + 'px';
     pop.style.transform = 'translate(-50%, -100%)';
   } else {
-    pop.style.top = (oy + syBottom + 10) + 'px';
+    pop.style.top = (oy + syBottom + bottomGap) + 'px';
     pop.style.transform = 'translate(-50%, 0)';
   }
 }
@@ -80,7 +82,7 @@ export function updateTextSelectionPopover() {
 
 export function updateLassoSelectionPopover() {
   const isLasso = state.activeTool === 'lasso';
-  const hasSelection = isLasso && ((state.selectedStrokes && state.selectedStrokes.some(s => !s.deleted)) ||
+  const hasSelection = isLasso && !state.transformMode && ((state.selectedStrokes && state.selectedStrokes.some(s => !s.deleted)) ||
                        (state.selectedImages && state.selectedImages.some(img => !img.deleted)) ||
                        (state.selectedTextObjects && state.selectedTextObjects.some(t => !t.deleted)));
   if (!hasSelection && !_lassoPopVisible) return;
@@ -93,10 +95,11 @@ export function updateLassoSelectionPopover() {
       _lassoPopVisible = false;
       return;
     }
+    const pad = 6;
     const midX = (bounds.x0 + bounds.x1) / 2;
     const pane = state.activePane || state.drawingPane || 'left';
-    const [sx, syTop] = getViewport().worldToScreen(midX, bounds.y0, pane);
-    const [, syBottom] = getViewport().worldToScreen(midX, bounds.y1, pane);
+    const [sx, syTop] = getViewport().worldToScreen(midX, bounds.y0 - pad, pane);
+    const [, syBottom] = getViewport().worldToScreen(midX, bounds.y1 + pad, pane);
 
     if (syBottom < 30 || syTop > window.innerHeight - 30) {
       pop.classList.add('hidden');
@@ -104,9 +107,11 @@ export function updateLassoSelectionPopover() {
       return;
     }
 
-    placePopover(pop, sx, syTop, syBottom, 160);
     updateShapeStyleControls();
     pop.classList.remove('hidden');
+    // Leave generous clearance above the 26 px top rotation stalk + 6 px knob
+    // (and below the bottom corner rotation arcs when flipped beneath).
+    placePopover(pop, sx, syTop, syBottom, 160, { topGap: 46, bottomGap: 32 });
     _lassoPopVisible = true;
   } else {
     pop.classList.add('hidden');

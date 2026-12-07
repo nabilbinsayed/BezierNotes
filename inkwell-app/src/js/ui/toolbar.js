@@ -523,6 +523,20 @@ function bindPropertyControls() {
     }
   });
 
+  // Stroke smoothing / stabilization slider
+  const smoothingSlider = $input('popoverSmoothingSlider');
+  if (smoothingSlider) {
+    smoothingSlider.addEventListener('input', e => {
+      const pct = parseFloat(/** @type {HTMLInputElement} */ (e.target).value);
+      if (!isNaN(pct)) {
+        const clamped = Math.max(0, Math.min(100, pct));
+        toolManager.setSmoothing(clamped / 100);
+        const valEl = $('popoverSmoothingVal');
+        if (valEl) valEl.textContent = formatSmoothingLabel(clamped);
+      }
+    });
+  }
+
   // Width presets
   document.querySelectorAll('.btn-width-preset').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -821,6 +835,13 @@ export function closeGoToPageModal() {
   $('goToPageModal') && $('goToPageModal').classList.add('hidden');
 }
 
+function formatSmoothingLabel(pct) {
+  const n = Math.round(Math.max(0, Math.min(100, pct)));
+  if (n === 0) return '0% (Raw)';
+  if (n >= 80) return `${n}% (Calligraphy)`;
+  return `${n}%`;
+}
+
 function hexToRgb(hex) {
   const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   return result ? [
@@ -1007,9 +1028,18 @@ export function syncColorUI(rgb) {
     }
   }
 
-  // 5. Show the shape-kind selector only for geometry tools.
+  // 5. Show the shape-kind selector only for geometry tools, and smoothing only for freehand ink.
   const shapeSection = $('popoverShapeSection');
   if (shapeSection) shapeSection.style.display = isShapeTool ? '' : 'none';
+
+  const isFreehandTool = state.activeTool === 'pen' || state.activeTool === 'highlighter';
+  const smoothSection = $('popoverSmoothingSection');
+  if (smoothSection) smoothSection.style.display = isFreehandTool ? '' : 'none';
+  const smoothPct = Math.round((Number.isFinite(state.inkSmoothing) ? state.inkSmoothing : 0.55) * 100);
+  const smoothSlider = $input('popoverSmoothingSlider');
+  if (smoothSlider) smoothSlider.value = String(smoothPct);
+  const smoothVal = $('popoverSmoothingVal');
+  if (smoothVal) smoothVal.textContent = formatSmoothingLabel(smoothPct);
 
   // 6. Draw live stroke preview on a paper-white strip so dark inks stay visible.
   drawStrokePreview();

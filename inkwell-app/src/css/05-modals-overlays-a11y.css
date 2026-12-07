@@ -275,8 +275,8 @@
   background: var(--raised);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border: 1px solid rgba(var(--fg-rgb), 0.12);
-  box-shadow: 0 16px 48px color-mix(in srgb, var(--shadow-color) 65%, transparent), 0 0 0 1px rgba(var(--fg-rgb), 0.05);
+  border: 1px solid rgba(var(--accent-rgb), 0.28);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--shadow-color) 65%, transparent), 0 0 0 1px rgba(var(--accent-rgb), 0.12);
   pointer-events: none;
 }
 
@@ -300,11 +300,11 @@
   height: 58px;
   border-radius: 50%;
   background: var(--raised);
-  border: 1.5px solid rgba(var(--fg-rgb), 0.2);
+  border: 1.5px solid rgba(var(--accent-rgb), 0.48);
   display: flex;
   justify-content: center;
   align-items: center;
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--shadow-color) 50%, transparent), inset 0 1px 0 rgba(var(--fg-rgb), 0.2);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--shadow-color) 50%, transparent), inset 0 1px 0 rgba(var(--accent-rgb), 0.28);
   pointer-events: none;
   z-index: 5;
   transition: all 0.2s ease;
@@ -314,7 +314,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-main);
+  color: var(--accent-ink);
 }
 
 .radial-label-badge {
@@ -322,10 +322,10 @@
   bottom: -36px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(var(--panel-rgb), 0.95);
+  background: rgba(var(--panel-rgb), 0.96);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border: 1px solid rgba(var(--fg-rgb), 0.16);
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
   border-radius: var(--r-xl);
   padding: 4px 14px;
   box-shadow: 0 6px 20px color-mix(in srgb, var(--shadow-color) 50%, transparent);
@@ -336,7 +336,7 @@
 .radial-label-badge span {
   font-size: 12px;
   font-weight: 700;
-  color: var(--text-main);
+  color: var(--accent-ink);
   letter-spacing: 0.02em;
   text-transform: capitalize;
 }

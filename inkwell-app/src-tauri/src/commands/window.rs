@@ -216,6 +216,100 @@ pub async fn save_keymap(keymap_json: String, app: tauri::AppHandle) -> Result<b
     save_keymap_to_path(&path, &keymap_json)
 }
 
+fn pipe_to_clipboard_cmd(program: &str, args: &[&str], bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(bytes)
+            .map_err(|e| format!("{program} write: {e}"))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("{program} wait: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} exited with {status}"))
+    }
+}
+
+fn write_clipboard_text_blocking(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let bytes = text.as_bytes();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && pipe_to_clipboard_cmd("wl-copy", &["--type", "text/plain;charset=utf-8"], bytes).is_ok()
+        {
+            return true;
+        }
+        if pipe_to_clipboard_cmd("xclip", &["-selection", "clipboard"], bytes).is_ok() {
+            return true;
+        }
+        if pipe_to_clipboard_cmd("xsel", &["--clipboard", "--input"], bytes).is_ok() {
+            return true;
+        }
+        false
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        pipe_to_clipboard_cmd("pbcopy", &[], bytes).is_ok()
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        pipe_to_clipboard_cmd(
+            "powershell",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+            ],
+            bytes,
+        )
+        .is_ok()
+    }
+}
+
+/// Write plain UTF-8 text to the OS clipboard natively so WebKitGTK / Wayland
+/// clipboard permission quirks on `tauri://localhost` cannot block text copy.
+/// Returns `true` if a native clipboard backend succeeded, or `false` to let
+/// the frontend fall back to Web Clipboard APIs.
+#[tauri::command]
+pub async fn write_clipboard_text(text: String) -> Result<bool, String> {
+    if text.is_empty() {
+        return Ok(false);
+    }
+    tauri::async_runtime::spawn_blocking(move || write_clipboard_text_blocking(&text))
+        .await
+        .map_err(|e| format!("Clipboard task failed: {e}"))
+}
+
 /// One tick of the autosave scheduler (Plan 090). The frontend reports what
 /// it knows; `FlushPolicy` (SPEC §5: 20 s pen idle, focus loss, 3 min
 /// ceiling) decides. Returns the reason to save now, or None.
@@ -259,5 +353,11 @@ mod autosave_tick_tests {
         let loaded = super::load_keymap_from_path(&path).unwrap().expect("keymap present");
         let parsed: serde_json::Value = serde_json::from_str(&loaded).unwrap();
         assert_eq!(parsed["file.save"], "Ctrl+Shift+S");
+    }
+
+    #[test]
+    fn clipboard_helper_rejects_empty_and_missing_program() {
+        assert!(!super::write_clipboard_text_blocking(""));
+        assert!(super::pipe_to_clipboard_cmd("__nonexistent_clipboard_bin__", &[], b"hi").is_err());
     }
 }

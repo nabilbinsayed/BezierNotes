@@ -30,6 +30,63 @@ export function setClipboardData(data) {
   _clipboard = data;
 }
 
+/**
+ * Write plain UTF-8 text to the system clipboard across Tauri/WebKitGTK,
+ * Wayland/X11, Windows, macOS, and browser/test environments.
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+export async function writeTextToClipboard(text) {
+  if (typeof text !== 'string' || !text.length) return false;
+
+  // 1. Native Tauri backend clipboard (avoids WebKitGTK / Wayland navigator.clipboard blocks).
+  try {
+    if (await ipc.writeClipboardText(text)) {
+      return true;
+    }
+  } catch (err) {
+    console.warn('[inkwell/clipboard] Native clipboard write failed, falling back:', err);
+  }
+
+  // 2. Standard Async Clipboard API (Chromium / WebView2 / Playwright / secure contexts).
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (err) {
+    console.warn('[inkwell/clipboard] navigator.clipboard.writeText failed, falling back:', err);
+  }
+
+  // 3. DOM selection + execCommand('copy') fallback.
+  if (typeof document !== 'undefined' && document.body) {
+    /** @type {HTMLTextAreaElement | null} */
+    let area = null;
+    try {
+      area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '0';
+      area.style.left = '-9999px';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.focus();
+      area.select();
+      area.setSelectionRange(0, text.length);
+      if (document.execCommand('copy')) {
+        return true;
+      }
+    } catch (err) {
+      console.warn('[inkwell/clipboard] execCommand copy fallback failed:', err);
+    } finally {
+      if (area && area.parentNode) area.parentNode.removeChild(area);
+    }
+  }
+
+  return false;
+}
+
 export function dataUrlToBlob(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string') return null;
   try {
@@ -79,12 +136,10 @@ export function copySelection() {
   };
 
   // Synchronize to system clipboard
-  if (typeof navigator !== 'undefined' && navigator.clipboard) {
-    if (texts.length && !strokes.length && !images.length) {
-      if (typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(texts.map(t => t.text).join('\n')).catch(() => {});
-      }
-    } else if (images.length === 1 && !strokes.length && !texts.length) {
+  if (texts.length && !strokes.length && !images.length) {
+    writeTextToClipboard(texts.map(t => t.text).join('\n')).catch(() => {});
+  } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    if (images.length === 1 && !strokes.length && !texts.length) {
       // Single image: write binary image blob if possible so external apps can paste it
       const img = images[0];
       const url = img.dataUrl || img.data_url || '';

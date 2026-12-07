@@ -22,13 +22,14 @@ Read this before making changes to the InkWell codebase.
 4. **WAL Journal Durability**: Write-Ahead Log (`inkwell-core/src/wal.rs`) entries are fsynced immediately upon stroke commit. WAL journals reside in local per-user directories (`$XDG_STATE_HOME` on Linux, `%LOCALAPPDATA%\BezierNotes\wal` on Windows), staying out of cloud sync folders to prevent sync thrashing. A save trims only the journal records its snapshot covers (frontend sequence numbers, Plan 090); never truncate the whole journal after a save.
 5. **No Synthetic Delay or Swallowed Errors**: Always trace error root causes. Do not wrap critical failures in empty try/catch blocks or return silent dummy fallbacks.
 6. **Maintain Touch Target & Accessibility Guidelines**: Minimum interactive target dimensions must satisfy touch guidelines (44x44px), with clear focus indicators and glassmorphic toast notifications for user feedback.
+7. **Preserve Ink Smoothness & Zero Commit-Snap Invariants**: Never weaken or bypass the ink pipeline invariants documented in `docs/ink-smoothness.md` (hydrated 233 Hz evdev bridge, epoch-preserving `bridgeTimestampMs`, isotropic `OneEuro2D`, two-scale CSS corner detection, damped Taubin online fairing + 60 Hz chord subdivision inside `WET_TAIL_KEEP`, zero pen-up commit-snap, round outer joins in both `ink.js` and `ink.rs`, and 4-corner-verified `isAxisAlignedRect`). Always re-run `ink-smoothness.test.mjs`, `test_app_smoke.py`, `test_latency.py`, and `geometry` tests after touching input, pen, or ribbon code.
 
 ## Verification Commands
 
 | Scope / Target | Command | Expected Outcome |
 |---|---|---|
 | Desktop App Smoke Test | `cd inkwell-app; npm test` (or `python3 test_app_smoke.py` / `py -3 test_app_smoke.py`) | exit 0, all 249 checks pass |
-| Frontend JS Unit Tests | `node --test inkwell-app/tests/*.test.mjs` | exit 0, all 14 tests pass |
+| Frontend JS Unit Tests | `node --test inkwell-app/tests/*.test.mjs` | exit 0, all 22 tests pass |
 | Frontend Lint & Strict Typecheck | `cd inkwell-app; npm run lint:ci` | exit 0 (syntax, `jsconfig.json`, `jsconfig.core.json` `strictNullChecks`) |
 | Rust Workspace Tests | `cargo test --workspace -- --test-threads=1` | exit 0, all 288 tests (+ 1 doc-test: 203 core/pdf + 85 app) pass |
 | Rust Clippy | `cargo clippy --workspace --all-targets -- -D warnings` | zero warnings |

@@ -10,15 +10,15 @@ import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 import { latency, recordDraw } from '../dev/latency.js';
 import * as shapesModel from '../core/shapes-model.js';
-import { resolvePressure, resetPressureDynamics, isNativeStylusDown } from './tool-manager.js';
+import { resolvePressure, resetPressureDynamics, isNativeStylusDown, bridgeTimestampMs } from './tool-manager.js';
 
 // ---- Incremental wet-stroke geometry -------------------------------------
 // Freezing the completed prefix of a long stroke into Path2D chunks means each
 // pointer sample only re-tessellates the live tail instead of the whole stroke.
-const WET_CHUNK_POINTS = 32;
+const WET_CHUNK_POINTS = 24;
 // Trailing points that the online tail smoother still mutates; never freeze
 // into this window or the wet preview would diverge from the committed stroke.
-const WET_TAIL_KEEP = 3;
+const WET_TAIL_KEEP = 12;
 
 let _wetLayer = null; // { canvas, ctx, scaleKey, psx, psy, covered, hasClipped }
 const _tailBuf = [];
@@ -231,15 +231,20 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   const strokeGamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
   const zDown = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
   const zoomScale = Math.max(0.5, Math.min(3.0, zDown || 1.0));
+  const smoothLevel = Number.isFinite(state.inkSmoothing) ? Math.max(0, Math.min(1, state.inkSmoothing)) : 0.55;
+  const profile = (window.Ink && typeof window.Ink.smoothingProfile === 'function')
+    ? window.Ink.smoothingProfile(smoothLevel, zoomScale)
+    : { level: smoothLevel, enabled: smoothLevel > 0.01, minCutoff: 3.9, beta: 0.04 / zoomScale, dCutoff: 10.0, tailStrength: 0.71, polishPasses: 3, subdivideCurves: true };
   if (window.Ink && typeof window.Ink.Stroke === 'function') {
     state.cur = new window.Ink.Stroke({
       kind: isHighlighter ? 'highlighter' : 'pen',
       rgb: state.color,
       baseWidth: baseW,
       gamma: strokeGamma,
-      minCutoff: 12.0,
-      beta: 0.22 / zoomScale,
-      dCutoff: 16.0,
+      smoothing: profile.enabled,
+      minCutoff: profile.minCutoff,
+      beta: profile.beta,
+      dCutoff: profile.dCutoff,
     });
   } else {
     state.cur = {
@@ -259,6 +264,11 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
   state.cur._pSmooth = null;
+  state.cur._lastPTime = null;
+  state.cur._lastRawPt = null;
+  state.cur._usedSyntheticPressure = false;
+  state.cur._smoothLevel = smoothLevel;
+  state.cur._smoothingProfile = profile;
   resetWetChunkLayer();
   // Pre-warm the frozen-prefix layer on pen-down so chunk #1 never stalls a pointermove.
   const { wctx } = compositor.getContexts();
@@ -300,6 +310,8 @@ export function onPenUp(e, viewport) {
   resetHoldSnapState();
 
   if (stroke.points && stroke.points.length > 0) {
+    // Live online fairing + curve subdivision already produced the exact smooth
+    // geometry in-place while drawing, so pen-up commits with zero commit-snap.
     if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
       stroke.bbox = window.Ink.computeStrokeBbox(stroke.points, stroke.base_width);
     }
@@ -357,32 +369,57 @@ function consumeSample(e, ptWorld, pane, viewport, shouldRender = true, rawEvent
   const px = pl ? (ptWorld[0] - pl.x) : ptWorld[0];
   const py = pl ? (ptWorld[1] - pl.y) : ptWorld[1];
 
+  const t = bridgeTimestampMs(e);
   state.penWarmup = (state.penWarmup || 0) + 1;
   let p = resolvePressure(e);
+  if (state.pressureSource === 'velocity' || state.pressureSource === 'fallback') {
+    state.cur._usedSyntheticPressure = true;
+  } else if (state.pressureSource === 'native' || state.pressureSource === 'browser') {
+    state.cur._usedSyntheticPressure = false;
+  }
   // Suppress isolated single-sample entry spike without crushing gentle strokes.
-  if (state.penWarmup === 1 && p > 0.85) {
-    p = 0.55;
+  if (state.penWarmup === 1) {
+    if (state.cur._usedSyntheticPressure && state.cur.kind !== 'highlighter') {
+      p = Math.min(p, 0.34);
+    } else if (p > 0.85) {
+      p = 0.55;
+    }
   }
   const prevP = state.cur._pSmooth;
   if (prevP == null) {
     state.cur._pSmooth = p;
   } else {
-    const pAlpha = p >= prevP ? 0.55 : 0.35;
+    // Sample-rate-invariant exponential pressure smoothing: kills 233 Hz stylus
+    // spring chatter and 60 Hz velocity-dt jitter while keeping strokes responsive.
+    const pDt = state.cur._lastPTime != null ? Math.max(1, Math.min(80, t - state.cur._lastPTime)) : 16;
+    const tau = p >= prevP ? 26.0 : 40.0;
+    const pAlpha = 1 - Math.exp(-pDt / tau);
     state.cur._pSmooth = prevP + pAlpha * (p - prevP);
   }
+  state.cur._lastPTime = t;
   p = state.cur._pSmooth;
+  state.cur._lastRawPt = { x: px, y: py, p, t };
 
-  const t = e.timeStamp || performance.now();
   const z = pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom;
   const zoomScale = Math.max(0.5, Math.min(3.0, z || 1.0));
 
   let sx = px;
   let sy = py;
-  if (state.cur && state.cur._fx && state.cur._fy) {
-    state.cur._fx.beta = 0.22 / zoomScale;
-    state.cur._fy.beta = 0.22 / zoomScale;
-    sx = state.cur._fx.filter(px, t);
-    sy = state.cur._fy.filter(py, t);
+  const prof = state.cur._smoothingProfile;
+  if (!prof || prof.enabled !== false) {
+    const smoothLevel = state.cur._smoothLevel !== undefined ? state.cur._smoothLevel : 0.55;
+    const dynBeta = (0.11 * Math.pow(0.055, smoothLevel)) / zoomScale;
+    if (state.cur && state.cur._f2d) {
+      state.cur._f2d.beta = dynBeta;
+      state.cur._f2d.filterXY(px, py, t);
+      sx = state.cur._f2d.x;
+      sy = state.cur._f2d.y;
+    } else if (state.cur && state.cur._fx && state.cur._fy) {
+      state.cur._fx.beta = dynBeta;
+      state.cur._fy.beta = dynBeta;
+      sx = state.cur._fx.filter(px, t);
+      sy = state.cur._fy.filter(py, t);
+    }
   }
 
   consumeFilteredPoint(sx, sy, p, t, pane, viewport, shouldRender, rawEvent, z);
@@ -400,7 +437,11 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
   const lastPt = pts && pts.length > 0 ? pts[pts.length - 1] : null;
   const z = zoom || (pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom) || 1.0;
   const zoomScale = Math.max(0.5, Math.min(3.0, z));
-  const minStep = Math.max(0.10, Math.min(0.30, 0.22 / zoomScale));
+  const isHighlighter = state.cur.kind === 'highlighter';
+  const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 3.0;
+  // Minimum point spacing scaled to stroke width & zoom prevents sub-quarter-px
+  // micro-bunching from amplifying finite-difference normal noise onto the ribbon.
+  const minStep = Math.max(0.18, Math.min(0.40, (Math.min(baseW, 5.0) * 0.11) / zoomScale));
   if (lastPt) {
     const sdx = px - lastPt.x;
     const sdy = py - lastPt.y;
@@ -409,8 +450,6 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
     }
   }
 
-  const isHighlighter = state.cur.kind === 'highlighter';
-  const baseW = state.cur.base_width || state.cur.baseWidth || state.baseWidth || 3.0;
   const gamma = isHighlighter ? 1.0 : Math.max(0.4, Math.min(2.4, state.pressureGamma || 1.0));
   const clampedP = p < 0 ? 0 : (p > 1 ? 1 : p);
   const c = gamma === 1.0 ? clampedP : Math.pow(clampedP, gamma);
@@ -419,26 +458,22 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
   if (!state.cur.points) state.cur.points = [];
   state.cur.points.push(pt);
 
-  // Smooth continuous corner-preserving tail fairing on pts[pts.length - 2]
-  if (state.cur.points.length >= 3) {
-    const curPts = state.cur.points;
-    const len = curPts.length;
-    const p0 = curPts[len - 3];
-    const p1 = curPts[len - 2];
-    const v0x = p1.x - p0.x, v0y = p1.y - p0.y;
-    const v1x = px - p1.x, v1y = py - p1.y;
-    const l0_2 = v0x * v0x + v0y * v0y;
-    const l1_2 = v1x * v1x + v1y * v1y;
-    const cosAngle = (l0_2 > 0.01 && l1_2 > 0.01) ? ((v0x * v1x + v0y * v1y) / Math.sqrt(l0_2 * l1_2)) : 1.0;
-    const turnWeight = Math.max(0, Math.min(1, (cosAngle - 0.1) / 0.7));
-    if (turnWeight > 0.01) {
-      const fairAlpha = 0.72 * turnWeight;
-      const fx = 0.25 * p0.x + 0.5 * p1.x + 0.25 * px;
-      const fy = 0.25 * p0.y + 0.5 * p1.y + 0.25 * py;
-      p1.x += (fx - p1.x) * fairAlpha;
-      p1.y += (fy - p1.y) * fairAlpha;
-      const w0 = p0.w || baseW, w1 = p1.w || baseW;
-      p1.w = 0.2 * w0 + 0.6 * w1 + 0.2 * w;
+  // Live online smoothing: fair FIRST on the raw-spaced trailing window so
+  // tremor is eliminated before any sparse 60 Hz chord is subdivided. Both
+  // operate strictly inside WET_TAIL_KEEP so frozen wet chunks stay intact and
+  // pen-up commits with literally zero commit-snap.
+  const prof = state.cur._smoothingProfile;
+  const tailStrength = prof ? prof.tailStrength : 0.73;
+  if (state.cur.points.length >= 3 && tailStrength > 0.01 && window.Ink) {
+    if (typeof window.Ink.fairStrokeTail === 'function') {
+      const chunked = state.cur._wetChunkedIndex || 0;
+      const maxWindow = Math.min(WET_TAIL_KEEP, Math.max(0, state.cur.points.length - chunked - 1));
+      if (maxWindow >= 2) {
+        window.Ink.fairStrokeTail(state.cur.points, maxWindow, tailStrength, baseW);
+      }
+    }
+    if (prof && prof.subdivideCurves && state.cur.points.length >= 4 && typeof window.Ink.subdivideTailChord === 'function') {
+      window.Ink.subdivideTailChord(state.cur.points, baseW);
     }
   }
 

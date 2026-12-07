@@ -620,3 +620,20 @@ export function setDocumentDirty(dirty, docId = null) {
   });
 }
 
+/**
+ * Write plain UTF-8 text via the native Tauri clipboard command.
+ * Returns `true` when the native backend wrote to the OS clipboard, `false` otherwise.
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+export async function writeClipboardText(text) {
+  if (typeof text !== 'string' || !text.length || !getInvoke()) return false;
+  try {
+    const res = await invokeTauri('write_clipboard_text', { text });
+    return res === true;
+  } catch (err) {
+    console.warn('[inkwell/ipc] write_clipboard_text failed:', err);
+    return false;
+  }
+}
+

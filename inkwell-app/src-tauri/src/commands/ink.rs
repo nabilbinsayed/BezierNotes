@@ -59,7 +59,7 @@ pub async fn commit_stroke(
         .collect();
 
     let pts = if raw_pts.len() > 3 {
-        inkwell_core::ink::simplify(&raw_pts, 0.06)
+        inkwell_core::ink::simplify(&raw_pts, 0.025)
     } else {
         raw_pts
     };
@@ -103,7 +103,7 @@ fn frontend_stroke_to_core(fs: &FrontendStroke, existing_min_ratio: Option<f64>)
 
     let is_rect = inkwell_core::ink::is_axis_aligned_rect(&raw_samples).is_some();
     let samples = if !is_rect && raw_samples.len() > 3 {
-        inkwell_core::ink::simplify(&raw_samples, 0.06)
+        inkwell_core::ink::simplify(&raw_samples, 0.025)
     } else {
         raw_samples
     };

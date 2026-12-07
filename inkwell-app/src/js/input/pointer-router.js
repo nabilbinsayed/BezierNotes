@@ -360,8 +360,11 @@ export function attachPointerHandlers(wetCanvas) {
       };
     } else if (effectiveTool === 'pen' || effectiveTool === 'highlighter') {
       if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
-      if (e.pointerType === 'pen') {
-        const downT = e.timeStamp || performance.now();
+      const nativeActive = typeof toolManager.isNativeStylusDown === 'function' && toolManager.isNativeStylusDown();
+      if (e.pointerType === 'pen' || nativeActive) {
+        const downT = typeof toolManager.bridgeTimestampMs === 'function'
+          ? toolManager.bridgeTimestampMs(e)
+          : (e.timeStamp || performance.now());
         if (typeof toolManager.recordBridgeAnchor === 'function') {
           toolManager.recordBridgeAnchor(e.clientX, e.clientY, downT);
         }
@@ -374,6 +377,7 @@ export function attachPointerHandlers(wetCanvas) {
       eraserTool.onEraserDown(e, ptWorld, pane, getViewport());
     } else if (effectiveTool === 'lasso') {
       lassoTool.onLassoDown(e, ptWorld, screenPt, pane, getViewport());
+      if (state.transformMode) updateLassoSelectionPopover();
     } else if (effectiveTool === 'rect' || effectiveTool === 'ellipse' || effectiveTool === 'ruler' || effectiveTool === 'line') {
       shapesTool.onShapeDown(e, ptWorld, pane, getViewport());
     } else if (tool === 'laser') {
@@ -478,15 +482,18 @@ export function attachPointerHandlers(wetCanvas) {
           }
           continue;
         }
-        const curTMs = subEvt.timeStamp || performance.now();
+        const curTMs = typeof toolManager.bridgeTimestampMs === 'function'
+          ? toolManager.bridgeTimestampMs(subEvt)
+          : (subEvt.timeStamp || performance.now());
+        const useNativeBridge = e.pointerType === 'pen' || nativeDown;
         if (
           state.cur &&
-          e.pointerType === 'pen' &&
+          useNativeBridge &&
           events.length === 1 &&
           _prevPenMove &&
           typeof toolManager.drainNativeSubSamples === 'function'
         ) {
-          const subSamples = toolManager.drainNativeSubSamples(_prevPenMove, subEvt.clientX, subEvt.clientY, curTMs);
+          const subSamples = toolManager.drainNativeSubSamples(null, subEvt.clientX, subEvt.clientY, curTMs);
           for (let k = 0; k < subSamples.length; k++) {
             const subS = subSamples[k];
             const subLoc = localXY(subS, _activeGesturePane);
@@ -495,7 +502,7 @@ export function attachPointerHandlers(wetCanvas) {
         }
         const isLastInBatch = (i === events.length - 1);
         penTool.onPenMove(subEvt, ptWorld, pane, getViewport(), { render: isLastInBatch, rawEvent: e });
-        if (e.pointerType === 'pen') {
+        if (useNativeBridge) {
           _prevPenMove = { clientX: subEvt.clientX, clientY: subEvt.clientY, tMs: curTMs };
         }
       } else if (tool === 'eraser') {

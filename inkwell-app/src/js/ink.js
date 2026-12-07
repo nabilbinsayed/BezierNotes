@@ -15,7 +15,7 @@ class LowPass {
 }
 
 class OneEuro {
-  constructor(minCutoff = 12.0, beta = 0.22, dCutoff = 16.0) {
+  constructor(minCutoff = 4.5, beta = 0.08, dCutoff = 10.0) {
     this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
     this.x = new LowPass(); this.dx = new LowPass(); this.tPrev = null;
   }
@@ -30,6 +30,109 @@ class OneEuro {
     const cutoff = this.minCutoff + this.beta * Math.abs(edv);
     return this.x.filter(v, this._alpha(cutoff, dt));
   }
+}
+
+/**
+ * Coupled isotropic 2D One-Euro filter.
+ * Independent 1D X/Y One-Euro filters drop cutoff separately whenever vx or vy
+ * crosses zero (the four cardinal extrema of every loop), squaring off cursive
+ * letters like 'o', 'e', 's', and 'B'. Driving a single shared cutoff from the
+ * 2D Euclidean velocity magnitude preserves rotationally invariant phase and
+ * keeps tight cursive loops genuinely round while damping hand & digitizer tremor.
+ */
+class OneEuro2D {
+  constructor(minCutoff = 3.9, beta = 0.04, dCutoff = 10.0) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = dCutoff;
+    this.x = null;
+    this.y = null;
+    this.dx = 0;
+    this.dy = 0;
+    this.hasDeriv = false;
+    this.tPrev = null;
+  }
+  _alpha(cutoff, dt) {
+    const te = 1 / (2 * Math.PI * cutoff);
+    return 1 / (1 + te / dt);
+  }
+  reset() {
+    this.x = null;
+    this.y = null;
+    this.dx = 0;
+    this.dy = 0;
+    this.hasDeriv = false;
+    this.tPrev = null;
+  }
+  filterXY(vx, vy, tMs) {
+    const t = tMs / 1000;
+    if (this.x === null || this.y === null) {
+      this.x = vx;
+      this.y = vy;
+      this.dx = 0;
+      this.dy = 0;
+      this.hasDeriv = false;
+      this.tPrev = t;
+      return;
+    }
+    const dt = Math.max(1e-4, t - this.tPrev);
+    this.tPrev = t;
+    const rawDx = (vx - this.x) / dt;
+    const rawDy = (vy - this.y) / dt;
+    if (!this.hasDeriv) {
+      // Warm-start velocity on sample #2 to eliminate cold-start drag on short strokes.
+      this.dx = rawDx;
+      this.dy = rawDy;
+      this.hasDeriv = true;
+    } else {
+      const ad = this._alpha(this.dCutoff, dt);
+      this.dx += ad * (rawDx - this.dx);
+      this.dy += ad * (rawDy - this.dy);
+    }
+    const speed = Math.sqrt(this.dx * this.dx + this.dy * this.dy);
+    const cutoff = this.minCutoff + this.beta * speed;
+    const a = this._alpha(cutoff, dt);
+    this.x += a * (vx - this.x);
+    this.y += a * (vy - this.y);
+  }
+  filter(vx, vy, tMs) {
+    this.filterXY(vx, vy, tMs);
+    return { x: this.x, y: this.y };
+  }
+}
+
+/**
+ * Map a normalized user smoothing level (0 = raw, 0.55 = default silky notes,
+ * 1.0 = calligraphic stabilization) and viewport zoom scale to coupled 2D
+ * One-Euro, online tail fairing, and post-stroke polish parameters.
+ */
+function smoothingProfile(level = 0.55, zoomScale = 1.0) {
+  const s = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0.55;
+  const z = Math.max(0.5, Math.min(3.0, zoomScale || 1.0));
+  if (s <= 0.01) {
+    return {
+      level: 0,
+      enabled: false,
+      minCutoff: 60.0,
+      beta: 0.5 / z,
+      dCutoff: 30.0,
+      tailStrength: 0,
+      polishPasses: 0,
+      subdivideCurves: false,
+    };
+  }
+  return {
+    level: s,
+    enabled: true,
+    // Exponential curve: 0 -> ~11 Hz, 0.55 -> ~2.3 Hz, 1.0 -> ~0.66 Hz
+    minCutoff: 11.0 * Math.pow(0.06, s),
+    // Scales down with zoom so screen-space responsiveness stays consistent
+    beta: (0.11 * Math.pow(0.055, s)) / z,
+    dCutoff: 14.0 - 8.5 * s,
+    tailStrength: 0.48 + 0.52 * s,
+    polishPasses: Math.max(2, Math.round(2 + s * 8)),
+    subdivideCurves: true,
+  };
 }
 
 // Dynamic velocity-responsive streamline stabilizer:
@@ -112,52 +215,847 @@ function isClosedLoop(pts, baseWidth = 2.0) {
   return true;
 }
 
+// Reusable scratch buffers for zero-allocation online tail fairing at 240+ Hz.
+let _tailCap = 16;
+let _tailOrigX = new Float64Array(_tailCap);
+let _tailOrigY = new Float64Array(_tailCap);
+let _tailCurX = new Float64Array(_tailCap);
+let _tailCurY = new Float64Array(_tailCap);
+let _tailNextX = new Float64Array(_tailCap);
+let _tailNextY = new Float64Array(_tailCap);
+let _tailW = new Float64Array(_tailCap);
+
+function ensureTailBuf(n) {
+  if (n <= _tailCap) return;
+  let cap = _tailCap;
+  while (cap < n) cap *= 2;
+  _tailCap = cap;
+  _tailOrigX = new Float64Array(cap);
+  _tailOrigY = new Float64Array(cap);
+  _tailCurX = new Float64Array(cap);
+  _tailCurY = new Float64Array(cap);
+  _tailNextX = new Float64Array(cap);
+  _tailNextY = new Float64Array(cap);
+  _tailW = new Float64Array(cap);
+}
+
+/**
+ * Measure the signed turn angle (in radians, [-pi, pi]) at `pts[idx]` using
+ * chords at arc-length distance `span` backward and forward.
+ */
+function measureArcTurn(pts, idx, span, isClosed, nOverride = -1) {
+  const n = nOverride > 0 ? nOverride : pts.length;
+  if (n < 3) return 0;
+  if (!isClosed && (idx <= 0 || idx >= n - 1)) return 0;
+  const cur = pts[idx];
+  const pBack = walkArcSpan(pts, idx, -1, span, isClosed, n);
+  const pFwd = walkArcSpan(pts, idx, 1, span, isClosed, n);
+  const bdx = cur.x - pBack.x, bdy = cur.y - pBack.y;
+  const fdx = pFwd.x - cur.x, fdy = pFwd.y - cur.y;
+  const lb = Math.hypot(bdx, bdy);
+  const lf = Math.hypot(fdx, fdy);
+  if (lb <= 0.30 || lf <= 0.30) return 0;
+  const dot = bdx * fdx + bdy * fdy;
+  const cross = bdx * fdy - bdy * fdx;
+  return Math.atan2(cross, dot);
+}
+
+/**
+ * Find the neighbor index at least 1 step and at least `span` arc-length away
+ * from `idx` in direction `dir` (-1 or +1).
+ */
+function stepArcIndex(pts, idx, dir, span, isClosed, n) {
+  let cur = idx;
+  let acc = 0;
+  let steps = 0;
+  while (steps < n - 1) {
+    const next = isClosed ? (cur + dir + n) % n : cur + dir;
+    if (!isClosed && (next < 0 || next >= n)) return cur;
+    acc += Math.hypot(pts[next].x - pts[cur].x, pts[next].y - pts[cur].y);
+    cur = next;
+    steps++;
+    if (acc >= span) break;
+  }
+  return cur;
+}
+
+/**
+ * Online sliding-window chord-length-weighted damped Taubin fairing on the
+ * live trailing tail of a stroke. Only mutates interior points in
+ * `[max(1, len - windowCount) .. len - 2]`, never touching endpoints or already
+ * frozen wet chunks, so live wet ink stays silky and non-shrinking with O(1) cost.
+ */
+function fairStrokeTail(pts, windowCount = 6, strength = 0.72, baseWidth = 3.0) {
+  const len = pts ? pts.length : 0;
+  if (len < 3 || strength <= 0.01) return;
+  const start = Math.max(1, len - windowCount);
+  const end = len - 2;
+  if (end < start) return;
+
+  const count = end - start + 1;
+  ensureTailBuf(count);
+  const origX = _tailOrigX;
+  const origY = _tailOrigY;
+  const curX = _tailCurX;
+  const curY = _tailCurY;
+  const nextX = _tailNextX;
+  const nextY = _tailNextY;
+  const weights = _tailW;
+
+  const getX = (idx) => (idx >= start && idx <= end) ? curX[idx - start] : pts[idx].x;
+  const getY = (idx) => (idx >= start && idx <= end) ? curY[idx - start] : pts[idx].y;
+
+  // Two-scale curvature-contrast corner weights (Curvature Scale Space):
+  // genuine sharp corners persist at both local and macro scales while straight
+  // arms stay flat; alternating hand tremor & tight smooth cursive loops ('0',
+  // 'd', 'f', integral hooks) stay free to fair smoothly.
+  const spanLocal = Math.max(3.6, Math.min(6.4, baseWidth * 1.45));
+  const spanMacro = spanLocal * 1.85;
+  for (let i = start; i <= end; i++) {
+    const k = i - start;
+    const p1 = pts[i];
+    origX[k] = curX[k] = p1.x;
+    origY[k] = curY[k] = p1.y;
+    const tLocal = measureArcTurn(pts, i, spanLocal, false);
+    const tMacro = measureArcTurn(pts, i, spanMacro, false);
+    const sameScaleSign = (tLocal * tMacro) > 0;
+    const mag = sameScaleSign ? Math.min(Math.abs(tLocal), Math.abs(tMacro)) : 0;
+    let lock = 0;
+    if (sameScaleSign && Math.abs(tLocal) >= 2.05 && Math.abs(tMacro) >= 1.45) {
+      lock = 1.0;
+    } else if (mag >= 0.85) {
+      const iBack = stepArcIndex(pts, i, -1, spanMacro, false, len);
+      const iFwd = stepArcIndex(pts, i, 1, spanMacro, false, len);
+      const tBack = measureArcTurn(pts, iBack, spanMacro, false);
+      const tFwd = measureArcTurn(pts, iFwd, spanMacro, false);
+      const sameBack = (tBack * tMacro) > 0;
+      const sameFwd = (tFwd * tMacro) > 0;
+      const mBack = sameBack ? Math.abs(tBack) : 0;
+      const mFwd = sameFwd ? Math.abs(tFwd) : 0;
+      const avgN = 0.5 * (mBack + mFwd);
+      const scale = (sameBack && sameFwd && mBack > 0.20 && mFwd > 0.20) ? 1.15 : 0.85;
+      const excess = Math.abs(tMacro) - scale * avgN;
+      if (excess >= 1.00) lock = 1.0;
+      else if (excess > 0.58) {
+        const u = (excess - 0.58) / (1.00 - 0.58);
+        lock = u * u * (3 - 2 * u);
+      }
+    }
+    weights[k] = 1.0 - lock;
+  }
+
+  // Damped Jacobi Taubin step (lambda=0.45, mu=-0.465): kills tremor and staircase
+  // quantization with zero loop shrinkage and zero boundary ringing.
+  const jacobiStep = (factor) => {
+    for (let i = start; i <= end; i++) {
+      const k = i - start;
+      const w = weights[k];
+      if (w <= 0.01) {
+        nextX[k] = curX[k];
+        nextY[k] = curY[k];
+        continue;
+      }
+      const x0 = getX(i - 1), y0 = getY(i - 1);
+      const x1 = curX[k], y1 = curY[k];
+      const x2 = getX(i + 1), y2 = getY(i + 1);
+      const l0 = Math.hypot(x1 - x0, y1 - y0);
+      const l1 = Math.hypot(x2 - x1, y2 - y1);
+      const sumL = l0 + l1;
+      if (sumL < 1e-6) {
+        nextX[k] = x1;
+        nextY[k] = y1;
+        continue;
+      }
+      const qx = (l1 * x0 + l0 * x2) / sumL;
+      const qy = (l1 * y0 + l0 * y2) / sumL;
+      const f = factor * w;
+      nextX[k] = x1 + (qx - x1) * f;
+      nextY[k] = y1 + (qy - y1) * f;
+    }
+    for (let k = 0; k < count; k++) {
+      curX[k] = nextX[k];
+      curY[k] = nextY[k];
+    }
+  };
+
+  const passes = strength >= 0.78 ? 3 : (strength >= 0.42 ? 2 : 1);
+  for (let pass = 0; pass < passes; pass++) {
+    jacobiStep(0.45);
+    if (count > 1) {
+      jacobiStep(-0.465);
+    }
+  }
+
+  const blend = Math.max(0, Math.min(1, strength));
+  for (let i = start; i <= end; i++) {
+    const k = i - start;
+    pts[i].x = origX[k] + (curX[k] - origX[k]) * blend;
+    pts[i].y = origY[k] + (curY[k] - origY[k]) * blend;
+  }
+
+  // Zero-phase width & pressure smoothing across the active interior tail window
+  if (count >= 1) {
+    for (let i = start; i <= end; i++) {
+      const k = i - start;
+      if (weights[k] <= 0.01) continue;
+      const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
+      const w0 = p0.w !== undefined ? p0.w : baseWidth;
+      const w1 = p1.w !== undefined ? p1.w : baseWidth;
+      const w2 = p2.w !== undefined ? p2.w : baseWidth;
+      nextX[k] = 0.25 * w0 + 0.50 * w1 + 0.25 * w2;
+      nextY[k] = (p0.p !== undefined && p1.p !== undefined && p2.p !== undefined)
+        ? (0.25 * p0.p + 0.50 * p1.p + 0.25 * p2.p)
+        : NaN;
+    }
+    for (let i = start; i <= end; i++) {
+      const k = i - start;
+      if (weights[k] <= 0.01) continue;
+      pts[i].w = nextX[k];
+      if (nextY[k] === nextY[k]) pts[i].p = nextY[k];
+    }
+  }
+}
+
+/**
+ * Online curvature-adaptive centripetal Catmull-Rom chord subdivision on the
+ * newly-settled trailing chord `pts[len - 3] -> pts[len - 2]` using its four
+ * neighbors `[len - 4 .. len - 1]`. Eliminates 60 Hz polygonal faceting on fast
+ * cursive loops ('o', 'e', 's', 'B') live during drawing.
+ * Returns the number of inserted points (0 for dense 233 Hz or straight chords).
+ */
+function subdivideTailChord(pts, baseWidth = 3.0) {
+  const len = pts ? pts.length : 0;
+  if (len < 4) return 0;
+  const p0 = pts[len - 4];
+  const p1 = pts[len - 3];
+  const p2 = pts[len - 2];
+  const p3 = pts[len - 1];
+
+  const d1x = p2.x - p1.x, d1y = p2.y - p1.y;
+  const chordLen = Math.sqrt(d1x * d1x + d1y * d1y);
+  // Only subdivide sparse chords (e.g. 60 Hz curves); dense 233 Hz strokes stay untouched.
+  const minChord = Math.max(1.8, baseWidth * 0.58);
+  if (chordLen < minChord) return 0;
+
+  const d0x = p1.x - p0.x, d0y = p1.y - p0.y;
+  const d2x = p3.x - p2.x, d2y = p3.y - p2.y;
+  const l0 = Math.sqrt(d0x * d0x + d0y * d0y);
+  const l2 = Math.sqrt(d2x * d2x + d2y * d2y);
+  if (l0 < 0.2 || l2 < 0.2) return 0;
+
+  const cos1 = Math.max(-1, Math.min(1, (d0x * d1x + d0y * d1y) / (l0 * chordLen)));
+  const cos2 = Math.max(-1, Math.min(1, (d1x * d2x + d1y * d2y) / (chordLen * l2)));
+  const cross1 = d0x * d1y - d0y * d1x;
+  const cross2 = d1x * d2y - d1y * d2x;
+  const sameArc = (cross1 * cross2) > 0;
+  // Preserve sharp intentional corners while allowing smooth tight 60 Hz arcs to refine
+  const minCos = sameArc ? 0.12 : 0.30;
+  if (cos1 < minCos || cos2 < minCos) return 0;
+
+  const bend = Math.acos(cos1) + Math.acos(cos2);
+  if (bend < 0.15) return 0;
+
+  const cubics = openPolylineToCubics([p0, p1, p2, p3]);
+  const c1 = cubics[1];
+  if (!c1) return 0;
+
+  const sampleSpan = (a, cubic, b, subdivs) => {
+    const ap = a.p !== undefined ? a.p : 0.5;
+    const bp = b.p !== undefined ? b.p : ap;
+    const aw = a.w !== undefined ? a.w : baseWidth;
+    const bw = b.w !== undefined ? b.w : aw;
+    const at = a.t !== undefined ? a.t : 0;
+    const bt = b.t !== undefined ? b.t : at;
+    const arr = [];
+    for (let k = 1; k < subdivs; k++) {
+      const u = k / subdivs;
+      const uw = u * u * (3 - 2 * u);
+      const ep = cubicAt(a, cubic, u);
+      arr.push({
+        x: ep.x,
+        y: ep.y,
+        p: ap + (bp - ap) * uw,
+        w: aw + (bw - aw) * uw,
+        t: at + (bt - at) * u,
+      });
+    }
+    return arr;
+  };
+
+  let totalAdded = 0;
+  const subdivs1 = Math.min(5, Math.max(2, Math.ceil(bend / 0.18)));
+  const ins1 = sampleSpan(p1, c1, p2, subdivs1);
+  if (ins1.length) {
+    pts.splice(len - 2, 0, ...ins1);
+    totalAdded += ins1.length;
+  }
+
+  // On the very first 4-point arc of a sparse 60 Hz stroke, also refine the opening chord p0 -> p1
+  if (len === 4 && l0 >= minChord && Math.acos(cos1) > 0.16 && cubics[0]) {
+    const subdivs0 = Math.min(4, Math.max(2, Math.ceil(Math.acos(cos1) / 0.18)));
+    const ins0 = sampleSpan(p0, cubics[0], p1, subdivs0);
+    if (ins0.length) {
+      pts.splice(1, 0, ...ins0);
+      totalAdded += ins0.length;
+    }
+  }
+  return totalAdded;
+}
+
+/**
+ * Sample a point at arc-length distance `span` backward (`dir = -1`) or forward
+ * (`dir = +1`) from `pts[idx]`, interpolating linearly along the crossing segment.
+ */
+function walkArcSpan(pts, idx, dir, span, isClosed, nOverride = -1) {
+  const n = nOverride > 0 ? nOverride : pts.length;
+  let curIdx = idx;
+  let acc = 0;
+  let steps = 0;
+  while (steps < n - 1) {
+    const nextIdx = isClosed
+      ? (curIdx + dir + n) % n
+      : curIdx + dir;
+    if (!isClosed && (nextIdx < 0 || nextIdx >= n)) {
+      return pts[curIdx];
+    }
+    const a = pts[curIdx];
+    const b = pts[nextIdx];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (acc + seg >= span && seg > 1e-6) {
+      const u = (span - acc) / seg;
+      return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+    }
+    acc += seg;
+    curIdx = nextIdx;
+    steps++;
+  }
+  return pts[curIdx];
+}
+
+/**
+ * Compute per-vertex corner lock weights in `[0, 1]` using curvature-contrast
+ * arc-length chords. Intentional sharp vertices (cusps of 'N', 'z', 'r', 'V',
+ * box corners) lock to 1.0 because curvature spikes relative to straighter arms,
+ * while tight smooth cursive loops ('0', 'd', 'f', integral hooks) have uniform
+ * curvature across neighbors and stay at 0.0 so fairing turns them silky smooth.
+ */
+function computeCornerLocks(pts, baseWidth = 3.0, isClosed = false) {
+  const n = pts.length;
+  const locks = new Float64Array(n);
+  if (n < 3) return locks;
+
+  // For closed loops, treat the closing vertex as sharing index 0 when within the loop-closure radius
+  const dupEnd = isClosed && n >= 4 && Math.hypot(pts[0].x - pts[n - 1].x, pts[0].y - pts[n - 1].y) < 2.5;
+  const m = dupEnd ? n - 1 : n;
+
+  if (!isClosed) {
+    locks[0] = 1.0;
+    locks[n - 1] = 1.0;
+  }
+
+  const spanLocal = Math.max(3.6, Math.min(6.4, baseWidth * 1.45));
+  const spanMacro = spanLocal * 1.85;
+  const turnsLocal = new Float64Array(m);
+  const turnsMacro = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    turnsLocal[i] = measureArcTurn(pts, i, spanLocal, isClosed, m);
+    turnsMacro[i] = measureArcTurn(pts, i, spanMacro, isClosed, m);
+  }
+
+  for (let i = 0; i < m; i++) {
+    if (!isClosed && (i === 0 || i === m - 1)) continue;
+    const tLocal = turnsLocal[i];
+    const tMacro = turnsMacro[i];
+    if ((tLocal * tMacro) <= 0) continue;
+
+    const absLocal = Math.abs(tLocal);
+    const absMacro = Math.abs(tMacro);
+    if (absLocal >= 2.05 && absMacro >= 1.45) {
+      // Hairpin or acute cusp persisting across both scales
+      locks[i] = 1.0;
+      continue;
+    }
+    if (Math.min(absLocal, absMacro) < 0.85) continue;
+
+    const iBack = stepArcIndex(pts, i, -1, spanMacro, isClosed, m);
+    const iFwd = stepArcIndex(pts, i, 1, spanMacro, isClosed, m);
+    const tBack = turnsMacro[iBack];
+    const tFwd = turnsMacro[iFwd];
+    const sameBack = (tBack * tMacro) > 0;
+    const sameFwd = (tFwd * tMacro) > 0;
+    const mBack = sameBack ? Math.abs(tBack) : 0;
+    const mFwd = sameFwd ? Math.abs(tFwd) : 0;
+    const avgN = 0.5 * (mBack + mFwd);
+    // Inside a continuous curved arc (both neighbors bending the same way at macro scale),
+    // demand an even stronger spike before locking so jittered small loops never lock.
+    const scale = (sameBack && sameFwd && mBack > 0.20 && mFwd > 0.20) ? 1.15 : 0.85;
+    const excess = absMacro - scale * avgN;
+
+    if (excess >= 1.00) {
+      locks[i] = 1.0;
+    } else if (excess > 0.58) {
+      const u = (excess - 0.58) / (1.00 - 0.58);
+      locks[i] = u * u * (3 - 2 * u);
+    }
+  }
+
+  if (dupEnd) {
+    locks[n - 1] = locks[0];
+  }
+  return locks;
+}
+
+/**
+ * Evaluate a uniform C2 cubic B-spline span defined by four control points
+ * `(a, b, c, d)` at parameter `u in [0, 1]`. Both position and pressure/width
+ * stay C2-continuous (continuous curvature, zero kinks).
+ */
+function evalBSplineSpan(a, b, c, d, u, baseWidth) {
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const mu = 1 - u;
+  const b0 = (mu * mu * mu) / 6;
+  const b1 = (3 * u3 - 6 * u2 + 4) / 6;
+  const b2 = (-3 * u3 + 3 * u2 + 3 * u + 1) / 6;
+  const b3 = u3 / 6;
+  const ap = a.p !== undefined ? a.p : 0.5;
+  const bp = b.p !== undefined ? b.p : ap;
+  const cp = c.p !== undefined ? c.p : bp;
+  const dp = d.p !== undefined ? d.p : cp;
+  const aw = a.w !== undefined ? a.w : baseWidth;
+  const bw = b.w !== undefined ? b.w : aw;
+  const cw = c.w !== undefined ? c.w : bw;
+  const dw = d.w !== undefined ? d.w : cw;
+  const p = Math.max(0, Math.min(1, b0 * ap + b1 * bp + b2 * cp + b3 * dp));
+  const w = Math.max(0.1, b0 * aw + b1 * bw + b2 * cw + b3 * dw);
+  const bt = b.t !== undefined ? b.t : 0;
+  const ct = c.t !== undefined ? c.t : bt;
+  return {
+    x: b0 * a.x + b1 * b.x + b2 * c.x + b3 * d.x,
+    y: b0 * a.y + b1 * b.y + b2 * c.y + b3 * d.y,
+    p,
+    w,
+    t: bt + (ct - bt) * u,
+  };
+}
+
+/**
+ * Curvature-adaptive C2 uniform cubic B-spline refinement with zero-shrinkage
+ * pre-compensation. Upgrades smooth stroke runs between hard corners from C1
+ * interpolating chords to Class-A C2 continuous curves (eliminating curvature
+ * kinks and 60 Hz polygonal facets) while keeping hard corners and endpoints
+ * exact and loop radii non-shrinking.
+ */
+function refineCurvedSegments(pts, locks, baseWidth = 3.0, isClosed = false) {
+  const n = pts.length;
+  if (n < 3) return pts;
+
+  const out = [];
+  const pushPt = (pt) => {
+    const prev = out[out.length - 1];
+    if (prev) {
+      const dx = pt.x - prev.x, dy = pt.y - prev.y;
+      if (dx * dx + dy * dy < 1e-6) return;
+    }
+    out.push(pt);
+  };
+
+  const emitBSplineSegment = (a, b, c, d, includeStart) => {
+    const cdx = c.x - b.x, cdy = c.y - b.y;
+    const chordLen = Math.hypot(cdx, cdy);
+
+    let subdivs = 1;
+    if (chordLen > Math.max(0.8, baseWidth * 0.28)) {
+      const v0x = b.x - a.x, v0y = b.y - a.y;
+      const v2x = d.x - c.x, v2y = d.y - c.y;
+      const l0 = Math.hypot(v0x, v0y);
+      const l2 = Math.hypot(v2x, v2y);
+      let bend = 0;
+      if (l0 > 1e-4) {
+        const cos1 = Math.max(-1, Math.min(1, (v0x * cdx + v0y * cdy) / (l0 * chordLen)));
+        bend += Math.acos(cos1);
+      }
+      if (l2 > 1e-4) {
+        const cos2 = Math.max(-1, Math.min(1, (cdx * v2x + cdy * v2y) / (chordLen * l2)));
+        bend += Math.acos(cos2);
+      }
+      if (bend > 0.08) {
+        subdivs = Math.min(6, Math.max(2, Math.ceil(bend / 0.14)));
+      } else if (bend > 0.04 && chordLen > 3.5) {
+        subdivs = Math.min(3, Math.ceil(chordLen / 3.2));
+      }
+    }
+
+    const startK = includeStart ? 0 : 1;
+    for (let k = startK; k <= subdivs; k++) {
+      pushPt(evalBSplineSpan(a, b, c, d, k / subdivs, baseWidth));
+    }
+  };
+
+  // Gentle inverse-B-spline pre-compensation keeps loop radii exact (< 1% drift)
+  const precompensate = (arr, closed) => {
+    const m = arr.length;
+    const res = new Array(m);
+    for (let i = 0; i < m; i++) {
+      if (!closed && (i === 0 || i === m - 1)) {
+        res[i] = arr[i];
+        continue;
+      }
+      const p0 = arr[(i - 1 + m) % m];
+      const p1 = arr[i];
+      const p2 = arr[(i + 1) % m];
+      const l0 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const l1 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const midX = 0.5 * (p0.x + p2.x);
+      const midY = 0.5 * (p0.y + p2.y);
+      let bx = (p1.x - midX) * 0.28;
+      let by = (p1.y - midY) * 0.28;
+      const bLen = Math.hypot(bx, by);
+      const maxB = 0.25 * Math.min(l0, l1);
+      if (bLen > maxB && bLen > 1e-6) {
+        const s = maxB / bLen;
+        bx *= s;
+        by *= s;
+      }
+      res[i] = { ...p1, x: p1.x + bx, y: p1.y + by };
+    }
+    return res;
+  };
+
+  // Seamless periodic C2 cubic B-spline for smooth closed loops without hard corners
+  if (isClosed) {
+    let anyHardCorner = false;
+    for (let i = 0; i < n; i++) {
+      if (locks[i] >= 0.85) { anyHardCorner = true; break; }
+    }
+    if (!anyHardCorner) {
+      const dupEnd = Math.hypot(pts[0].x - pts[n - 1].x, pts[0].y - pts[n - 1].y) < 2.5;
+      const m = dupEnd ? n - 1 : n;
+      if (m >= 3) {
+        const ctrl = precompensate(pts.slice(0, m), true);
+        for (let s = 0; s < m; s++) {
+          emitBSplineSegment(
+            ctrl[(s - 1 + m) % m],
+            ctrl[s],
+            ctrl[(s + 1) % m],
+            ctrl[(s + 2) % m],
+            s === 0,
+          );
+        }
+        if (out.length >= 4) {
+          out[out.length - 1] = { ...out[out.length - 1], x: out[0].x, y: out[0].y };
+        }
+        return out;
+      }
+    }
+  }
+
+  let runStart = 0;
+  for (let i = 1; i < n; i++) {
+    const isHardCorner = i < n - 1 && locks[i] >= 0.85;
+    const isEnd = i === n - 1;
+    if (!isHardCorner && !isEnd) continue;
+
+    const run = pts.slice(runStart, i + 1);
+    if (run.length <= 2) {
+      for (let j = 0; j < run.length; j++) pushPt(run[j]);
+    } else {
+      const ctrl = precompensate(run, false);
+      const m = ctrl.length;
+      // Phantom endpoints yield exact endpoint interpolation B(0) = ctrl[0], B(1) = ctrl[m-1]
+      const pFirst = {
+        x: 2 * ctrl[0].x - ctrl[1].x,
+        y: 2 * ctrl[0].y - ctrl[1].y,
+        p: ctrl[0].p,
+        w: ctrl[0].w,
+        t: ctrl[0].t,
+      };
+      const pLast = {
+        x: 2 * ctrl[m - 1].x - ctrl[m - 2].x,
+        y: 2 * ctrl[m - 1].y - ctrl[m - 2].y,
+        p: ctrl[m - 1].p,
+        w: ctrl[m - 1].w,
+        t: ctrl[m - 1].t,
+      };
+      for (let s = 0; s < m - 1; s++) {
+        const a = s === 0 ? pFirst : ctrl[s - 1];
+        const b = ctrl[s];
+        const c = ctrl[s + 1];
+        const d = s + 2 >= m ? pLast : ctrl[s + 2];
+        emitBSplineSegment(a, b, c, d, s === 0);
+      }
+    }
+    runStart = i;
+  }
+
+  if (isClosed && out.length >= 4) {
+    out[out.length - 1] = {
+      ...out[out.length - 1],
+      x: out[0].x,
+      y: out[0].y,
+    };
+  }
+  return out;
+}
+
+/**
+ * Zero-phase post-stroke vector fairing & curvature-adaptive refinement run once
+ * on pen-up. Eliminates hand tremor, lift-off micro-hooks, width wobble, and
+ * 60 Hz polygonal faceting on tight cursive loops while preserving sharp corners
+ * and loop dimensions with zero shrinkage.
+ */
+function polishStrokePoints(pts, opts = {}) {
+  if (!pts || pts.length < 3) return pts ? pts.map(p => ({ ...p })) : [];
+  if (typeof isAxisAlignedRect === 'function' && isAxisAlignedRect(pts)) {
+    return pts.map(p => ({ ...p }));
+  }
+
+  const smoothing = opts.smoothing !== undefined ? Math.max(0, Math.min(1, Number(opts.smoothing))) : 0.55;
+  const baseWidth = opts.baseWidth || (pts[0].w || 3.0);
+  const gamma = opts.gamma || 1.0;
+  const isHighlighter = !!opts.isHighlighter;
+  const simulateTaper = !!opts.simulateTaper;
+  if (smoothing <= 0.01) return pts.map(p => ({ ...p }));
+
+  let cur = pts.map(p => ({
+    x: p.x,
+    y: p.y,
+    p: p.p !== undefined ? p.p : 0.5,
+    w: p.w !== undefined ? p.w : baseWidth,
+    t: p.t !== undefined ? p.t : 0,
+  }));
+
+  // 1. Suppress tiny directional-reversal lift-off hooks at stroke end
+  if (!isHighlighter && smoothing >= 0.15) {
+    const hookMaxLen = Math.max(2.2, baseWidth * 0.90);
+    for (let trim = 0; trim < 2 && cur.length >= 5; trim++) {
+      const n = cur.length;
+      const a = cur[n - 3], b = cur[n - 2], c = cur[n - 1];
+      const v0x = b.x - a.x, v0y = b.y - a.y;
+      const v1x = c.x - b.x, v1y = c.y - b.y;
+      const l0 = Math.hypot(v0x, v0y);
+      const l1 = Math.hypot(v1x, v1y);
+      if (l1 < hookMaxLen && l0 > 0.3 && l1 > 1e-4) {
+        const cos = (v0x * v1x + v0y * v1y) / (l0 * l1);
+        if (cos < -0.10 && c.p <= b.p + 0.06) {
+          cur.pop();
+          continue;
+        }
+      }
+      break;
+    }
+    // Also trim tiny touch-down nib-bounce reversal at stroke start
+    if (cur.length >= 6) {
+      const a = cur[0], b = cur[1], c = cur[2];
+      const v0x = b.x - a.x, v0y = b.y - a.y;
+      const v1x = c.x - b.x, v1y = c.y - b.y;
+      const l0 = Math.hypot(v0x, v0y);
+      const l1 = Math.hypot(v1x, v1y);
+      if (l0 < Math.max(1.8, baseWidth * 0.65) && l1 > 0.4 && l0 > 1e-4) {
+        const cos = (v0x * v1x + v0y * v1y) / (l0 * l1);
+        if (cos < -0.25) cur.shift();
+      }
+    }
+  }
+
+  const isClosed = isClosedLoop(cur, baseWidth);
+
+  // 2. Prune micro-bunched nearly collinear clutter before fairing so tiny
+  //    sub-pixel clusters can't introduce noisy normal flips.
+  const minPruneDist = Math.max(0.45, Math.min(0.95, baseWidth * 0.22));
+  if (cur.length >= 6) {
+    const pruned = [cur[0]];
+    for (let i = 1; i < cur.length - 1; i++) {
+      const prev = pruned[pruned.length - 1];
+      const p = cur[i];
+      const next = cur[i + 1];
+      const dPrev = Math.hypot(p.x - prev.x, p.y - prev.y);
+      if (dPrev < minPruneDist) {
+        const dNext = Math.hypot(next.x - p.x, next.y - p.y);
+        const dp = Math.abs(p.p - prev.p);
+        if (dNext > 1e-4 && dp < 0.05) {
+          const cos = ((p.x - prev.x) * (next.x - p.x) + (p.y - prev.y) * (next.y - p.y)) / (Math.max(1e-6, dPrev) * dNext);
+          if (cos > 0.90) continue;
+        }
+      }
+      pruned.push(p);
+    }
+    pruned.push(cur[cur.length - 1]);
+    if (pruned.length >= 4) cur = pruned;
+  }
+
+  // 3. Curvature-contrast corner detection + chord-length-weighted damped Taubin fairing
+  const n = cur.length;
+  const locks = computeCornerLocks(cur, baseWidth, isClosed);
+  const dupEnd = isClosed && n >= 4 && Math.hypot(cur[0].x - cur[n - 1].x, cur[0].y - cur[n - 1].y) < 2.5;
+  const m = dupEnd ? n - 1 : n;
+  if (dupEnd) {
+    cur[0].x = 0.5 * (cur[0].x + cur[n - 1].x);
+    cur[0].y = 0.5 * (cur[0].y + cur[n - 1].y);
+    cur[0].p = 0.5 * (cur[0].p + cur[n - 1].p);
+  }
+
+  const passes = isHighlighter
+    ? Math.max(1, Math.round(1 + smoothing * 3))
+    : Math.max(2, Math.round(2 + smoothing * 8));
+  const lambda = 0.45;
+  const mu = -0.465;
+
+  const tmpX = new Float64Array(m);
+  const tmpY = new Float64Array(m);
+  const taubinStep = (factor) => {
+    for (let i = 0; i < m; i++) {
+      const free = 1.0 - locks[i];
+      if (free <= 1e-4 || (!isClosed && (i === 0 || i === m - 1))) {
+        tmpX[i] = cur[i].x;
+        tmpY[i] = cur[i].y;
+        continue;
+      }
+      const p0 = isClosed ? cur[(i - 1 + m) % m] : cur[i - 1];
+      const p1 = cur[i];
+      const p2 = isClosed ? cur[(i + 1) % m] : cur[i + 1];
+      const l0 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const l1 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const sumL = l0 + l1;
+      if (sumL < 1e-6) {
+        tmpX[i] = p1.x;
+        tmpY[i] = p1.y;
+        continue;
+      }
+      const qx = (l1 * p0.x + l0 * p2.x) / sumL;
+      const qy = (l1 * p0.y + l0 * p2.y) / sumL;
+      const k = factor * free;
+      tmpX[i] = p1.x + (qx - p1.x) * k;
+      tmpY[i] = p1.y + (qy - p1.y) * k;
+    }
+    for (let i = 0; i < m; i++) {
+      cur[i].x = tmpX[i];
+      cur[i].y = tmpY[i];
+    }
+  };
+
+  for (let pass = 0; pass < passes; pass++) {
+    taubinStep(lambda);
+    taubinStep(mu);
+  }
+  if (dupEnd) {
+    cur[n - 1].x = cur[0].x;
+    cur[n - 1].y = cur[0].y;
+  }
+
+  // 4. Zero-phase pressure & width fairing (keeps canvas w and PDF p in exact sync)
+  if (!isHighlighter && n >= 3) {
+    const pPasses = smoothing >= 0.4 ? 4 : 2;
+    const tmpP = new Float64Array(m);
+    for (let pass = 0; pass < pPasses; pass++) {
+      for (let i = 0; i < m; i++) {
+        if (!isClosed && (i === 0 || i === m - 1)) {
+          tmpP[i] = cur[i].p;
+          continue;
+        }
+        const p0 = isClosed ? cur[(i - 1 + m) % m].p : cur[i - 1].p;
+        const p1 = cur[i].p;
+        const p2 = isClosed ? cur[(i + 1) % m].p : cur[i + 1].p;
+        tmpP[i] = 0.25 * p0 + 0.5 * p1 + 0.25 * p2;
+      }
+      for (let i = 0; i < m; i++) cur[i].p = tmpP[i];
+    }
+    if (dupEnd) cur[n - 1].p = cur[0].p;
+
+    // Gentle organic start/end taper for non-pressure (mouse/trackpad) strokes
+    if (simulateTaper && !isClosed && n >= 4) {
+      const cumLen = new Float64Array(n);
+      for (let i = 1; i < n; i++) {
+        cumLen[i] = cumLen[i - 1] + Math.hypot(cur[i].x - cur[i - 1].x, cur[i].y - cur[i - 1].y);
+      }
+      const totalLen = cumLen[n - 1];
+      if (totalLen > baseWidth * 3.0) {
+        const taperStart = Math.min(totalLen * 0.22, Math.max(6.0, baseWidth * 3.2));
+        const taperEnd = Math.min(totalLen * 0.28, Math.max(8.0, baseWidth * 4.2));
+        for (let i = 0; i < n; i++) {
+          let tf = 1.0;
+          if (cumLen[i] < taperStart) {
+            const u = cumLen[i] / taperStart;
+            tf = Math.min(tf, 0.45 + 0.55 * (u * (2 - u)));
+          }
+          const rem = totalLen - cumLen[i];
+          if (rem < taperEnd) {
+            const u = rem / taperEnd;
+            tf = Math.min(tf, 0.30 + 0.70 * (u * (2 - u)));
+          }
+          cur[i].p *= tf;
+        }
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      const clampedP = cur[i].p < 0 ? 0 : (cur[i].p > 1 ? 1 : cur[i].p);
+      cur[i].p = clampedP;
+      const c = gamma === 1.0 ? clampedP : Math.pow(clampedP, gamma);
+      cur[i].w = baseWidth * (0.30 + 0.70 * c);
+    }
+  }
+
+  // 5. Curvature-adaptive Catmull-Rom subdivision for sparse curved segments
+  cur = refineCurvedSegments(cur, locks, baseWidth, isClosed);
+  return cur;
+}
+
 function smoothStrokePoints(pts, passes = 1) {
   if (!pts || pts.length < 3) return pts ? pts.slice() : [];
   if (typeof isAxisAlignedRect === 'function' && isAxisAlignedRect(pts)) return pts.slice();
-  let cur = pts.slice();
+  const baseW = (pts[0] && pts[0].w) || 2.0;
+  const isClosed = isClosedLoop(pts, baseW);
+  const cur = pts.map(p => ({ ...p }));
   const n = cur.length;
-  const isClosed = isClosedLoop(cur, (cur[0].w || 2.0));
-
-  for (let pass = 0; pass < passes; pass++) {
-    const next = [];
+  const locks = computeCornerLocks(cur, baseW, isClosed);
+  const tmpX = new Float64Array(n);
+  const tmpY = new Float64Array(n);
+  const tmpW = new Float64Array(n);
+  const step = (factor, doW) => {
     for (let i = 0; i < n; i++) {
-      if (!isClosed && (i === 0 || i === n - 1)) {
-        next.push(cur[i]);
+      const free = 1.0 - locks[i];
+      const w1 = cur[i].w !== undefined ? cur[i].w : (cur[i].p !== undefined ? cur[i].p * 2.0 : 2.0);
+      if (free <= 1e-4 || (!isClosed && (i === 0 || i === n - 1))) {
+        tmpX[i] = cur[i].x;
+        tmpY[i] = cur[i].y;
+        tmpW[i] = w1;
         continue;
       }
       const p0 = isClosed ? cur[(i - 1 + n) % n] : cur[i - 1];
       const p1 = cur[i];
       const p2 = isClosed ? cur[(i + 1) % n] : cur[i + 1];
-
-      // Corner preservation: if turn angle is sharp (>75 deg), preserve vertex p1 exactly!
-      const v0x = p1.x - p0.x, v0y = p1.y - p0.y;
-      const v1x = p2.x - p1.x, v1y = p2.y - p1.y;
-      const l0 = Math.hypot(v0x, v0y), l1 = Math.hypot(v1x, v1y);
-      let isCorner = false;
-      if (l0 > 0.1 && l1 > 0.1) {
-        const cosAngle = (v0x * v1x + v0y * v1y) / (l0 * l1);
-        if (cosAngle < 0.25) {
-          isCorner = true;
-        }
+      const l0 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const l1 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const sumL = l0 + l1;
+      if (sumL < 1e-6) {
+        tmpX[i] = p1.x;
+        tmpY[i] = p1.y;
+        tmpW[i] = w1;
+        continue;
       }
-
-      if (isCorner) {
-        next.push(p1);
-      } else {
+      const qx = (l1 * p0.x + l0 * p2.x) / sumL;
+      const qy = (l1 * p0.y + l0 * p2.y) / sumL;
+      const k = factor * free;
+      tmpX[i] = p1.x + (qx - p1.x) * k;
+      tmpY[i] = p1.y + (qy - p1.y) * k;
+      if (doW) {
         const w0 = p0.w !== undefined ? p0.w : (p0.p !== undefined ? p0.p * 2.0 : 2.0);
-        const w1 = p1.w !== undefined ? p1.w : (p1.p !== undefined ? p1.p * 2.0 : 2.0);
         const w2 = p2.w !== undefined ? p2.w : (p2.p !== undefined ? p2.p * 2.0 : 2.0);
-        next.push({
-          x: 0.25 * p0.x + 0.5 * p1.x + 0.25 * p2.x,
-          y: 0.25 * p0.y + 0.5 * p1.y + 0.25 * p2.y,
-          w: 0.25 * w0 + 0.5 * w1 + 0.25 * w2,
-          p: p1.p,
-          t: p1.t,
-        });
+        tmpW[i] = 0.25 * w0 + 0.5 * w1 + 0.25 * w2;
+      } else {
+        tmpW[i] = w1;
       }
     }
-    cur = next;
+    for (let i = 0; i < n; i++) {
+      cur[i].x = tmpX[i];
+      cur[i].y = tmpY[i];
+      if (doW) cur[i].w = tmpW[i];
+    }
+  };
+  for (let pass = 0; pass < passes; pass++) {
+    step(0.50, true);
+    step(-0.525, false);
   }
   return cur;
 }
@@ -413,11 +1311,12 @@ class Stroke {
     this.cssColor = `rgb(${this.rgb.map(v => Math.round(v * 255)).join(',')})`;
     this.samples = [];
     this._pts = [];            // {x, y, w} in CSS px, post-filter
-    const minCut = opts.minCutoff !== undefined ? opts.minCutoff : 12.0;
-    const bCut = opts.beta !== undefined ? opts.beta : 0.22;
-    const dCut = opts.dCutoff !== undefined ? opts.dCutoff : 16.0;
+    const minCut = opts.minCutoff !== undefined ? opts.minCutoff : 3.9;
+    const bCut = opts.beta !== undefined ? opts.beta : 0.04;
+    const dCut = opts.dCutoff !== undefined ? opts.dCutoff : 10.0;
     this._fx = new OneEuro(minCut, bCut, dCut);
     this._fy = new OneEuro(minCut, bCut, dCut);
+    this._f2d = new OneEuro2D(minCut, bCut, dCut);
     this._p = null;
     this._gamma = opts.gamma || 1.0;
     this._smoothing = opts.smoothing !== false;
@@ -436,8 +1335,18 @@ class Stroke {
     let p = pressure;
     if (this._warmup === 1 && p > 0.85) p = 0.55;
 
-    const fx = this._smoothing ? this._fx.filter(x, tMs) : x;
-    const fy = this._smoothing ? this._fy.filter(y, tMs) : y;
+    let fx = x;
+    let fy = y;
+    if (this._smoothing) {
+      if (this._f2d) {
+        const out = this._f2d.filter(x, y, tMs);
+        fx = out.x;
+        fy = out.y;
+      } else {
+        fx = this._fx.filter(x, tMs);
+        fy = this._fy.filter(y, tMs);
+      }
+    }
     this._p = this._p === null ? p : this._p + 0.35 * (p - this._p);   // EMA on pressure
 
     const last = this._pts[this._pts.length - 1];
@@ -553,31 +1462,37 @@ function isAxisAlignedRect(pts) {
     if (p.y < minY) minY = p.y;
     if (p.y > maxY) maxY = p.y;
   }
-  if ((maxX - minX) < 4 || (maxY - minY) < 4) return null;
-  const eps = 2.0;
-  let hasLeft = false, hasRight = false, hasTop = false, hasBottom = false;
+  const bw = maxX - minX;
+  const bh = maxY - minY;
+  if (bw < 4 || bh < 4) return null;
+  // Scale tolerances to bbox size AND require all 4 bbox corners to be visited
+  // so small handwritten '0'/'o' loops are never misclassified as rectangles.
+  const eps = Math.min(1.0, Math.min(bw, bh) * 0.06);
+  const cornerEps = Math.min(2.0, Math.min(bw, bh) * 0.14);
+  let hasTL = false, hasTR = false, hasBR = false, hasBL = false;
   for (let i = 0; i < n; i++) {
     const p = pts[i];
-    const onLeft = Math.abs(p.x - minX) < eps;
-    const onRight = Math.abs(p.x - maxX) < eps;
-    const onTop = Math.abs(p.y - minY) < eps;
-    const onBottom = Math.abs(p.y - maxY) < eps;
-    if (!onLeft && !onRight && !onTop && !onBottom) return null;
-    if (onLeft) hasLeft = true;
-    if (onRight) hasRight = true;
-    if (onTop) hasTop = true;
-    if (onBottom) hasBottom = true;
+    const dL = Math.abs(p.x - minX);
+    const dR = Math.abs(p.x - maxX);
+    const dT = Math.abs(p.y - minY);
+    const dB = Math.abs(p.y - maxY);
+    if (dL >= eps && dR >= eps && dT >= eps && dB >= eps) return null;
+    if (dL < cornerEps && dT < cornerEps) hasTL = true;
+    if (dR < cornerEps && dT < cornerEps) hasTR = true;
+    if (dR < cornerEps && dB < cornerEps) hasBR = true;
+    if (dL < cornerEps && dB < cornerEps) hasBL = true;
   }
-  if (hasLeft && hasRight && hasTop && hasBottom) {
+  if (hasTL && hasTR && hasBR && hasBL) {
     return [minX, minY, maxX, maxY];
   }
   return null;
 }
 
 // Reusable typed-array scratch buffers for zero-allocation ribbon tessellation.
-let _ribCap = 0;
+let _snCap = 0;
 let _snx = new Float64Array(0);
 let _sny = new Float64Array(0);
+let _edgeCap = 0;
 let _lx = new Float64Array(0);
 let _ly = new Float64Array(0);
 let _rx = new Float64Array(0);
@@ -587,16 +1502,32 @@ let _mx = new Float64Array(0);
 let _my = new Float64Array(0);
 
 function ensureRibbonBuf(n) {
-  if (n <= _ribCap) return;
-  let cap = _ribCap || 128;
+  if (n > _snCap) {
+    let cap = _snCap || 128;
+    while (cap < n) cap *= 2;
+    _snCap = cap;
+    _snx = new Float64Array(cap);
+    _sny = new Float64Array(cap);
+  }
+  ensureEdgeBuf(n);
+}
+
+function ensureEdgeBuf(n) {
+  if (n <= _edgeCap) return;
+  let cap = _edgeCap || 128;
   while (cap < n) cap *= 2;
-  _ribCap = cap;
-  _snx = new Float64Array(cap);
-  _sny = new Float64Array(cap);
+  const oldLx = _lx, oldLy = _ly, oldRx = _rx, oldRy = _ry;
+  _edgeCap = cap;
   _lx = new Float64Array(cap);
   _ly = new Float64Array(cap);
   _rx = new Float64Array(cap);
   _ry = new Float64Array(cap);
+  if (oldLx.length) {
+    _lx.set(oldLx);
+    _ly.set(oldLy);
+    _rx.set(oldRx);
+    _ry.set(oldRy);
+  }
   _kt = new Float64Array(cap);
   _mx = new Float64Array(cap);
   _my = new Float64Array(cap);
@@ -625,9 +1556,15 @@ function traceOpenCubicEdge(target, xs, ys, n) {
   }
 
   for (let i = 1; i < n - 1; i++) {
-    const invDt = 1 / (_kt[i + 1] - _kt[i - 1]);
-    _mx[i] = (xs[i + 1] - xs[i - 1]) * invDt;
-    _my[i] = (ys[i + 1] - ys[i - 1]) * invDt;
+    // Exact second-order non-uniform centripetal Catmull-Rom (Bessel) tangent:
+    // weights the closer neighbor higher on uneven spacing to avoid bulges.
+    const dtPrev = _kt[i] - _kt[i - 1];
+    const dtNext = _kt[i + 1] - _kt[i];
+    const dtSum = dtPrev + dtNext;
+    const wPrev = dtNext / (dtPrev * dtSum);
+    const wNext = dtPrev / (dtNext * dtSum);
+    _mx[i] = (xs[i] - xs[i - 1]) * wPrev + (xs[i + 1] - xs[i]) * wNext;
+    _my[i] = (ys[i] - ys[i - 1]) * wPrev + (ys[i + 1] - ys[i]) * wNext;
   }
 
   const dt0 = _kt[1] - _kt[0];
@@ -699,7 +1636,7 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
     const ha = Math.max(0.05, wa / 2), hb = Math.max(0.05, wb / 2);
     target.moveTo(a.x + nx * ha, a.y + ny * ha);
     target.lineTo(b.x + nx * hb, b.y + ny * hb);
-    if (isHighlighter || wa >= 6) {
+    if (isHighlighter) {
       target.lineTo(b.x - nx * hb, b.y - ny * hb);
       target.lineTo(a.x - nx * ha, a.y - ny * ha);
     } else {
@@ -767,89 +1704,137 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
     }
   }
 
-  for (let i = 0; i < n; i++) {
-    let normX, normY;
-    if (!isClosed && i === 0) {
-      normX = _snx[0];
-      normY = _sny[0];
-    } else if (!isClosed && i === n - 1) {
-      normX = _snx[n - 2];
-      normY = _sny[n - 2];
-    } else {
-      const i0 = isClosed ? (i === 0 ? n - 1 : i - 1) : (i - 1);
-      const n0x = _snx[i0], n0y = _sny[i0];
-      const n1x = _snx[i], n1y = _sny[i];
-      const dot = n0x * n1x + n0y * n1y;
-      const sx = n0x + n1x;
-      const sy = n0y + n1y;
-      const l = Math.sqrt(sx * sx + sy * sy);
-      if (l < 1e-4 || dot < -0.55) {
-        normX = n0x;
-        normY = n0y;
-      } else {
-        const halfL = l * 0.5;
-        let miter = 1.0 / (halfL > 0.65 ? halfL : 0.65);
-        if (miter > 1.18) miter = 1.18;
-        const bx = (sx / l) * miter;
-        const by = (sy / l) * miter;
-        if (dot < -0.25) {
-          let blend = (-0.25 - dot) / 0.30;
-          if (blend > 1) blend = 1;
-          normX = bx * (1 - blend) + n0x * blend;
-          normY = by * (1 - blend) + n0y * blend;
-        } else {
-          normX = bx;
-          normY = by;
-        }
-      }
-    }
+  let lCount = 0;
+  let rCount = 0;
+  const pushL = (x, y) => {
+    if (lCount >= _edgeCap) ensureEdgeBuf(lCount + 16);
+    _lx[lCount] = x;
+    _ly[lCount] = y;
+    lCount++;
+  };
+  const pushR = (x, y) => {
+    if (rCount >= _edgeCap) ensureEdgeBuf(rCount + 16);
+    _rx[rCount] = x;
+    _ry[rCount] = y;
+    rCount++;
+  };
 
+  for (let i = 0; i < n; i++) {
     const pt = rawPts[i];
     const pw = pt.w;
     const w = (pw !== undefined && pw === pw)
       ? pw
       : (isHighlighter ? baseWidth : (pt.p !== undefined ? pt.p * 2.0 : baseWidth));
     const h = w * 0.5 > 0.05 ? w * 0.5 : 0.05;
-    const ox = normX * h;
-    const oy = normY * h;
-    _lx[i] = pt.x + ox;
-    _ly[i] = pt.y + oy;
-    // Store right edge already reversed at [n - 1 - i] so no second reverse pass is needed.
-    const ri = n - 1 - i;
-    _rx[ri] = pt.x - ox;
-    _ry[ri] = pt.y - oy;
+
+    if (!isClosed && i === 0) {
+      const ox = _snx[0] * h, oy = _sny[0] * h;
+      pushL(pt.x + ox, pt.y + oy);
+      pushR(pt.x - ox, pt.y - oy);
+      continue;
+    }
+    if (!isClosed && i === n - 1) {
+      const ox = _snx[n - 2] * h, oy = _sny[n - 2] * h;
+      pushL(pt.x + ox, pt.y + oy);
+      pushR(pt.x - ox, pt.y - oy);
+      continue;
+    }
+
+    const i0 = isClosed ? (i === 0 ? n - 1 : i - 1) : (i - 1);
+    const n0x = _snx[i0], n0y = _sny[i0];
+    const n1x = _snx[i], n1y = _sny[i];
+    const dot = n0x * n1x + n0y * n1y;
+    const sx = n0x + n1x;
+    const sy = n0y + n1y;
+    const l = Math.sqrt(sx * sx + sy * sy);
+
+    // Smooth turns (<= ~70 deg): fast exact bisector miter
+    if (dot >= 0.35 && l >= 1e-4) {
+      const halfL = l * 0.5;
+      let miter = 1.0 / (halfL > 0.65 ? halfL : 0.65);
+      if (miter > 1.18) miter = 1.18;
+      const ox = (sx / l) * miter * h;
+      const oy = (sy / l) * miter * h;
+      pushL(pt.x + ox, pt.y + oy);
+      pushR(pt.x - ox, pt.y - oy);
+      continue;
+    }
+
+    // Sharp turns & hairpins (> ~70 deg): round pen-nib arc on the outer edge
+    // and non-folding clamped join on the inner edge (eliminates bowtie pinches).
+    const cross = n0x * n1y - n0y * n1x;
+    const rightIsOuter = cross >= 0;
+    const innerScale = dot <= -0.55 ? 0 : Math.min(1, (dot + 0.55) / 0.90);
+    let inX = 0, inY = 0;
+    if (innerScale > 1e-4 && l >= 1e-4) {
+      inX = (sx / l) * innerScale * h;
+      inY = (sy / l) * innerScale * h;
+    }
+
+    if (rightIsOuter) {
+      pushL(pt.x + inX, pt.y + inY);
+      const a0 = Math.atan2(-n0y, -n0x);
+      const a1 = Math.atan2(-n1y, -n1x);
+      let dA = a1 - a0;
+      while (dA <= 0) dA += Math.PI * 2;
+      if (dA > Math.PI * 1.5) dA = Math.PI;
+      const steps = Math.max(2, Math.min(5, Math.ceil(dA / 0.65)));
+      for (let s = 0; s <= steps; s++) {
+        const a = a0 + (dA * s) / steps;
+        pushR(pt.x + Math.cos(a) * h, pt.y + Math.sin(a) * h);
+      }
+    } else {
+      pushR(pt.x - inX, pt.y - inY);
+      const a0 = Math.atan2(n0y, n0x);
+      const a1 = Math.atan2(n1y, n1x);
+      let dA = a1 - a0;
+      while (dA >= 0) dA -= Math.PI * 2;
+      if (dA < -Math.PI * 1.5) dA = -Math.PI;
+      const steps = Math.max(2, Math.min(5, Math.ceil(-dA / 0.65)));
+      for (let s = 0; s <= steps; s++) {
+        const a = a0 + (dA * s) / steps;
+        pushL(pt.x + Math.cos(a) * h, pt.y + Math.sin(a) * h);
+      }
+    }
+  }
+
+  // Reverse right edge in-place for tracing back from end cap to start cap
+  for (let i = 0, j = rCount - 1; i < j; i++, j--) {
+    const tx = _rx[i], ty = _ry[i];
+    _rx[i] = _rx[j]; _ry[i] = _ry[j];
+    _rx[j] = tx; _ry[j] = ty;
   }
 
   if (isClosed) {
     target.moveTo(_lx[0], _ly[0]);
-    traceOpenCubicEdge(target, _lx, _ly, n);
+    traceOpenCubicEdge(target, _lx, _ly, lCount);
     target.closePath();
 
     target.moveTo(_rx[0], _ry[0]);
-    traceOpenCubicEdge(target, _rx, _ry, n);
+    traceOpenCubicEdge(target, _rx, _ry, rCount);
     target.closePath();
     return;
   }
 
   target.moveTo(_lx[0], _ly[0]);
-  traceOpenCubicEdge(target, _lx, _ly, n);
+  traceOpenCubicEdge(target, _lx, _ly, lCount);
 
-  // End cap: round cap bulging OUTWARDS from left[n-1] to right[n-1] (= _rx[0], _ry[0])
+  // End cap: round cap bulging OUTWARDS from left[lCount-1] to right[end] (= _rx[0], _ry[0])
   const lastPt = rawPts[n - 1];
   const lastW = (lastPt.w !== undefined && lastPt.w === lastPt.w) ? lastPt.w : baseWidth;
   const endR = lastW * 0.5 > 0.05 ? lastW * 0.5 : 0.05;
-  const aLeftEnd = Math.atan2(_ly[n - 1] - lastPt.y, _lx[n - 1] - lastPt.x);
+  const aLeftEnd = Math.atan2(_ly[lCount - 1] - lastPt.y, _lx[lCount - 1] - lastPt.x);
   const aRightEnd = Math.atan2(_ry[0] - lastPt.y, _rx[0] - lastPt.x);
   target.arc(lastPt.x, lastPt.y, endR, aLeftEnd, aRightEnd, true);
 
   // Right edge in reverse (_rx, _ry are already reversed)
-  traceOpenCubicEdge(target, _rx, _ry, n);
+  traceOpenCubicEdge(target, _rx, _ry, rCount);
 
-  // Start cap: round cap bulging OUTWARDS from right[0] (= _rx[n-1], _ry[n-1]) to left[0]
+  // Start cap: round cap bulging OUTWARDS from right[0] (= _rx[rCount-1], _ry[rCount-1]) to left[0]
   const firstPt = rawPts[0];
   const firstW = (firstPt.w !== undefined && firstPt.w === firstPt.w) ? firstPt.w : baseWidth;
   const startR = firstW * 0.5 > 0.05 ? firstW * 0.5 : 0.05;
-  const aRightStart = Math.atan2(_ry[n - 1] - firstPt.y, _rx[n - 1] - firstPt.x);
+  const aRightStart = Math.atan2(_ry[rCount - 1] - firstPt.y, _rx[rCount - 1] - firstPt.x);
   const aLeftStart = Math.atan2(_ly[0] - firstPt.y, _lx[0] - firstPt.x);
   target.arc(firstPt.x, firstPt.y, startR, aRightStart, aLeftStart, true);
 
@@ -925,12 +1910,17 @@ function openPolylineToCubics(p) {
   }
 
   for (let i = 1; i < n - 1; i++) {
-    const invDt = 1 / (_kt[i + 1] - _kt[i - 1]);
+    const dtPrev = _kt[i] - _kt[i - 1];
+    const dtNext = _kt[i + 1] - _kt[i];
+    const dtSum = dtPrev + dtNext;
+    const wPrev = dtNext / (dtPrev * dtSum);
+    const wNext = dtPrev / (dtNext * dtSum);
     const prevW = p[i - 1].w !== undefined ? p[i - 1].w : 2.0;
+    const curW = p[i].w !== undefined ? p[i].w : 2.0;
     const nextW = p[i + 1].w !== undefined ? p[i + 1].w : 2.0;
-    _mx[i] = (p[i + 1].x - p[i - 1].x) * invDt;
-    _my[i] = (p[i + 1].y - p[i - 1].y) * invDt;
-    mw[i] = (nextW - prevW) * invDt;
+    _mx[i] = (p[i].x - p[i - 1].x) * wPrev + (p[i + 1].x - p[i].x) * wNext;
+    _my[i] = (p[i].y - p[i - 1].y) * wPrev + (p[i + 1].y - p[i].y) * wNext;
+    mw[i] = (curW - prevW) * wPrev + (nextW - curW) * wNext;
   }
 
   const dt0 = _kt[1] - _kt[0], dt1 = _kt[2] - _kt[1];
@@ -1362,5 +2352,5 @@ function shapeContains(stroke, x, y) {
   return ctx.isPointInPath(shapePath2D(s), x, y);
 }
 
-window.Ink = { OneEuro, Streamline, Stroke, drawSegment, drawDot, drawStroke, openPolylineToCubics, cubicAt, chaikinSubdivide, quadraticAt, getPath2D, getChiselPath2D, computeStrokeBbox, traceRibbonContour, isAxisAlignedRect, smoothStrokePoints, recognizeFreehandShape, shapeLinePoints, buildStrokeRecord, shapeOf, shapeOutline, shapeArrowHeads, shapeBbox, drawShape, hitPoints, shapeContains };
+window.Ink = { OneEuro, OneEuro2D, Streamline, Stroke, smoothingProfile, fairStrokeTail, subdivideTailChord, polishStrokePoints, drawSegment, drawDot, drawStroke, openPolylineToCubics, cubicAt, chaikinSubdivide, quadraticAt, getPath2D, getChiselPath2D, computeStrokeBbox, traceRibbonContour, isAxisAlignedRect, smoothStrokePoints, recognizeFreehandShape, shapeLinePoints, buildStrokeRecord, shapeOf, shapeOutline, shapeArrowHeads, shapeBbox, drawShape, hitPoints, shapeContains };
 

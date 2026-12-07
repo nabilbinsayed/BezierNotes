@@ -301,3 +301,51 @@ test('clipboard: copy/paste preserves layer, gamma, shape, textMarkup, and p.sk'
 
   documentOps.setDocument({ pageInfos: [], strokes: [], images: [], textObjects: [] });
 });
+
+test('clipboard: writeTextToClipboard prefers native Tauri backend and falls back cleanly', async () => {
+  assert.equal(await clipboard.writeTextToClipboard(''), false);
+
+  const origWindow = globalThis.window;
+  const origNavigator = globalThis.navigator;
+  try {
+    let nativeArg = null;
+    globalThis.window = /** @type {any} */ ({
+      __TAURI__: {
+        core: {
+          invoke: async (cmd, args) => {
+            if (cmd === 'write_clipboard_text') {
+              nativeArg = args.text;
+              return true;
+            }
+            return null;
+          },
+        },
+      },
+    });
+    assert.equal(await clipboard.writeTextToClipboard('একটি স্কেলার'), true);
+    assert.equal(nativeArg, 'একটি স্কেলার');
+
+    // When native command returns null (non-Tauri/mock), fall back to navigator.clipboard.writeText
+    let webCopied = null;
+    globalThis.window = /** @type {any} */ ({
+      __TAURI__: {
+        core: { invoke: async () => null },
+      },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        clipboard: {
+          writeText: async (t) => { webCopied = t; },
+        },
+      },
+    });
+    assert.equal(await clipboard.writeTextToClipboard('Line 1\nLine 2'), true);
+    assert.equal(webCopied, 'Line 1\nLine 2');
+  } finally {
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origNavigator === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
+  }
+});

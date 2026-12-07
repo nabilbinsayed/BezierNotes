@@ -338,28 +338,33 @@ pub fn is_axis_aligned_rect(pts: &[Sample]) -> Option<([f64; 4], f64)> {
         min_y = min_y.min(p.y);
         max_y = max_y.max(p.y);
     }
-    if (max_x - min_x) < 4.0 || (max_y - min_y) < 4.0 {
+    let bw = max_x - min_x;
+    let bh = max_y - min_y;
+    if bw < 4.0 || bh < 4.0 {
         return None;
     }
-    let eps = 2.0;
-    let mut has_left = false;
-    let mut has_right = false;
-    let mut has_top = false;
-    let mut has_bottom = false;
+    // Scale tolerances to bbox size AND require all 4 bbox corners to be visited
+    // so small handwritten '0'/'o' loops are never misclassified as rectangles.
+    let eps = (bw.min(bh) * 0.06).min(1.0);
+    let corner_eps = (bw.min(bh) * 0.14).min(2.0);
+    let mut has_tl = false;
+    let mut has_tr = false;
+    let mut has_br = false;
+    let mut has_bl = false;
     for p in pts {
-        let on_left = (p.x - min_x).abs() < eps;
-        let on_right = (p.x - max_x).abs() < eps;
-        let on_top = (p.y - min_y).abs() < eps;
-        let on_bottom = (p.y - max_y).abs() < eps;
-        if !on_left && !on_right && !on_top && !on_bottom {
+        let dl = (p.x - min_x).abs();
+        let dr = (p.x - max_x).abs();
+        let dt = (p.y - min_y).abs();
+        let db = (p.y - max_y).abs();
+        if dl >= eps && dr >= eps && dt >= eps && db >= eps {
             return None;
         }
-        if on_left { has_left = true; }
-        if on_right { has_right = true; }
-        if on_top { has_top = true; }
-        if on_bottom { has_bottom = true; }
+        if dl < corner_eps && dt < corner_eps { has_tl = true; }
+        if dr < corner_eps && dt < corner_eps { has_tr = true; }
+        if dr < corner_eps && db < corner_eps { has_br = true; }
+        if dl < corner_eps && db < corner_eps { has_bl = true; }
     }
-    if has_left && has_right && has_top && has_bottom {
+    if has_tl && has_tr && has_br && has_bl {
         Some(([min_x, min_y, max_x, max_y], pts[0].p))
     } else {
         None
@@ -450,7 +455,7 @@ pub fn ribbon_outline(stroke: &Stroke, cap_steps: usize) -> Vec<(f64, f64)> {
 
     let n = pts.len();
     let is_closed = is_closed_loop(pts, stroke.brush.base_width);
-    let (left, right) = ribbon_edges(stroke);
+    let (left, right) = ribbon_edges_inner(stroke, is_closed, true);
 
     if is_closed {
         let mut poly = left;
@@ -573,11 +578,20 @@ pub fn open_polyline_to_cubics(p: &[(f64, f64)]) -> Vec<Cubic> {
         t[i] = t[i - 1] + d.sqrt().max(1e-6);
     }
 
-    // tangents dp/dt
+    // Exact second-order non-uniform centripetal Catmull-Rom (Bessel) tangents dp/dt:
+    // matches `ink.js` `traceOpenCubicEdge` / `openPolylineToCubics` so screen and
+    // PDF ribbons stay mathematically identical across uneven sample spacing.
     let mut m = vec![(0.0f64, 0.0f64); n];
     for i in 1..n - 1 {
-        let inv_dt = 1.0 / (t[i + 1] - t[i - 1]);
-        m[i] = ((p[i + 1].0 - p[i - 1].0) * inv_dt, (p[i + 1].1 - p[i - 1].1) * inv_dt);
+        let dt_prev = t[i] - t[i - 1];
+        let dt_next = t[i + 1] - t[i];
+        let dt_sum = dt_prev + dt_next;
+        let w_prev = dt_next / (dt_prev * dt_sum);
+        let w_next = dt_prev / (dt_next * dt_sum);
+        m[i] = (
+            (p[i].0 - p[i - 1].0) * w_prev + (p[i + 1].0 - p[i].0) * w_next,
+            (p[i].1 - p[i - 1].1) * w_prev + (p[i + 1].1 - p[i].1) * w_next,
+        );
     }
     // three-point one-sided derivatives at the ends
     m[0] = one_sided(p[0], p[1], p[2], t[0], t[1], t[2]);
@@ -700,7 +714,7 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
 
     let n = pts.len();
     let is_closed = is_closed_loop(pts, s.brush.base_width);
-    let (left, mut right) = ribbon_edges_inner(s, is_closed);
+    let (left, mut right) = ribbon_edges_inner(s, is_closed, true);
 
     if is_closed {
         let mut out = Vec::with_capacity(2 * n + 4);
@@ -715,11 +729,16 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
         return out;
     }
 
-    let end_cap = arc((pts[n - 1].x, pts[n - 1].y), left[n - 1], right[n - 1], cap_steps);
+    let end_cap = arc(
+        (pts[n - 1].x, pts[n - 1].y),
+        *left.last().unwrap(),
+        *right.last().unwrap(),
+        cap_steps,
+    );
     let start_cap = arc((pts[0].x, pts[0].y), right[0], left[0], cap_steps);
     right.reverse();
 
-    let mut out = Vec::with_capacity(2 * n + 2 * cap_steps + 4);
+    let mut out = Vec::with_capacity(left.len() + right.len() + 2 * cap_steps + 4);
     out.push(PathCmd::MoveTo(left[0]));
     out.extend(open_polyline_to_cubics(&left).into_iter().map(PathCmd::CurveTo));
     for p in end_cap {
@@ -734,15 +753,19 @@ pub fn ribbon_path(s: &Stroke, cap_steps: usize) -> Vec<PathCmd> {
     out
 }
 
-/// The two offset curves, before caps are attached.
+/// The two offset curves (1-to-1 per sample), before caps are attached.
 #[allow(clippy::type_complexity)]
 pub fn ribbon_edges(s: &Stroke) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
     let is_closed = is_closed_loop(&s.samples, s.brush.base_width);
-    ribbon_edges_inner(s, is_closed)
+    ribbon_edges_inner(s, is_closed, false)
 }
 
 #[allow(clippy::type_complexity)]
-fn ribbon_edges_inner(s: &Stroke, is_closed: bool) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
+fn ribbon_edges_inner(
+    s: &Stroke,
+    is_closed: bool,
+    round_sharp_joins: bool,
+) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
     let pts = &s.samples;
     let n = pts.len();
     if n == 0 {
@@ -780,46 +803,120 @@ fn ribbon_edges_inner(s: &Stroke, is_closed: bool) -> (Vec<(f64, f64)>, Vec<(f64
         }
     }
 
-    let join_normal = |n0: (f64, f64), n1: (f64, f64)| -> (f64, f64) {
-        let dot = n0.0 * n1.0 + n0.1 * n1.1;
-        let nx = n0.0 + n1.0;
-        let ny = n0.1 + n1.1;
-        let l = (nx * nx + ny * ny).sqrt();
-        if l < 1e-4 || dot < -0.55 {
-            return n0;
-        }
-        let miter = (1.0 / (l * 0.5).max(0.65)).min(1.18);
-        let inv_l = miter / l;
-        let bx = nx * inv_l;
-        let by = ny * inv_l;
-        if dot < -0.25 {
-            let blend = ((-0.25 - dot) / 0.30).min(1.0);
-            (bx * (1.0 - blend) + n0.0 * blend, by * (1.0 - blend) + n0.1 * blend)
-        } else {
-            (bx, by)
-        }
-    };
-
-    let mut left = Vec::with_capacity(n);
-    let mut right = Vec::with_capacity(n);
+    let mut left = Vec::with_capacity(n + 8);
+    let mut right = Vec::with_capacity(n + 8);
 
     for i in 0..n {
-        let norm = if is_closed {
-            let i0 = if i == 0 { n - 1 } else { i - 1 };
-            join_normal(seg_normals[i0], seg_normals[i])
-        } else if i == 0 {
-            seg_normals[0]
-        } else if i == n - 1 {
-            seg_normals[n - 2]
+        let h = (s.brush.width_for(pts[i].p) * 0.5).max(0.05);
+
+        if !is_closed && i == 0 {
+            let ox = seg_normals[0].0 * h;
+            let oy = seg_normals[0].1 * h;
+            left.push((pts[i].x + ox, pts[i].y + oy));
+            right.push((pts[i].x - ox, pts[i].y - oy));
+            continue;
+        }
+        if !is_closed && i == n - 1 {
+            let ox = seg_normals[n - 2].0 * h;
+            let oy = seg_normals[n - 2].1 * h;
+            left.push((pts[i].x + ox, pts[i].y + oy));
+            right.push((pts[i].x - ox, pts[i].y - oy));
+            continue;
+        }
+
+        let i0 = if is_closed {
+            if i == 0 { n - 1 } else { i - 1 }
         } else {
-            join_normal(seg_normals[i - 1], seg_normals[i])
+            i - 1
+        };
+        let n0 = seg_normals[i0];
+        let n1 = seg_normals[i];
+        let dot = n0.0 * n1.0 + n0.1 * n1.1;
+        let sx = n0.0 + n1.0;
+        let sy = n0.1 + n1.1;
+        let l = (sx * sx + sy * sy).sqrt();
+
+        // Smooth turns (<= ~70 deg): fast exact bisector miter
+        if dot >= 0.35 && l >= 1e-4 {
+            let miter = (1.0 / (l * 0.5).max(0.65)).min(1.18);
+            let inv_l = miter / l;
+            let ox = sx * inv_l * h;
+            let oy = sy * inv_l * h;
+            left.push((pts[i].x + ox, pts[i].y + oy));
+            right.push((pts[i].x - ox, pts[i].y - oy));
+            continue;
+        }
+
+        if !round_sharp_joins {
+            let norm = if l < 1e-4 || dot < -0.55 {
+                n0
+            } else {
+                let miter = (1.0 / (l * 0.5).max(0.65)).min(1.18);
+                let inv_l = miter / l;
+                let bx = sx * inv_l;
+                let by = sy * inv_l;
+                if dot < -0.25 {
+                    let blend = ((-0.25 - dot) / 0.30).min(1.0);
+                    (bx * (1.0 - blend) + n0.0 * blend, by * (1.0 - blend) + n0.1 * blend)
+                } else {
+                    (bx, by)
+                }
+            };
+            let ox = norm.0 * h;
+            let oy = norm.1 * h;
+            left.push((pts[i].x + ox, pts[i].y + oy));
+            right.push((pts[i].x - ox, pts[i].y - oy));
+            continue;
+        }
+
+        // Sharp turns & hairpins (> ~70 deg): round pen-nib arc on the outer edge
+        // and non-folding clamped join on the inner edge (matches ink.js).
+        let cross = n0.0 * n1.1 - n0.1 * n1.0;
+        let right_is_outer = cross >= 0.0;
+        let inner_scale = if dot <= -0.55 {
+            0.0
+        } else {
+            ((dot + 0.55) / 0.90).min(1.0)
+        };
+        let (in_x, in_y) = if inner_scale > 1e-4 && l >= 1e-4 {
+            ((sx / l) * inner_scale * h, (sy / l) * inner_scale * h)
+        } else {
+            (0.0, 0.0)
         };
 
-        let h = s.brush.width_for(pts[i].p) * 0.5;
-        let ox = norm.0 * h;
-        let oy = norm.1 * h;
-        left.push((pts[i].x + ox, pts[i].y + oy));
-        right.push((pts[i].x - ox, pts[i].y - oy));
+        if right_is_outer {
+            left.push((pts[i].x + in_x, pts[i].y + in_y));
+            let a0 = (-n0.1).atan2(-n0.0);
+            let a1 = (-n1.1).atan2(-n1.0);
+            let mut da = a1 - a0;
+            while da <= 0.0 {
+                da += std::f64::consts::TAU;
+            }
+            if da > std::f64::consts::PI * 1.5 {
+                da = std::f64::consts::PI;
+            }
+            let steps = ((da / 0.65).ceil() as usize).clamp(2, 5);
+            for st in 0..=steps {
+                let a = a0 + da * (st as f64 / steps as f64);
+                right.push((pts[i].x + a.cos() * h, pts[i].y + a.sin() * h));
+            }
+        } else {
+            right.push((pts[i].x - in_x, pts[i].y - in_y));
+            let a0 = n0.1.atan2(n0.0);
+            let a1 = n1.1.atan2(n1.0);
+            let mut da = a1 - a0;
+            while da >= 0.0 {
+                da -= std::f64::consts::TAU;
+            }
+            if da < -std::f64::consts::PI * 1.5 {
+                da = -std::f64::consts::PI;
+            }
+            let steps = ((-da / 0.65).ceil() as usize).clamp(2, 5);
+            for st in 0..=steps {
+                let a = a0 + da * (st as f64 / steps as f64);
+                left.push((pts[i].x + a.cos() * h, pts[i].y + a.sin() * h));
+            }
+        }
     }
 
     (left, right)

@@ -96,6 +96,71 @@ export function editableShapeVertices(state, viewport, pane = 'left') {
   });
 }
 
+const ROTATE_CURSORS = (() => {
+  const make = (deg) => {
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'><g transform='rotate(${deg} 10 10)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M6 13.5A6.5 6.5 0 0 1 13.5 6' stroke='%23ffffff' stroke-width='3.5'/><path d='M6 13.5A6.5 6.5 0 0 1 13.5 6' stroke='%23111827' stroke-width='1.7'/><path d='M4.2 11.2L6 14.2L8.7 12.2M11.2 4.2L14.2 6L12.2 8.7' stroke='%23ffffff' stroke-width='2.8'/><path d='M4.2 11.2L6 14.2L8.7 12.2M11.2 4.2L14.2 6L12.2 8.7' stroke='%23111827' stroke-width='1.4'/></g></svg>`;
+    return `url("data:image/svg+xml,${svg}") 10 10, grab`;
+  };
+  return {
+    nw: make(0),
+    ne: make(90),
+    se: make(180),
+    sw: make(270),
+    top: make(45),
+  };
+})();
+
+const CORNER_ROTATE_OFFSET = 15;
+
+/**
+ * Draw subtle curved rotation-arc grips just outside all four corners of a
+ * selection box so rotation is always reachable from any corner (Figma-style),
+ * even if the top edge sits near the viewport boundary or action popover.
+ */
+export function drawCornerRotateHandles(ctx, minX, minY, maxX, maxY, strokeStyle) {
+  const corners = [
+    { cx: minX, cy: minY, start: -Math.PI * 0.92, end: -Math.PI * 0.58 }, // nw
+    { cx: maxX, cy: minY, start: -Math.PI * 0.42, end: -Math.PI * 0.08 }, // ne
+    { cx: maxX, cy: maxY, start:  Math.PI * 0.08, end:  Math.PI * 0.42 }, // se
+    { cx: minX, cy: maxY, start:  Math.PI * 0.58, end:  Math.PI * 0.92 }, // sw
+  ];
+  const r = 13;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const c of corners) {
+    // Subtle dark/light halo so the arc reads crisply on both dark and light paper
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.arc(c.cx, c.cy, r, c.start, c.end);
+    ctx.stroke();
+
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(c.cx, c.cy, r, c.start, c.end);
+    ctx.stroke();
+
+    // Small tangent arrowheads at both ends of the arc
+    const drawTip = (ang, dir) => {
+      const tx = c.cx + Math.cos(ang) * r;
+      const ty = c.cy + Math.sin(ang) * r;
+      const tan = ang + dir * (Math.PI / 2);
+      const wing = 3.3;
+      ctx.beginPath();
+      ctx.moveTo(tx + Math.cos(tan - 2.45) * wing, ty + Math.sin(tan - 2.45) * wing);
+      ctx.lineTo(tx, ty);
+      ctx.lineTo(tx + Math.cos(tan + 2.45) * wing, ty + Math.sin(tan + 2.45) * wing);
+      ctx.stroke();
+    };
+    drawTip(c.start, -1);
+    drawTip(c.end, 1);
+  }
+  ctx.restore();
+}
+
 export function getSelectionHandleAt(screenX, screenY, state, viewport, pane = 'left') {
   const vertices = editableShapeVertices(state, viewport, pane);
   for (const v of vertices) {
@@ -116,14 +181,6 @@ export function getSelectionHandleAt(screenX, screenY, state, viewport, pane = '
   const midSx = (minX + maxX) / 2;
   const midSy = (minY + maxY) / 2;
 
-  const rotStalkLen = 26;
-  const rotHandleY = minY - rotStalkLen;
-
-  // 1. Rotation handle
-  if (Math.hypot(screenX - midSx, screenY - rotHandleY) <= 14) {
-    return { name: 'rotate', x: midSx, y: rotHandleY, cursor: 'grab' };
-  }
-
   const handles = [
     { name: 'nw', x: minX, y: minY, cursor: 'nwse-resize' },
     { name: 'n',  x: midSx, y: minY, cursor: 'ns-resize' },
@@ -135,14 +192,42 @@ export function getSelectionHandleAt(screenX, screenY, state, viewport, pane = '
     { name: 'w',  x: minX, y: midSy, cursor: 'ew-resize' },
   ];
 
-  // 2. Corner & edge resize handles
+  // 1. Corner & edge resize handles (tested before outer corner rotate zones
+  //    so grabbing a corner dot always resizes cleanly without fighting rotate)
   for (const h of handles) {
-    if (Math.hypot(screenX - h.x, screenY - h.y) <= 14) {
+    if (Math.hypot(screenX - h.x, screenY - h.y) <= 10) {
       return h;
     }
   }
 
-  // 3. Move area: full interior plus boundary padding
+  // 2. Four outer corner rotation zones (Figma/Illustrator-style)
+  const cornerRotates = [
+    { corner: 'nw', cx: minX, cy: minY, sx: -1, sy: -1 },
+    { corner: 'ne', cx: maxX, cy: minY, sx:  1, sy: -1 },
+    { corner: 'se', cx: maxX, cy: maxY, sx:  1, sy:  1 },
+    { corner: 'sw', cx: minX, cy: maxY, sx: -1, sy:  1 },
+  ];
+  for (const cr of cornerRotates) {
+    const rx = cr.cx + cr.sx * CORNER_ROTATE_OFFSET;
+    const ry = cr.cy + cr.sy * CORNER_ROTATE_OFFSET;
+    const distFromCenter = Math.hypot(screenX - rx, screenY - ry);
+    const dx = screenX - cr.cx;
+    const dy = screenY - cr.cy;
+    const distFromCorner = Math.hypot(dx, dy);
+    const inOutwardQuadrant = (dx * cr.sx >= -2) && (dy * cr.sy >= -2);
+    if (distFromCenter <= 13 || (inOutwardQuadrant && distFromCorner > 10 && distFromCorner <= 26)) {
+      return { name: 'rotate', corner: cr.corner, x: rx, y: ry, cursor: ROTATE_CURSORS[cr.corner] };
+    }
+  }
+
+  // 3. Top-center rotation handle
+  const rotStalkLen = 26;
+  const rotHandleY = minY - rotStalkLen;
+  if (Math.hypot(screenX - midSx, screenY - rotHandleY) <= 14) {
+    return { name: 'rotate', corner: 'top', x: midSx, y: rotHandleY, cursor: 'grab' };
+  }
+
+  // 4. Move area: full interior plus boundary padding
   if (screenX >= minX - 4 && screenX <= maxX + 4 && screenY >= minY - 4 && screenY <= maxY + 4) {
     return { name: 'move', cursor: 'move' };
   }
@@ -243,6 +328,9 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', c
       ctx.fillText(label, midSx, rotHandleY - 15);
     }
     ctx.restore();
+
+    // 4-corner rotation arc grips + top-center rotation handle
+    drawCornerRotateHandles(ctx, minX, minY, maxX, maxY, selectionColor());
 
     // 8 transform handles
     const handlePts = [

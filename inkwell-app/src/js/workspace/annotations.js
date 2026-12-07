@@ -14,6 +14,7 @@
 import { icon } from '../ui/icons.js';
 import { state, $, emit, escapeHtml } from '../core/state.js';
 import * as documentOps from '../core/document.js';
+import * as clipboard from '../core/clipboard.js';
 import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 import * as navigation from './navigation.js';
@@ -474,30 +475,7 @@ export function buildAnnotationSummary() {
 
 async function copyAnnotationSummary() {
   const markdown = buildAnnotationSummary();
-  let copied = false;
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(markdown);
-      copied = true;
-    }
-  } catch (e) {
-    // WebKitGTK can reject clipboard writes without a user gesture context.
-    console.warn('[inkwell/annotations] Clipboard API rejected, using selection fallback:', e);
-  }
-  if (!copied) {
-    try {
-      const area = document.createElement('textarea');
-      area.value = markdown;
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      copied = document.execCommand('copy');
-      area.remove();
-    } catch (e) {
-      console.warn('[inkwell/annotations] Clipboard fallback failed:', e);
-    }
-  }
+  const copied = await clipboard.writeTextToClipboard(markdown);
   if (copied) {
     emit('toast', { message: 'Annotation summary copied as Markdown', type: 'success' });
     return true;

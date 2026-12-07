@@ -4,6 +4,7 @@
  * ========================================================================== */
 
 import { state, emit } from '../core/state.js';
+import * as clipboard from '../core/clipboard.js';
 import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 
@@ -178,7 +179,6 @@ function extractSheetSelection(sheet, charFilter) {
   const selectedChars = pageData.chars.filter(charFilter);
   if (!selectedChars.length) return { text: '', rects: [], chars: [] };
 
-  const selectedString = selectedChars.map(c => c.c).join('');
   const lineMap = new Map();
   for (const c of selectedChars) {
     if (!lineMap.has(c.line_index)) {
@@ -188,17 +188,28 @@ function extractSheetSelection(sheet, charFilter) {
   }
 
   const rects = [];
+  const lineTexts = [];
   for (const [lineIdx, rawCharsOnLine] of lineMap.entries()) {
     const charsOnLine = rawCharsOnLine.filter(c => c.c !== '\n' && c.c !== '\r');
     if (!charsOnLine.length) continue;
     const parentLine = (pageData.lines || []).find(l => l.line_index === lineIdx);
 
-    charsOnLine.sort((a, b) => a.rect[0] - b.rect[0]);
-    const firstC = charsOnLine[0];
-    const lastC = charsOnLine[charsOnLine.length - 1];
+    // Keep charsOnLine in logical reading (char_index) order so complex-script
+    // combining marks (e.g. Bengali vowel signs) are never reordered, while
+    // computing visual horizontal bounds across every glyph in the line.
+    const lineText = charsOnLine.map(c => c.c).join('');
+    lineTexts.push(lineText);
 
-    const x0 = firstC.rect[0];
-    const x1 = lastC.rect[2];
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let startCharIdx = charsOnLine[0].char_index;
+    let endCharIdx = charsOnLine[0].char_index;
+    for (const c of charsOnLine) {
+      if (c.rect[0] < x0) x0 = c.rect[0];
+      if (c.rect[2] > x1) x1 = c.rect[2];
+      if (c.char_index < startCharIdx) startCharIdx = c.char_index;
+      if (c.char_index > endCharIdx) endCharIdx = c.char_index;
+    }
     const y0 = parentLine ? parentLine.rect[1] : charsOnLine[0].rect[1];
     const y1 = parentLine ? parentLine.rect[3] : charsOnLine[0].rect[3];
 
@@ -206,13 +217,14 @@ function extractSheetSelection(sheet, charFilter) {
       sheet,
       lineIndex: lineIdx,
       rect: [x0, y0, x1, y1],
-      text: charsOnLine.map(c => c.c).join(''),
-      startCharIdx: firstC.char_index,
-      endCharIdx: lastC.char_index,
+      text: lineText,
+      startCharIdx,
+      endCharIdx,
       chars: charsOnLine
     });
   }
 
+  const selectedString = lineTexts.length ? lineTexts.join('\n') : selectedChars.map(c => c.c).join('');
   rects.sort((a, b) => a.rect[1] - b.rect[1]);
   return { text: selectedString, rects, chars: selectedChars };
 }
@@ -344,12 +356,20 @@ export function expandSelectionToLine(sheet, charIndex) {
 }
 
 export function copySelectedPdfText() {
-  if (!state.selectedTextString) return false;
-  navigator.clipboard.writeText(state.selectedTextString)
-    .then(() => {
-      emit('toast', { message: 'Copied PDF text to clipboard', type: 'info' });
+  const text = state.selectedTextString || (state.textSelection && state.textSelection.text) || '';
+  if (!text) return false;
+  clipboard.writeTextToClipboard(text)
+    .then(ok => {
+      if (ok) {
+        emit('toast', { message: 'Copied PDF text to clipboard', type: 'info' });
+      } else {
+        emit('toast', { message: 'Could not copy text to clipboard', type: 'error' });
+      }
     })
-    .catch(err => console.warn('[inkwell/text-selection] Failed to copy text:', err));
+    .catch(err => {
+      console.warn('[inkwell/text-selection] Failed to copy text:', err);
+      emit('toast', { message: 'Could not copy text to clipboard', type: 'error' });
+    });
   return true;
 }
 

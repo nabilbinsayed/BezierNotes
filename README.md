@@ -1,22 +1,47 @@
-# BezierNotes
-
 <div align="center">
 
-![BezierNotes Workspace](docs/assets/workspace.png)
+<img src="inkwell-app/src/assets/logo.svg" width="84" height="84" alt="BezierNotes Logo" />
 
-[![Version](https://img.shields.io/badge/Version-0.4.0--beta-2563eb?style=flat-square)](CHANGELOG.md)
-[![Rust](https://img.shields.io/badge/Rust-1.75%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri)](https://tauri.app/)
-[![PDFium](https://img.shields.io/badge/PDFium-Native_Vector-red?style=flat-square)](https://pdfium.googlesource.com/pdfium/)
-[![Platforms](https://img.shields.io/badge/Releases-Windows%20%7C%20Linux-475569?style=flat-square)](#downloads--releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+# BezierNotes
+
+[![Version](https://img.shields.io/badge/Version-0.4.0--beta-C99A32?style=flat-square&labelColor=121215)](CHANGELOG.md)
+[![Rust](https://img.shields.io/badge/Rust-1.75%2B-C99A32?style=flat-square&labelColor=121215&logo=rust&logoColor=ECD07E)](https://www.rust-lang.org/)
+[![Tauri](https://img.shields.io/badge/Tauri-v2-C99A32?style=flat-square&labelColor=121215&logo=tauri&logoColor=ECD07E)](https://tauri.app/)
+[![PDFium](https://img.shields.io/badge/PDFium-Native_Vector-C99A32?style=flat-square&labelColor=121215)](https://pdfium.googlesource.com/pdfium/)
+[![Platforms](https://img.shields.io/badge/Releases-Windows%20%7C%20Linux-C99A32?style=flat-square&labelColor=121215)](#downloads--releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-C99A32?style=flat-square&labelColor=121215)](LICENSE)
 
 <p align="center">
   <strong>A PDF-first digital notebook and vector ink annotator built on the "File over App" philosophy.</strong><br/>
   Engineered for pen tablets, touchscreens, and local-first study workflows — with zero proprietary formats and zero cloud lock-in.
 </p>
 
+![BezierNotes Workspace — Light Theme](docs/assets/workspace.png)
+
 </div>
+
+---
+
+## Workspace Gallery
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/split-view.png" alt="Dual-pane split view in dark mode" />
+      <br /><sub><strong>Dual-Pane Split View (Dark Theme)</strong> — Read a paper on one side while taking ruled vector notes on the other, with independent zoom and a draggable divider.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/outline-drawer.png" alt="Document outline navigation drawer" />
+      <br /><sub><strong>Document Outline &amp; Multi-Tab Cardstock</strong> — Jump across sections with hierarchical TOC navigation and per-document cardstock tabs.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/assets/radial-menu.png" width="75%" alt="Stylus radial quick menu in dark theme" />
+      <br /><sub><strong>Stylus Radial Quick Menu</strong> — One-click barrel-button tool wheel built for indirect pen tablets and touchscreens.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

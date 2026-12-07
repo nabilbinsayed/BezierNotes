@@ -113,8 +113,13 @@ interface SearchMatch {
 
 interface InkModule {
   OneEuro: any;
+  OneEuro2D: any;
   Streamline: any;
   Stroke: any;
+  smoothingProfile: (level?: number, zoomScale?: number) => any;
+  fairStrokeTail: (pts: InkPoint[], windowCount?: number, strength?: number, baseWidth?: number) => void;
+  subdivideTailChord: (pts: InkPoint[], baseWidth?: number) => number;
+  polishStrokePoints: (pts: InkPoint[], opts?: any) => InkPoint[];
   drawSegment: (ctx: CanvasRenderingContext2D, p0: InkPoint, p1: InkPoint, rgb?: number[]) => void;
   drawDot: (ctx: CanvasRenderingContext2D, p: InkPoint, rgb?: number[]) => void;
   drawStroke: (ctx: CanvasRenderingContext2D, stroke: StrokeRecord, scale?: number) => void;

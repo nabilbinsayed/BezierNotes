@@ -1013,6 +1013,9 @@ function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, 
   }
   ctx.restore();
 
+  // 4-corner rotation arc grips
+  overlays.drawCornerRotateHandles(ctx, minX, minY, maxX, maxY, selectionColor());
+
   // 8 transform handles
   const handlePts = [
     [minX, minY], [midSx, minY], [maxX, minY],

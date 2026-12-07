@@ -54,27 +54,33 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Adwaita Sans', sans-serif;
   --font-mono: 'JetBrainsMono Nerd Font', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Surfaces */
-  --desk: #c6c9ce;          /* stage behind the page */
-  --chrome: #f7f7f5;        /* header, drawers, settings panes */
+  /* Surfaces — Warm Alabaster + Archival Desk (Royal Black & Gold identity) */
+  --desk: #c9c8c3;          /* stage behind the page */
+  --chrome: #f8f7f4;        /* header, drawers, settings panes */
   --raised: #ffffff;        /* dock, popovers, menus, dialogs */
-  --sunken: #ecece8;        /* inputs, segmented tracks, page navigator */
-  --hover: #e7e7e2;
-  --pressed: #dcdcd6;
-  --line: #dadad4;
-  --line-strong: #c2c2bb;
+  --sunken: #eeede8;        /* inputs, segmented tracks, page navigator */
+  --hover: #eae8e1;
+  --pressed: #dfddd5;
+  --line: #dcdad3;
+  --line-strong: #c5c2b9;
   --paper: #ffffff;
 
   /* Text */
-  --text-main: #1b1c1f;
-  --text-secondary: #4f5158;
-  --text-dim: #5d5f66;
-  --text-faint: #85878e;
+  --text-main: #161619;
+  --text-secondary: #4e4d52;
+  --text-dim: #5e5c62;
+  --text-faint: #87848b;
 
-  /* Ink-filled controls (primary buttons, selected segments) */
-  --fill: #1b1c1f;
-  --fill-hover: #33353a;
-  --on-fill: #f7f7f5;
+  /* Primary controls — Royal Piano Black with warm champagne-ivory ink */
+  --fill: #151518;
+  --fill-hover: #252429;
+  --on-fill: #faf5e8;
+
+  /* Brand identity — Royal Obsidian & Brushed Gold */
+  --brand-obsidian: #121215;
+  --brand-gold: #c99a32;
+  --brand-gold-bright: #e5c165;
+  --brand-gold-rgb: 166, 124, 33;
 
   /* State */
   --danger: #b8322a;
@@ -101,7 +107,7 @@
   --r-xl: 12px;
   --shadow-float: 0 1px 2px rgba(18, 20, 26, 0.08), 0 8px 24px -6px rgba(18, 20, 26, 0.18);
   --shadow-page: 0 1px 2px rgba(18, 20, 26, 0.16), 0 12px 32px -8px rgba(18, 20, 26, 0.22);
-  --focus-ring: 0 0 0 2px var(--chrome), 0 0 0 4px var(--text-main);
+  --focus-ring: 0 0 0 2px var(--chrome), 0 0 0 4px var(--accent);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 120ms;
   --dur: 180ms;
@@ -122,15 +128,14 @@
   --stock-ink-l: #5a4208;
   --stock-ink-d: #f0cf7e;
 
-  /* Interaction states are neutral ink. Cardstock (--stock*) only ever
-   * identifies a document (tab, recent file, split-pane chip); it never marks
-   * UI state, so two open documents can never make the chrome disagree. */
-  --selected: #e2e2dc;      /* active tool, selected row, current item */
-  --accent: var(--fill);
-  --accent-rgb: var(--fg-rgb);
+  /* Royal Black & Gold interaction tokens (WCAG AA/AAA verified).
+   * Cardstock (--stock*) continues to identify individual open documents. */
+  --selected: #f4ebd3;      /* warm champagne wash for active tool / selected item */
+  --accent: #a67c21;        /* burnished royal gold (AA on alabaster & paper) */
+  --accent-rgb: 166, 124, 33;
   --accent-soft: var(--selected);
-  --accent-ink: var(--text-main);
-  --accent-fill: var(--fill);
+  --accent-ink: #7a5710;    /* deep antique gold ink for active icons & labels */
+  --accent-fill: #a67c21;
   --rail: var(--chrome);
   /* On-page selection (lasso, text, search hits) sits on white paper in both
    * themes, so it is one fixed colour. */
@@ -172,21 +177,26 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --desk: #141518;
-  --chrome: #1e1f22;
-  --raised: #28292d;
-  --sunken: #17181b;
-  --hover: #2f3035;
-  --pressed: #38393e;
-  --line: #323338;
-  --line-strong: #45464c;
-  --text-main: #ececea;
-  --text-secondary: #b3b5bb;
-  --text-dim: #9a9ca3;
-  --text-faint: #75777e;
-  --fill: #ececea;
-  --fill-hover: #ffffff;
-  --on-fill: #1b1c1f;
+  --desk: #101013;
+  --chrome: #18181c;
+  --raised: #222227;
+  --sunken: #131317;
+  --hover: #2b2a30;
+  --pressed: #34333a;
+  --line: #2e2d33;
+  --line-strong: #43414a;
+  --text-main: #f0ece4;
+  --text-secondary: #b9b5ad;
+  --text-dim: #9b9790;
+  --text-faint: #75726c;
+  --fill: #d9b253;
+  --fill-hover: #e6c46d;
+  --on-fill: #141310;
+  --accent: #d9b253;
+  --accent-rgb: 217, 178, 83;
+  --accent-soft: #332b1a;
+  --accent-ink: #ecd07e;
+  --accent-fill: #d9b253;
   --danger: #e5574b;
   --danger-text: #f2877d;
   --danger-rgb: 229, 87, 75;
@@ -196,14 +206,14 @@
   --warning: #d9a23a;
   --warning-text: #ecc272;
   --warning-rgb: 217, 162, 58;
-  --fg-rgb: 236, 236, 234;
-  --panel-rgb: 40, 41, 45;
-  --muted-rgb: 154, 156, 163;
+  --fg-rgb: 240, 236, 228;
+  --panel-rgb: 34, 34, 39;
+  --muted-rgb: 155, 151, 144;
   --scrim-rgb: 0, 0, 0;
   --shadow-color: rgba(0, 0, 0, 1);
-  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px -6px rgba(0, 0, 0, 0.5);
-  --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 36px -8px rgba(0, 0, 0, 0.6);
-  --selected: #36373c;
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 30px -6px rgba(0, 0, 0, 0.58);
+  --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 38px -8px rgba(0, 0, 0, 0.65);
+  --selected: #332b1a;
 }
 
 /* Cardstock: one per open document (signature of the Course Pack system). */

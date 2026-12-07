@@ -73,6 +73,7 @@ macro_rules! app_invoke_handler {
             commands::window::autosave_tick,
             commands::window::load_keymap,
             commands::window::save_keymap,
+            commands::window::write_clipboard_text,
             $($extra),*
         ]
     };

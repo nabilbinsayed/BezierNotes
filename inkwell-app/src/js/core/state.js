@@ -96,6 +96,16 @@ export const state = {
       return 1.0;
     }
   })(),
+  inkSmoothing: (() => {
+    try {
+      const raw = localStorage.getItem('inkwell.inkSmoothing');
+      if (raw === null || raw === '') return 0.55;
+      const v = parseFloat(raw);
+      return Number.isFinite(v) ? Math.max(0.0, Math.min(1.0, v)) : 0.55;
+    } catch (_) {
+      return 0.55;
+    }
+  })(),
 
   // Document Objects (Authoritative Data Model)
   /** @type {StrokeRecord[]} */
