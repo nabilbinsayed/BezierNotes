@@ -23,8 +23,8 @@ export function openInsertPageModal() {
   const customRow = $('customDimRow');
   if (customRow) customRow.classList.add('hidden');
 
-  const portraitRadio = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="pageOrientation"][value="portrait"]'));
-  if (portraitRadio) portraitRadio.checked = true;
+  const landscapeRadio = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="pageOrientation"][value="landscape"]'));
+  if (landscapeRadio) landscapeRadio.checked = true;
 
   const templateSel = /** @type {HTMLSelectElement | null} */ ($('insertTemplateSelect'));
   if (templateSel) templateSel.value = 'blank';

@@ -455,7 +455,7 @@
     <!-- Main Viewport Canvas Stage -->
     <div id="stage" class="stage">
       <!-- Welcome / Dropzone CTA Overlay -->
-      <div id="welcomeDropzone" class="welcome-dropzone hidden">
+      <div id="welcomeDropzone" class="welcome-dropzone">
         <div class="welcome-card">
           <h2>Open a lecture and start writing</h2>
           <p>Your ink is saved inside the PDF itself, so the file opens in any reader.</p>
@@ -616,11 +616,12 @@
           <button id="btnTextItalic" class="text-tb-btn" title="Italic (Ctrl+I)"><em>I</em></button>
           <div class="popover-divider"></div>
           <div class="text-swatches">
-            <button class="text-color-swatch active" data-color="#141724" style="background:#141724"></button>
-            <button class="text-color-swatch" data-color="#dc2626" style="background:#dc2626"></button>
-            <button class="text-color-swatch" data-color="#2563eb" style="background:#2563eb"></button>
-            <button class="text-color-swatch" data-color="#16a34a" style="background:#16a34a"></button>
-            <button class="text-color-swatch" data-color="#ca8a04" style="background:#ca8a04"></button>
+            <button class="text-color-swatch active" data-color="#141724" style="background:#141724" title="Black" aria-label="Black"></button>
+            <button class="text-color-swatch" data-color="#ffffff" style="background:#ffffff;box-shadow:inset 0 0 0 1px rgba(15,23,42,0.35)" title="White" aria-label="White"></button>
+            <button class="text-color-swatch" data-color="#dc2626" style="background:#dc2626" title="Red" aria-label="Red"></button>
+            <button class="text-color-swatch" data-color="#2563eb" style="background:#2563eb" title="Blue" aria-label="Blue"></button>
+            <button class="text-color-swatch" data-color="#16a34a" style="background:#16a34a" title="Green" aria-label="Green"></button>
+            <button class="text-color-swatch" data-color="#ca8a04" style="background:#ca8a04" title="Amber" aria-label="Amber"></button>
           </div>
           <div class="popover-divider"></div>
           <button id="btnTextDeleteBox" class="text-tb-btn text-tb-delete" title="Delete Text Box">
@@ -923,6 +924,7 @@
           <button type="button" class="quick-color-chip active" data-slot="0" title="Quick Color 1" aria-label="Quick Color 1"><span class="quick-color-dot"></span></button>
           <button type="button" class="quick-color-chip" data-slot="1" title="Quick Color 2" aria-label="Quick Color 2"><span class="quick-color-dot"></span></button>
           <button type="button" class="quick-color-chip" data-slot="2" title="Quick Color 3" aria-label="Quick Color 3"><span class="quick-color-dot"></span></button>
+          <button type="button" class="quick-color-chip" data-slot="3" title="Quick Color 4" aria-label="Quick Color 4"><span class="quick-color-dot"></span></button>
         </div>
         <button id="btnDockAddPreset" class="dock-btn" title="Ink Color & Width Palette (C)" aria-label="Ink properties palette">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r="1.2"/><circle cx="17.5" cy="10.5" r="1.2"/><circle cx="8.5" cy="7.5" r="1.2"/><circle cx="6.5" cy="12.5" r="1.2"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.96 6.01 17.46 2 12 2z"/></svg>
@@ -1323,11 +1325,11 @@
           <label class="form-label">Orientation</label>
           <div class="segmented-control">
             <label class="segmented-btn">
-              <input type="radio" name="pageOrientation" value="portrait" checked>
+              <input type="radio" name="pageOrientation" value="portrait">
               <span>Portrait</span>
             </label>
             <label class="segmented-btn">
-              <input type="radio" name="pageOrientation" value="landscape">
+              <input type="radio" name="pageOrientation" value="landscape" checked>
               <span>Landscape</span>
             </label>
           </div>

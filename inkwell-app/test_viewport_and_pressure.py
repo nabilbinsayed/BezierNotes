@@ -43,6 +43,9 @@ def test_viewport_and_pressure():
         pg.on("pageerror", lambda e: errors.append(str(e)))
         pg.goto(URL, wait_until="networkidle")
         pg.wait_for_timeout(300)
+        if pg.locator("#btnWelcomeNewNote").is_visible():
+            pg.click("#btnWelcomeNewNote")
+            pg.wait_for_timeout(250)
 
         # -------------------------------------------------------------
         # Part 1: Verify Panning to the Right and Freedom of Movement

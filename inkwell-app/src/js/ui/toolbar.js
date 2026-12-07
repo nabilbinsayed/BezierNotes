@@ -135,8 +135,8 @@ export function updateToolbarUI() {
 }
 
 const QUICK_COLOR_PRESETS = {
-  pen: ['#141724', '#2563eb', '#dc2626'],
-  highlighter: ['#fde047', '#86efac', '#f9a8d4'],
+  pen: ['#141724', '#ffffff', '#2563eb', '#dc2626'],
+  highlighter: ['#fde047', '#86efac', '#93c5fd', '#f9a8d4'],
 };
 
 export function syncQuickColorPresets() {
@@ -150,7 +150,10 @@ export function syncQuickColorPresets() {
     const btn = /** @type {HTMLElement} */ (node);
     const hex = palette[idx % palette.length];
     btn.setAttribute('data-color', hex);
-    btn.title = state.activeTool === 'highlighter' ? `Highlighter ${hex}` : `Ink ${hex}`;
+    const label = state.activeTool === 'highlighter' ? `Highlighter ${hex}` : `Ink ${hex}`;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.classList.toggle('is-white-swatch', hex.toLowerCase() === '#ffffff');
     const dot = /** @type {HTMLElement | null} */ (btn.querySelector('.quick-color-dot'));
     if (dot) dot.style.background = hex;
     btn.classList.toggle('active', hex.toLowerCase() === activeHex);

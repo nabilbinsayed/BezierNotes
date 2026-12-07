@@ -34,7 +34,6 @@ import { preloadNoteFonts } from './core/note-font.js';
 import { registerCoreCommands } from './app/commands-registry.js';
 import {
   REOPEN_LAST_KEY,
-  createNewWhiteboard,
   friendlyError,
   hideOpenProgress,
   loadRecentFiles,
@@ -436,9 +435,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       console.warn('[inkwell] Reopen last document failed:', e);
     }
 
-    // Auto-initialize a blank note on startup if no document is loaded
+    // Default home page: keep the Welcome screen visible so users can open a
+    // PDF, pick a recent document, or click "+ New note" explicitly.
     if (!state.currentDocPath && (!state.pageInfos || state.pageInfos.length === 0)) {
-      createNewWhiteboard({ skipDirtyCheck: true });
+      state.isWelcomeMode = true;
+      $('welcomeDropzone')?.classList.remove('hidden');
+      renderRecentFiles();
+      toolbar.syncDocumentChrome();
     }
   })();
 });

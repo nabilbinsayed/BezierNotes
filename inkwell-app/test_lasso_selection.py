@@ -55,6 +55,9 @@ def run_tests():
         page.goto(pathlib.Path(SRC_DIR, "index.html").as_uri())
         page.wait_for_selector("#wet")
         page.wait_for_function("() => window.state !== undefined && window.documentOps !== undefined")
+        if page.locator("#btnWelcomeNewNote").is_visible():
+            page.click("#btnWelcomeNewNote")
+            page.wait_for_timeout(150)
 
         # Inject test document with sample strokes
         page.evaluate("""() => {

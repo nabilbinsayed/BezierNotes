@@ -30,6 +30,9 @@ def test_resize_behavior():
         pg.goto('file:///mnt/Work/Own%20Programs/InkWell/inkwell-app/src/index.html')
         pg.wait_for_function('typeof window.getViewport === "function"')
         pg.wait_for_timeout(200)
+        if pg.locator("#btnWelcomeNewNote").is_visible():
+            pg.click("#btnWelcomeNewNote")
+            pg.wait_for_timeout(200)
 
         # Check small window canvas dimensions
         dim_small = pg.evaluate('''() => {

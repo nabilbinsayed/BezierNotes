@@ -89,6 +89,9 @@ def run_tests():
 
         page.goto(URL)
         page.wait_for_selector("#app-container", state="attached", timeout=5000)
+        if page.locator("#btnWelcomeNewNote").is_visible():
+            page.click("#btnWelcomeNewNote")
+            page.wait_for_selector("#btnHeaderSave", state="visible", timeout=5000)
 
         # -------------------------------------------------------------
         # Section 1: Touch Target Accessibility (F13)

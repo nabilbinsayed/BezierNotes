@@ -38,10 +38,18 @@ def run_tests():
             if not cond:
                 sys.exit(1)
 
+        # App now boots into the Welcome Home Screen; click New Note to enter document workspace
+        welcome_vis = page.evaluate("!document.getElementById('welcomeDropzone').classList.contains('hidden')")
+        check("App boots on Welcome Home Screen by default", welcome_vis)
+        page.click("#btnWelcomeNewNote")
+        page.wait_for_selector("#btnHeaderAddPage", state="visible")
+
         print("\n=== D1: Open Insert Page Modal ===")
         page.click("#btnHeaderAddPage")
         is_open = page.evaluate("!document.getElementById('insertPageModal').classList.contains('hidden')")
         check("Insert Page modal opens on header add page click", is_open)
+        landscape_default = page.evaluate("document.querySelector('input[name=\"pageOrientation\"][value=\"landscape\"]').checked")
+        check("Landscape orientation is toggled on by default", landscape_default)
 
         print("\n=== D2: Verify Customization Options Visibility ===")
         pos_vis = page.evaluate("!document.getElementById('insertPositionSelect').closest('.form-group').classList.contains('hidden')")

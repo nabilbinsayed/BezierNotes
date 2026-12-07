@@ -38,6 +38,21 @@ def run_tests():
             if not cond:
                 sys.exit(1)
 
+        # Start from Welcome Home Screen -> New Note
+        if page.locator("#btnWelcomeNewNote").is_visible():
+            page.click("#btnWelcomeNewNote")
+            page.wait_for_selector("#btnDockAddPreset", state="visible")
+
+        # Verify quick access bar includes both Black and White swatches
+        quick_colors = page.evaluate(
+            "Array.from(document.querySelectorAll('#quickColorPresets .quick-color-chip')).map(b => (b.getAttribute('data-color') || '').toLowerCase())"
+        )
+        check("Quick access panel includes both black and white colors", "#141724" in quick_colors and "#ffffff" in quick_colors)
+        page.click("#quickColorPresets .quick-color-chip[data-color='#ffffff']")
+        white_rgb = page.evaluate("window.state.color")
+        check("Clicking quick white chip sets ink color to white", white_rgb is not None and all(c > 0.98 for c in white_rgb))
+        page.click("#quickColorPresets .quick-color-chip[data-color='#141724']")
+
         print("\n=== P1: Open Palette Popover via Dock Button ===")
         page.click("#btnDockAddPreset")
         is_open = page.evaluate("!document.getElementById('propPopover').classList.contains('hidden')")

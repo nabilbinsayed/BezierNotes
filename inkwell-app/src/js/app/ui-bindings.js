@@ -855,7 +855,7 @@ export function bindAllUIEvents() {
 
       // 2. Resolve orientation
       const orientationEl = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="pageOrientation"]:checked'));
-      const orientation = orientationEl?.value || 'portrait';
+      const orientation = orientationEl?.value || 'landscape';
       if (orientation === 'landscape' && width < height) {
         const tmp = width; width = height; height = tmp;
       } else if (orientation === 'portrait' && width > height) {

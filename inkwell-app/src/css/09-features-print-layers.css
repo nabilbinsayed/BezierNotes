@@ -419,8 +419,12 @@ textarea.form-text {
 }
 
 .quick-color-dot {
-  width: 14px; height: 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px rgba(var(--scrim-rgb), 0.2);
+  width: 14px; height: 14px; border-radius: 999px; box-shadow: inset 0 0 0 1px rgba(var(--fg-rgb), 0.28);
   transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.quick-color-chip.is-white-swatch .quick-color-dot {
+  box-shadow: inset 0 0 0 1.25px rgba(15, 23, 42, 0.35);
 }
 
 .quick-color-chip:hover .quick-color-dot {

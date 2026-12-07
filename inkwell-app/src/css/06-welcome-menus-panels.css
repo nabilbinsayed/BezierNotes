@@ -4,8 +4,10 @@
   top: 0; left: 0; right: 0; bottom: 0;
   z-index: 50;
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
+  overflow-y: auto;
+  padding: 24px 0;
   background: var(--desk);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -14,7 +16,7 @@
 .welcome-dropzone.hidden { display: none !important; }
 
 .welcome-card {
-  text-align: left; background: transparent; border: none; padding: 0; max-width: 560px; width: calc(100% - 48px);
+  text-align: left; background: transparent; border: none; padding: 0; max-width: 560px; width: calc(100% - 48px); margin: auto;
 }
 .welcome-card.drag-over {
   outline: 2px dashed var(--accent-ink); outline-offset: 24px; border-radius: var(--r-lg);
