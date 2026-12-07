@@ -10,8 +10,8 @@ PLATFORM="$1"
 DEST_DIR="$2"
 
 case "$PLATFORM" in
-  linux-x64) LOCK_KEY="SHA256_linux_x64" ;;
-  win-x64)   LOCK_KEY="SHA256_win_x64" ;;
+  linux-x64) LOCK_KEY="SHA256_linux_x64"; EXTRACT_PATH="lib/libpdfium.so" ;;
+  win-x64)   LOCK_KEY="SHA256_win_x64";   EXTRACT_PATH="bin/pdfium.dll" ;;
   *)
     echo "Unsupported platform: $PLATFORM (expected linux-x64 or win-x64)" >&2
     exit 2
@@ -69,4 +69,6 @@ fi
 echo "SHA-256 verified (${ACTUAL_SHA})."
 
 mkdir -p "$DEST_DIR"
-tar -xzf "$TMP_ARCHIVE" -C "$DEST_DIR"
+# Extract only the runtime library so PDFium's root VERSION/LICENSE files
+# never overwrite the repository's own VERSION or LICENSE.
+tar -xzf "$TMP_ARCHIVE" -C "$DEST_DIR" "$EXTRACT_PATH"
