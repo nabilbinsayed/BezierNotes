@@ -14,11 +14,15 @@ use crate::text_shape;
 
 impl PdfFile {
     /// Whether emitted `/NM` names should use BezierNotes's unambiguous `bn_*`
-    /// namespace (enabled in `Universal` mode or whenever a custom author `/T`
-    /// is stamped, while keeping legacy golden output identical in default
-    /// `StrictNative` mode with no author/timestamp).
-    fn use_bn_nm(&self) -> bool {
-        self.annot_style == AnnotStyle::Universal || self.author.is_some()
+    /// namespace (enabled in `Universal` mode, whenever a custom author `/T`
+    /// is stamped, or when preserving a third-party author — so `strip_own_annotations`
+    /// never double-renders reconciled annotations regardless of `/T`).
+    fn use_bn_nm(&self, preserved: Option<&doc::AnnotMeta>) -> bool {
+        self.annot_style == AnnotStyle::Universal
+            || self.author.is_some()
+            || preserved
+                .and_then(|m| m.author.as_deref())
+                .is_some_and(|a| !a.trim().is_empty())
     }
 
     /// Build `/T <author>` plus optional `/CreationDate` and `/M` metadata
@@ -203,7 +207,7 @@ impl PdfFile {
         let head = strokes[0];
         let head_hex = head.id_hex();
         let meta = self.annot_meta_fields(preserved, "Inkwell");
-        let nm = if self.use_bn_nm() {
+        let nm = if self.use_bn_nm(preserved) {
             format!("bn_ink_{head_hex}")
         } else {
             head_hex.clone()
@@ -356,7 +360,7 @@ impl PdfFile {
             format!("img_{}", img.id)
         };
         let sid = escape_pdf_string(&raw_sid);
-        let nm = if self.use_bn_nm() {
+        let nm = if self.use_bn_nm(preserved) {
             escape_pdf_string(&format!("bn_{raw_sid}"))
         } else {
             sid.clone()
@@ -456,7 +460,7 @@ impl PdfFile {
             format!("txt_{}", text_obj.id)
         };
         let sid = escape_pdf_string(&raw_sid);
-        let nm = if self.use_bn_nm() {
+        let nm = if self.use_bn_nm(preserved) {
             escape_pdf_string(&format!("bn_{raw_sid}"))
         } else {
             sid.clone()
@@ -642,7 +646,7 @@ impl PdfFile {
                 )
             }
         };
-        let nm = if self.use_bn_nm() {
+        let nm = if self.use_bn_nm(preserved) {
             escape_pdf_string(&format!("bn_{raw_sid}"))
         } else {
             escape_pdf_string(&s.id)
@@ -745,7 +749,7 @@ impl PdfFile {
     ) -> Option<u32> {
         let (ap, rect) = self.emit_text_markup_ap(stroke, meta, page_box, rotate)?;
         let sid = escape_pdf_string(&format!("mk_{}", stroke.id_hex()));
-        let nm = if self.use_bn_nm() {
+        let nm = if self.use_bn_nm(preserved) {
             escape_pdf_string(&format!("bn_mk_{}", stroke.id_hex()))
         } else {
             escape_pdf_string(&format!("txtm_{}", stroke.id_hex()))
