@@ -94,6 +94,7 @@ struct PageLiveAnnots {
     foreign_strokes: Vec<(Stroke, Option<doc::TextMarkupMeta>)>,
     foreign_shapes: Vec<ShapeObject>,
     foreign_texts: Vec<doc::TextObject>,
+    foreign_meta: HashMap<String, doc::AnnotMeta>,
 }
 
 impl PdfFile {
@@ -149,6 +150,7 @@ impl PdfFile {
                         let present = live.live_own_sids.contains(&sid);
                         if !present && (is_mk || can_prune_individual_ink) {
                             sheet.stroke_markups.remove(&id_hex);
+                            sheet.annot_meta.remove(&id_hex);
                             return false;
                         }
                         if present {
@@ -189,6 +191,7 @@ impl PdfFile {
                         format!("shp_{}", sh.id)
                     };
                     if !live.live_own_sids.contains(&sid) {
+                        sheet.annot_meta.remove(&sid);
                         return false;
                     }
                     if let Some(live_rect) = live.live_own_rects.get(&sid) {
@@ -216,6 +219,7 @@ impl PdfFile {
                         format!("txt_{}", txt.id)
                     };
                     if !live.live_own_sids.contains(&sid) {
+                        sheet.annot_meta.remove(&sid);
                         return false;
                     }
                     if let Some(new_text) = live.live_own_contents.get(&sid) {
@@ -260,6 +264,9 @@ impl PdfFile {
                 let id_hex = stroke.id_hex();
                 let already = sheet.layers.iter().any(|l| l.strokes.iter().any(|s| s.id == stroke.id));
                 if !already {
+                    if let Some(meta) = live.foreign_meta.get(&id_hex) {
+                        sheet.annot_meta.insert(id_hex.clone(), meta.clone());
+                    }
                     if let Some(mk) = markup {
                         sheet.stroke_markups.insert(id_hex, mk);
                     }
@@ -271,11 +278,19 @@ impl PdfFile {
             }
             for sh in live.foreign_shapes {
                 if !sheet.shapes.iter().any(|e| e.id == sh.id) {
+                    let key = if sh.id.starts_with("shp_") { sh.id.clone() } else { format!("shp_{}", sh.id) };
+                    if let Some(meta) = live.foreign_meta.get(&key) {
+                        sheet.annot_meta.insert(key, meta.clone());
+                    }
                     sheet.shapes.push(sh);
                 }
             }
             for txt in live.foreign_texts {
                 if !sheet.text_objects.iter().any(|e| e.id == txt.id) {
+                    let key = if txt.id.starts_with("txt_") { txt.id.clone() } else { format!("txt_{}", txt.id) };
+                    if let Some(meta) = live.foreign_meta.get(&key) {
+                        sheet.annot_meta.insert(key, meta.clone());
+                    }
                     sheet.text_objects.push(txt);
                 }
             }
@@ -326,12 +341,30 @@ impl PdfFile {
                 let own_sid = po::dict_get(&self.view, d, "/Inkw_Sid")
                     .and_then(|sr| parse_pdf_string(&self.view[sr.0..sr.1]))
                     .or_else(|| {
-                        if !is_own_author {
-                            return None;
-                        }
                         let nm = po::dict_get(&self.view, d, "/NM")
                             .and_then(|nr| parse_pdf_string(&self.view[nr.0..nr.1]))?;
                         if nm.is_empty() {
+                            return None;
+                        }
+                        // Unambiguous BezierNotes `/NM` namespace survives even
+                        // when `/T` is a custom author name and a 3rd-party PDF
+                        // editor stripped custom `/Inkw_Sid`.
+                        if let Some(rest) = nm.strip_prefix("bn_ink_") {
+                            return Some(rest.to_string());
+                        }
+                        if let Some(rest) = nm.strip_prefix("bn_shp_") {
+                            return Some(format!("shp_{rest}"));
+                        }
+                        if let Some(rest) = nm.strip_prefix("bn_img_") {
+                            return Some(format!("img_{rest}"));
+                        }
+                        if let Some(rest) = nm.strip_prefix("bn_txt_") {
+                            return Some(format!("txt_{rest}"));
+                        }
+                        if let Some(rest) = nm.strip_prefix("bn_mk_") {
+                            return Some(format!("mk_{rest}"));
+                        }
+                        if !is_own_author {
                             return None;
                         }
                         let normalized = if let Some(rest) = nm.strip_prefix("txtm_") {
@@ -357,7 +390,12 @@ impl PdfFile {
                     });
 
                 if let Some(sid) = own_sid {
-                    if sub == b"/Ink" {
+                    let is_ink_stamp = sub == b"/Stamp"
+                        && !sid.starts_with("img_")
+                        && !sid.starts_with("shp_")
+                        && !sid.starts_with("txt_")
+                        && !sid.starts_with("mk_");
+                    if sub == b"/Ink" || is_ink_stamp {
                         page_live.live_own_ink_count += 1;
                         if let Some(nr) = po::dict_get(&self.view, d, "/Inkw_N") {
                             if po::as_int(&self.view, nr).is_some_and(|v| v > 1) {
@@ -401,6 +439,25 @@ impl PdfFile {
         out
     }
 
+    /// Extract third-party annotation provenance (`/T` author and `/M` or
+    /// `/CreationDate` timestamp) if either is present on `d`.
+    fn extract_annot_meta(&self, d: (usize, usize)) -> Option<doc::AnnotMeta> {
+        let author = po::dict_get(&self.view, d, "/T")
+            .and_then(|r| self.resolve_pdf_string(r))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let modified = po::dict_get(&self.view, d, "/M")
+            .or_else(|| po::dict_get(&self.view, d, "/CreationDate"))
+            .and_then(|r| self.resolve_pdf_string(r))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if author.is_some() || modified.is_some() {
+            Some(doc::AnnotMeta { author, modified })
+        } else {
+            None
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn parse_foreign_ink(
         &self,
@@ -412,6 +469,7 @@ impl PdfFile {
         prot: i32,
         out: &mut PageLiveAnnots,
     ) {
+        let meta = self.extract_annot_meta(d);
         let rgb = self.parse_annot_color(d, "/C").unwrap_or([0.08, 0.09, 0.14]);
         let base_width = self.parse_annot_width(d).unwrap_or(2.4);
         let is_highlighter = self.is_annot_translucent(d);
@@ -433,6 +491,9 @@ impl PdfFile {
             for (k, [px, py]) in raw_pts.into_iter().enumerate() {
                 let (cx, cy) = pdf_to_canvas_pt(px, py, pbox, prot);
                 stroke.samples.push(Sample { x: cx, y: cy, p: 0.5, t: (k as f64) * 8.0 });
+            }
+            if let Some(ref m) = meta {
+                out.foreign_meta.insert(stroke.id_hex(), m.clone());
             }
             out.foreign_strokes.push((stroke, None));
         }
@@ -467,8 +528,12 @@ impl PdfFile {
         let fs = da_fs.unwrap_or(14.0).clamp(8.0, 72.0);
         let raw_w = (crect[2] - crect[0]).max(40.0);
         let raw_h = (crect[3] - crect[1]).max(20.0);
+        let text_id = format!("foreign_ft_{page_idx}_{obj_num}");
+        if let Some(m) = self.extract_annot_meta(d) {
+            out.foreign_meta.insert(format!("txt_{text_id}"), m);
+        }
         out.foreign_texts.push(doc::TextObject {
-            id: format!("foreign_ft_{page_idx}_{obj_num}"),
+            id: text_id,
             sheet: page_idx,
             x: crect[0],
             y: crect[1],
@@ -543,6 +608,9 @@ impl PdfFile {
         let mut stroke = Stroke::new(id, if is_hl { ToolKind::Highlighter } else { ToolKind::Pen }, rgb, brush);
         stroke.samples.push(Sample::new(rect[0], cy, 0.7, 0.0));
         stroke.samples.push(Sample::new(rect[2], cy, 0.7, 16.0));
+        if let Some(m) = self.extract_annot_meta(d) {
+            out.foreign_meta.insert(stroke.id_hex(), m);
+        }
         out.foreign_strokes.push((stroke, Some(doc::TextMarkupMeta { kind: mk_kind, rect })));
     }
 
@@ -698,6 +766,10 @@ impl PdfFile {
             _ => None,
         };
         if let Some(sh) = shape {
+            if let Some(m) = self.extract_annot_meta(d) {
+                let key = if sh.id.starts_with("shp_") { sh.id.clone() } else { format!("shp_{}", sh.id) };
+                out.foreign_meta.insert(key, m);
+            }
             out.foreign_shapes.push(sh);
         }
     }

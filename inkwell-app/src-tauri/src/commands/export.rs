@@ -135,6 +135,7 @@ fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn export_blocking(
     state: &AppState,
     sess: &DocSession,
@@ -143,6 +144,8 @@ fn export_blocking(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: bool,
+    annot_style: Option<&str>,
+    author_name: Option<&str>,
 ) -> Result<String, String> {
     refuse_if_ink_locked(sess)?;
 
@@ -201,6 +204,7 @@ fn export_blocking(
     // An export is a new file, so a repaired base needs no backup.
     let (_repaired, mut pdf_file) = open_writable_base(state, &base_bytes)?;
     pdf_file.set_replace_imported_ink(true);
+    configure_pdf_writer(&mut pdf_file, annot_style, author_name);
 
     if flatten {
         pdf_file
@@ -240,6 +244,8 @@ pub(crate) async fn export_pdf_custom(
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
+    annot_style: Option<String>,
+    author_name: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     let path = validate_export_path(&out_path_str)?;
@@ -249,7 +255,17 @@ pub(crate) async fn export_pdf_custom(
         use tauri::Manager;
         let state = app.state::<AppState>();
         let sess = state.session(doc_id.as_deref());
-        export_blocking(&state, &sess, path, payload, layers, selected_pages, do_flatten)
+        export_blocking(
+            &state,
+            &sess,
+            path,
+            payload,
+            layers,
+            selected_pages,
+            do_flatten,
+            annot_style.as_deref(),
+            author_name.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("Export task failed: {e}"))?
@@ -267,6 +283,8 @@ pub async fn export_pdf_custom_dialog(
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
+    annot_style: Option<String>,
+    author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -303,7 +321,22 @@ pub async fn export_pdf_custom_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        export_pdf_custom(path_str, images, strokes, texts, bookmarks, shapes, layers, selected_pages, flatten, doc_id, app).await
+        export_pdf_custom(
+            path_str,
+            images,
+            strokes,
+            texts,
+            bookmarks,
+            shapes,
+            layers,
+            selected_pages,
+            flatten,
+            doc_id,
+            annot_style,
+            author_name,
+            app,
+        )
+        .await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -672,11 +705,14 @@ mod export_pipeline_tests {
             None,
             None,
             false,
+            None,
+            None,
         )
         .expect("export_blocking");
 
         let exported = std::fs::read(&out_path).unwrap();
-        assert_eq!(count_bytes(&exported, b"/Subtype /Ink"), 1);
+        assert_eq!(count_bytes(&exported, b"/Subtype /Stamp"), 1);
+        assert_eq!(count_bytes(&exported, b"/NM (bn_ink_"), 1);
 
         let live = sess.doc.lock().unwrap();
         let live_doc = live.as_ref().unwrap();

@@ -82,6 +82,17 @@ pub struct TextMarkupMeta {
     pub rect: [f64; 4],
 }
 
+/// Per-annotation PDF provenance metadata (`/T` author and `/M` modified timestamp)
+/// preserved when importing third-party annotations so original authors & dates
+/// survive BezierNotes round-trips intact.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnnotMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sheet {
     pub kind: SheetKind,
@@ -103,6 +114,10 @@ pub struct Sheet {
     /// `/QuadPoints` while preserving full stroke undo/eraser compatibility.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stroke_markups: BTreeMap<String, TextMarkupMeta>,
+    /// Preserved third-party annotation provenance (`/T` author, `/M` modified)
+    /// keyed by object sid (`<32-hex>`, `shp_<id>`, `txt_<id>`, `img_<id>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub annot_meta: BTreeMap<String, AnnotMeta>,
     /// Stable identity across devices (Plan 091). `0` = not assigned yet: base
     /// PDF pages get one derived from the base file at open
     /// (`Document::assign_base_page_ids`), new pages one at the next save.
@@ -124,6 +139,7 @@ impl Sheet {
             template: None,
             shapes: Vec::new(),
             stroke_markups: BTreeMap::new(),
+            annot_meta: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
         }
@@ -139,6 +155,7 @@ impl Sheet {
             template: Some("dot".into()),
             shapes: Vec::new(),
             stroke_markups: BTreeMap::new(),
+            annot_meta: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
         }

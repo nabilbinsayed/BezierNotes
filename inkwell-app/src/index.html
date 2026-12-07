@@ -1085,7 +1085,7 @@
         <label class="setting-toggle-row export-flatten-row" for="exportFlattenCheckbox">
           <div class="toggle-text">
             <span class="setting-title">Flatten annotations (read-only)</span>
-            <span class="setting-desc">Drops BezierNotes's editable sidecar so the copy keeps standard vector annotations but cannot be re-edited</span>
+            <span class="setting-desc">Bakes vector strokes, shapes, text, and templates into page content for universal viewing (Android, mobile &amp; print)</span>
           </div>
           <div class="custom-toggle">
             <input type="checkbox" id="exportFlattenCheckbox">
@@ -1745,6 +1745,37 @@
                   <option value="dark">Dark Slate Mode</option>
                   <option value="cornell">Cornell Notes Layout</option>
                 </select>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="setting-header-row">
+                <div class="toggle-text">
+                  <span class="setting-title">PDF Annotation Compatibility</span>
+                  <span class="setting-desc">Universal mode keeps text highlights &amp; notes native while encoding ink &amp; shapes as selectable vector stamps so Ctrl+S PDFs render in Google Drive Android and stay deletable in Drawboard/Acrobat.</span>
+                </div>
+              </div>
+              <div class="setting-select-wrap" style="margin-top: 10px;">
+                <select id="selectPdfAnnotStyle" class="custom-select settings-select" aria-label="PDF Annotation Compatibility">
+                  <option value="universal" selected>Universal — Google Drive &amp; Mobile (Recommended)</option>
+                  <option value="strict">Strict Native — /Ink &amp; Shapes (Acrobat / Drawboard brush editing)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="setting-header-row">
+                <div class="toggle-text">
+                  <span class="setting-title">Annotation Author Name</span>
+                  <span class="setting-desc">Stamped into PDF metadata (/T) on new annotations alongside timestamps so collaborators see who wrote what. Leave blank to use your system username.</span>
+                </div>
+              </div>
+              <div class="setting-select-wrap" style="margin-top: 10px;">
+                <input id="inputAnnotAuthor" type="text" class="custom-select settings-select"
+                       style="min-height: 44px; width: 100%; padding: 0 12px;"
+                       placeholder="System username (default)"
+                       aria-label="Annotation Author Name"
+                       autocomplete="name" maxlength="80" />
               </div>
             </div>
           </div>

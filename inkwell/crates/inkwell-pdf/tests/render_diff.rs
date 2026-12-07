@@ -93,15 +93,24 @@ fn save(pdfium: &Pdfium, base: &[u8], d: &Document) -> Vec<u8> {
     f.finish()
 }
 
-fn render_pdfium(pdfium: &Pdfium, bytes: &[u8]) -> Gray {
+fn save_flattened(pdfium: &Pdfium, base: &[u8], d: &Document) -> Vec<u8> {
+    let mut f = match PdfFile::open(base.to_vec()) {
+        Ok(f) => f,
+        Err(_) => PdfFile::open(normalise(pdfium, base).expect("normalise")).expect("open normalised"),
+    };
+    f.write_document_flattened(d, pdf::DEFAULT_GROUP).expect("write flattened");
+    f.finish()
+}
+
+fn render_pdfium_with_annots(pdfium: &Pdfium, bytes: &[u8], annots: bool) -> Gray {
     let doc = pdfium.load_pdf_from_byte_slice(bytes, None).expect("pdfium load");
     let page = doc.pages().get(0).expect("page 0");
     let w = (page.width().value as f64 * DPI / 72.0).round() as i32;
     let cfg = PdfRenderConfig::new()
         .set_target_width(w)
         .set_clear_color(PdfColor::WHITE)
-        .render_annotations(true)
-        .render_form_data(true);
+        .render_annotations(annots)
+        .render_form_data(annots);
     let bmp = page.render_with_config(&cfg).expect("render");
     let (bw, bh) = (bmp.width() as usize, bmp.height() as usize);
     let raw = bmp.as_raw_bytes();
@@ -115,6 +124,10 @@ fn render_pdfium(pdfium: &Pdfium, bytes: &[u8]) -> Gray {
         }
     }
     Gray { w: bw, h: bh, px }
+}
+
+fn render_pdfium(pdfium: &Pdfium, bytes: &[u8]) -> Gray {
+    render_pdfium_with_annots(pdfium, bytes, true)
 }
 
 fn render_gs_with(bytes: &[u8], use_crop_box: bool) -> Gray {
@@ -403,5 +416,93 @@ fn rotated_and_cropped_page_renders_upright_and_aligned_in_pdfium_and_ghostscrip
         let score = iou(&pm, &gm, w, h);
         eprintln!("rot={rot}+cropped: pdfium={pn} gs={gn} agreement={score:.3}");
         assert!(score >= MIN_IOU, "rot {rot}: renderers disagree ({score:.3} < {MIN_IOU})");
+    }
+}
+
+/// Flattened export must render all strokes, highlighters, shapes, and text
+/// even when annotations are completely disabled (`render_annotations(false)`),
+/// guaranteeing visibility in Android Google Drive / `PdfRenderer` and other
+/// annotation-skipping viewers, and matching Ghostscript + normal save.
+#[test]
+fn flattened_export_renders_without_annotations_in_pdfium_and_ghostscript() {
+    let _pdfium_turn = PDFIUM.lock().unwrap_or_else(|e| e.into_inner());
+    let has_gs = Command::new("gs").arg("--version").output().is_ok_and(|o| o.status.success());
+    let pdfium = init_pdfium().ok();
+    let (true, Some(pdfium)) = (has_gs, pdfium) else {
+        assert!(!strict(), "flattened render diff needs gs and PDFium (BEZIER_CONFORMANCE_STRICT=1)");
+        return;
+    };
+
+    for rel in ["conformance/classic.pdf", "conformance/xref_stream.pdf", "corpus/arxiv_adam.pdf"] {
+        let base = fixture(rel);
+        let n = pdfium.load_pdf_from_byte_slice(&base, None).unwrap().pages().len() as usize;
+        let doc = ink_doc(n);
+        let normal = save(&pdfium, &base, &doc);
+        let flat = save_flattened(&pdfium, &base, &doc);
+
+        let (pb, pa_no_annot) = (
+            render_pdfium_with_annots(&pdfium, &base, false),
+            render_pdfium_with_annots(&pdfium, &flat, false),
+        );
+        let pa_normal = render_pdfium_with_annots(&pdfium, &normal, true);
+        let (gb, ga_flat) = (render_gs(&base), render_gs(&flat));
+        let w = pb.w.min(gb.w).min(pa_no_annot.w).min(ga_flat.w).min(pa_normal.w);
+        let h = pb.h.min(gb.h).min(pa_no_annot.h).min(ga_flat.h).min(pa_normal.h);
+
+        let pm_flat = ink_mask(&pb, &pa_no_annot, w, h);
+        let pm_norm = ink_mask(&render_pdfium(&pdfium, &base), &pa_normal, w, h);
+        let gm_flat = ink_mask(&gb, &ga_flat, w, h);
+        let pn = pm_flat.iter().filter(|x| **x).count();
+        let gn = gm_flat.iter().filter(|x| **x).count();
+        assert!(pn > 1500, "{rel}: flattened PDFium(no-annot) shows almost no ink ({pn} px)");
+        assert!(gn > 1500, "{rel}: flattened Ghostscript shows almost no ink ({gn} px)");
+        let score_gs = iou(&pm_flat, &gm_flat, w, h);
+        let score_norm = iou(&pm_flat, &pm_norm, w, h);
+        eprintln!("{rel} [flat]: pdfium(no-annot)={pn} gs={gn} vs_gs={score_gs:.3} vs_normal={score_norm:.3}");
+        assert!(score_gs >= MIN_IOU, "{rel}: flattened PDFium(no-annot) vs GS disagree ({score_gs:.3})");
+        assert!(score_norm >= MIN_IOU, "{rel}: flattened vs normal save disagree ({score_norm:.3})");
+    }
+}
+
+/// Universal mode (`/Highlight` + `/FreeText` + vector `/Stamp`) must render
+/// identically to `StrictNative` in both PDFium and Ghostscript while keeping
+/// zero `/Subtype /Ink` / shape annotations so Google Drive Android renders them.
+#[test]
+fn universal_stamp_mode_renders_identically_in_pdfium_and_ghostscript() {
+    let _pdfium_turn = PDFIUM.lock().unwrap_or_else(|e| e.into_inner());
+    let has_gs = Command::new("gs").arg("--version").output().is_ok_and(|o| o.status.success());
+    let pdfium = init_pdfium().ok();
+    let (true, Some(pdfium)) = (has_gs, pdfium) else {
+        assert!(!strict(), "universal render diff needs gs and PDFium (BEZIER_CONFORMANCE_STRICT=1)");
+        return;
+    };
+
+    for rel in ["conformance/classic.pdf", "conformance/xref_stream.pdf"] {
+        let base = fixture(rel);
+        let n = pdfium.load_pdf_from_byte_slice(&base, None).unwrap().pages().len() as usize;
+        let doc = ink_doc(n);
+        let strict_out = save(&pdfium, &base, &doc);
+
+        let mut f = PdfFile::open(base.clone()).expect("open");
+        f.set_annot_style(pdf::AnnotStyle::Universal);
+        f.set_author(Some("Nabil".into()));
+        f.set_timestamp(Some(1_735_689_600));
+        f.write_document(&doc, pdf::DEFAULT_GROUP).expect("write universal");
+        let univ_out = f.finish();
+
+        let (pb, pa_univ) = (render_pdfium(&pdfium, &base), render_pdfium(&pdfium, &univ_out));
+        let pa_strict = render_pdfium(&pdfium, &strict_out);
+        let (gb, ga_univ) = (render_gs(&base), render_gs(&univ_out));
+        let w = pb.w.min(gb.w).min(pa_univ.w).min(ga_univ.w).min(pa_strict.w);
+        let h = pb.h.min(gb.h).min(pa_univ.h).min(ga_univ.h).min(pa_strict.h);
+
+        let pm_univ = ink_mask(&pb, &pa_univ, w, h);
+        let pm_strict = ink_mask(&pb, &pa_strict, w, h);
+        let gm_univ = ink_mask(&gb, &ga_univ, w, h);
+        let score_gs = iou(&pm_univ, &gm_univ, w, h);
+        let score_strict = iou(&pm_univ, &pm_strict, w, h);
+        eprintln!("{rel} [universal]: vs_gs={score_gs:.3} vs_strict={score_strict:.3}");
+        assert!(score_gs >= MIN_IOU, "{rel}: universal PDFium vs GS disagree ({score_gs:.3})");
+        assert!(score_strict >= 0.99, "{rel}: universal vs strict save disagree ({score_strict:.3})");
     }
 }

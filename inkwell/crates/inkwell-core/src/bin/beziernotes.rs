@@ -11,7 +11,7 @@ const USAGE: &str = "\
 usage:
   beziernotes info <file.pdf>
   beziernotes validate <file.pdf>
-  beziernotes export <file.pdf> -o <out.pdf> [--flatten]
+  beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]
   beziernotes merge <a.pdf> <b.pdf> -o <out.pdf>";
 
 fn read_bytes(p: &PathBuf) -> Result<Vec<u8>, String> {
@@ -123,20 +123,27 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut flatten = false;
+    let mut strict_native = false;
+    let mut author: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" | "--output" => {
-                let val = it.next().ok_or("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten]")?;
+                let val = it.next().ok_or("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]")?;
                 out = Some(PathBuf::from(val));
             }
             "--flatten" => flatten = true,
+            "--strict-native" => strict_native = true,
+            "--author" => {
+                let val = it.next().ok_or("--author requires a value")?;
+                author = Some(val.clone());
+            }
             _ if input.is_none() => input = Some(PathBuf::from(a)),
             other => return Err(format!("unexpected argument: {other}")),
         }
     }
     let (Some(in_path), Some(out_path)) = (input, out) else {
-        return Err("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten]".into());
+        return Err("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]".into());
     };
     let bytes = read_bytes(&in_path)?;
     let opened = PdfFile::open(bytes.clone()).map_err(|e| format!("{}: {e}", in_path.display()))?;
@@ -149,6 +156,23 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
 
     let base = pdf::writable_base(&bytes);
     let mut writer = PdfFile::open(base.to_vec()).map_err(|e| format!("base PDF error: {e}"))?;
+    writer.set_annot_style(if strict_native {
+        pdf::AnnotStyle::StrictNative
+    } else {
+        pdf::AnnotStyle::Universal
+    });
+    if author.is_none() {
+        author = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+    }
+    writer.set_author(author);
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .ok();
+    writer.set_timestamp(now_s);
     if flatten {
         writer
             .write_document_flattened(&doc, DEFAULT_GROUP)

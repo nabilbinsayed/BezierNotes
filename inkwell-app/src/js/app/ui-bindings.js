@@ -662,6 +662,28 @@ export function bindAllUIEvents() {
     });
   }
 
+  // PDF Annotation Compatibility (#selectPdfAnnotStyle) & Author Name (#inputAnnotAuthor)
+  const pdfAnnotStyleSelect = $select('selectPdfAnnotStyle');
+  if (pdfAnnotStyleSelect) {
+    pdfAnnotStyleSelect.value = state.pdfAnnotStyle === 'strict' ? 'strict' : 'universal';
+    pdfAnnotStyleSelect.addEventListener('change', () => {
+      const val = pdfAnnotStyleSelect.value === 'strict' ? 'strict' : 'universal';
+      state.pdfAnnotStyle = val;
+      try { localStorage.setItem('inkwell.pdfAnnotStyle', val); } catch (_) {}
+    });
+  }
+  const annotAuthorInput = $input('inputAnnotAuthor');
+  if (annotAuthorInput) {
+    annotAuthorInput.value = state.annotAuthor || '';
+    const commitAuthor = () => {
+      const cleaned = annotAuthorInput.value.trim();
+      state.annotAuthor = cleaned;
+      try { localStorage.setItem('inkwell.annotAuthor', cleaned); } catch (_) {}
+    };
+    annotAuthorInput.addEventListener('input', commitAuthor);
+    annotAuthorInput.addEventListener('change', commitAuthor);
+  }
+
   // Smart PDF export controls (range filter + flatten)
   const exportRangeMode = $select('exportRangeMode');
   if (exportRangeMode) {

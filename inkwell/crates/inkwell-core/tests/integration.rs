@@ -291,10 +291,32 @@ fn flattened_export_is_read_only_but_still_standard_vector_pdf() {
     assert_eq!(count(&out, b"/EmbeddedFiles"), 0);
     assert!(matches!(pdf::read_sidecar(&out).unwrap(), SidecarStatus::Absent));
 
-    // But the annotation layer is still real, standards-compliant vector content.
-    assert!(count(&out, b"/Subtype /Ink") >= 1, "flattened PDF must keep vector ink");
-    assert!(count(&out, b"/AP <<") >= 1, "flattened ink needs an appearance stream");
-    assert!(count(&out, b"/T (Inkwell)") >= 1, "annotations must stay labelled");
+    // All vector ink is flattened directly into Page /Contents as standard
+    // Form XObjects rather than left in editable /Ink annotations.
+    assert_eq!(count(&out, b"/Subtype /Ink"), 0, "flattened PDF must not leave editable /Ink annotations");
+    assert_eq!(count(&out, b"/Inkw_Sid"), 0, "flattened PDF must not carry /Inkw_Sid markers");
+    assert!(count(&out, b"/Subtype /Form /FormType 1 /BBox [0 0 ") >= 1, "flattened ink must emit zero-origin Form XObjects");
+    assert!(count(&out, b"/InkwX") >= 1, "flattened page /Resources must bind flattened Form XObjects");
+}
+
+#[test]
+fn flattened_export_on_already_saved_pdf_strips_previous_sidecar_and_annots() {
+    let mut f1 = PdfFile::open(fixture()).unwrap();
+    let doc = sample_doc(4);
+    f1.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let saved = f1.finish();
+    assert!(matches!(pdf::read_sidecar(&saved).unwrap(), SidecarStatus::Ok(_)));
+
+    let mut f2 = PdfFile::open(saved.clone()).unwrap();
+    f2.write_document_flattened(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let flat = f2.finish();
+
+    assert_eq!(&flat[..saved.len()], &saved[..], "must stay append-only");
+    assert!(
+        matches!(pdf::read_sidecar(&flat).unwrap(), SidecarStatus::Absent),
+        "flattening an already-saved PDF must hide the old sidecar from the catalog"
+    );
+    assert!(count(&flat, b"/InkwX") >= 1, "flattened vectors must be bound in page /Resources");
 }
 
 #[test]
@@ -2252,4 +2274,230 @@ fn nan_corner_radius_and_layer_lock_and_rotation_preserve_invariants() {
     assert!((sh.shapes[0].points[0][0] - 100.0).abs() < 1e-6);
     assert!((sh.shapes[0].points[0][1] - 200.0).abs() < 1e-6);
     assert_eq!(sh.stroke_markups["aa"].rect, [10.0, 20.0, 50.0, 40.0]);
+}
+
+#[test]
+fn format_pdf_date_handles_epoch_leap_year_and_utc() {
+    assert_eq!(pdf::format_pdf_date(0), "D:19700101000000Z");
+    assert_eq!(pdf::format_pdf_date(1_709_208_000), "D:20240229120000Z");
+    assert_eq!(pdf::format_pdf_date(1_735_689_600), "D:20250101000000Z");
+}
+
+#[test]
+fn universal_annot_style_emits_stamps_keeps_highlights_and_freetext_native_and_stamps_metadata() {
+    let mut doc = Document::for_pdf(1);
+    let pen = synth(0x1001, 100.0, 8, ToolKind::Pen);
+    let hl_mk = synth(0x1002, 160.0, 4, ToolKind::Highlighter);
+    let ul_mk = synth(0x1003, 210.0, 4, ToolKind::Pen);
+    let hl_hex = hl_mk.id_hex();
+    let ul_hex = ul_mk.id_hex();
+    doc.push_stroke(0, pen);
+    doc.push_stroke(0, hl_mk);
+    doc.push_stroke(0, ul_mk);
+    doc.sheets[0].stroke_markups.insert(
+        hl_hex,
+        inkwell_core::doc::TextMarkupMeta {
+            kind: inkwell_core::doc::TextMarkupKind::Highlight,
+            rect: [60.0, 150.0, 260.0, 170.0],
+        },
+    );
+    doc.sheets[0].stroke_markups.insert(
+        ul_hex,
+        inkwell_core::doc::TextMarkupMeta {
+            kind: inkwell_core::doc::TextMarkupKind::Underline,
+            rect: [60.0, 200.0, 260.0, 215.0],
+        },
+    );
+    doc.upsert_shape(0, inkwell_core::shape::fixtures().into_iter().next().unwrap());
+    doc.upsert_text(
+        0,
+        inkwell_core::doc::TextObject {
+            id: "note_u1".into(),
+            sheet: 0,
+            x: 80.0,
+            y: 300.0,
+            text: "Universal note".into(),
+            font_size: 14.0,
+            color: "#112233".into(),
+            bold: false,
+            italic: false,
+            width: 140.0,
+            height: 24.0,
+        },
+    );
+
+    let mut f = PdfFile::open(fixture()).unwrap();
+    f.set_annot_style(pdf::AnnotStyle::Universal);
+    f.set_author(Some("Nabil".into()));
+    f.set_timestamp(Some(1_735_689_600));
+    f.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let out = f.finish();
+
+    // Google Drive Android skips /Ink, /Square, /Underline -> emitted as /Stamp
+    assert_eq!(count(&out, b"/Subtype /Ink"), 0);
+    assert_eq!(count(&out, b"/Subtype /Square"), 0);
+    assert_eq!(count(&out, b"/Subtype /Underline"), 0);
+    // /Highlight and /FreeText stay native (supported by Drive & Drawboard)
+    assert_eq!(count(&out, b"/Subtype /Highlight"), 1);
+    assert_eq!(count(&out, b"/Subtype /FreeText"), 1);
+    // Pen stroke + underline + shape = 3 vector /Stamp annotations
+    assert_eq!(count(&out, b"/Subtype /Stamp"), 3);
+    // Author + timestamps + unambiguous bn_* /NM namespace
+    assert!(count(&out, b"/T (Nabil)") >= 5);
+    assert!(count(&out, b"/CreationDate (D:20250101000000Z)") >= 5);
+    assert!(count(&out, b"/M (D:20250101000000Z)") >= 5);
+    assert!(count(&out, b"/NM (bn_ink_") == 1);
+    assert!(count(&out, b"/NM (bn_shp_") == 1);
+    assert!(count(&out, b"/NM (bn_txt_") == 1);
+    assert!(count(&out, b"/NM (bn_mk_") == 2);
+
+    // Sidecar still round-trips losslessly
+    let SidecarStatus::Ok(back) = pdf::read_sidecar(&out).unwrap() else {
+        panic!("expected ok sidecar");
+    };
+    assert_eq!(back.stroke_count(), 3);
+    assert_eq!(back.sheets[0].shapes.len(), 1);
+    assert_eq!(back.sheets[0].text_objects.len(), 1);
+}
+
+#[test]
+fn universal_stamp_deletions_and_moves_reconcile_even_without_inkw_sid() {
+    let mut doc = Document::for_pdf(1);
+    let s1 = synth(0xAA11, 120.0, 6, ToolKind::Pen);
+    let s2 = synth(0xBB22, 240.0, 6, ToolKind::Pen);
+    let s2_hex = s2.id_hex();
+    doc.push_stroke(0, s1);
+    doc.push_stroke(0, s2);
+    let shape = inkwell_core::shape::fixtures().into_iter().next().unwrap();
+    let orig_sh_x0 = shape.points[0][0];
+    doc.upsert_shape(0, shape);
+
+    let mut f = PdfFile::open(fixture()).unwrap();
+    f.set_annot_style(pdf::AnnotStyle::Universal);
+    f.set_author(Some("Nabil".into()));
+    f.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let saved = f.finish();
+
+    // Simulate a 3rd-party editor (Drawboard/Acrobat) that:
+    //  1) deleted s2's /Stamp annotation (neutralize its /NM and /Inkw_Sid),
+    //  2) stripped /Inkw_Sid from the remaining /Stamp dicts (leaving standard /NM),
+    //  3) translated the shape's /Rect +30 pt in X.
+    // Keep exact byte lengths so the PDF xref offsets stay intact without rewriting xref.
+    fn replace_same_len(haystack: &mut [u8], needle: &[u8], repl: &[u8]) {
+        assert!(repl.len() <= needle.len(), "replacement must fit within needle length");
+        let mut padded = repl.to_vec();
+        padded.resize(needle.len(), b' ');
+        let mut pos = 0;
+        while let Some(rel) = haystack[pos..].windows(needle.len()).position(|w| w == needle) {
+            let at = pos + rel;
+            haystack[at..at + needle.len()].copy_from_slice(&padded);
+            pos = at + needle.len();
+        }
+    }
+
+    let mut edited = saved.clone();
+    let s2_nm = format!("/NM (bn_ink_{s2_hex})");
+    assert!(edited.windows(s2_nm.len()).any(|w| w == s2_nm.as_bytes()));
+    replace_same_len(&mut edited, s2_nm.as_bytes(), b"/NM (deleted_other)");
+    // Strip /Inkw_Sid (same byte length `/X_NoSid (`) so reconciliation MUST use /NM (bn_*)!
+    replace_same_len(&mut edited, b"/Inkw_Sid (", b"/X_No_Sid (");
+
+    // Shift the shape's /Rect x0 and x1 by +30.0 pt while keeping exact byte offsets
+    let find_bytes = |hay: &[u8], needle: &[u8]| -> Option<usize> {
+        hay.windows(needle.len()).position(|w| w == needle)
+    };
+    let sh_nm_pos = find_bytes(&edited, b"/NM (bn_shp_").expect("shape nm");
+    let obj_start = edited[..sh_nm_pos]
+        .windows(b"<< /Type /Annot".len())
+        .rposition(|w| w == b"<< /Type /Annot")
+        .expect("shape annot start");
+    let rect_pos = find_bytes(&edited[obj_start..sh_nm_pos], b"/Rect [").expect("shape rect") + obj_start;
+    let rect_end = edited[rect_pos..].iter().position(|&b| b == b']').expect("rect end") + rect_pos;
+    let orig_rect_len = rect_end - rect_pos + 1;
+    let rect_ascii = std::str::from_utf8(&edited[rect_pos + 7..rect_end]).expect("ascii rect");
+    let nums: Vec<f64> = rect_ascii
+        .split_whitespace()
+        .map(|v| v.parse::<f64>().unwrap())
+        .collect();
+    let shifted_raw = format!(
+        "/Rect [{:.1} {:.1} {:.1} {:.1}]",
+        nums[0] + 30.0,
+        nums[1],
+        nums[2] + 30.0,
+        nums[3]
+    );
+    assert!(shifted_raw.len() <= orig_rect_len, "shifted rect {shifted_raw} longer than {orig_rect_len}");
+    let mut padded_rect = shifted_raw.into_bytes();
+    padded_rect.resize(orig_rect_len, b' ');
+    edited[rect_pos..=rect_end].copy_from_slice(&padded_rect);
+
+    let sidecar = match pdf::read_sidecar(&edited).unwrap() {
+        SidecarStatus::Ok(d) | SidecarStatus::Stale(d) => Some(d),
+        _ => None,
+    };
+    let pf = PdfFile::open(edited).unwrap();
+    let (reconciled, report) = pf.reconcile_with_live_annots(sidecar);
+    assert_eq!(report.pruned_strokes, 1, "deleted /Stamp stroke must be pruned");
+    assert_eq!(reconciled.stroke_count(), 1, "surviving /Stamp stroke must remain");
+    assert_eq!(reconciled.sheets[0].shapes.len(), 1, "shape /Stamp must survive via bn_shp_ /NM");
+    assert!(
+        (reconciled.sheets[0].shapes[0].points[0][0] - (orig_sh_x0 + 30.0)).abs() < 1.0,
+        "moved shape /Stamp must shift +30 pt (got {} vs {})",
+        reconciled.sheets[0].shapes[0].points[0][0],
+        orig_sh_x0 + 30.0
+    );
+}
+
+#[test]
+fn foreign_author_and_timestamp_metadata_survives_roundtrip() {
+    // Build a minimal PDF containing a third-party /Highlight authored by "Senior Ali"
+    let mut base = b"%PDF-1.4\n".to_vec();
+    let objs = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Annots [4 0 R] >>\nendobj\n",
+        "4 0 obj\n<< /Type /Annot /Subtype /Highlight /Rect [70 700 270 720] /QuadPoints [70 720 270 720 70 700 270 700] /C [1 0.95 0.2] /T (Senior Ali) /M (D:20250914103000+06'00') >>\nendobj\n",
+    ];
+    let mut offs = Vec::new();
+    for o in objs {
+        offs.push(base.len());
+        base.extend_from_slice(o.as_bytes());
+    }
+    let xref_pos = base.len();
+    base.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for off in offs {
+        base.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    base.extend_from_slice(
+        format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n").as_bytes(),
+    );
+
+    let pf = PdfFile::open(base.clone()).unwrap();
+    let (mut doc, report) = pf.reconcile_with_live_annots(None);
+    assert!(report.imported_foreign_any);
+    assert_eq!(doc.stroke_count(), 1);
+    let senior_hex = doc.sheets[0].layers[0].strokes[0].id_hex();
+    let meta = doc.sheets[0].annot_meta.get(&senior_hex).expect("senior metadata preserved");
+    assert_eq!(meta.author.as_deref(), Some("Senior Ali"));
+    assert_eq!(meta.modified.as_deref(), Some("D:20250914103000+06'00'"));
+
+    // Add a new stroke authored by Nabil and save in Universal mode
+    doc.push_stroke(0, synth(0xCC33, 300.0, 5, ToolKind::Pen));
+    let mut writer = PdfFile::open(base.clone()).unwrap();
+    writer.set_replace_imported_ink(true);
+    writer.set_annot_style(pdf::AnnotStyle::Universal);
+    writer.set_author(Some("Nabil".into()));
+    writer.set_timestamp(Some(1_735_689_600));
+    writer.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let out = writer.finish();
+
+    let tail = &out[base.len()..];
+    // Senior's highlight keeps Senior Ali's author & date
+    assert_eq!(count(tail, b"/Subtype /Highlight"), 1);
+    assert_eq!(count(tail, b"/T (Senior Ali)"), 1);
+    assert_eq!(count(tail, b"/M (D:20250914103000+06'00')"), 1);
+    // Nabil's new stroke gets Nabil + new timestamp
+    assert_eq!(count(tail, b"/Subtype /Stamp"), 1);
+    assert_eq!(count(tail, b"/T (Nabil)"), 1);
+    assert_eq!(count(tail, b"/CreationDate (D:20250101000000Z)"), 1);
 }

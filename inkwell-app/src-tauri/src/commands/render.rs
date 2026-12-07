@@ -466,13 +466,15 @@ fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_i
     if ink_locked {
         return;
     }
-    /// Authors (`/T`) the writer gives its own annotations: ink, images and text
-    /// notes are "Inkwell", shapes are "BezierNotes" (inkwell-core `pdf.rs`).
+    /// Legacy authors (`/T`) the writer used before real author names were
+    /// stamped. New saves also carry a `bn_*` `/NM` namespace so BezierNotes
+    /// always strips its own Layer 2 annotations even with custom `/T` authors.
     const OWN_ANNOTATION_AUTHORS: [&str; 2] = ["Inkwell", "BezierNotes"];
     let annot_count = page_obj.annotations().len();
     for i in (0..annot_count).rev() {
         let should_strip = if let Ok(annot) = page_obj.annotations().get(i) {
             let own_author = annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c));
+            let own_nm = annot.name().as_deref().is_some_and(inkwell_core::pdf::is_own_nm);
             let imported_editable = replace_imported_ink
                 && matches!(
                     annot.annotation_type(),
@@ -487,7 +489,7 @@ fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_i
                         | PdfPageAnnotationType::Polygon
                         | PdfPageAnnotationType::Polyline
                 );
-            own_author || imported_editable
+            own_author || own_nm || imported_editable
         } else {
             false
         };
@@ -1102,5 +1104,46 @@ mod tile_pipeline_tests {
         let res = render_tile_rgba_opts(&state, &sess, 0, [0.0, 0.0, 595.0, 842.0], 512, 5, false)
             .expect("stale epoch returns Ok(None)");
         assert!(res.is_none());
+    }
+
+    #[test]
+    fn strip_own_annotations_strips_universal_stamps_with_custom_author_via_nm() {
+        let _guard = pdfium_test_guard();
+        let pdfium = match inkwell_pdf::init_pdfium() {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let base = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/lecture.pdf"
+        ))
+        .expect("fixture");
+        let mut doc = Document::for_pdf(1);
+        let mut s = inkwell_core::Stroke::new(
+            0xCAFE_BABE,
+            inkwell_core::ToolKind::Pen,
+            [0.9, 0.1, 0.1],
+            inkwell_core::Brush::default(),
+        );
+        s.samples.push(inkwell_core::Sample::new(60.0, 60.0, 0.8, 0.0));
+        s.samples.push(inkwell_core::Sample::new(220.0, 140.0, 0.8, 12.0));
+        doc.push_stroke(0, s);
+
+        let mut pf = PdfFile::open(base).unwrap();
+        pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
+        pf.set_author(Some("Nabil".into()));
+        pf.set_timestamp(Some(1_735_689_600));
+        pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
+        let saved = pf.finish();
+
+        let loaded = pdfium.load_pdf_from_byte_slice(&saved, None).expect("load");
+        let mut page = loaded.pages().get(0).expect("page 0");
+        assert!(!page.annotations().is_empty(), "universal stamp must exist before strip");
+        strip_own_annotations(&mut page, false, false);
+        assert_eq!(
+            page.annotations().len(),
+            0,
+            "strip_own_annotations must strip bn_ink_ universal stamps even with custom /T author"
+        );
     }
 }

@@ -200,8 +200,9 @@ impl PdfFile {
 
     /// Plan 097: tile each canvas sheet's content into `CANVAS_TILE`-sized
     /// pages appended to the root page node, each marked
-    /// `/Inkw_CanvasTile [(page id) row col]`.
-    pub(super) fn materialise_canvases(&mut self, canvases: &[&doc::Sheet], group: usize) -> Result<()> {
+    /// `/Inkw_CanvasTile [(page id) row col]` (or flattened directly into
+    /// vector `/Contents` without editable markers when `flatten` is true).
+    pub(super) fn materialise_canvases(&mut self, canvases: &[&doc::Sheet], group: usize, flatten: bool) -> Result<()> {
         let cat = self.obj_dict(self.root_num)?;
         let pages_num = po::dict_get(&self.view, cat, "/Pages")
             .and_then(|r| po::as_ref_num(&self.view, r))
@@ -241,41 +242,106 @@ impl PdfFile {
             for ((row, col), bucket) in buckets {
                 let (ox, oy) = (col as f64 * tw, row as f64 * th);
                 let pbox = [-ox, -1.0e6, 1.0e6, th + oy];
-                let mut annots = Vec::new();
-                for img in bucket.images {
-                    if let Some(a) = self.emit_image_annot(img, pbox, 0) {
-                        annots.push(a);
+                if flatten {
+                    let mut forms: Vec<(u32, [f64; 4])> = Vec::new();
+                    for img in bucket.images {
+                        if let Some(f) = self.emit_image_ap(img, pbox, 0) {
+                            forms.push(f);
+                        }
                     }
-                }
-                for chunk in bucket.strokes.chunks(group) {
-                    if let Some(a) = self.emit_group(chunk, pbox, 0) {
-                        annots.push(a);
+                    let mut ordered_strokes: Vec<&Stroke> = Vec::with_capacity(bucket.strokes.len());
+                    for &s in &bucket.strokes {
+                        if s.kind == crate::ink::ToolKind::Highlighter {
+                            ordered_strokes.push(s);
+                        }
                     }
-                }
-                for s in bucket.shapes {
-                    if let Some(a) = self.emit_shape_annot(s, pbox, 0) {
-                        annots.push(a);
+                    for &s in &bucket.strokes {
+                        if s.kind != crate::ink::ToolKind::Highlighter {
+                            ordered_strokes.push(s);
+                        }
                     }
-                }
-                for t in bucket.texts {
-                    if let Some(a) = self.emit_text_annot(t, pbox, 0) {
-                        annots.push(a);
+                    for chunk in ordered_strokes.chunks(group) {
+                        if let Some(f) = self.emit_group_ap(chunk, pbox, 0) {
+                            forms.push(f);
+                        }
                     }
+                    for s in bucket.shapes {
+                        if let Some(f) = self.emit_shape_ap(s, pbox, 0) {
+                            forms.push(f);
+                        }
+                    }
+                    for t in bucket.texts {
+                        if let Some(f) = self.emit_text_ap(t, pbox, 0) {
+                            forms.push(f);
+                        }
+                    }
+                    if forms.is_empty() {
+                        continue;
+                    }
+                    use std::io::Write as _;
+                    let mut overlay = Vec::with_capacity(forms.len() * 64);
+                    let mut xobjs = String::new();
+                    for &(xobj_id, rect) in &forms {
+                        let _ = writeln!(
+                            overlay,
+                            "q\n1 0 0 1 {} {} cm\n/InkwX{xobj_id} Do\nQ",
+                            fmt_coord(rect[0]),
+                            fmt_coord(rect[1]),
+                        );
+                        use std::fmt::Write as _;
+                        let _ = write!(xobjs, "/InkwX{xobj_id} {xobj_id} 0 R ");
+                    }
+                    let content_id = self.add_stream("", &overlay, true);
+                    let page = self.add(
+                        format!(
+                            "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << /XObject << {xobjs}>> >> /Contents {content_id} 0 R >>",
+                            fmt_coord(tw),
+                            fmt_coord(th),
+                        )
+                        .into_bytes(),
+                    );
+                    tiles.push(page);
+                } else {
+                    let mut annots = Vec::new();
+                    for img in bucket.images {
+                        let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
+                        if let Some(a) = self.emit_image_annot(img, pbox, 0, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                        }
+                    }
+                    for chunk in bucket.strokes.chunks(group) {
+                        let preserved = chunk.first().and_then(|s| sheet.annot_meta.get(&s.id_hex()));
+                        if let Some(a) = self.emit_group(chunk, pbox, 0, preserved) {
+                            annots.push(a);
+                        }
+                    }
+                    for s in bucket.shapes {
+                        let key = if s.id.starts_with("shp_") { s.id.clone() } else { format!("shp_{}", s.id) };
+                        if let Some(a) = self.emit_shape_annot(s, pbox, 0, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                        }
+                    }
+                    for t in bucket.texts {
+                        let key = if t.id.starts_with("txt_") { t.id.clone() } else { format!("txt_{}", t.id) };
+                        if let Some(a) = self.emit_text_annot(t, pbox, 0, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                        }
+                    }
+                    if annots.is_empty() {
+                        continue;
+                    }
+                    let refs = annots.iter().map(|a| format!("{a} 0 R")).collect::<Vec<_>>().join(" ");
+                    let page = self.add(
+                        format!(
+                            "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> /Annots [{refs}] /Inkw_CanvasTile [<{:032x}> {row} {col}] >>",
+                            fmt_coord(tw),
+                            fmt_coord(th),
+                            sheet.page_id
+                        )
+                        .into_bytes(),
+                    );
+                    tiles.push(page);
                 }
-                if annots.is_empty() {
-                    continue;
-                }
-                let refs = annots.iter().map(|a| format!("{a} 0 R")).collect::<Vec<_>>().join(" ");
-                let page = self.add(
-                    format!(
-                        "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> /Annots [{refs}] /Inkw_CanvasTile [<{:032x}> {row} {col}] >>",
-                        fmt_coord(tw),
-                        fmt_coord(th),
-                        sheet.page_id
-                    )
-                    .into_bytes(),
-                );
-                tiles.push(page);
             }
         }
         if removed == 0 && tiles.is_empty() {

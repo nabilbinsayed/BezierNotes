@@ -795,6 +795,49 @@ pub(super) fn extract_pdf_meta_checked(
     ))
 }
 
+/// Resolve the PDF Layer 2 annotation compatibility mode for app saves/exports.
+/// Defaults to `AnnotStyle::Universal` so `Ctrl+S` PDFs render cleanly in
+/// Google Drive Android while remaining selectable & deletable in Drawboard/Acrobat.
+pub(super) fn resolve_annot_style(raw: Option<&str>) -> inkwell_core::pdf::AnnotStyle {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("strict") | Some("strict_native") | Some("native") => {
+            inkwell_core::pdf::AnnotStyle::StrictNative
+        }
+        _ => inkwell_core::pdf::AnnotStyle::Universal,
+    }
+}
+
+/// Resolve the `/T` author string for BezierNotes annotations (explicit setting,
+/// falling back to OS username).
+pub(super) fn resolve_author_name(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+}
+
+/// Apply BezierNotes's default Layer 2 style, author, and UTC timestamp to a
+/// `PdfFile` writer before `write_document` / `write_document_flattened`.
+pub(super) fn configure_pdf_writer(
+    pdf_file: &mut PdfFile,
+    annot_style: Option<&str>,
+    author_name: Option<&str>,
+) {
+    pdf_file.set_annot_style(resolve_annot_style(annot_style));
+    pdf_file.set_author(resolve_author_name(author_name));
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .ok();
+    pdf_file.set_timestamp(now_s);
+}
+
 #[cfg(test)]
 /// PDFium is a process-global singleton, so tests that initialise it are
 /// serialised here and stay correct under `cargo test`'s default parallelism.

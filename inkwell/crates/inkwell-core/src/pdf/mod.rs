@@ -38,6 +38,56 @@ pub const DEFAULT_GROUP: usize = 1;
 /// Page size infinite-canvas sheets are tiled into on save (A4 portrait).
 pub const CANVAS_TILE: (f64, f64) = (595.0, 842.0);
 
+/// How Layer 2 visual annotations are encoded on `write_document`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnnotStyle {
+    /// Strict ISO 32000-1 subtypes: `/Ink`, `/Square`, `/Circle`, `/Line`,
+    /// `/Polygon`, `/PolyLine`, `/Highlight`, `/Underline`, `/StrikeOut`,
+    /// `/FreeText`, `/Stamp`. Full Drawboard/Acrobat brush & shape editing,
+    /// though Android Google Drive skips `/Ink` and shape subtypes.
+    #[default]
+    StrictNative,
+    /// Universal compatibility: keeps native `/Highlight` and `/FreeText`
+    /// (supported by Android `PdfRenderer` / Google Drive) and emits freehand
+    /// ink, shapes, and non-highlight markups as clean ISO 32000-1 vector
+    /// `/Subtype /Stamp` annotations with zero-origin `/FormType 1 /BBox [0 0 w h]`
+    /// `/AP /N` streams. Every object stays individually selectable, movable,
+    /// and deletable in Drawboard/Acrobat/Xodo AND renders in Google Drive Android.
+    Universal,
+}
+
+/// Format a Unix timestamp (seconds since 1970-01-01T00:00:00Z) as an
+/// ISO 32000-1 §7.9.4 PDF date string `D:YYYYMMDDHHmmSSZ`.
+pub fn format_pdf_date(unix_s: u64) -> String {
+    let days = (unix_s / 86_400) as i64;
+    let rem = unix_s % 86_400;
+    let hh = rem / 3_600;
+    let mm = (rem % 3_600) / 60;
+    let ss = rem % 60;
+    // Howard Hinnant's civil_from_days algorithm (exact proleptic Gregorian).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("D:{year:04}{m:02}{d:02}{hh:02}{mm:02}{ss:02}Z")
+}
+
+/// Whether a standard PDF annotation `/NM` (unique name) carries BezierNotes's
+/// unambiguous namespace prefix.
+pub fn is_own_nm(nm: &str) -> bool {
+    nm.starts_with("bn_ink_")
+        || nm.starts_with("bn_shp_")
+        || nm.starts_with("bn_img_")
+        || nm.starts_with("bn_txt_")
+        || nm.starts_with("bn_mk_")
+}
+
 /// Convert a point `(xc, yc)` in canvas space (origin top-left of the displayed
 /// cropped page, y down) into PDF user space for `(page_box, rotate)`.
 pub fn canvas_to_pdf_pt(xc: f64, yc: f64, page_box: [f64; 4], rotate: i32) -> (f64, f64) {
@@ -164,6 +214,9 @@ pub struct PdfFile {
     pub(crate) pages: Vec<u32>,
     new_objs: BTreeMap<u32, Vec<u8>>,
     replace_imported_ink: bool,
+    pub(crate) annot_style: AnnotStyle,
+    pub(crate) author: Option<String>,
+    pub(crate) timestamp_unix_s: Option<u64>,
     deflate: Compress,
 }
 
@@ -194,6 +247,9 @@ impl PdfFile {
             pages: Vec::new(),
             new_objs: BTreeMap::new(),
             replace_imported_ink: false,
+            annot_style: AnnotStyle::StrictNative,
+            author: None,
+            timestamp_unix_s: None,
             deflate: Compress::new(Compression::new(4), true),
         };
         f.pages = f.collect_pages()?;
@@ -204,6 +260,29 @@ impl PdfFile {
     /// third-party annotations do not duplicate on re-save.
     pub fn set_replace_imported_ink(&mut self, replace: bool) {
         self.replace_imported_ink = replace;
+    }
+
+    /// Select how Layer 2 annotations are emitted (`AnnotStyle::Universal` for
+    /// Google Drive Android & mobile compatibility while remaining selectable
+    /// and deletable, or `AnnotStyle::StrictNative` for `/Ink`/`/Square`/etc.).
+    pub fn set_annot_style(&mut self, style: AnnotStyle) {
+        self.annot_style = style;
+    }
+
+    /// Set the PDF `/T` (author) metadata stamped on BezierNotes annotations
+    /// (empty/whitespace falls back to default). Imported third-party
+    /// annotations preserve their original author via `Sheet::annot_meta`.
+    pub fn set_author(&mut self, author: Option<String>) {
+        self.author = author.and_then(|s| {
+            let t = s.trim();
+            (!t.is_empty()).then(|| t.to_string())
+        });
+    }
+
+    /// Set the UTC Unix timestamp emitted as `/CreationDate` and `/M` on
+    /// BezierNotes annotations (`None` omits timestamps for deterministic output).
+    pub fn set_timestamp(&mut self, unix_s: Option<u64>) {
+        self.timestamp_unix_s = unix_s;
     }
 
     pub fn page_count(&self) -> usize {
@@ -479,10 +558,12 @@ impl PdfFile {
         self.write_document_inner(document, group, None, false)
     }
 
-    /// Write a **flattened** (read-only) export: every annotation is still a
-    /// standards-compliant vector object, but the editable InkWell sidecar and
-    /// `/Inkw_*` catalog markers are omitted, so re-opening the file cannot
-    /// resurrect (or accidentally erase) the source ink geometry.
+    /// Write a **flattened** (read-only) export: every stroke, highlighter,
+    /// shape, image, template, and text note is flattened directly into each
+    /// page's vector `/Contents` stream as a standard Form XObject, and the
+    /// editable InkWell annotations, sidecar, and `/Inkw_*` markers are omitted.
+    /// The result renders identically even in viewers that ignore `/Ink` or
+    /// other annotations (such as Android Google Drive / `PdfRenderer`).
     pub fn write_document_flattened(&mut self, document: &Document, group: usize) -> Result<()> {
         self.write_document_inner(document, group, None, true)
     }
@@ -528,28 +609,8 @@ impl PdfFile {
                 .filter(|l| l.visible)
                 .flat_map(|l| l.strokes.iter())
                 .collect();
-            let mut annots = Vec::new();
 
-            // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack)
-            for img in &sheet.images {
-                if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
-                    if let Some(a) = self.emit_image_annot(img, pbox, prot) {
-                        annots.push(a);
-                    }
-                }
-            }
-
-            // 2. User embedded images (below strokes so ink markup over figures remains visible)
-            for img in &sheet.images {
-                if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
-                    if let Some(a) = self.emit_image_annot(img, pbox, prot) {
-                        annots.push(a);
-                    }
-                }
-            }
-
-            // 3. Vector ink strokes and semantic text-markup annotations
-            //    (/Highlight markups -> freehand strokes ordered HL-before-Pen -> /Underline & /StrikeOut)
+            // 3. Order strokes: /Highlight markups -> freehand highlighters -> opaque ink -> /Underline & /StrikeOut
             let has_markups = !sheet.stroke_markups.is_empty();
             let mut ordered_freehand: Vec<&Stroke> = Vec::with_capacity(strokes.len());
             if !has_markups {
@@ -575,62 +636,155 @@ impl PdfFile {
                     }
                 }
             }
-            if has_markups {
-                for s in &strokes {
-                    if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
-                        if meta.kind == doc::TextMarkupKind::Highlight {
-                            if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
-                                annots.push(a);
+
+            if flatten {
+                let mut forms: Vec<(u32, [f64; 4])> = Vec::new();
+                // 1. Page template backgrounds (bottom of visual stack)
+                for img in &sheet.images {
+                    if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
+                        if let Some(f) = self.emit_image_ap(img, pbox, prot) {
+                            forms.push(f);
+                        }
+                    }
+                }
+                // 2. User embedded images
+                for img in &sheet.images {
+                    if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
+                        if let Some(f) = self.emit_image_ap(img, pbox, prot) {
+                            forms.push(f);
+                        }
+                    }
+                }
+                // 3. Text markups + vector ink ribbons
+                if has_markups {
+                    for s in &strokes {
+                        if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                            if meta.kind == doc::TextMarkupKind::Highlight {
+                                if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
+                                    forms.push(f);
+                                }
                             }
                         }
                     }
                 }
-            }
-            for chunk in ordered_freehand.chunks(group) {
-                if let Some(a) = self.emit_group(chunk, pbox, prot) {
-                    annots.push(a);
+                for chunk in ordered_freehand.chunks(group) {
+                    if let Some(f) = self.emit_group_ap(chunk, pbox, prot) {
+                        forms.push(f);
+                    }
                 }
-            }
-            if has_markups {
-                for s in &strokes {
-                    if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
-                        if meta.kind != doc::TextMarkupKind::Highlight {
-                            if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot) {
-                                annots.push(a);
+                if has_markups {
+                    for s in &strokes {
+                        if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                            if meta.kind != doc::TextMarkupKind::Highlight {
+                                if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
+                                    forms.push(f);
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            // 4. Parametric shapes (Plan 095): native /Square, /Circle,
-            //    /Line, /Polygon, /PolyLine with /AP
-            for shape in &sheet.shapes {
-                if let Some(a) = self.emit_shape_annot(shape, pbox, prot) {
-                    annots.push(a);
+                // 4. Parametric shapes
+                for shape in &sheet.shapes {
+                    if let Some(f) = self.emit_shape_ap(shape, pbox, prot) {
+                        forms.push(f);
+                    }
                 }
-            }
+                // 5. Text objects (top layer)
+                for txt in &sheet.text_objects {
+                    if !txt.text.trim().is_empty() {
+                        if let Some(f) = self.emit_text_ap(txt, pbox, prot) {
+                            forms.push(f);
+                        }
+                    }
+                }
+                self.flatten_forms_into_page(page_num, &forms)?;
+            } else {
+                let mut annots = Vec::new();
 
-            // 5. Text objects / annotations (top layer)
-            for txt in &sheet.text_objects {
-                if !txt.text.trim().is_empty() {
-                    if let Some(a) = self.emit_text_annot(txt, pbox, prot) {
+                // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack)
+                for img in &sheet.images {
+                    if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
+                        let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
+                        if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                        }
+                    }
+                }
+
+                // 2. User embedded images (below strokes so ink markup over figures remains visible)
+                for img in &sheet.images {
+                    if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
+                        let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
+                        if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                        }
+                    }
+                }
+
+                // 3. Vector ink strokes and semantic text-markup annotations
+                if has_markups {
+                    for s in &strokes {
+                        let sid = s.id_hex();
+                        if let Some(meta) = sheet.stroke_markups.get(&sid) {
+                            if meta.kind == doc::TextMarkupKind::Highlight {
+                                if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                    annots.push(a);
+                                }
+                            }
+                        }
+                    }
+                }
+                for chunk in ordered_freehand.chunks(group) {
+                    let preserved = chunk.first().and_then(|s| sheet.annot_meta.get(&s.id_hex()));
+                    if let Some(a) = self.emit_group(chunk, pbox, prot, preserved) {
                         annots.push(a);
                     }
                 }
+                if has_markups {
+                    for s in &strokes {
+                        let sid = s.id_hex();
+                        if let Some(meta) = sheet.stroke_markups.get(&sid) {
+                            if meta.kind != doc::TextMarkupKind::Highlight {
+                                if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                    annots.push(a);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Parametric shapes (Plan 095)
+                for shape in &sheet.shapes {
+                    let key = if shape.id.starts_with("shp_") { shape.id.clone() } else { format!("shp_{}", shape.id) };
+                    if let Some(a) = self.emit_shape_annot(shape, pbox, prot, sheet.annot_meta.get(&key)) {
+                        annots.push(a);
+                    }
+                }
+
+                // 5. Text objects / annotations (top layer)
+                for txt in &sheet.text_objects {
+                    if !txt.text.trim().is_empty() {
+                        let key = if txt.id.starts_with("txt_") { txt.id.clone() } else { format!("txt_{}", txt.id) };
+                        if let Some(a) = self.emit_text_annot(txt, pbox, prot, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                        }
+                    }
+                }
+                self.rewrite_page(page_num, &annots)?;
             }
-            self.rewrite_page(page_num, &annots)?;
         }
 
         // Infinite canvas sheets (Plan 097): tiled into ordinary pages so
         // every reader sees their ink.
-        self.materialise_canvases(&canvases, group)?;
+        self.materialise_canvases(&canvases, group, flatten)?;
 
         // Form field values the user set (Plan 096), with fresh appearances.
         self.write_form_values(&document.form_values);
 
         if flatten {
-            // Read-only export: no embedded sidecar, no editable markers.
+            // Read-only export: strip any pre-existing InkWell sidecar / catalog
+            // markers so re-flattening an already-saved BezierNotes PDF stays clean.
+            self.strip_inkwell_catalog()?;
             return Ok(());
         }
 
@@ -657,10 +811,10 @@ impl PdfFile {
         Ok(())
     }
 
-    /// Replace the page's `/Annots`, dropping our own from the previous
-    /// generation (and replaced imported editable annotations when set) while
-    /// preserving unrelated third-party objects (links, widgets, popups).
-    fn rewrite_page(&mut self, page_num: u32, annots: &[u32]) -> Result<()> {
+    /// Collect existing `/Annots` references on `page_num` that do NOT belong to
+    /// BezierNotes (and are not replaced imported editable annotations), so
+    /// third-party links, form widgets, and popups survive untouched.
+    fn kept_page_annots(&self, page_num: u32) -> Result<Vec<u32>> {
         let (pbuf, dict) = self.latest_obj_dict(page_num)?;
         let mut kept: Vec<u32> = Vec::new();
         if let Some(r) = po::dict_get(pbuf, dict, "/Annots") {
@@ -677,6 +831,9 @@ impl PdfFile {
                         .ok()
                         .map(|d| {
                             po::dict_get(&self.view, d, "/Inkw_Sid").is_some()
+                                || po::dict_get(&self.view, d, "/NM")
+                                    .and_then(|nr| reconcile::parse_pdf_string(&self.view[nr.0..nr.1]))
+                                    .is_some_and(|nm| is_own_nm(&nm))
                                 || po::dict_get(&self.view, d, "/T")
                                     .and_then(|tr| reconcile::parse_pdf_string(&self.view[tr.0..tr.1]))
                                     .is_some_and(|t| t == "Inkwell" || t == "BezierNotes")
@@ -694,6 +851,254 @@ impl PdfFile {
                 }
             }
         }
+        Ok(kept)
+    }
+
+    /// Extract existing `/Contents` stream object numbers from `page_num`
+    /// (handles absent `/Contents`, single stream ref, indirect array ref, or
+    /// direct array of refs).
+    fn page_content_refs(&self, page_num: u32) -> Result<Vec<u32>> {
+        let (pbuf, dict) = self.latest_obj_dict(page_num)?;
+        let Some(r) = po::dict_get(pbuf, dict, "/Contents") else {
+            return Ok(Vec::new());
+        };
+        if let Some(ind_num) = po::as_ref_num(pbuf, r) {
+            if let Some(body) = self.new_objs.get(&ind_num) {
+                let i = po::skip_ws(body, 0);
+                if body.get(i) == Some(&b'[') {
+                    return Ok(refs_in_array(body, (i, body.len())));
+                }
+                return Ok(vec![ind_num]);
+            }
+            if let Some((start, end)) = self.index.find(&self.view, ind_num) {
+                let i = po::skip_ws(&self.view, start);
+                if self.view.get(i) == Some(&b'[') {
+                    return Ok(refs_in_array(&self.view, (i, end)));
+                }
+            }
+            Ok(vec![ind_num])
+        } else {
+            Ok(refs_in_array(pbuf, r))
+        }
+    }
+
+    /// Merge `forms` (`/InkwX{id} {id} 0 R`) into the page's `/Resources`
+    /// `/XObject` dictionary, preserving every existing resource entry (even if
+    /// `/Resources` was inherited from `/Parent` or stored as an indirect dict).
+    fn build_merged_resources(&self, page_num: u32, forms: &[(u32, [f64; 4])]) -> Vec<u8> {
+        let existing_res = self.resolve_inherited_raw(page_num, "/Resources", true);
+        let mut other_entries: Vec<u8> = Vec::new();
+        let mut xobj_entries: Vec<u8> = Vec::new();
+
+        if let Some(raw) = existing_res.as_deref() {
+            let resolved: Option<(&[u8], (usize, usize))> = if let Some(ind) = po::as_ref_num(raw, (0, raw.len())) {
+                self.latest_obj_dict(ind).ok()
+            } else {
+                po::dict_inner(raw, 0).ok().map(|inner| (raw, inner))
+            };
+            if let Some((rbuf, rinner)) = resolved {
+                other_entries = po::dict_without(rbuf, rinner, &["/XObject"]);
+                if let Some(xr) = po::dict_get(rbuf, rinner, "/XObject") {
+                    let xresolved: Option<(&[u8], (usize, usize))> = if let Some(xind) = po::as_ref_num(rbuf, xr) {
+                        self.latest_obj_dict(xind).ok()
+                    } else {
+                        po::dict_inner(rbuf, xr.0).ok().map(|inner| (rbuf, inner))
+                    };
+                    if let Some((xbuf, xinner)) = xresolved {
+                        xobj_entries = po::dict_without(xbuf, xinner, &[]);
+                    }
+                }
+            }
+        }
+
+        for &(xobj_id, _) in forms {
+            let _ = writeln!(xobj_entries, "/InkwX{xobj_id} {xobj_id} 0 R");
+        }
+
+        let mut res = b"<< ".to_vec();
+        res.extend_from_slice(&other_entries);
+        res.extend_from_slice(b"/XObject <<\n");
+        res.extend_from_slice(&xobj_entries);
+        res.extend_from_slice(b">> >>");
+        res
+    }
+
+    /// Flatten zero-origin vector Form XObjects directly into `page_num`'s
+    /// `/Contents` stream and `/Resources`, while stripping BezierNotes's own
+    /// annotations from `/Annots` (preserving third-party links & form widgets).
+    fn flatten_forms_into_page(&mut self, page_num: u32, forms: &[(u32, [f64; 4])]) -> Result<()> {
+        let kept = self.kept_page_annots(page_num)?;
+        if forms.is_empty() {
+            let (pbuf, dict) = self.latest_obj_dict(page_num)?;
+            let mut body = b"<< ".to_vec();
+            body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots"]));
+            if !kept.is_empty() {
+                body.extend_from_slice(b"/Annots [");
+                for n in &kept {
+                    let _ = write!(body, "{n} 0 R ");
+                }
+                body.extend_from_slice(b"] ");
+            }
+            body.extend_from_slice(b">>");
+            self.replace(page_num, body);
+            return Ok(());
+        }
+
+        let existing_contents = self.page_content_refs(page_num)?;
+        let merged_resources = self.build_merged_resources(page_num, forms);
+
+        let mut overlay = Vec::with_capacity(forms.len() * 64 + 16);
+        if !existing_contents.is_empty() {
+            overlay.extend_from_slice(b"Q\n");
+        }
+        for &(xobj_id, rect) in forms {
+            let _ = writeln!(
+                overlay,
+                "q\n1 0 0 1 {} {} cm\n/InkwX{xobj_id} Do\nQ",
+                fmt_coord(rect[0]),
+                fmt_coord(rect[1]),
+            );
+        }
+        let overlay_stream = self.add_stream("", &overlay, true);
+
+        let mut new_contents: Vec<u32> = Vec::with_capacity(existing_contents.len() + 2);
+        if !existing_contents.is_empty() {
+            let prefix_stream = self.add_stream("", b"q\n", false);
+            new_contents.push(prefix_stream);
+            new_contents.extend(existing_contents);
+        }
+        new_contents.push(overlay_stream);
+
+        let (pbuf, dict) = self.latest_obj_dict(page_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots", "/Contents", "/Resources"]));
+        body.extend_from_slice(b"/Resources ");
+        body.extend_from_slice(&merged_resources);
+        body.push(b'\n');
+        if new_contents.len() == 1 {
+            let _ = writeln!(body, "/Contents {} 0 R", new_contents[0]);
+        } else {
+            body.extend_from_slice(b"/Contents [");
+            for n in &new_contents {
+                let _ = write!(body, "{n} 0 R ");
+            }
+            body.extend_from_slice(b"]\n");
+        }
+        if !kept.is_empty() {
+            body.extend_from_slice(b"/Annots [");
+            for n in &kept {
+                let _ = write!(body, "{n} 0 R ");
+            }
+            body.extend_from_slice(b"]\n");
+        }
+        body.extend_from_slice(b">>");
+        self.replace(page_num, body);
+        Ok(())
+    }
+
+    /// Remove any pre-existing InkWell catalog metadata and `(inkwell.doc)`
+    /// sidecar references during a flattened export while keeping unrelated
+    /// catalog entries and third-party attachments intact.
+    fn strip_inkwell_catalog(&mut self) -> Result<()> {
+        let dict = self.obj_dict(self.root_num)?;
+        let has_inkw = [
+            "/Inkw_Doc",
+            "/Inkw_Ver",
+            "/Inkw_Hash",
+            "/Inkw_Base",
+            "/Inkw_BaseHash",
+        ]
+        .iter()
+        .any(|k| po::dict_get(&self.view, dict, k).is_some());
+        if !has_inkw {
+            return Ok(());
+        }
+
+        let names_section: Vec<u8> = if let Some(names_range) = po::dict_get(&self.view, dict, "/Names") {
+            let names_inner = if let Some(ind) = po::as_ref_num(&self.view, names_range) {
+                self.obj_dict(ind).ok()
+            } else {
+                po::dict_inner(&self.view, names_range.0).ok()
+            };
+            if let Some(inner) = names_inner {
+                let mut existing_pairs: Vec<Vec<u8>> = Vec::new();
+                if let Some(ef_range) = po::dict_get(&self.view, inner, "/EmbeddedFiles") {
+                    let mut visited = std::collections::HashSet::new();
+                    extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs);
+                }
+                let mut nb = po::dict_without(&self.view, inner, &["/EmbeddedFiles"]);
+                if !existing_pairs.is_empty() {
+                    nb.extend_from_slice(b"/EmbeddedFiles << /Names [");
+                    for (idx, pair) in existing_pairs.iter().enumerate() {
+                        if idx > 0 {
+                            nb.push(b' ');
+                        }
+                        nb.extend_from_slice(pair);
+                    }
+                    nb.extend_from_slice(b"] >>\n");
+                }
+                if nb.iter().all(|b| b.is_ascii_whitespace()) {
+                    Vec::new()
+                } else {
+                    let mut out = b"/Names <<\n".to_vec();
+                    out.extend_from_slice(&nb);
+                    out.extend_from_slice(b">>\n");
+                    out
+                }
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+
+        let af_section = if let Some(af_range) = po::dict_get(&self.view, dict, "/AF") {
+            let af_inner = if let Some(ind) = po::as_ref_num(&self.view, af_range) {
+                self.index.find(&self.view, ind)
+            } else {
+                Some(af_range)
+            };
+            let mut af_refs = Vec::new();
+            if let Some(ar) = af_inner {
+                for n in refs_in_array(&self.view, ar) {
+                    let ours = self
+                        .obj_dict(n)
+                        .ok()
+                        .and_then(|d| po::dict_get(&self.view, d, "/UF"))
+                        .is_some_and(|r| &self.view[r.0..r.1] == b"(inkwell.doc)");
+                    if !ours {
+                        af_refs.push(format!("{n} 0 R"));
+                    }
+                }
+            }
+            if af_refs.is_empty() {
+                String::new()
+            } else {
+                format!("/AF [{}]\n", af_refs.join(" "))
+            }
+        } else {
+            String::new()
+        };
+
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(
+            &self.view,
+            dict,
+            &["/Names", "/AF", "/Inkw_Doc", "/Inkw_Ver", "/Inkw_Hash", "/Inkw_Base", "/Inkw_BaseHash"],
+        ));
+        body.extend_from_slice(&names_section);
+        body.extend_from_slice(af_section.as_bytes());
+        body.extend_from_slice(b">>");
+        let n = self.root_num;
+        self.replace(n, body);
+        Ok(())
+    }
+
+    /// Replace the page's `/Annots`, dropping our own from the previous
+    /// generation (and replaced imported editable annotations when set) while
+    /// preserving unrelated third-party objects (links, widgets, popups).
+    fn rewrite_page(&mut self, page_num: u32, annots: &[u32]) -> Result<()> {
+        let kept = self.kept_page_annots(page_num)?;
         let (pbuf, dict) = self.latest_obj_dict(page_num)?;
         let mut body = b"<< ".to_vec();
         body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots"]));

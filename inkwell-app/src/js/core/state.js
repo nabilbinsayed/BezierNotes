@@ -279,4 +279,12 @@ export const state = {
   _strokesById: null,
   stylusTiltX: 0,
   stylusTiltY: 0,
+  /** @type {'universal' | 'strict'} */
+  pdfAnnotStyle: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('inkwell.pdfAnnotStyle') === 'strict')
+    ? 'strict'
+    : 'universal',
+  /** @type {string} */
+  annotAuthor: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function')
+    ? (localStorage.getItem('inkwell.annotAuthor') || '')
+    : '',
 };

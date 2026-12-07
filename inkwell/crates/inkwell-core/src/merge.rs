@@ -277,6 +277,7 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
         s.text_objects.clear();
         s.shapes.clear();
         s.stroke_markups.clear();
+        s.annot_meta.clear();
         doc.sheets.push(s);
         page_index.insert(*p, i);
     }
@@ -287,13 +288,13 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
     placed.sort_by(|(ia, a), (ib, b)| (a.clocks.created, a.index, *ia).cmp(&(b.clocks.created, b.index, *ib)));
     for (_, w) in placed {
         let pi = page_index.get(&w.page).copied();
+        let src_sheet = match w.side {
+            Side::Ours => ours.sheets.iter().find(|os| os.page_id == w.page),
+            Side::Theirs => theirs.sheets.iter().find(|ts| ts.page_id == w.page),
+        };
         match w.obj {
             ObjRef::Stroke(s) => {
                 let sh = &mut doc.sheets[pi.expect("a live object's page is live")];
-                let src_sheet = match w.side {
-                    Side::Ours => ours.sheets.iter().find(|os| os.page_id == w.page),
-                    Side::Theirs => theirs.sheets.iter().find(|ts| ts.page_id == w.page),
-                };
                 if let Some(sl) = src_sheet.map(|os| &os.layers) {
                     while sh.layers.len() <= w.layer {
                         let template = sl.get(sh.layers.len());
@@ -315,17 +316,28 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
                 if let Some(mk) = src_sheet.and_then(|src| src.stroke_markups.get(&s.id_hex())) {
                     sh.stroke_markups.insert(s.id_hex(), mk.clone());
                 }
+                if let Some(meta) = src_sheet.and_then(|src| src.annot_meta.get(&s.id_hex())) {
+                    sh.annot_meta.insert(s.id_hex(), meta.clone());
+                }
             }
             ObjRef::Image(im) => {
                 let pi = pi.expect("a live object's page is live");
                 let mut im = im.clone();
                 im.sheet = pi;
+                let key = if im.id.starts_with("img_") { im.id.clone() } else { format!("img_{}", im.id) };
+                if let Some(meta) = src_sheet.and_then(|src| src.annot_meta.get(&key)) {
+                    doc.sheets[pi].annot_meta.insert(key, meta.clone());
+                }
                 doc.sheets[pi].images.push(im);
             }
             ObjRef::Text(t) => {
                 let pi = pi.expect("a live object's page is live");
                 let mut t = t.clone();
                 t.sheet = pi;
+                let key = if t.id.starts_with("txt_") { t.id.clone() } else { format!("txt_{}", t.id) };
+                if let Some(meta) = src_sheet.and_then(|src| src.annot_meta.get(&key)) {
+                    doc.sheets[pi].annot_meta.insert(key, meta.clone());
+                }
                 doc.sheets[pi].text_objects.push(t);
             }
             ObjRef::Field(name, value) => {
@@ -335,6 +347,10 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
                 let pi = pi.expect("a live object's page is live");
                 let mut sh = sh.clone();
                 sh.sheet = pi;
+                let key = if sh.id.starts_with("shp_") { sh.id.clone() } else { format!("shp_{}", sh.id) };
+                if let Some(meta) = src_sheet.and_then(|src| src.annot_meta.get(&key)) {
+                    doc.sheets[pi].annot_meta.insert(key, meta.clone());
+                }
                 doc.sheets[pi].shapes.push(sh);
             }
             ObjRef::Bookmark(b) => {

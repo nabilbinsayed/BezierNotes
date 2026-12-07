@@ -63,6 +63,8 @@ pub async fn save_pdf(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
     doc_id: Option<String>,
+    annot_style: Option<String>,
+    author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -79,7 +81,17 @@ pub async fn save_pdf(
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        save_blocking_with_layers(&state, &sess, generation, target_override, payload, layers, journal_seq)
+        save_blocking_with_options(
+            &state,
+            &sess,
+            generation,
+            target_override,
+            payload,
+            layers,
+            journal_seq,
+            annot_style.as_deref(),
+            author_name.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("Save task failed: {e}"))??;
@@ -134,6 +146,7 @@ fn save_blocking(
     save_blocking_with_layers(state, sess, generation, target_override, payload, None, journal_seq)
 }
 
+#[cfg(test)]
 pub(super) fn save_blocking_with_layers(
     state: &AppState,
     sess: &DocSession,
@@ -142,6 +155,21 @@ pub(super) fn save_blocking_with_layers(
     payload: SavePayload,
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
+) -> Result<SaveOutcome, String> {
+    save_blocking_with_options(state, sess, generation, target_override, payload, layers, journal_seq, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn save_blocking_with_options(
+    state: &AppState,
+    sess: &DocSession,
+    generation: u64,
+    target_override: Option<PathBuf>,
+    payload: SavePayload,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+    journal_seq: Option<u64>,
+    annot_style: Option<&str>,
+    author_name: Option<&str>,
 ) -> Result<SaveOutcome, String> {
     use std::sync::atomic::Ordering;
     let _save_guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
@@ -199,6 +227,7 @@ pub(super) fn save_blocking_with_layers(
 
     let replace_imported = sess.replace_imported_ink.load(Ordering::Acquire);
     pdf_file.set_replace_imported_ink(replace_imported);
+    configure_pdf_writer(&mut pdf_file, annot_style, author_name);
     pdf_file.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP)
         .map_err(|e| format!("Failed to write document annotations: {e}"))?;
 
@@ -285,6 +314,8 @@ pub async fn save_pdf_dialog(
     journal_seq: Option<u64>,
     default_name: Option<String>,
     doc_id: Option<String>,
+    annot_style: Option<String>,
+    author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -303,7 +334,22 @@ pub async fn save_pdf_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        save_pdf(Some(path_str), images, strokes, texts, bookmarks, shapes, layers, journal_seq, doc_id, window, state).await
+        save_pdf(
+            Some(path_str),
+            images,
+            strokes,
+            texts,
+            bookmarks,
+            shapes,
+            layers,
+            journal_seq,
+            doc_id,
+            annot_style,
+            author_name,
+            window,
+            state,
+        )
+        .await
     } else {
         Err("CANCELLED".to_string())
     }
@@ -403,6 +449,8 @@ pub async fn save_reencrypted_pdf(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     default_name: Option<String>,
     doc_id: Option<String>,
+    annot_style: Option<String>,
+    author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -468,6 +516,7 @@ pub async fn save_reencrypted_pdf(
         let mut pdf_file = PdfFile::open(writable_bytes)
             .map_err(|e| format!("Could not prepare writable PDF base: {e}"))?;
         pdf_file.set_replace_imported_ink(sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire));
+        configure_pdf_writer(&mut pdf_file, annot_style.as_deref(), author_name.as_deref());
         pdf_file
             .write_document(&doc_clone, inkwell_core::pdf::DEFAULT_GROUP)
             .map_err(|e| format!("Failed to write document annotations: {e}"))?;
@@ -570,8 +619,9 @@ mod save_pipeline_tests {
         assert_eq!(std::fs::read(&target).unwrap(), before, "refused save must not alter the file");
     }
 
-    /// Plan 095: shapes in the save payload become native annotations and
-    /// come back from the sidecar.
+    /// Plan 095 + Universal default: shapes save as vector `/Stamp` annotations
+    /// by default (Google Drive Android compatible & deletable), and as native
+    /// `/Square` annotations in `strict` mode, round-tripping losslessly via sidecar.
     #[test]
     fn shapes_in_the_payload_are_saved_as_native_annotations() {
         let dir = tempfile::tempdir().unwrap();
@@ -581,8 +631,29 @@ mod save_pipeline_tests {
         let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
         save_blocking(&state, &sess, generation, None, (None, None, None, None, Some(shapes.clone())), None).expect("save");
         let saved = std::fs::read(&target).unwrap();
-        assert!(String::from_utf8_lossy(&saved).contains("/Subtype /Square"));
+        let saved_str = String::from_utf8_lossy(&saved);
+        assert!(saved_str.contains("/Subtype /Stamp") && saved_str.contains("/NM (bn_shp_"));
         assert_eq!(saved_doc(&target).sheets[0].shapes, shapes);
+
+        // Strict native mode emits /Subtype /Square
+        let gen2 = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        save_blocking_with_options(
+            &state,
+            &sess,
+            gen2,
+            None,
+            (None, None, None, None, Some(shapes.clone())),
+            None,
+            None,
+            Some("strict"),
+            Some("Test Author"),
+        )
+        .expect("strict save");
+        let strict_saved = std::fs::read(&target).unwrap();
+        let strict_str = String::from_utf8_lossy(&strict_saved);
+        assert!(strict_str.contains("/Subtype /Square"));
+        assert!(strict_str.contains("/T (Test Author)"));
+        assert!(strict_str.contains("/CreationDate (D:"));
     }
 
     /// Plan 097: a canvas saves as tile pages, and reopening shows the
