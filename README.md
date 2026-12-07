@@ -4,7 +4,7 @@
 
 # BezierNotes
 
-[![Version](https://img.shields.io/badge/Version-0.4.0--beta-C99A32?style=flat-square&labelColor=121215)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.5.0-C99A32?style=flat-square&labelColor=121215)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B-C99A32?style=flat-square&labelColor=121215&logo=rust&logoColor=ECD07E)](https://www.rust-lang.org/)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-C99A32?style=flat-square&labelColor=121215&logo=tauri&logoColor=ECD07E)](https://tauri.app/)
 [![PDFium](https://img.shields.io/badge/PDFium-Native_Vector-C99A32?style=flat-square&labelColor=121215)](https://pdfium.googlesource.com/pdfium/)
@@ -225,7 +225,7 @@ Every user-facing action is a named command accessible from the **Command Palett
 
 ## Project Status & Roadmap
 
-**Current status: `v0.4.0` — feature-complete daily-driver beta heading toward `v1.0`.**
+**Current status: `v0.5.0` — public-ready daily-driver release with Universal PDF compatibility (Google Drive Android, Drawboard, Acrobat, Chrome, Preview), upgraded pen smoothness, and Course Pack workspace.**
 
 All core subsystems through Milestone M8 (Plans 001–112) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
 

@@ -2,7 +2,49 @@
 
 All notable changes, generated from commit messages by `scripts/changelog.py`.
 
-## 0.4.0 (unreleased)
+## 0.5.0
+
+### Features
+
+- **ui:** welcome home startup, black+white quick swatches, landscape page default & Plan 113 (83ac33f)
+- **pdf:** universal Google Drive compatible saves, true vector flattening & author metadata (34a2c49)
+- **ink,ui:** upgrade pen smoothness pipeline, round ribbon joins, docs & branding polish (710a01f)
+- **ui:** neutral chrome, cardstock as document identity, decluttered header (2a44699)
+- **ui:** Course Pack design system — tokens, light/dark themes, per-document cardstock (d8f0703)
+- bidirectional PDF interop, multi-PDF tabs/split view, stylus tilt/remapping, and encrypted PDF editing (d88767f)
+- **ink:** tune pen smoothness, ribbon geometry, and Huion H640P evdev pipeline (93d8b25)
+- **qa:** add feature-gated live qa-bridge and stdio MCP adapter (258330e)
+
+### Fixes
+
+- **ui,pdf:** polish settings author input styling, 44px touch targets & preserved-author NM guard (f1242cb)
+- **split-view:** clip page backgrounds, re-center panes, and fix slider drag on WebKitGTK (2bd282e)
+- **core,pdf,app:** interop, forms, rotation, clipboard, CRDT & shortcut fixes (Plan 110) (4d84373)
+- **security,app,core:** harden qpdf stdin, init_pdfium, ink_locked, xref, qa_bridge, and clipboard (d456a75)
+- **tabs,sessions:** isolate multi-tab/split-view state and fix session lifecycle races (027b7d1)
+- **app:** fix non-Linux compile errors and POLLHUP busy-spin in stylus_linux (57cb96d)
+
+### Performance
+
+- optimize rendering, scrolling, ink engine, PDF writer, and block WebKitGTK canvas drag (113d6ab)
+
+### Refactoring
+
+- decompose monoliths and enable JS static typechecking (03aff68)
+
+### Documentation
+
+- **plans:** add implementation plans 107-112 (28507de)
+
+### Maintenance
+
+- **repo,rust,assets,css,js:** prune dead code, bloated assets, M0 & duplicate workspace (Plan 111) (03c103c)
+
+### Other
+
+- perf,ci,docs: offload blocking IPCs, optimize hot paths, enforce strict core typecheck & sync docs (Plan 112) (70a1f81)
+
+## 0.4.0
 
 ### Features
 
@@ -38,6 +80,7 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 ### Maintenance
 
+- **release:** update CHANGELOG.md for v0.4.0 (f3ca465)
 - **release:** sync docs and bump version to 0.4.0 (d327a24)
 
 ### CI

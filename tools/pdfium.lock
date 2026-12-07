@@ -2,4 +2,4 @@
 # Source: https://github.com/bblanchon/pdfium-binaries/releases
 TAG=chromium/8165
 SHA256_linux_x64=ba7865e16c0271daab75256790be06c26272190afe6e2a70eae0bb39bb99089c
-SHA256_win_x64=ca7338ae7779b8b1b82f4580305c4d7627214f8df1d54b47647fe3cc75989ded
+SHA256_win_x64=ca7338ae7779b8b1b82f4580305c4d762d214f8df1d54b47647fe3cc75989ded

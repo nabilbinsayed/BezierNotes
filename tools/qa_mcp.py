@@ -172,7 +172,7 @@ def handle_mcp_message(msg: dict, endpoint: str, token: str | None):
             "result": {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "beziernotes-qa", "version": "0.4.0"},
+                "serverInfo": {"name": "beziernotes-qa", "version": "0.5.0"},
             },
         })
         return

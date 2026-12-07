@@ -29,7 +29,7 @@ fi
 
 TAG=""
 EXPECTED_SHA=""
-while IFS='=' read -r key val; do
+while IFS='=' read -r key val || [[ -n "$key" ]]; do
   key="${key%%$'\r'}"
   val="${val%%$'\r'}"
   case "$key" in
@@ -56,10 +56,17 @@ echo "Fetching PDFium ${TAG} (${PLATFORM})..."
 curl -fsSL -o "$TMP_ARCHIVE" "$URL"
 
 echo "Verifying SHA-256 checksum..."
-if ! echo "${EXPECTED_SHA}  ${TMP_ARCHIVE}" | sha256sum -c -; then
+ACTUAL_SHA="$(sha256sum -b "$TMP_ARCHIVE" | awk '{print $1}')"
+ACTUAL_SHA="${ACTUAL_SHA#\\}"
+ACTUAL_SHA="${ACTUAL_SHA%%$'\r'}"
+if [[ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]]; then
   echo "ERROR: PDFium checksum mismatch for ${PLATFORM} (${TAG})" >&2
+  echo "  expected: ${EXPECTED_SHA}" >&2
+  echo "  actual:   ${ACTUAL_SHA}" >&2
+  echo "  size:     $(wc -c < "$TMP_ARCHIVE") bytes" >&2
   exit 1
 fi
+echo "SHA-256 verified (${ACTUAL_SHA})."
 
 mkdir -p "$DEST_DIR"
 tar -xzf "$TMP_ARCHIVE" -C "$DEST_DIR"

@@ -198,9 +198,11 @@ jobs:
         run: |
           mkdir -p bin
           mkdir -p target/release
-          scripts/fetch_pdfium.sh linux-x64 .
-          cp bin/libpdfium.so target/release/libpdfium.so
-          cp bin/libpdfium.so /usr/lib64/libpdfium.so || true
+          bash scripts/fetch_pdfium.sh linux-x64 .
+          cp lib/libpdfium.so bin/libpdfium.so
+          cp lib/libpdfium.so target/release/libpdfium.so
+          cp lib/libpdfium.so /usr/lib64/libpdfium.so || true
+          rm -rf lib include args.gn
 
       - name: Build Fedora RPM Package
         working-directory: inkwell-app

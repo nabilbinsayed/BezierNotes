@@ -2,3 +2,5 @@
 *.pdf binary
 inkwell/crates/inkwell-core/tests/golden/*.txt -text
 *.iwdc binary
+*.sh text eol=lf
+tools/pdfium.lock text eol=lf
