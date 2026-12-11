@@ -119,39 +119,39 @@
 
   const compatScenarios = {
     readers: {
-      title: 'Acrobat, Chrome, Edge, Preview, Okular, and mobile readers',
-      summary: "Every ink stroke renders from standard filled vector paths inside each page's appearance stream, so handwriting, highlights, signatures, inserted pages, and Bangla or Latin text notes look identical with zero plugins.",
+      title: 'Acrobat, Chrome, Edge, Preview, Okular & mobile readers',
+      summary: 'Filled vector paths render straight from standard appearance streams with zero plugins required.',
       facts: [
-        ['Visual fidelity', 'Vector filled ribbons crisp at 6400% zoom and native print'],
+        ['Visual fidelity', 'Vector ribbons sharp at 6400% zoom and native print'],
         ['Interoperability', 'Standard /Annot objects viewable, searchable, and deletable'],
-        ['Private sidecar', 'Silently ignored per ISO 32000 second-class-name rules'],
+        ['Private sidecar', 'Silently ignored per ISO 32000 rules'],
       ],
     },
     stripped: {
-      title: 'Edited and re-saved by an external PDF tool that strips private streams',
-      summary: 'Your visual appearance survives intact. When reopened in BezierNotes, the app detects the missing or mismatched sidecar hash, informs you transparently, and reconstructs editable strokes straight from standard /InkList centrelines.',
+      title: 'Re-saved by an external PDF editor that strips private streams',
+      summary: 'Visual ink survives intact, and BezierNotes reconstructs editable strokes from standard /InkList centrelines.',
       facts: [
         ['Recovery path', 'Automatic fallback to /InkList + /AP stroke reconstruction'],
-        ['Data safety', 'Never fails to open and never silently discards prior ink'],
-        ['Forward compatibility', 'Version-gated Inkw_Ver opens newer files read-only rather than overwriting'],
+        ['Data safety', 'Warns transparently and never silently drops ink'],
+        ['Version safety', 'Older builds open newer sidecars read-only'],
       ],
     },
     sync: {
-      title: 'Opened in BezierNotes on another laptop via Drive, OneDrive, Dropbox, or Syncthing',
-      summary: 'BezierNotes reads the embedded zstd-compressed CBOR sidecar (~30 to 60 KB per dense handwritten page) to restore raw pressure samples, layers, and infinite-canvas coordinates, and merges forked conflict copies automatically.',
+      title: 'Opened on another laptop via Drive, OneDrive, Dropbox, or Syncthing',
+      summary: 'Reads the ~30 to 60 KB embedded CBOR sidecar for lossless re-editing and merges forked conflict copies.',
       facts: [
-        ['Lossless editing', 'Raw (x, y, pressure, t) samples, user layers, and undoable partial erase'],
-        ['Conflict merge', 'Sidecar v2 Lamport clocks and tombstones union-merge both devices cleanly'],
-        ['Zero sync thrashing', 'Crash-safe WAL stays local outside synced folders until you save'],
+        ['Lossless editing', 'Restores raw pressure samples, layers, and infinite-canvas coordinates'],
+        ['Conflict merge', 'Sidecar v2 CRDT clocks and tombstones union-merge cleanly'],
+        ['Zero sync thrashing', 'Local WAL stays outside synced folders until save'],
       ],
     },
     decades: {
-      title: 'Archived on a drive and opened twenty years from now',
-      summary: 'No account to renew, no legacy format converter to hunt down, and no cloud server that can shut off. Your notebook is a self-contained ISO 32000 PDF whose original base bytes were preserved by append-only incremental saves.',
+      title: 'Archived and opened twenty years from now',
+      summary: 'A self-contained ISO 32000 PDF with original source bytes preserved, readable without BezierNotes.',
       facts: [
-        ['Longevity', 'Open international ISO 32000 standard supported everywhere'],
-        ['Original recovery', 'Export Original extracts the clean unannotated source PDF'],
-        ['Ownership', 'Free, MIT licensed, local-first files under your complete control'],
+        ['Longevity', 'Open ISO 32000 standard supported everywhere'],
+        ['Original recovery', 'Export Original extracts the clean base PDF'],
+        ['Ownership', 'MIT licensed, local-first files under your control'],
       ],
     },
   };
