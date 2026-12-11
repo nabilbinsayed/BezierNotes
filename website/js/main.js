@@ -279,10 +279,14 @@
   }
   renderCli('merge');
 
-  // 6. OS-aware Download labels & graceful live GitHub Release lookup
+  // 6. OS-aware release table highlight & graceful live GitHub Release lookup
   function detectOS() {
     const ua = (navigator.userAgent || '').toLowerCase();
     const plat = (navigator.platform || '').toLowerCase();
+    // Check mobile platforms first so Android is never misclassified as desktop Linux
+    if (/android|iphone|ipad|ipod|mobile|blackberry|iemobile|opera mini/.test(ua)) {
+      return 'mobile';
+    }
     if (ua.includes('win') || plat.includes('win')) return 'windows';
     if (ua.includes('mac') || plat.includes('mac')) return 'macos';
     if (ua.includes('linux') || plat.includes('linux')) return 'linux';
@@ -293,36 +297,30 @@
   const osLabel = {
     windows: 'Windows',
     linux: 'Linux',
-    macos: 'macOS',
-    generic: 'Windows and Linux',
-  }[os];
+  }[os] || null;
 
-  const heroBtnLabel = document.getElementById('hero-download-label');
   const releasePrimaryLabel = document.getElementById('release-primary-label');
   const releasePrimaryBtn = document.getElementById('release-primary-btn');
 
   function applyReleaseInfo(version, url) {
-    if (heroBtnLabel) {
-      heroBtnLabel.textContent = os === 'macos'
-        ? 'Download BezierNotes'
-        : `Download for ${osLabel}`;
-    }
     if (releasePrimaryLabel) {
-      releasePrimaryLabel.textContent = os === 'generic'
-        ? `Download ${version} on GitHub`
-        : `Download ${version} for ${osLabel}`;
+      releasePrimaryLabel.textContent = osLabel
+        ? `Download ${version} for ${osLabel}`
+        : `Download ${version} on GitHub`;
     }
     if (releasePrimaryBtn && url) {
       releasePrimaryBtn.href = url;
     }
   }
 
-  // Highlight matching OS rows in the release table
-  document.querySelectorAll('.release-table tbody tr[data-os]').forEach((row) => {
-    if (row.dataset.os === os) {
-      row.classList.add('is-detected');
-    }
-  });
+  // Highlight matching desktop OS rows only (never highlight Linux on Android mobile)
+  if (os === 'windows' || os === 'linux') {
+    document.querySelectorAll('.release-table tbody tr[data-os]').forEach((row) => {
+      if (row.dataset.os === os) {
+        row.classList.add('is-detected');
+      }
+    });
+  }
 
   applyReleaseInfo(FALLBACK_VERSION, RELEASES_URL);
 

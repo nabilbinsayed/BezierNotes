@@ -369,7 +369,16 @@ button, input {
 .hero-cta-wrap {
   margin-top: 28px;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.hero-meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-dim);
 }
 
 .btn-primary {
