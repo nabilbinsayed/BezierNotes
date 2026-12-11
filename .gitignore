@@ -51,3 +51,6 @@ args.gn
 PDFiumConfig.cmake
 # Rust binary sources (the rule above is for build output)
 !inkwell/crates/*/src/bin/
+
+# Cloudflare Wrangler local cache
+.wrangler/
