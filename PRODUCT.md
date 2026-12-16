@@ -33,7 +33,7 @@ The ink lives inside the PDF — not in a proprietary sidecar or a rasterised co
 - PDFs are vector-rendered on demand per tile; never rasterised at import.
 - Touch targets ≥ 44×44 px with clear focus indicators; toast notifications for feedback.
 - Bundled fonts: Inter (UI), Caveat, Noto Sans Bengali (text notes). Bangla text notes supported.
-- Free and open source (MIT).
+- Free and open source (GPLv3).
 
 ## Brand Commitments
 

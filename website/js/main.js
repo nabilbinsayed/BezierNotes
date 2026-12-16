@@ -151,7 +151,7 @@
       facts: [
         ['Longevity', 'Open ISO 32000 standard supported everywhere'],
         ['Original recovery', 'Export Original extracts the clean base PDF'],
-        ['Ownership', 'MIT licensed, local-first files under your control'],
+        ['Ownership', 'GPLv3 licensed, local-first files under your control'],
       ],
     },
   };

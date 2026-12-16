@@ -9,7 +9,7 @@
 [![Tauri](https://img.shields.io/badge/Tauri-v2-C99A32?style=flat-square&labelColor=121215&logo=tauri&logoColor=ECD07E)](https://tauri.app/)
 [![PDFium](https://img.shields.io/badge/PDFium-Native_Vector-C99A32?style=flat-square&labelColor=121215)](https://pdfium.googlesource.com/pdfium/)
 [![Platforms](https://img.shields.io/badge/Releases-Windows%20%7C%20Linux-C99A32?style=flat-square&labelColor=121215)](#downloads--releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-C99A32?style=flat-square&labelColor=121215)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-C99A32?style=flat-square&labelColor=121215)](LICENSE)
 
 <p align="center">
   <strong>A PDF-first digital notebook and vector ink annotator built on the "File over App" philosophy.</strong><br/>
@@ -341,4 +341,4 @@ BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test 
 
 ## License
 
-BezierNotes is open-source software licensed under the [MIT License](LICENSE).
+BezierNotes is free, copyleft open-source software licensed under the [GNU General Public License v3.0 (GPLv3)](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party library and font licenses.
