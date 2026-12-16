@@ -60,6 +60,11 @@
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
       </button>
 
+      <!-- PDF Tools drawer -->
+      <button id="btnRailPdfTools" class="rail-btn" title="PDF Tools (Merge, Split, Extract, PNG)" aria-label="PDF tools drawer">
+        <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+      </button>
+
       <button id="btnRailSplit" class="rail-btn" title="Toggle Split View (Dual Pane)" aria-label="Toggle split view">
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
       </button>
@@ -347,6 +352,83 @@
       </div>
       <div id="layersList" class="layers-list" role="list"></div>
     </div>
+
+    <!-- Dedicated PDF Tools Drawer View (Open PDF compatible tools only) -->
+    <div id="drawerPdfTools" class="drawer-content hidden">
+      <div id="pdfToolsEmptyState" class="drawer-empty-state">
+        <div class="empty-state-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+        </div>
+        <div class="empty-state-title">No Document Open</div>
+        <div class="empty-state-desc">Open a PDF to merge, extract, split, render pages as PNG, or organize pages.</div>
+      </div>
+
+      <div id="pdfToolsActiveBody" class="pdf-tools-drawer-body hidden">
+        <div id="pdfToolsDocSummary" class="pdf-tools-doc-summary"></div>
+
+        <div class="pdf-tools-group-label">Document Tools</div>
+        <div class="pdf-tools-card-list">
+          <button type="button" id="btnPdfToolMerge" class="pdf-tool-drawer-card">
+            <span class="pdf-tool-drawer-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+            </span>
+            <span class="pdf-tool-drawer-text">
+              <span class="pdf-tool-drawer-title">Merge &amp; Combine PDFs</span>
+              <span class="pdf-tool-drawer-desc">Reorder files with cover previews &amp; page ranges</span>
+            </span>
+          </button>
+
+          <button type="button" id="btnPdfToolExtract" class="pdf-tool-drawer-card">
+            <span class="pdf-tool-drawer-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+            </span>
+            <span class="pdf-tool-drawer-text">
+              <span class="pdf-tool-drawer-title">Extract Selected Pages</span>
+              <span class="pdf-tool-drawer-desc">Pick pages visually into a new standalone PDF</span>
+            </span>
+          </button>
+
+          <button type="button" id="btnPdfToolSplit" class="pdf-tool-drawer-card">
+            <span class="pdf-tool-drawer-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+            </span>
+            <span class="pdf-tool-drawer-text">
+              <span class="pdf-tool-drawer-title">Split into 1-Page PDFs</span>
+              <span class="pdf-tool-drawer-desc">Export each selected page as its own PDF file</span>
+            </span>
+          </button>
+
+          <button type="button" id="btnPdfToolExportPng" class="pdf-tool-drawer-card">
+            <span class="pdf-tool-drawer-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </span>
+            <span class="pdf-tool-drawer-text">
+              <span class="pdf-tool-drawer-title">Export Pages as PNG</span>
+              <span class="pdf-tool-drawer-desc">Visual page picker with 150–300 DPI output</span>
+            </span>
+          </button>
+
+          <button type="button" id="btnPdfToolOriginal" class="pdf-tool-drawer-card">
+            <span class="pdf-tool-drawer-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            </span>
+            <span class="pdf-tool-drawer-text">
+              <span class="pdf-tool-drawer-title">Export Clean Original PDF</span>
+              <span class="pdf-tool-drawer-desc">Save an unannotated copy of the base PDF</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="pdf-tools-group-label" id="pdfToolsCurrentPageLabel">Current Page</div>
+        <div class="pdf-tools-quick-grid">
+          <button type="button" id="btnPdfToolInsertPage" class="pdf-tool-quick-btn">Insert Page…</button>
+          <button type="button" id="btnPdfToolRotatePage" class="pdf-tool-quick-btn">Rotate 90°</button>
+          <button type="button" id="btnPdfToolDuplicatePage" class="pdf-tool-quick-btn">Duplicate</button>
+          <button type="button" id="btnPdfToolOrganizePages" class="pdf-tool-quick-btn">Organize All</button>
+        </div>
+        <div id="pdfToolsCanvasNote" class="pdf-tools-canvas-note hidden">Rotate &amp; duplicate apply to standard PDF pages (not infinite canvas sheets).</div>
+      </div>
+    </div>
   </aside>
 
   <!-- 3. Main Application Stage & Header Area -->
@@ -470,22 +552,66 @@
               <span>New note</span>
               <kbd class="btn-kbd">Ctrl N</kbd>
             </button>
-            <span class="drop-hint-text">or drop a PDF anywhere in this window</span>
+            <span class="drop-hint-text">or drop a PDF anywhere in this window · <button id="btnWelcomeTour" type="button" class="welcome-tour-link">Take a quick tour</button></span>
           </div>
+          <section class="welcome-tools-section" aria-label="PDF Tools">
+            <div class="welcome-section-header">
+              <h4 class="recent-files-title">PDF Tools</h4>
+              <span class="welcome-section-sub">Start directly with a visual tool</span>
+            </div>
+            <div class="welcome-tools-grid">
+              <button id="btnWelcomeToolMerge" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">Merge PDFs</span>
+                  <span class="welcome-tool-desc">Combine, reorder &amp; preview PDFs</span>
+                </span>
+              </button>
+              <button id="btnWelcomeToolImages" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">Images to PDF</span>
+                  <span class="welcome-tool-desc">Arrange &amp; rotate photos into a PDF</span>
+                </span>
+              </button>
+              <button id="btnWelcomeToolSplit" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">Split &amp; Extract</span>
+                  <span class="welcome-tool-desc">Pick pages visually to extract or split</span>
+                </span>
+              </button>
+              <button id="btnWelcomeToolPng" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">PDF to PNG</span>
+                  <span class="welcome-tool-desc">Render pages at 150–300 DPI</span>
+                </span>
+              </button>
+            </div>
+          </section>
           <section id="firstRunCards" class="first-run hidden" aria-label="Getting started">
             <div class="first-run-card">
               <h3>1 · Open a PDF</h3>
-              <p>Any PDF: lecture slides, a textbook, a form. Or start a blank whiteboard.</p>
+              <p>Any PDF: lecture slides, a textbook, a form. Or start a blank note.</p>
             </div>
             <div class="first-run-card">
               <h3>2 · Your notes live in the PDF</h3>
-              <p>Ink, notes and shapes are saved inside the file itself, so every PDF reader shows them and cloud sync just works. No separate database.</p>
+              <p>Ink, notes and shapes are saved inside the file itself, so every PDF reader shows them.</p>
             </div>
             <div class="first-run-card">
               <h3>3 · Set up your pen</h3>
               <p>Press harder and lighter here to check pressure:</p>
               <canvas id="firstRunPressure" class="first-run-pressure" width="240" height="48" aria-label="Pressure test area"></canvas>
-              <button id="btnFirstRunLatency" type="button" class="btn-secondary-pill">Show the latency HUD</button>
+              <button id="btnFirstRunLatency" type="button" class="btn-secondary-pill">Latency HUD</button>
             </div>
             <button id="btnFirstRunDone" type="button" class="btn-secondary-pill first-run-done">Got it</button>
           </section>
@@ -595,6 +721,13 @@
           <button id="btnShapeRound" class="sel-action-btn" aria-pressed="false" title="Rounded corners (rectangles)"><span>Rounded</span></button>
           <button id="btnShapeArrow" class="sel-action-btn" aria-pressed="false" title="Arrowhead at the end (lines)"><span>Arrow</span></button>
           <button id="btnShapePenStyle" class="sel-action-btn" title="Use the current pen colour and width"><span>Pen style</span></button>
+        </div>
+        <div id="lassoImageLayerControls" class="lasso-image-controls hidden" role="group" aria-label="Layer and stacking">
+          <div class="popover-divider"></div>
+          <button id="btnImageAboveInk" class="sel-action-btn" aria-pressed="false" title="Toggle whether image sits below ink (for annotating over it) or above ink"><span>Below Ink</span></button>
+          <select id="selectImageLayer" class="popover-layer-select" title="Assign selection to layer" aria-label="Selection layer"></select>
+          <button id="btnImageBringFront" class="sel-action-btn" title="Bring selection to front"><span>Front</span></button>
+          <button id="btnImageSendBack" class="sel-action-btn" title="Send selection to back"><span>Back</span></button>
         </div>
         <div class="popover-divider"></div>
         <button id="btnLassoDelete" class="sel-action-btn danger" title="Delete (Del)">
@@ -819,6 +952,18 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 3 21 19 3 19"/></svg>
           <span>Convert to Shape</span>
         </div>
+        <div class="ctx-menu-item hidden" id="ctxMenuImageToggleAbove">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/></svg>
+          <span id="ctxMenuImageToggleAboveLabel">Bring Above Ink</span>
+        </div>
+        <div class="ctx-menu-item hidden" id="ctxMenuImageFront">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 15-6-6-6 6"/></svg>
+          <span>Bring to Front</span>
+        </div>
+        <div class="ctx-menu-item hidden" id="ctxMenuImageBack">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+          <span>Send to Back</span>
+        </div>
         <div class="ctx-menu-divider"></div>
         <div class="ctx-menu-item danger" id="ctxMenuDelete">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -841,8 +986,9 @@
           <span class="pane-nav-tag" id="leftPaneDocTitle">Left</span>
           <span class="pane-sep" aria-hidden="true"></span>
           <button id="btnLeftPanePrev" class="nav-cluster-btn mini" title="Previous page (left pane)" aria-label="Previous page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-          <span id="leftPanePageNum" class="pane-page-num">1</span>
+          <button id="btnLeftPanePageJump" class="pane-page-btn" title="Jump to page (left pane)" aria-label="Jump to page, left pane"><span id="leftPanePageNum" class="pane-page-num">1</span><span class="pane-page-total">/ <span id="leftPanePageTotal">1</span></span></button>
           <button id="btnLeftPaneNext" class="nav-cluster-btn mini" title="Next page (left pane)" aria-label="Next page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <button id="btnLeftPaneAddPage" class="nav-cluster-btn mini pane-add-btn" title="Insert page in left pane (Shift+click for quick insert)" aria-label="Insert page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <span class="pane-sep" aria-hidden="true"></span>
           <button id="btnLeftZoomOut" class="nav-cluster-btn mini" title="Zoom out (left pane)" aria-label="Zoom out left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
           <span id="leftPaneZoom" class="pane-zoom">100%</span>
@@ -854,13 +1000,16 @@
           <span class="pane-nav-tag" id="rightPaneDocTitle">Right</span>
           <span class="pane-sep" aria-hidden="true"></span>
           <button id="btnRightPanePrev" class="nav-cluster-btn mini" title="Previous page (right pane)" aria-label="Previous page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-          <span id="rightPanePageNum" class="pane-page-num">2</span>
+          <button id="btnRightPanePageJump" class="pane-page-btn" title="Jump to page (right pane)" aria-label="Jump to page, right pane"><span id="rightPanePageNum" class="pane-page-num">2</span><span class="pane-page-total">/ <span id="rightPanePageTotal">1</span></span></button>
           <button id="btnRightPaneNext" class="nav-cluster-btn mini" title="Next page (right pane)" aria-label="Next page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          <button id="btnRightPaneAddPage" class="nav-cluster-btn mini pane-add-btn" title="Insert page in right pane (Shift+click for quick insert)" aria-label="Insert page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <span class="pane-sep" aria-hidden="true"></span>
           <button id="btnRightZoomOut" class="nav-cluster-btn mini" title="Zoom out (right pane)" aria-label="Zoom out right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
           <span id="rightPaneZoom" class="pane-zoom">100%</span>
           <button id="btnRightZoomIn" class="nav-cluster-btn mini" title="Zoom in (right pane)" aria-label="Zoom in right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <button id="btnRightZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (right pane)" aria-label="Fit right pane">Fit</button>
+          <span class="pane-sep" aria-hidden="true"></span>
+          <button id="btnRightPaneCloseSplit" class="nav-cluster-btn mini pane-close-split-btn" title="Exit split view (Ctrl+\)" aria-label="Exit split view"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
       </div>
 
@@ -1064,12 +1213,39 @@
     </div>
 
     <div class="modal-options-list">
-      <!-- Smart export options: page range + flatten -->
+      <!-- Primary Save Action -->
+      <div class="export-option-card recommended" id="btnExportIncremental" tabindex="0" role="button" aria-label="Save Document">
+        <div class="option-icon-box accent">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        </div>
+        <div class="option-info">
+          <div class="option-title-row">
+            <span class="option-title">Save Document</span>
+            <span class="option-tag-badge">Ctrl+S</span>
+          </div>
+          <p class="option-desc">Updates this PDF in place with full vector ink fidelity and Acrobat, Edge, Chrome &amp; iOS compatibility.</p>
+        </div>
+      </div>
+
+      <!-- Quick Save As Copy -->
+      <div class="export-option-card" id="btnExportFlattened" tabindex="0" role="button" aria-label="Export As New File">
+        <div class="option-icon-box">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        </div>
+        <div class="option-info">
+          <div class="option-title-row">
+            <span class="option-title">Save As New File…</span>
+          </div>
+          <p class="option-desc">Save an independent full copy to another location without changing the current file.</p>
+        </div>
+      </div>
+
+      <!-- Filtered Export, Split & PNG -->
       <div class="settings-card export-options-card">
         <div class="setting-header-row">
           <div class="toggle-text">
-            <span class="setting-title">Export Pages</span>
-            <span class="setting-desc" id="exportRangeHint">Choose which pages the exported copy should contain</span>
+            <span class="setting-title">Export, Split &amp; Render Pages</span>
+            <span class="setting-desc" id="exportRangeHint">Choose which pages to export, split, or render as PNG</span>
           </div>
         </div>
         <div class="export-range-row">
@@ -1087,50 +1263,39 @@
         <label class="setting-toggle-row export-flatten-row" for="exportFlattenCheckbox">
           <div class="toggle-text">
             <span class="setting-title">Flatten annotations (read-only)</span>
-            <span class="setting-desc">Bakes vector strokes, shapes, text, and templates into page content for universal viewing (Android, mobile &amp; print)</span>
+            <span class="setting-desc">Bakes vector strokes, shapes, text, and templates into page content for mobile &amp; print</span>
           </div>
           <div class="custom-toggle">
             <input type="checkbox" id="exportFlattenCheckbox">
             <span class="toggle-slider"></span>
           </div>
         </label>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+        <div class="export-actions-row">
           <button id="exportConfirmBtn" type="button" class="btn-secondary export-confirm-btn"
                   aria-label="Export copy with selected options">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>Export Copy…</span>
+            <span>Export PDF…</span>
           </button>
-          <button id="btnExportOriginalPdf" type="button" class="btn-secondary" style="min-height: 44px; padding: 0 14px;"
+          <button id="btnSplitPdfFiles" type="button" class="btn-secondary export-action-btn"
+                  aria-label="Split selected pages into individual PDF files">
+            <span>Split to 1-Page PDFs…</span>
+          </button>
+          <button id="btnExportOriginalPdf" type="button" class="btn-secondary export-action-btn"
                   aria-label="Export Original PDF (Unannotated)">
-            <span>Export Original PDF…</span>
+            <span>Original PDF…</span>
           </button>
         </div>
-      </div>
-
-      <!-- Option 1: Direct Save Document -->
-      <div class="export-option-card recommended" id="btnExportIncremental" tabindex="0" role="button" aria-label="Save Document">
-        <div class="option-icon-box accent">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-        </div>
-        <div class="option-info">
-          <div class="option-title-row">
-            <span class="option-title">Save Document</span>
-            <span class="option-tag-badge">Recommended</span>
-          </div>
-          <p class="option-desc">Saves all vector ink strokes directly into the PDF. Retains 100% vector fidelity and full compatibility with Acrobat, Edge, and iOS.</p>
-        </div>
-      </div>
-
-      <!-- Option 2: Export As New File (Save As) -->
-      <div class="export-option-card" id="btnExportFlattened" tabindex="0" role="button" aria-label="Export As New File">
-        <div class="option-icon-box">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-        </div>
-        <div class="option-info">
-          <div class="option-title-row">
-            <span class="option-title">Export As New Copy...</span>
-          </div>
-          <p class="option-desc">Save a standalone copy of this PDF to a new location or with a new file name.</p>
+        <div class="export-actions-row">
+          <button id="btnExportPagesPng" type="button" class="btn-secondary export-action-btn"
+                  aria-label="Export selected pages as PNG images">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            <span>Export as PNG…</span>
+          </button>
+          <select id="exportPngDpiSelect" class="custom-select settings-select export-dpi-select" aria-label="PNG export resolution">
+            <option value="150">150 DPI</option>
+            <option value="200" selected>200 DPI</option>
+            <option value="300">300 DPI</option>
+          </select>
         </div>
       </div>
     </div>
@@ -1138,6 +1303,159 @@
     <div class="modal-footer-info">
       <span class="footer-info-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
       <span>Base document bytes are never corrupted or rasterised.</span>
+    </div>
+  </div>
+</div>
+
+<!-- Visual Studio 1: Merge PDFs Studio Modal -->
+<div id="mergePdfStudioModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="mergeStudioTitle">
+  <div class="modal-card pdf-studio-modal-card">
+    <div class="modal-header">
+      <div class="modal-title-group">
+        <h3 id="mergeStudioTitle" class="modal-title">Merge PDFs</h3>
+        <p class="modal-subtitle">Add PDFs, drag or use arrows to set their exact order, and optionally pick page ranges</p>
+      </div>
+      <button id="btnCloseMergeStudio" class="drawer-close-btn" title="Close dialog" aria-label="Close Merge PDFs dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+
+    <div class="studio-toolbar">
+      <button id="btnMergeStudioAddFiles" type="button" class="btn-secondary studio-toolbar-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Add PDFs…</span>
+      </button>
+      <button id="btnMergeStudioAddCurrent" type="button" class="btn-secondary studio-toolbar-btn hidden">
+        <span>+ Include Open PDF</span>
+      </button>
+    </div>
+
+    <div class="studio-scroll-area">
+      <div id="mergeStudioEmpty" class="studio-empty-box">
+        <p class="studio-empty-title">No PDFs added yet</p>
+        <p class="studio-empty-desc">Click <strong>Add PDFs…</strong> to choose 2 or more files. You'll see cover previews and can drag them into any order before saving.</p>
+      </div>
+      <div id="mergeStudioList" class="studio-merge-list" role="list"></div>
+    </div>
+
+    <div class="studio-footer">
+      <span id="mergeStudioSummary" class="studio-summary-text">Add at least 2 PDFs to merge</span>
+      <div class="studio-footer-actions">
+        <button id="btnCancelMergeStudio" type="button" class="btn-secondary studio-footer-btn">Cancel</button>
+        <button id="btnMergeStudioRun" type="button" class="btn-primary-accent studio-footer-btn" disabled>Merge &amp; Save PDF…</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Visual Studio 2: Images to PDF Studio Modal -->
+<div id="imagesToPdfStudioModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="imagesStudioTitle">
+  <div class="modal-card pdf-studio-modal-card">
+    <div class="modal-header">
+      <div class="modal-title-group">
+        <h3 id="imagesStudioTitle" class="modal-title">Images to PDF</h3>
+        <p class="modal-subtitle">Arrange photos or screenshots in order, rotate pages, and choose your page layout</p>
+      </div>
+      <button id="btnCloseImagesStudio" class="drawer-close-btn" title="Close dialog" aria-label="Close Images to PDF dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+
+    <div class="studio-toolbar">
+      <button id="btnImagesStudioAddFiles" type="button" class="btn-secondary studio-toolbar-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Add Images…</span>
+      </button>
+      <div class="studio-toolbar-field">
+        <label for="imagesStudioPageMode" class="studio-range-label">Page layout</label>
+        <select id="imagesStudioPageMode" class="custom-select settings-select studio-select">
+          <option value="fit-image" selected>Fit to Image (Full Bleed)</option>
+          <option value="a4">A4 (Centered)</option>
+          <option value="letter">US Letter (Centered)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="studio-scroll-area">
+      <div id="imagesStudioEmpty" class="studio-empty-box">
+        <p class="studio-empty-title">No images added yet</p>
+        <p class="studio-empty-desc">Click <strong>Add Images…</strong> to pick PNG or JPEG files. Preview, rotate, and drag them into page order.</p>
+      </div>
+      <div id="imagesStudioGrid" class="studio-images-grid"></div>
+    </div>
+
+    <div class="studio-footer">
+      <span id="imagesStudioSummary" class="studio-summary-text">Add PNG or JPEG images to build a PDF</span>
+      <div class="studio-footer-actions">
+        <button id="btnCancelImagesStudio" type="button" class="btn-secondary studio-footer-btn">Cancel</button>
+        <button id="btnImagesStudioRun" type="button" class="btn-primary-accent studio-footer-btn" disabled>Create PDF…</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Visual Studio 3: Split, Extract & PNG Export Studio Modal -->
+<div id="pageToolsStudioModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="pageToolsStudioTitle">
+  <div class="modal-card pdf-studio-modal-card wide">
+    <div class="modal-header">
+      <div class="modal-title-group">
+        <h3 id="pageToolsStudioTitle" class="modal-title">Split, Extract &amp; Export Pages</h3>
+        <p class="modal-subtitle">Click pages to select (Shift+click for ranges) or type a page range below</p>
+      </div>
+      <button id="btnClosePageToolsStudio" class="drawer-close-btn" title="Close dialog" aria-label="Close Page Tools dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+
+    <div id="pageToolsModeTabs" class="studio-mode-tabs" role="tablist" aria-label="Page tool mode">
+      <button type="button" class="studio-mode-tab active" data-mode="extract" role="tab" aria-selected="true">Extract to 1 PDF</button>
+      <button type="button" class="studio-mode-tab" data-mode="split" role="tab" aria-selected="false">Split into 1-Page PDFs</button>
+      <button type="button" class="studio-mode-tab" data-mode="png" role="tab" aria-selected="false">Export as PNG</button>
+    </div>
+
+    <div class="studio-selection-bar">
+      <div class="studio-chips-row">
+        <button id="btnPageToolsSelAll" type="button" class="studio-chip-btn">All</button>
+        <button id="btnPageToolsSelAnnotated" type="button" class="studio-chip-btn">Annotated (0)</button>
+        <button id="btnPageToolsSelCurrent" type="button" class="studio-chip-btn">Current</button>
+        <button id="btnPageToolsSelOdd" type="button" class="studio-chip-btn">Odd</button>
+        <button id="btnPageToolsSelEven" type="button" class="studio-chip-btn">Even</button>
+        <button id="btnPageToolsSelClear" type="button" class="studio-chip-btn">Clear</button>
+      </div>
+      <div class="studio-range-sync-wrap">
+        <label for="pageToolsRangeInput" class="studio-range-label">Range</label>
+        <input id="pageToolsRangeInput" type="text" class="studio-range-input" placeholder="e.g. 1-3, 5, 8-10" autocomplete="off" />
+      </div>
+    </div>
+
+    <div class="studio-scroll-area">
+      <div id="pageToolsThumbGrid" class="studio-page-grid"></div>
+    </div>
+
+    <div id="pageToolsPdfOptions" class="studio-options-strip">
+      <label class="setting-toggle-row export-flatten-row" for="pageToolsFlattenCb">
+        <div class="toggle-text">
+          <span class="setting-title">Flatten annotations (read-only)</span>
+          <span class="setting-desc">Bakes ink, shapes, text notes, and paper templates into page content</span>
+        </div>
+        <div class="custom-toggle">
+          <input type="checkbox" id="pageToolsFlattenCb">
+          <span class="toggle-slider"></span>
+        </div>
+      </label>
+    </div>
+
+    <div id="pageToolsPngOptions" class="studio-options-strip hidden">
+      <div class="studio-png-row">
+        <div id="pageToolsDpiPills" class="studio-dpi-pills" role="group" aria-label="PNG resolution">
+          <button type="button" class="studio-dpi-pill" data-dpi="150" aria-pressed="false">150 DPI · Web</button>
+          <button type="button" class="studio-dpi-pill active" data-dpi="200" aria-pressed="true">200 DPI · Standard</button>
+          <button type="button" class="studio-dpi-pill" data-dpi="300" aria-pressed="false">300 DPI · Print</button>
+        </div>
+        <span id="pageToolsPngPixelHint" class="studio-px-hint"></span>
+      </div>
+    </div>
+
+    <div class="studio-footer">
+      <span id="pageToolsStudioSummary" class="studio-summary-text">0 pages selected</span>
+      <div class="studio-footer-actions">
+        <button id="btnCancelPageToolsStudio" type="button" class="btn-secondary studio-footer-btn">Cancel</button>
+        <button id="btnPageToolsStudioRun" type="button" class="btn-primary-accent studio-footer-btn">Extract to PDF…</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1267,91 +1585,153 @@
   </button>
 </div>
 
-<!-- Insert Blank Page Modal -->
+<!-- Unified Insert Page & New Note Stationery Modal -->
 <div id="insertPageModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="insertPageTitle">
-  <div class="modal-card modal-card-wide">
+  <div class="modal-card modal-card-page-setup">
     <div class="modal-header">
       <div class="modal-title-group">
-        <h3 id="insertPageTitle" class="modal-title">Insert New Page</h3>
-        <p class="modal-subtitle">Customize position, dimensions, orientation, and paper template</p>
+        <h3 id="insertPageTitle" class="modal-title">Insert page</h3>
+        <p id="insertPageSubtitle" class="modal-subtitle">Your choices are remembered for next time</p>
       </div>
       <button id="btnCloseInsertPageModal" class="drawer-close-btn" title="Close dialog" aria-label="Close dialog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
 
     <form id="insertPageForm" class="modal-form">
-      <div class="modal-form-grid">
-        <!-- Custom insertion position -->
-        <div class="form-group">
-          <label class="form-label" for="insertPositionSelect">Insertion Position</label>
-          <select id="insertPositionSelect" class="form-select">
-            <option value="after_current" selected>After Current Page</option>
-            <option value="before_current">Before Current Page</option>
-            <option value="document_end">At End of Document</option>
-            <option value="document_start">At Beginning of Document</option>
-          </select>
-        </div>
-
-        <!-- Custom paper size preset -->
-        <div class="form-group">
-          <label class="form-label" for="insertPaperSizeSelect">Paper Size</label>
-          <select id="insertPaperSizeSelect" class="form-select">
-            <option value="match_current" selected>Match Current Page</option>
-            <option value="canvas">Infinite canvas (grows as you draw; added at the end)</option>
-            <option value="a4">A4 (595 × 842 pt / 210 × 297 mm)</option>
-            <option value="letter">US Letter (612 × 792 pt / 8.5 × 11 in)</option>
-            <option value="a3">A3 (842 × 1191 pt)</option>
-            <option value="legal">US Legal (612 × 1008 pt)</option>
-            <option value="widescreen">16:9 Widescreen (960 × 540 pt)</option>
-            <option value="custom">Custom Dimensions...</option>
-          </select>
-        </div>
-
-        <!-- Custom Dimensions (Hidden by default) -->
-        <div id="customDimRow" class="form-group full-width hidden">
-          <div class="custom-dim-inputs">
-            <div>
-              <label class="form-sublabel" for="customPageWidth">Width (pt)</label>
-              <input type="number" id="customPageWidth" class="form-input" min="72" max="14400" value="595">
-            </div>
-            <div>
-              <label class="form-sublabel" for="customPageHeight">Height (pt)</label>
-              <input type="number" id="customPageHeight" class="form-input" min="72" max="14400" value="842">
-            </div>
+      <div class="page-setup-workbench">
+        <!-- Live stationery preview -->
+        <div class="page-setup-preview-col">
+          <div class="page-setup-preview-mat">
+            <canvas id="pageSetupPreviewCanvas" width="216" height="224" aria-label="Live paper preview"></canvas>
+          </div>
+          <div class="page-setup-preview-meta">
+            <span id="pageSetupPreviewDims" class="preview-meta-dims">842 × 595 pt · Landscape</span>
+            <span id="pageSetupPreviewStyle" class="preview-meta-style">Plain · Pure White</span>
           </div>
         </div>
 
-        <!-- Orientation selection -->
-        <div class="form-group">
-          <label class="form-label">Orientation</label>
-          <div class="segmented-control">
-            <label class="segmented-btn">
-              <input type="radio" name="pageOrientation" value="portrait">
-              <span>Portrait</span>
-            </label>
-            <label class="segmented-btn">
-              <input type="radio" name="pageOrientation" value="landscape" checked>
-              <span>Landscape</span>
-            </label>
+        <!-- Controls -->
+        <div class="page-setup-controls-col">
+          <!-- Custom insertion position (hidden in New Note mode) -->
+          <div id="insertPositionGroup" class="form-group">
+            <label class="form-label" for="insertPositionSelect">Position</label>
+            <select id="insertPositionSelect" class="form-select">
+              <option value="after_current" selected>After current page</option>
+              <option value="before_current">Before current page</option>
+              <option value="document_end">At end of document</option>
+              <option value="document_start">At beginning of document</option>
+            </select>
           </div>
-        </div>
 
-        <!-- Page template selection on insert -->
-        <div class="form-group">
-          <label class="form-label" for="insertTemplateSelect">Paper Template</label>
-          <select id="insertTemplateSelect" class="form-select">
-            <option value="blank" selected>Plain White Paper</option>
-            <option value="ruled">College Ruled Lines</option>
-            <option value="grid">Engineering 5mm Grid</option>
-            <option value="dot">Bullet Dot Grid</option>
-            <option value="cornell">Cornell Study Notes</option>
-            <option value="dark">Dark Slate Chalkboard</option>
-          </select>
+          <div class="page-setup-row-2">
+            <!-- Paper size preset -->
+            <div class="form-group">
+              <label class="form-label" for="insertPaperSizeSelect">Paper size</label>
+              <select id="insertPaperSizeSelect" class="form-select">
+                <option value="match_current" selected>Match current page</option>
+                <option value="canvas">Infinite canvas</option>
+                <option value="a4">A4 (210 × 297 mm)</option>
+                <option value="letter">US Letter (8.5 × 11 in)</option>
+                <option value="a3">A3 (297 × 420 mm)</option>
+                <option value="legal">US Legal (8.5 × 14 in)</option>
+                <option value="widescreen">16:9 Widescreen</option>
+                <option value="custom">Custom size…</option>
+              </select>
+            </div>
+
+            <!-- Orientation selection -->
+            <div class="form-group">
+              <label class="form-label">Orientation</label>
+              <div class="segmented-control">
+                <label class="segmented-btn">
+                  <input type="radio" name="pageOrientation" value="portrait">
+                  <span>Portrait</span>
+                </label>
+                <label class="segmented-btn">
+                  <input type="radio" name="pageOrientation" value="landscape" checked>
+                  <span>Landscape</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Custom Dimensions (Hidden by default) -->
+          <div id="customDimRow" class="form-group hidden">
+            <div class="custom-dim-inputs">
+              <div>
+                <label class="form-sublabel" for="customPageWidth">Width (pt)</label>
+                <input type="number" id="customPageWidth" class="form-input" min="72" max="14400" value="595">
+              </div>
+              <div>
+                <label class="form-sublabel" for="customPageHeight">Height (pt)</label>
+                <input type="number" id="customPageHeight" class="form-input" min="72" max="14400" value="842">
+              </div>
+            </div>
+          </div>
+
+          <!-- Page pattern selection -->
+          <div class="form-group">
+            <label class="form-label" for="insertTemplateSelect">Pattern</label>
+            <select id="insertTemplateSelect" class="form-select">
+              <option value="blank" selected>Plain paper</option>
+              <option value="ruled">College ruled</option>
+              <option value="wide_ruled">Wide ruled</option>
+              <option value="grid">Square grid (5 mm)</option>
+              <option value="graph">Engineering graph</option>
+              <option value="dot">Dot grid</option>
+              <option value="cornell">Cornell study notes</option>
+              <option value="isometric">Isometric grid</option>
+              <option value="music">Music staff</option>
+              <option value="dark">Dark slate grid</option>
+            </select>
+          </div>
+
+          <!-- Paper color swatches + custom hex -->
+          <div class="form-group">
+            <div class="form-label-row">
+              <label class="form-label">Paper color</label>
+              <span id="pageSetupColorLabel" class="form-label-meta">Pure White</span>
+            </div>
+            <div id="pagePaperColorRow" class="paper-color-row" role="radiogroup" aria-label="Paper color">
+              <button type="button" class="paper-swatch active" data-paper="white" style="background:#ffffff" title="Pure White" aria-label="Pure White" aria-checked="true" role="radio"></button>
+              <button type="button" class="paper-swatch" data-paper="cream" style="background:#faf6ed" title="Warm Ivory" aria-label="Warm Ivory" aria-checked="false" role="radio"></button>
+              <button type="button" class="paper-swatch" data-paper="sepia" style="background:#f4ead5" title="Archival Sepia" aria-label="Archival Sepia" aria-checked="false" role="radio"></button>
+              <button type="button" class="paper-swatch" data-paper="sage" style="background:#eef3ec" title="Soft Sage" aria-label="Soft Sage" aria-checked="false" role="radio"></button>
+              <button type="button" class="paper-swatch" data-paper="slate" style="background:#0f172a" title="Dark Slate" aria-label="Dark Slate" aria-checked="false" role="radio"></button>
+              <button type="button" class="paper-swatch" data-paper="obsidian" style="background:#141418" title="Obsidian" aria-label="Obsidian" aria-checked="false" role="radio"></button>
+              <label class="paper-swatch paper-swatch-custom" id="pageSetupCustomColorWrap" title="Custom paper color">
+                <input type="color" id="pageSetupCustomColor" value="#f5f0ff" aria-label="Custom paper color">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+              </label>
+            </div>
+          </div>
+
+          <!-- Ruling spacing (hidden on Plain paper) -->
+          <div id="pageSpacingGroup" class="form-group hidden">
+            <label class="form-label">Ruling spacing</label>
+            <div class="segmented-control">
+              <label class="segmented-btn">
+                <input type="radio" name="pageSpacingMode" value="compact">
+                <span>Compact</span>
+              </label>
+              <label class="segmented-btn">
+                <input type="radio" name="pageSpacingMode" value="standard" checked>
+                <span>Standard</span>
+              </label>
+              <label class="segmented-btn">
+                <input type="radio" name="pageSpacingMode" value="wide">
+                <span>Wide</span>
+              </label>
+            </div>
+          </div>
         </div>
       </div>
 
       <div class="modal-actions-row">
-        <button type="button" id="btnCancelInsertPage" class="btn-modal-secondary">Cancel</button>
-        <button type="submit" id="btnConfirmInsertPage" class="btn-modal-primary">Insert Page</button>
+        <span id="pageSetupShortcutHint" class="page-setup-hint">Tip: <kbd>Shift</kbd> + click <kbd>+</kbd> to quick-insert with these defaults</span>
+        <div class="modal-actions-buttons">
+          <button type="button" id="btnCancelInsertPage" class="btn-modal-secondary">Cancel</button>
+          <button type="submit" id="btnConfirmInsertPage" class="btn-modal-primary">Insert page</button>
+        </div>
       </div>
     </form>
   </div>
@@ -1900,8 +2280,9 @@
             <div class="setting-toggle-row">
               <div class="toggle-text">
                 <span class="setting-title">BezierNotes Desktop</span>
-                <span class="setting-desc">Version 0.5.0 • Pure Rust Core + Tauri v2 Desktop Host</span>
+                <span class="setting-desc">Version 0.5.0 · GPLv3 · Pure Rust Core + Tauri v2 Desktop Host</span>
               </div>
+              <button id="btnSettingsShowOnboarding" type="button" class="btn-secondary" style="font-size: 12px; padding: 0 12px; min-height: 44px;">Product tour</button>
             </div>
           </div>
         </div>
@@ -1915,6 +2296,45 @@
   <input type="range" id="widthSlider" min="0.5" max="16" step="0.1" value="3.0">
   <span id="widthVal">3.0 pt</span>
   <input type="color" id="colorPicker" value="#141724">
+</div>
+
+<!-- Interactive Spotlight Onboarding Tour -->
+<div id="onboardingTour" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tourStepTitle">
+  <div id="tourBackdrop" class="tour-backdrop"></div>
+  <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true"></div>
+  <div id="tourCard" class="tour-card">
+    <div class="tour-card-top">
+      <div id="tourProgress" class="tour-progress" aria-hidden="true"></div>
+      <span id="tourStepCount" class="tour-step-count">1 / 5</span>
+      <button id="btnTourSkip" type="button" class="tour-skip-btn" title="Skip tour (Esc)" aria-label="Skip tour">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="tour-card-body">
+      <h3 id="tourStepTitle" class="tour-title"></h3>
+      <p id="tourStepDesc" class="tour-desc"></p>
+
+      <!-- Interactive pen pressure test (shown only on Step 4) -->
+      <div id="tourPressureBox" class="tour-pressure-box hidden">
+        <canvas id="tourPressureCanvas" class="tour-pressure-canvas" width="296" height="60" aria-label="Stylus pressure test pad"></canvas>
+        <div class="tour-pressure-meta">
+          <span id="tourPressureReadout" class="tour-pressure-val">Try drawing with light &amp; firm pressure</span>
+          <button id="btnTourClearPressure" type="button" class="tour-clear-btn">Clear</button>
+        </div>
+      </div>
+
+      <div id="tourKeycaps" class="tour-keycaps"></div>
+    </div>
+
+    <div class="tour-card-footer">
+      <button id="btnTourExtraAction" type="button" class="tour-link-btn hidden"></button>
+      <div class="tour-nav-btns">
+        <button id="btnTourPrev" type="button" class="tour-btn-secondary">Back</button>
+        <button id="btnTourNext" type="button" class="tour-btn-primary">Next</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- Toast Container -->

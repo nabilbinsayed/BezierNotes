@@ -10,11 +10,19 @@
 //! crash-safe.
 
 mod annots;
+mod images_pdf;
 mod pages;
 mod reconcile;
+mod templates;
 
+pub use annots::compact_oversized_opaque_png_data_url;
 pub(crate) use annots::pdf_text_string;
+pub use images_pdf::{
+    build_pdf_from_images, build_pdf_from_images_with_options, make_image_preview_png,
+    ImagePdfInput, ImagePdfPageMode,
+};
 pub use reconcile::{read_sidecar, ReconcileReport, SidecarStatus};
+pub use templates::{parse_template_spec, ParsedTemplate};
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
@@ -86,6 +94,7 @@ pub fn is_own_nm(nm: &str) -> bool {
         || nm.starts_with("bn_img_")
         || nm.starts_with("bn_txt_")
         || nm.starts_with("bn_mk_")
+        || nm.starts_with("bn_tpl_")
 }
 
 /// Convert a point `(xc, yc)` in canvas space (origin top-left of the displayed
@@ -214,10 +223,13 @@ pub struct PdfFile {
     pub(crate) pages: Vec<u32>,
     new_objs: BTreeMap<u32, Vec<u8>>,
     replace_imported_ink: bool,
+    preserve_orphan_own_annots: bool,
     pub(crate) annot_style: AnnotStyle,
     pub(crate) author: Option<String>,
     pub(crate) timestamp_unix_s: Option<u64>,
     deflate: Compress,
+    pub(super) template_ap_cache: std::collections::HashMap<(String, i64, i64, i32), u32>,
+    pub(super) image_xobj_cache: std::collections::HashMap<Vec<u8>, u32>,
 }
 
 impl PdfFile {
@@ -247,10 +259,13 @@ impl PdfFile {
             pages: Vec::new(),
             new_objs: BTreeMap::new(),
             replace_imported_ink: false,
+            preserve_orphan_own_annots: false,
             annot_style: AnnotStyle::StrictNative,
             author: None,
             timestamp_unix_s: None,
             deflate: Compress::new(Compression::new(4), true),
+            template_ap_cache: std::collections::HashMap::new(),
+            image_xobj_cache: std::collections::HashMap::new(),
         };
         f.pages = f.collect_pages()?;
         Ok(f)
@@ -260,6 +275,13 @@ impl PdfFile {
     /// third-party annotations do not duplicate on re-save.
     pub fn set_replace_imported_ink(&mut self, replace: bool) {
         self.replace_imported_ink = replace;
+    }
+
+    /// Preserve pre-existing BezierNotes-authored annotations when saving onto a
+    /// PDF whose sidecar was absent (e.g. merged externally), stripping their
+    /// `bn_*` / `/Inkw_Sid` / `BezierNotes` tags so future opens keep them visible.
+    pub fn set_preserve_orphan_own_annots(&mut self, preserve: bool) {
+        self.preserve_orphan_own_annots = preserve;
     }
 
     /// Select how Layer 2 annotations are emitted (`AnnotStyle::Universal` for
@@ -603,90 +625,208 @@ impl PdfFile {
             };
             let prot = self.page_rotate(page_num);
 
-            let strokes: Vec<&Stroke> = sheet
-                .layers
-                .iter()
-                .filter(|l| l.visible)
-                .flat_map(|l| l.strokes.iter())
-                .collect();
-
-            // 3. Order strokes: /Highlight markups -> freehand highlighters -> opaque ink -> /Underline & /StrikeOut
             let has_markups = !sheet.stroke_markups.is_empty();
-            let mut ordered_freehand: Vec<&Stroke> = Vec::with_capacity(strokes.len());
-            if !has_markups {
-                for &s in &strokes {
-                    if s.kind == ToolKind::Highlighter {
-                        ordered_freehand.push(s);
-                    }
-                }
-                for &s in &strokes {
-                    if s.kind != ToolKind::Highlighter {
-                        ordered_freehand.push(s);
-                    }
-                }
-            } else {
-                for &s in &strokes {
-                    if s.kind == ToolKind::Highlighter && !sheet.stroke_markups.contains_key(&s.id_hex()) {
-                        ordered_freehand.push(s);
-                    }
-                }
-                for &s in &strokes {
-                    if s.kind != ToolKind::Highlighter && !sheet.stroke_markups.contains_key(&s.id_hex()) {
-                        ordered_freehand.push(s);
-                    }
+            let mut max_layer = sheet.layers.len().saturating_sub(1);
+            for img in &sheet.images {
+                if !is_template_bg_image(&img.id) && img.layer > max_layer {
+                    max_layer = img.layer;
                 }
             }
+            for shape in &sheet.shapes {
+                if shape.layer > max_layer {
+                    max_layer = shape.layer;
+                }
+            }
+            let num_layers = max_layer + 1;
+            let layer_visible = |layer_idx: usize| -> bool {
+                sheet.layers.get(layer_idx).map(|l| l.visible).unwrap_or(true)
+            };
+
+            fn build_ordered_freehand<'a>(
+                layer_strokes: &'a [Stroke],
+                markups: &std::collections::BTreeMap<String, doc::TextMarkupMeta>,
+                has_markups: bool,
+            ) -> Vec<&'a Stroke> {
+                let mut ordered_freehand: Vec<&'a Stroke> = Vec::with_capacity(layer_strokes.len());
+                if !has_markups {
+                    for s in layer_strokes {
+                        if s.kind == ToolKind::Highlighter {
+                            ordered_freehand.push(s);
+                        }
+                    }
+                    for s in layer_strokes {
+                        if s.kind != ToolKind::Highlighter {
+                            ordered_freehand.push(s);
+                        }
+                    }
+                } else {
+                    for s in layer_strokes {
+                        if s.kind == ToolKind::Highlighter && !markups.contains_key(&s.id_hex()) {
+                            ordered_freehand.push(s);
+                        }
+                    }
+                    for s in layer_strokes {
+                        if s.kind != ToolKind::Highlighter && !markups.contains_key(&s.id_hex()) {
+                            ordered_freehand.push(s);
+                        }
+                    }
+                }
+                ordered_freehand
+            }
+
+            enum LayerItem<'a> {
+                Image(&'a doc::ImageObject),
+                Stroke(&'a Stroke),
+                Shape(&'a crate::shape::ShapeObject),
+            }
+
+            let layer_has_explicit_z = |layer_idx: usize| -> bool {
+                sheet.images.iter().any(|im| im.layer == layer_idx && !is_template_bg_image(&im.id) && im.z_order.is_some())
+                    || sheet.shapes.iter().any(|sh| sh.layer == layer_idx && sh.z_order.is_some())
+                    || (!sheet.stroke_z_orders.is_empty()
+                        && sheet.layers.get(layer_idx).is_some_and(|l| l.strokes.iter().any(|s| sheet.stroke_z_orders.contains_key(&s.id_hex()))))
+            };
+
+            let collect_sorted_layer_items = |layer_idx: usize| -> Vec<LayerItem<'_>> {
+                let mut entries: Vec<(i64, usize, LayerItem<'_>)> = Vec::new();
+                let mut seq = 0usize;
+                for img in &sheet.images {
+                    if img.layer == layer_idx && !is_template_bg_image(&img.id) {
+                        let z = img.z_order.unwrap_or(if img.above_ink { 200 } else { -100 });
+                        entries.push((z, seq, LayerItem::Image(img)));
+                        seq += 1;
+                    }
+                }
+                if let Some(layer) = sheet.layers.get(layer_idx) {
+                    for s in &layer.strokes {
+                        let default_z = if s.kind == ToolKind::Highlighter { 0 } else { 100 };
+                        let z = sheet.stroke_z_orders.get(&s.id_hex()).copied().unwrap_or(default_z);
+                        entries.push((z, seq, LayerItem::Stroke(s)));
+                        seq += 1;
+                    }
+                }
+                for shape in &sheet.shapes {
+                    if shape.layer == layer_idx {
+                        let z = shape.z_order.unwrap_or(100);
+                        entries.push((z, seq, LayerItem::Shape(shape)));
+                        seq += 1;
+                    }
+                }
+                entries.sort_by_key(|(z, ord, _)| (*z, *ord));
+                entries.into_iter().map(|(_, _, item)| item).collect()
+            };
 
             if flatten {
                 let mut forms: Vec<(u32, [f64; 4])> = Vec::new();
-                // 1. Page template backgrounds (bottom of visual stack)
+                // 1. Page template backgrounds (bottom of visual stack).
+                // Prefer deduplicated vector Form XObjects from `sheet.template` (Plan 113 #1);
+                // fall back to legacy raster `template_bg_*` images when present.
+                let mut emitted_legacy_tpl = false;
                 for img in &sheet.images {
-                    if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
+                    if is_template_bg_image(&img.id) {
                         if let Some(f) = self.emit_image_ap(img, pbox, prot) {
+                            forms.push(f);
+                            emitted_legacy_tpl = true;
+                        }
+                    }
+                }
+                if !emitted_legacy_tpl {
+                    if let Some(ref tpl) = sheet.template {
+                        if let Some(f) = self.emit_template_ap(tpl, pbox, prot) {
                             forms.push(f);
                         }
                     }
                 }
-                // 2. User embedded images
-                for img in &sheet.images {
-                    if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
-                        if let Some(f) = self.emit_image_ap(img, pbox, prot) {
-                            forms.push(f);
+
+                // 2-4. Layer-by-layer emission matching live compositor stack:
+                //      when any object on a layer has explicit `z_order`, sort images,
+                //      strokes, and shapes together by `(effective_z, natural_order)`.
+                for layer_idx in 0..num_layers {
+                    if !layer_visible(layer_idx) {
+                        continue;
+                    }
+                    if layer_has_explicit_z(layer_idx) {
+                        for item in collect_sorted_layer_items(layer_idx) {
+                            match item {
+                                LayerItem::Image(img) => {
+                                    if let Some(f) = self.emit_image_ap(img, pbox, prot) {
+                                        forms.push(f);
+                                    }
+                                }
+                                LayerItem::Stroke(s) => {
+                                    if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                                        if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
+                                            forms.push(f);
+                                        }
+                                    } else if let Some(f) = self.emit_group_ap(&[s], pbox, prot) {
+                                        forms.push(f);
+                                    }
+                                }
+                                LayerItem::Shape(shape) => {
+                                    if let Some(f) = self.emit_shape_ap(shape, pbox, prot) {
+                                        forms.push(f);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    for img in &sheet.images {
+                        if img.layer == layer_idx
+                            && !img.above_ink
+                            && !is_template_bg_image(&img.id)
+                        {
+                            if let Some(f) = self.emit_image_ap(img, pbox, prot) {
+                                forms.push(f);
+                            }
                         }
                     }
-                }
-                // 3. Text markups + vector ink ribbons
-                if has_markups {
-                    for s in &strokes {
-                        if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
-                            if meta.kind == doc::TextMarkupKind::Highlight {
-                                if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
-                                    forms.push(f);
+                    if let Some(layer) = sheet.layers.get(layer_idx) {
+                        let ordered_freehand = build_ordered_freehand(&layer.strokes, &sheet.stroke_markups, has_markups);
+                        if has_markups {
+                            for s in &layer.strokes {
+                                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                                    if meta.kind == doc::TextMarkupKind::Highlight {
+                                        if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
+                                            forms.push(f);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for chunk in ordered_freehand.chunks(group) {
+                            if let Some(f) = self.emit_group_ap(chunk, pbox, prot) {
+                                forms.push(f);
+                            }
+                        }
+                        if has_markups {
+                            for s in &layer.strokes {
+                                if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
+                                    if meta.kind != doc::TextMarkupKind::Highlight {
+                                        if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
+                                            forms.push(f);
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                for chunk in ordered_freehand.chunks(group) {
-                    if let Some(f) = self.emit_group_ap(chunk, pbox, prot) {
-                        forms.push(f);
-                    }
-                }
-                if has_markups {
-                    for s in &strokes {
-                        if let Some(meta) = sheet.stroke_markups.get(&s.id_hex()) {
-                            if meta.kind != doc::TextMarkupKind::Highlight {
-                                if let Some(f) = self.emit_text_markup_ap(s, meta, pbox, prot) {
-                                    forms.push(f);
-                                }
+                    for shape in &sheet.shapes {
+                        if shape.layer == layer_idx {
+                            if let Some(f) = self.emit_shape_ap(shape, pbox, prot) {
+                                forms.push(f);
                             }
                         }
                     }
-                }
-                // 4. Parametric shapes
-                for shape in &sheet.shapes {
-                    if let Some(f) = self.emit_shape_ap(shape, pbox, prot) {
-                        forms.push(f);
+                    for img in &sheet.images {
+                        if img.layer == layer_idx
+                            && img.above_ink
+                            && !is_template_bg_image(&img.id)
+                        {
+                            if let Some(f) = self.emit_image_ap(img, pbox, prot) {
+                                forms.push(f);
+                            }
+                        }
                     }
                 }
                 // 5. Text objects (top layer)
@@ -701,63 +841,125 @@ impl PdfFile {
             } else {
                 let mut annots = Vec::new();
 
-                // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack)
+                // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack).
+                // Prefer deduplicated vector Form XObjects from `sheet.template` (Plan 113 #1);
+                // keep legacy raster `template_bg_*` images working for older files.
+                let mut emitted_legacy_tpl = false;
                 for img in &sheet.images {
-                    if img.id.starts_with("template_bg_") || img.id.starts_with("img_template_bg_") {
+                    if is_template_bg_image(&img.id) {
                         let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
                         if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                            annots.push(a);
+                            emitted_legacy_tpl = true;
+                        }
+                    }
+                }
+                if !emitted_legacy_tpl {
+                    if let Some(ref tpl) = sheet.template {
+                        if let Some(a) = self.emit_template_annot(sheet_idx, tpl, pbox, prot) {
                             annots.push(a);
                         }
                     }
                 }
 
-                // 2. User embedded images (below strokes so ink markup over figures remains visible)
-                for img in &sheet.images {
-                    if !img.id.starts_with("template_bg_") && !img.id.starts_with("img_template_bg_") {
-                        let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
-                        if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
-                            annots.push(a);
+                // 2-4. Layer-by-layer emission matching live compositor stack:
+                //      when any object on a layer has explicit `z_order`, sort images,
+                //      strokes, and shapes together by `(effective_z, natural_order)`.
+                for layer_idx in 0..num_layers {
+                    if !layer_visible(layer_idx) {
+                        continue;
+                    }
+                    if layer_has_explicit_z(layer_idx) {
+                        for item in collect_sorted_layer_items(layer_idx) {
+                            match item {
+                                LayerItem::Image(img) => {
+                                    let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
+                                    if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                                        annots.push(a);
+                                    }
+                                }
+                                LayerItem::Stroke(s) => {
+                                    let sid = s.id_hex();
+                                    if let Some(meta) = sheet.stroke_markups.get(&sid) {
+                                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                            annots.push(a);
+                                        }
+                                    } else if let Some(a) = self.emit_group(&[s], pbox, prot, sheet.annot_meta.get(&sid)) {
+                                        annots.push(a);
+                                    }
+                                }
+                                LayerItem::Shape(shape) => {
+                                    let key = if shape.id.starts_with("shp_") { shape.id.clone() } else { format!("shp_{}", shape.id) };
+                                    if let Some(a) = self.emit_shape_annot(shape, pbox, prot, sheet.annot_meta.get(&key)) {
+                                        annots.push(a);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    for img in &sheet.images {
+                        if img.layer == layer_idx
+                            && !img.above_ink
+                            && !is_template_bg_image(&img.id)
+                        {
+                            let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
+                            if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                                annots.push(a);
+                            }
                         }
                     }
-                }
-
-                // 3. Vector ink strokes and semantic text-markup annotations
-                if has_markups {
-                    for s in &strokes {
-                        let sid = s.id_hex();
-                        if let Some(meta) = sheet.stroke_markups.get(&sid) {
-                            if meta.kind == doc::TextMarkupKind::Highlight {
-                                if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
-                                    annots.push(a);
+                    if let Some(layer) = sheet.layers.get(layer_idx) {
+                        let ordered_freehand = build_ordered_freehand(&layer.strokes, &sheet.stroke_markups, has_markups);
+                        if has_markups {
+                            for s in &layer.strokes {
+                                let sid = s.id_hex();
+                                if let Some(meta) = sheet.stroke_markups.get(&sid) {
+                                    if meta.kind == doc::TextMarkupKind::Highlight {
+                                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                            annots.push(a);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for chunk in ordered_freehand.chunks(group) {
+                            let preserved = chunk.first().and_then(|s| sheet.annot_meta.get(&s.id_hex()));
+                            if let Some(a) = self.emit_group(chunk, pbox, prot, preserved) {
+                                annots.push(a);
+                            }
+                        }
+                        if has_markups {
+                            for s in &layer.strokes {
+                                let sid = s.id_hex();
+                                if let Some(meta) = sheet.stroke_markups.get(&sid) {
+                                    if meta.kind != doc::TextMarkupKind::Highlight {
+                                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                            annots.push(a);
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                for chunk in ordered_freehand.chunks(group) {
-                    let preserved = chunk.first().and_then(|s| sheet.annot_meta.get(&s.id_hex()));
-                    if let Some(a) = self.emit_group(chunk, pbox, prot, preserved) {
-                        annots.push(a);
-                    }
-                }
-                if has_markups {
-                    for s in &strokes {
-                        let sid = s.id_hex();
-                        if let Some(meta) = sheet.stroke_markups.get(&sid) {
-                            if meta.kind != doc::TextMarkupKind::Highlight {
-                                if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
-                                    annots.push(a);
-                                }
+                    for shape in &sheet.shapes {
+                        if shape.layer == layer_idx {
+                            let key = if shape.id.starts_with("shp_") { shape.id.clone() } else { format!("shp_{}", shape.id) };
+                            if let Some(a) = self.emit_shape_annot(shape, pbox, prot, sheet.annot_meta.get(&key)) {
+                                annots.push(a);
                             }
                         }
                     }
-                }
-
-                // 4. Parametric shapes (Plan 095)
-                for shape in &sheet.shapes {
-                    let key = if shape.id.starts_with("shp_") { shape.id.clone() } else { format!("shp_{}", shape.id) };
-                    if let Some(a) = self.emit_shape_annot(shape, pbox, prot, sheet.annot_meta.get(&key)) {
-                        annots.push(a);
+                    for img in &sheet.images {
+                        if img.layer == layer_idx
+                            && img.above_ink
+                            && !is_template_bg_image(&img.id)
+                        {
+                            let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
+                            if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                                annots.push(a);
+                            }
+                        }
                     }
                 }
 
@@ -814,10 +1016,9 @@ impl PdfFile {
     /// Collect existing `/Annots` references on `page_num` that do NOT belong to
     /// BezierNotes (and are not replaced imported editable annotations), so
     /// third-party links, form widgets, and popups survive untouched.
-    fn kept_page_annots(&self, page_num: u32) -> Result<Vec<u32>> {
+    fn kept_page_annots(&mut self, page_num: u32) -> Result<Vec<u32>> {
         let (pbuf, dict) = self.latest_obj_dict(page_num)?;
-        let mut kept: Vec<u32> = Vec::new();
-        if let Some(r) = po::dict_get(pbuf, dict, "/Annots") {
+        let annot_nums: Vec<u32> = if let Some(r) = po::dict_get(pbuf, dict, "/Annots") {
             let annot_range = if let Some(ind_num) = po::as_ref_num(pbuf, r) {
                 self.index.find(&self.view, ind_num)
             } else {
@@ -825,29 +1026,48 @@ impl PdfFile {
             };
             if let Some(ar) = annot_range {
                 let abuf = if po::as_ref_num(pbuf, r).is_some() { &self.view } else { pbuf };
-                for n in refs_in_array(abuf, ar) {
-                    let is_ours = self
-                        .obj_dict(n)
-                        .ok()
-                        .map(|d| {
-                            po::dict_get(&self.view, d, "/Inkw_Sid").is_some()
-                                || po::dict_get(&self.view, d, "/NM")
-                                    .and_then(|nr| reconcile::parse_pdf_string(&self.view[nr.0..nr.1]))
-                                    .is_some_and(|nm| is_own_nm(&nm))
-                                || po::dict_get(&self.view, d, "/T")
-                                    .and_then(|tr| reconcile::parse_pdf_string(&self.view[tr.0..tr.1]))
-                                    .is_some_and(|t| t == "Inkwell" || t == "BezierNotes")
-                        })
-                        .unwrap_or(false);
-                    let is_replaced_foreign = self.replace_imported_ink
-                        && self
-                            .obj_dict(n)
-                            .ok()
-                            .and_then(|d| po::dict_get(&self.view, d, "/Subtype"))
-                            .is_some_and(|sub_r| is_imported_editable_subtype(&self.view[sub_r.0..sub_r.1]));
-                    if !is_ours && !is_replaced_foreign {
-                        kept.push(n);
-                    }
+                refs_in_array(abuf, ar)
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+
+        let mut kept: Vec<u32> = Vec::new();
+        for n in annot_nums {
+            let is_ours = self
+                .obj_dict(n)
+                .ok()
+                .map(|d| {
+                    po::dict_get(&self.view, d, "/Inkw_Sid").is_some()
+                        || po::dict_get(&self.view, d, "/NM")
+                            .and_then(|nr| reconcile::parse_pdf_string(&self.view[nr.0..nr.1]))
+                            .is_some_and(|nm| is_own_nm(&nm))
+                        || po::dict_get(&self.view, d, "/T")
+                            .and_then(|tr| reconcile::parse_pdf_string(&self.view[tr.0..tr.1]))
+                            .is_some_and(|t| t == "Inkwell" || t == "BezierNotes")
+                })
+                .unwrap_or(false);
+            let is_replaced_foreign = self.replace_imported_ink
+                && self
+                    .obj_dict(n)
+                    .ok()
+                    .and_then(|d| po::dict_get(&self.view, d, "/Subtype"))
+                    .is_some_and(|sub_r| is_imported_editable_subtype(&self.view[sub_r.0..sub_r.1]));
+            if !is_ours && !is_replaced_foreign {
+                kept.push(n);
+            } else if is_ours && self.preserve_orphan_own_annots && !is_replaced_foreign {
+                if let Ok(d) = self.obj_dict(n) {
+                    let inner = po::dict_without(&self.view, d, &["/Inkw_Sid", "/NM", "/T"]);
+                    let mut body = Vec::with_capacity(inner.len() + 8);
+                    body.extend_from_slice(b"<<\n");
+                    body.extend_from_slice(&inner);
+                    body.extend_from_slice(b">>");
+                    let cloned_id = self.add(body);
+                    kept.push(cloned_id);
+                } else {
+                    kept.push(n);
                 }
             }
         }

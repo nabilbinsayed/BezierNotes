@@ -319,7 +319,7 @@ textarea.form-text {
   outline-offset: 2px;
 }
 
-/* ---- First run (Plan 098) ---- */
+/* ---- First-run legacy cards (hidden on desktop welcome; kept for T36) ---- */
 .first-run {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -327,46 +327,315 @@ textarea.form-text {
   margin-top: 18px;
   text-align: left;
 }
-
-.first-run.hidden {
-  display: none;
-}
-
+.first-run.hidden { display: none; }
 .first-run-card {
   padding: 12px 14px;
   border-radius: var(--r-lg);
-  border: 1px solid rgba(var(--muted-rgb), 0.25);
-  background: rgba(var(--panel-rgb), 0.35);
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+.first-run-card h3 { margin: 0 0 6px; font-size: 13px; color: var(--text-main); }
+.first-run-card p { margin: 0 0 8px; font-size: 12px; color: var(--text-dim); }
+.first-run-pressure { display: block; width: 100%; height: 48px; border-radius: var(--r-md); background: #fff; touch-action: none; margin-bottom: 8px; }
+.first-run button { min-height: 44px; }
+.first-run-done { grid-column: 1 / -1; justify-self: end; }
+
+/* ---- Quiet welcome tour trigger ---- */
+.welcome-tour-link {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--accent-ink);
+  font-size: inherit;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(var(--accent-rgb), 0.45);
+}
+.welcome-tour-link:hover {
+  text-decoration-color: var(--accent);
 }
 
-.first-run-card h3 {
-  margin: 0 0 6px;
+/* ---- Interactive Spotlight Product Tour (Course Pack) ---- */
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 650;
+  pointer-events: none;
+}
+.tour-overlay.hidden {
+  display: none !important;
+}
+
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+  background: transparent;
+}
+
+.tour-spotlight {
+  position: fixed;
+  border-radius: var(--r-lg);
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 0 0 9999px rgba(10, 10, 14, 0.62);
+  pointer-events: none;
+  transition:
+    left 220ms var(--ease-out),
+    top 220ms var(--ease-out),
+    width 220ms var(--ease-out),
+    height 220ms var(--ease-out);
+}
+.tour-spotlight.tour-spotlight-none {
+  left: 50% !important;
+  top: 50% !important;
+  width: 0 !important;
+  height: 0 !important;
+  border-color: transparent;
+}
+
+.floating-dock.tour-preview-dock,
+body.welcome-mode #floatingDock.tour-preview-dock {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  z-index: 640 !important;
+  pointer-events: none !important;
+}
+
+.tour-card {
+  position: fixed;
+  width: 344px;
+  max-width: calc(100vw - 32px);
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+  padding: 18px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: auto;
+  transition:
+    left 220ms var(--ease-out),
+    top 220ms var(--ease-out),
+    opacity 160ms var(--ease-out);
+}
+
+.tour-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tour-progress {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+}
+
+.tour-prog-seg {
+  height: 3px;
+  flex: 1;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.tour-prog-seg.done {
+  background: rgba(var(--accent-rgb), 0.55);
+}
+.tour-prog-seg.active {
+  background: var(--accent);
+}
+
+.tour-step-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.tour-skip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-md);
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.tour-skip-btn:hover {
+  background: var(--hover);
+  color: var(--text-main);
+}
+
+.tour-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tour-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+}
+
+.tour-desc {
+  margin: 0;
   font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
-.first-run-card p {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: var(--text-muted, var(--text-dim));
+.tour-pressure-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
+.tour-pressure-box.hidden { display: none; }
 
-.first-run-pressure {
+.tour-pressure-canvas {
   display: block;
   width: 100%;
-  height: 48px;
+  height: 60px;
   border-radius: var(--r-md);
-  background: #fff;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
   touch-action: none;
-  margin-bottom: 8px;
+  cursor: crosshair;
 }
 
-.first-run button {
-  min-height: 44px;
+.tour-pressure-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.first-run-done {
-  grid-column: 1 / -1;
-  justify-self: end;
+.tour-pressure-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.tour-clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.tour-clear-btn:hover {
+  background: var(--hover);
+  color: var(--text-main);
+}
+
+.tour-keycaps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.tour-keycaps.hidden { display: none; }
+
+.tour-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.tour-key-item kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--sunken);
+  color: var(--text-main);
+}
+.tour-key-label {
+  margin-left: 2px;
+}
+
+.tour-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.tour-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  min-height: 36px;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: var(--r-sm);
+}
+.tour-link-btn:hover {
+  background: var(--accent-soft);
+}
+.tour-link-btn.hidden { display: none; }
+
+.tour-nav-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.tour-btn-secondary,
+.tour-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.tour-btn-secondary {
+  background: var(--raised);
+  color: var(--text-main);
+  border: 1px solid var(--line-strong);
+}
+.tour-btn-secondary:hover {
+  background: var(--hover);
+}
+.tour-btn-secondary.hidden { display: none; }
+
+.tour-btn-primary {
+  background: var(--fill);
+  color: var(--on-fill);
+  border: 1px solid var(--fill);
+}
+.tour-btn-primary:hover {
+  background: var(--fill-hover);
+  border-color: var(--fill-hover);
 }
 
 /* ---- Wave 4A: Header Active Doc Pill, Quick Color Chips, Pressure Curve & Doc Info ---- */
@@ -588,12 +857,27 @@ textarea.form-text {
 
 .layer-row {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
   border-radius: var(--r-lg);
   border: 1px solid var(--border-subtle);
   background: rgba(var(--fg-rgb), 0.03);
+}
+
+.layer-row-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.layer-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 2px;
 }
 
 .layer-row.active {
@@ -605,7 +889,11 @@ textarea.form-text {
   flex: 1;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
   text-align: left;
   border: none;
   border-radius: var(--r-md);
@@ -614,6 +902,24 @@ textarea.form-text {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-name-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-meta-text {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

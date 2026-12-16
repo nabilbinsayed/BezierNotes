@@ -21,9 +21,13 @@ pub mod session;
 pub mod window;
 pub mod merge;
 pub mod forms;
+pub mod pdf_tools;
 
 // Helpers shared between sibling modules.
-use ink::{apply_frontend_layers, apply_frontend_layers_to_doc, apply_frontend_payload, apply_frontend_payload_to_doc};
+use ink::{
+    apply_frontend_layers, apply_frontend_layers_to_doc, apply_frontend_payload,
+    apply_frontend_payload_to_doc, apply_frontend_templates, apply_frontend_templates_to_doc,
+};
 use save::{open_writable_base, rebased_original};
 
 /// Lock a mutex, recovering from poisoning (and logging the event) instead of
@@ -543,6 +547,8 @@ pub struct FrontendStroke {
     /// Layer index within the sheet (Plan 106 F5; defaults to 0).
     #[serde(default)]
     pub layer: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "zOrder")]
+    pub z_order: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -553,7 +559,7 @@ pub struct FrontendLayer {
     pub locked: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FrontendImage {
     pub id: String,
     pub sheet: usize,
@@ -562,6 +568,12 @@ pub struct FrontendImage {
     pub width: f64,
     pub height: f64,
     pub data_url: String,
+    #[serde(default)]
+    pub layer: usize,
+    #[serde(default, alias = "aboveInk")]
+    pub above_ink: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "zOrder")]
+    pub z_order: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -641,17 +653,19 @@ fn extract_frontend_strokes(doc: &Document) -> Vec<FrontendStroke> {
                     p: s.p,
                     t: s.t,
                 }).collect();
+                let sid = stroke.id_hex();
                 out.push(FrontendStroke {
-                    id: stroke.id_hex(),
+                    id: sid.clone(),
                     kind: kind_str.to_string(),
                     rgb: stroke.rgb,
                     base_width: stroke.brush.base_width,
                     gamma: Some(stroke.brush.gamma),
-                    text_markup: sheet.stroke_markups.get(&stroke.id_hex()).cloned(),
+                    text_markup: sheet.stroke_markups.get(&sid).cloned(),
                     points,
                     sheet: sheet_idx,
                     deleted: false,
                     layer: layer_idx,
+                    z_order: sheet.stroke_z_orders.get(&sid).copied(),
                 });
             }
         }
@@ -699,6 +713,9 @@ fn extract_frontend_images(doc: &Document) -> Vec<FrontendImage> {
                 width: img.width,
                 height: img.height,
                 data_url: img.data_url.clone(),
+                layer: img.layer,
+                above_ink: img.above_ink,
+                z_order: img.z_order,
             });
         }
     }

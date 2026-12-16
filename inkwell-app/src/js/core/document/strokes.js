@@ -7,6 +7,7 @@ import * as history from '../history.js';
 import { recognizedToShapeStroke } from '../shapes-model.js';
 import { notifyMutation, rebuildStrokesBySheet } from './mutations.js';
 import { ensureImageElement } from './objects.js';
+import { getLayersForSheet } from './layers.js';
 
 export function addStroke(stroke, { recordHistory = true } = {}) {
   if (!stroke) return;
@@ -178,6 +179,7 @@ export function convertStrokesToShapes(strokes, { recordHistory = true } = {}) {
     if (!rec) continue;
     const shape = recognizedToShapeStroke({
       sheet: s.sheet || 0,
+      layer: s.layer || 0,
       rgb: s.rgb || [0.08, 0.09, 0.14],
       width: w,
       opacity: s.kind === 'highlighter' ? 0.42 : 1,
@@ -225,6 +227,51 @@ export function applyAnnotations({ strokes = [], images = [], textObjects = [], 
   state.selectedImages = [];
   state.selectedTextObjects = [];
   rebuildStrokesBySheet();
+}
+
+/** Assign one or more strokes / parametric shapes to a target layer index. */
+export function setStrokesLayer(strokes, layerIdx) {
+  const list = Array.isArray(strokes) ? strokes.filter(s => s && !s.deleted) : [];
+  if (!list.length || typeof layerIdx !== 'number' || !Number.isFinite(layerIdx)) return [];
+  const changed = [];
+  for (const s of list) {
+    const sheetLayers = getLayersForSheet(s.sheet || 0);
+    const clamped = Math.max(0, Math.min(Math.floor(layerIdx), Math.max(0, sheetLayers.length - 1)));
+    if ((s.layer || 0) !== clamped) {
+      s.layer = clamped;
+      changed.push(s);
+    }
+  }
+  if (changed.length) {
+    notifyMutation('update_strokes_layer', { strokes: changed });
+  }
+  return changed;
+}
+
+/** Reorder selected strokes / parametric shapes within `state.strokes` ('front' | 'back'). */
+export function reorderStrokes(strokes, direction) {
+  const list = Array.isArray(strokes) ? strokes.filter(s => s && !s.deleted) : [];
+  if (!list.length || !Array.isArray(state.strokes) || state.strokes.length < 2) return false;
+  const idSet = new Set(list.map(s => String(s.id)));
+  let moved = false;
+
+  if (direction === 'front') {
+    const rest = state.strokes.filter(s => !idSet.has(String(s.id)));
+    const picked = state.strokes.filter(s => idSet.has(String(s.id)));
+    state.strokes = [...rest, ...picked];
+    moved = true;
+  } else if (direction === 'back') {
+    const rest = state.strokes.filter(s => !idSet.has(String(s.id)));
+    const picked = state.strokes.filter(s => idSet.has(String(s.id)));
+    state.strokes = [...picked, ...rest];
+    moved = true;
+  }
+
+  if (moved) {
+    rebuildStrokesBySheet();
+    notifyMutation('reorder_strokes', { strokes: list, direction });
+  }
+  return moved;
 }
 
 /**

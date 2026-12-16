@@ -23,6 +23,8 @@ let lastActiveNativeTime = 0;
 let lastNativeCoord = null; // { xNorm, yNorm, t }
 let _clockOffsetMs = null;
 let _domClockOffsetMs = null;
+let _lastDomTs = null;
+let _lastDomNow = null;
 
 // Self-calibrating browser <-> native evdev bridge state (WebKitGTK 60Hz -> 233Hz recovery)
 let _bridgePrevAnchor = null;
@@ -190,15 +192,34 @@ export function bridgeTimestampMs(e) {
     ? e.timeStamp
     : null;
   if (ts === null) return now;
+  // Bridged native evdev sub-samples already carry performance.now()-aligned
+  // timestamps; never let them clobber _domClockOffsetMs for foreign DOM epochs.
+  if (e && e._nativeBridgedPressure) {
+    return ts;
+  }
   if (Math.abs(now - ts) <= 150) {
     _domClockOffsetMs = 0;
     return ts;
   }
   // Event timestamps are in a different monotonic epoch (or deterministic replay clock):
   // lock a constant epoch offset so `dt = t_i - t_{i-1}` stays exact instead of collapsing to 0.
+  const rawOffset = now - ts;
   if (_domClockOffsetMs === null || Math.abs((ts + _domClockOffsetMs) - now) > 2000) {
-    _domClockOffsetMs = now - ts;
+    _domClockOffsetMs = rawOffset;
+  } else if (
+    !state.cur &&
+    _lastDomTs !== null &&
+    _lastDomNow !== null &&
+    (ts - _lastDomTs) >= 50 &&
+    Math.abs((now - _lastDomNow) - (ts - _lastDomTs)) < 25 &&
+    rawOffset < _domClockOffsetMs
+  ) {
+    // Between real-time strokes, tighten toward minimum delivery latency so
+    // DOM anchors stay phase-aligned with _nativeRing's _clockOffsetMs.
+    _domClockOffsetMs = rawOffset;
   }
+  _lastDomTs = ts;
+  _lastDomNow = now;
   return ts + _domClockOffsetMs;
 }
 
@@ -255,7 +276,7 @@ export function buildNativeBridgeSamples(ring, prev, cur, scale) {
   if (!(scale.count >= 3) || !(scale.scaleX > 0) || !(scale.scaleY > 0)) return [];
 
   const dt = cur.tMs - prev.tMs;
-  if (!Number.isFinite(dt) || dt < 6 || dt > 45) return [];
+  if (!Number.isFinite(dt) || dt < 6 || dt > 65) return [];
 
   const pickEndpointNorm = (anchor) => {
     if (typeof anchor.xNorm === 'number' && typeof anchor.yNorm === 'number') {
@@ -374,13 +395,31 @@ export function resetPressureDynamics() {
   smoothedVelocityPressure = 0.5;
 }
 
+let _stylusPermToastShown = false;
+
 export function initStylusIntegration() {
   ipc.initNativeStylusStream((msg) => {
     if (!msg) return;
     const type = msg.type || (msg.sample ? 'sample' : (msg.handshake ? 'handshake' : null));
     const payload = msg.payload || msg.sample || msg.handshake || msg;
 
+    if (type === 'permission_denied') {
+      const cmd = (payload && payload.hint) || 'sudo usermod -aG input $USER';
+      state.stylusPermissionHint = cmd;
+      state.nativeDeviceInfo = `Permission denied (/dev/input) — run: ${cmd}`;
+      emit('hardwareDiagnostics', {
+        device: { name: `Permission denied — run: ${cmd}`, path: '/dev/input' },
+        pointerType: state.lastPointerType || 'pen',
+        pressureSource: 'permission_denied',
+        pressure: 0,
+        tiltX: 0,
+        tiltY: 0,
+      });
+      return;
+    }
+
     if (type === 'handshake') {
+      state.stylusPermissionHint = null;
       if (payload) {
         activeStylusDevice.name = payload.device_name || 'Native Tablet';
         activeStylusDevice.path = payload.device_path || '';
@@ -506,6 +545,14 @@ export function resolvePressure(e) {
   }
 
   // 2. Browser hardware stylus PointerEvent
+  if (e && e.pointerType === 'pen' && state.stylusPermissionHint && !_stylusPermToastShown) {
+    _stylusPermToastShown = true;
+    const hintCmd = state.stylusPermissionHint;
+    emit('toast', {
+      message: `Linux stylus pressure needs 'input' group access. Run "${hintCmd}" and log back in.`,
+      type: 'info',
+    });
+  }
   if (e && typeof e.pressure === 'number' && e.pressure > 0) {
     if (Math.abs(e.pressure - 0.5) > 0.005) {
       browserHasVariedPressure = true;

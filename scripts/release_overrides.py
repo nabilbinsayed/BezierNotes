@@ -20,6 +20,7 @@ if pubkey and os.environ.get("TAURI_SIGNING_PRIVATE_KEY", "").strip():
     cfg["plugins"] = {"updater": {
         "pubkey": pubkey,
         "endpoints": [f"https://github.com/{repo}/releases/latest/download/latest.json"],
+        "windows": {"installMode": "passive"},
     }}
 if target == "windows" and os.environ.get("AZURE_CLIENT_ID", "").strip():
     cmd = ("trusted-signing-cli -e {e} -a {a} -c {c} -d BezierNotes %1").format(

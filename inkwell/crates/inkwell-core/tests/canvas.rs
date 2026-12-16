@@ -118,6 +118,7 @@ fn template_bg_images_on_canvas_do_not_grow_bounds_or_emit_tiles() {
         width: 2380.0,
         height: 1684.0,
         data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=".to_string(),
+        ..Default::default()
     });
     assert!(
         pdf::canvas_bounds(&d.sheets[ci]).is_none(),

@@ -93,16 +93,45 @@ export function renderRecentFiles() {
     return;
   }
   container.classList.remove('hidden');
-  listEl.innerHTML = items.map(item => `
-    <div class="recent-file-item" role="button" tabindex="0" data-path="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}" data-stock="${stockForKey(item.path)}">
-      <span class="recent-file-stock" aria-hidden="true"></span>
-      <div class="recent-file-info">
-        <span class="recent-file-name">${escapeHtml(item.title || item.path.split(/[\\/]/).pop() || 'Document.pdf')}</span>
-        <span class="recent-file-path">${escapeHtml(item.path)}</span>
-      </div>
-      <span class="recent-file-time">${escapeHtml(formatRecentAge(item.lastOpened))}</span>
-    </div>
-  `).join('');
+  listEl.textContent = '';
+  const frag = document.createDocumentFragment();
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'recent-file-item';
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.dataset.path = String(item.path || '');
+    row.title = String(item.path || '');
+    row.dataset.stock = stockForKey(item.path);
+
+    const stockDot = document.createElement('span');
+    stockDot.className = 'recent-file-stock';
+    stockDot.setAttribute('aria-hidden', 'true');
+
+    const info = document.createElement('div');
+    info.className = 'recent-file-info';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'recent-file-name';
+    nameEl.textContent = item.title || String(item.path || '').split(/[\\/]/).pop() || 'Document.pdf';
+
+    const pathEl = document.createElement('span');
+    pathEl.className = 'recent-file-path';
+    pathEl.textContent = String(item.path || '');
+
+    info.appendChild(nameEl);
+    info.appendChild(pathEl);
+
+    const timeEl = document.createElement('span');
+    timeEl.className = 'recent-file-time';
+    timeEl.textContent = formatRecentAge(item.lastOpened);
+
+    row.appendChild(stockDot);
+    row.appendChild(info);
+    row.appendChild(timeEl);
+    frag.appendChild(row);
+  }
+  listEl.appendChild(frag);
 
   const recentsEl = /** @type {any} */ (listEl);
   if (!recentsEl._inkwellRecentsBound) {
@@ -416,13 +445,15 @@ toolbar.setTabHandlers({
   onPinRight: id => { pinTabToRightPane(id); },
 });
 
-export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreShelved = false, skipDirtyCheck = false, replaceActive = false } = {}) {
+export async function openPdfWithPasswordFlow(pathStr, title = null, { restoreShelved = false, skipDirtyCheck = false, replaceActive = false, forceReload = false } = {}) {
   if (!pathStr) return false;
   if (!restoreShelved && !replaceActive) {
     const existing = sessions.findTabByPath(pathStr);
     if (existing) {
       await switchToTab(existing.id);
-      return true;
+      if (!forceReload) return true;
+      replaceActive = true;
+      skipDirtyCheck = true;
     }
   }
   const openInNewTab = !replaceActive && hasOpenDocument();
@@ -596,8 +627,25 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
   const liveLayers = preserveAnnotations ? Object.keys(state.sheetLayers || {}).sort((a, b) => Number(a) - Number(b)).map(k => state.sheetLayers[k]) : null;
   const pageInfos = res.page_infos || (Array.isArray(res) ? res : []);
   // Plan 095: shapes live in the stroke list as shape strokes.
-  const loadedStrokes = (res.loaded_strokes || []).concat((res.loaded_shapes || []).map(shapesModel.fromBackendShape));
-  const loadedImages = res.loaded_images || [];
+  const loadedStrokes = (res.loaded_strokes || []).map(s => {
+    const zRaw = s.zOrder ?? s.z_order;
+    const zVal = typeof zRaw === 'number' && Number.isFinite(zRaw) ? zRaw : null;
+    return zVal !== null ? { ...s, zOrder: zVal, z_order: zVal } : s;
+  }).concat((res.loaded_shapes || []).map(shapesModel.fromBackendShape));
+  const loadedImages = (res.loaded_images || []).map(im => {
+    const zRaw = im.zOrder ?? im.z_order;
+    const zVal = typeof zRaw === 'number' && Number.isFinite(zRaw) ? zRaw : null;
+    return {
+      ...im,
+      dataUrl: im.dataUrl || im.data_url || '',
+      data_url: im.dataUrl || im.data_url || '',
+      layer: typeof im.layer === 'number' ? im.layer : 0,
+      aboveInk: Boolean(im.aboveInk ?? im.above_ink),
+      above_ink: Boolean(im.aboveInk ?? im.above_ink),
+      zOrder: zVal,
+      z_order: zVal,
+    };
+  });
   const loadedTexts = res.loaded_texts || [];
   const outline = res.outline || [];
   const bookmarks = (res.bookmarks || []).map(b => ({
@@ -822,27 +870,33 @@ export function hideOpenProgress() {
   if (overlay) overlay.classList.add('hidden');
 }
 
-export async function createNewWhiteboard({ skipDirtyCheck = false } = {}) {
+export async function createNewWhiteboard({ skipDirtyCheck = false, widthPt = 842.0, heightPt = 595.0, template = 'blank' } = {}) {
   const openInNewTab = hasOpenDocument();
   if (!skipDirtyCheck && !openInNewTab) {
     const okToProceed = await confirmDiscardIfDirty('start a new whiteboard');
     if (!okToProceed) return;
   }
   saveCurrentDocViewState();
+  const w = Number.isFinite(Number(widthPt)) && Number(widthPt) >= 72 ? Number(widthPt) : 842.0;
+  const h = Number.isFinite(Number(heightPt)) && Number(heightPt) >= 72 ? Number(heightPt) : 595.0;
+  const tpl = (typeof template === 'string' && template.trim()) ? template.trim() : 'blank';
   try {
-    const res = await ipc.newWhiteboard({ newSession: openInNewTab });
+    const res = await ipc.newWhiteboard({ newSession: openInNewTab, widthPt: w, heightPt: h, template: tpl !== 'blank' ? tpl : null });
     if (res) {
+      if (Array.isArray(res.page_infos) && res.page_infos[0] && tpl !== 'blank' && !res.page_infos[0].template) {
+        res.page_infos[0].template = tpl;
+      }
       handlePdfLoadResult('Untitled Note', null, res);
-      toast.showToast('Created new whiteboard PDF', 'success');
+      toast.showToast('Created new note', 'success');
       return;
     }
   } catch (e) {
     const msg = friendlyError(e);
-    if (msg) toast.showToast('Failed to create whiteboard: ' + msg, 'error');
+    if (msg) toast.showToast('Failed to create note: ' + msg, 'error');
   }
   // Immediate client fallback so document layout is active on first render
   handlePdfLoadResult('Untitled Note', null, {
-    page_infos: [{ page_index: 0, width_pt: 842.0, height_pt: 595.0, template: 'blank' }],
+    page_infos: [{ page_index: 0, width_pt: w, height_pt: h, template: tpl }],
     loaded_strokes: [],
     loaded_images: [],
     loaded_texts: [],

@@ -41,6 +41,9 @@ def run_tests():
         # Start from Welcome Home Screen -> New Note
         if page.locator("#btnWelcomeNewNote").is_visible():
             page.click("#btnWelcomeNewNote")
+            page.wait_for_timeout(100)
+            if page.locator("#btnConfirmInsertPage").is_visible():
+                page.click("#btnConfirmInsertPage")
             page.wait_for_selector("#btnDockAddPreset", state="visible")
 
         # Verify quick access bar includes both Black and White swatches

@@ -189,19 +189,20 @@ export async function drawThumbnailCanvas(canvas, idx, pi) {
 
   // 1. Background template (paper color + guidelines)
   const tmpl = (pi && pi.template) ? pi.template : 'blank';
-  const isDark = tmpl === 'dark';
-  ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+  const parsedTpl = templates.parseTemplateSpec(tmpl);
+  const isDark = parsedTpl.isDark;
+  ctx.fillStyle = parsedTpl.paperHex;
   ctx.fillRect(0, 0, thumbW, thumbH);
 
-  if (tmpl !== 'blank') {
+  if (!parsedTpl.isPlainWhite) {
     ctx.save();
     ctx.scale(thumbW / pw, thumbH / ph);
     templates.drawPageTemplateGuidelines(ctx, tmpl, pw, ph);
     ctx.restore();
   }
 
-  // Real PDF page content (not for dark paper or canvas pages)
-  if (!isDark && !pi.canvas) {
+  // Real PDF page content (not for non-white custom paper or canvas pages)
+  if (parsedTpl.paperHex.toLowerCase() === '#ffffff' && !pi.canvas) {
     try {
       const baseSpan = (pw <= 512 && ph <= 512) ? 512 : Math.max(pw, ph);
       const px = Math.round((thumbW / pw) * baseSpan);   // backend output width = pw*px/baseSpan = thumbW

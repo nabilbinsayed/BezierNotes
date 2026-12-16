@@ -96,7 +96,7 @@ fn arb_text_obj(sheet: usize) -> impl Strategy<Value = TextObject> {
 
 fn arb_image(sheet: usize) -> impl Strategy<Value = ImageObject> {
     ("[a-z0-9]{1,10}", 0.0f64..400.0, 0.0f64..600.0, 5.0f64..200.0, 5.0f64..200.0).prop_map(move |(id, x, y, width, height)| {
-        ImageObject { id: format!("img_{id}"), sheet, x, y, width, height, data_url: PNG_1X1.into() }
+        ImageObject { id: format!("img_{id}"), sheet, x, y, width, height, data_url: PNG_1X1.into(), ..Default::default() }
     })
 }
 

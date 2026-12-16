@@ -29,6 +29,13 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
       state.transformStartAngle = Math.atan2(ptWorld[1] - state.transformCenterPt[1], ptWorld[0] - state.transformCenterPt[0]);
     }
     state.transformCurrentAngle = 0;
+    state.transformLastDx = 0;
+    state.transformLastDy = 0;
+    state.transformLastScaleX = 1.0;
+    state.transformLastScaleY = 1.0;
+    state.transformLastOriginX = ib ? ib.x0 : 0;
+    state.transformLastOriginY = ib ? ib.y0 : 0;
+    state.transformHasMoved = false;
     state.transformInitialStrokes = (state.selectedStrokes || []).map(s => ({
       id: s.id,
       stroke: s,
@@ -50,6 +57,8 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
       height: img.height,
       dataUrl: img.dataUrl || img.data_url || '',
       data_url: img.dataUrl || img.data_url || '',
+      layer: img.layer || 0,
+      aboveInk: !!(img.aboveInk || img.above_ink),
     }));
     state.transformInitialTextObjects = (state.selectedTextObjects || []).map(t => ({
       id: t.id,
@@ -90,10 +99,18 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
         state.transformCenterPt = [(ib.x0 + ib.x1) / 2, (ib.y0 + ib.y1) / 2];
       }
       state.transformCurrentAngle = 0;
+      state.transformLastDx = 0;
+      state.transformLastDy = 0;
+      state.transformLastScaleX = 1.0;
+      state.transformLastScaleY = 1.0;
+      state.transformLastOriginX = ib ? ib.x0 : 0;
+      state.transformLastOriginY = ib ? ib.y0 : 0;
+      state.transformHasMoved = false;
       state.transformInitialStrokes = (state.selectedStrokes || []).map(s => ({
         id: s.id,
         stroke: s,
         sheet: s.sheet ?? 0,
+        layer: s.layer ?? 0,
         kind: s.kind || s.tool || 'pen',
         rgb: s.rgb || [0, 0, 0],
         base_width: s.base_width || s.baseWidth || 1.6,
@@ -105,6 +122,7 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
         id: img.id,
         image: img,
         sheet: img.sheet || 0,
+        layer: img.layer || 0,
         x: img.x,
         y: img.y,
         width: img.width,
@@ -115,6 +133,7 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
       state.transformInitialTextObjects = (state.selectedTextObjects || []).map(t => ({
         id: t.id,
         textObj: t,
+        sheet: t.sheet || 0,
         x: t.x,
         y: t.y,
         fontSize: t.fontSize || 16,
@@ -196,13 +215,21 @@ export function onLassoMove(e, ptWorld, screenPt, pane, viewport) {
 export function onLassoUp(e, viewport) {
   if (state.transformMode) {
     const mode = state.transformMode;
-    const dx = state.transformLastDx || 0;
-    const dy = state.transformLastDy || 0;
-    const currentAngle = state.transformCurrentAngle || 0;
-    const scaleX = state.transformLastScaleX !== undefined ? state.transformLastScaleX : 1.0;
-    const scaleY = state.transformLastScaleY !== undefined ? state.transformLastScaleY : 1.0;
-    const originX = state.transformLastOriginX !== undefined ? state.transformLastOriginX : (state.transformInitialBounds ? state.transformInitialBounds.x0 : 0);
-    const originY = state.transformLastOriginY !== undefined ? state.transformLastOriginY : (state.transformInitialBounds ? state.transformInitialBounds.y0 : 0);
+    const dx = Number.isFinite(state.transformLastDx) ? state.transformLastDx : 0;
+    const dy = Number.isFinite(state.transformLastDy) ? state.transformLastDy : 0;
+    const currentAngle = Number.isFinite(state.transformCurrentAngle) ? state.transformCurrentAngle : 0;
+    const scaleX = (typeof state.transformLastScaleX === 'number' && Number.isFinite(state.transformLastScaleX) && state.transformLastScaleX > 0)
+      ? state.transformLastScaleX
+      : 1.0;
+    const scaleY = (typeof state.transformLastScaleY === 'number' && Number.isFinite(state.transformLastScaleY) && state.transformLastScaleY > 0)
+      ? state.transformLastScaleY
+      : 1.0;
+    const originX = (typeof state.transformLastOriginX === 'number' && Number.isFinite(state.transformLastOriginX))
+      ? state.transformLastOriginX
+      : (state.transformInitialBounds ? state.transformInitialBounds.x0 : 0);
+    const originY = (typeof state.transformLastOriginY === 'number' && Number.isFinite(state.transformLastOriginY))
+      ? state.transformLastOriginY
+      : (state.transformInitialBounds ? state.transformInitialBounds.y0 : 0);
     const center = state.transformCenterPt;
 
     // Restore temporary bbox culling override
@@ -211,6 +238,30 @@ export function onLassoUp(e, viewport) {
         s.bbox = s._origBbox;
         delete s._origBbox;
       }
+    }
+
+    // Stationary click on a resize/rotate/vertex handle without dragging: no-op (never collapse or teleport).
+    if (mode !== 'move' && !state.transformHasMoved) {
+      state.transformMode = null;
+      state.transformVertexIndex = null;
+      state.transformStartPt = null;
+      state.transformInitialBounds = null;
+      state.transformCenterPt = null;
+      state.transformStartAngle = null;
+      state.transformCurrentAngle = 0;
+      state.transformLastDx = 0;
+      state.transformLastDy = 0;
+      state.transformLastScaleX = 1.0;
+      state.transformLastScaleY = 1.0;
+      state.transformLastOriginX = undefined;
+      state.transformLastOriginY = undefined;
+      state.transformHasMoved = false;
+      state.transformInitialStrokes = null;
+      state.transformInitialImages = null;
+      state.transformInitialTextObjects = null;
+      compositor.clearWet();
+      compositor.redrawAll();
+      return;
     }
 
     // Stationary click without drag: preserve selection if inside bounds, or select clicked object, or deselect
@@ -389,15 +440,83 @@ export function onLassoUp(e, viewport) {
       }
     }
 
-    // 2. Recompute exact bboxes for all moved strokes/shapes and invalidate _cachedPath2D
+    // 2. Recompute exact bboxes, re-parent objects dragged across page boundaries,
+    //    and invalidate cached Path2Ds so saved PDFs always attach every object to
+    //    the page it visually sits on (never clipped outside an old page's MediaBox).
+    const maxSheetIdx = Math.max(0, (state.pageInfos || []).length - 1);
+    const resolveTargetSheet = (wxCenter, wyCenter, fallbackSheet) => {
+      if (!viewport || typeof viewport.worldToPage !== 'function') return fallbackSheet;
+      const mapped = viewport.worldToPage(wxCenter, wyCenter);
+      if (!mapped || !Number.isFinite(mapped.sheet)) return fallbackSheet;
+      return Math.max(0, Math.min(maxSheetIdx, mapped.sheet));
+    };
+
     for (const s of (state.selectedStrokes || [])) {
       if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
         s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));
       } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
         s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
       }
+      if (viewport && s.bbox && s.bbox.length === 4) {
+        const oldSheet = s.sheet || 0;
+        const oldPl = viewport.getPageLayout(oldSheet);
+        const wxCenter = oldPl.x + (s.bbox[0] + s.bbox[2]) / 2;
+        const wyCenter = oldPl.y + (s.bbox[1] + s.bbox[3]) / 2;
+        const targetSheet = resolveTargetSheet(wxCenter, wyCenter, oldSheet);
+        if (targetSheet !== oldSheet) {
+          const newPl = viewport.getPageLayout(targetSheet);
+          const shiftX = oldPl.x - newPl.x;
+          const shiftY = oldPl.y - newPl.y;
+          s.points = (s.points || []).map(p => ({ ...p, x: p.x + shiftX, y: p.y + shiftY }));
+          if (s.textMarkup && Array.isArray(s.textMarkup.rect) && s.textMarkup.rect.length === 4) {
+            const [rx0, ry0, rx1, ry1] = s.textMarkup.rect;
+            s.textMarkup.rect = [rx0 + shiftX, ry0 + shiftY, rx1 + shiftX, ry1 + shiftY];
+          }
+          s.sheet = targetSheet;
+          const maxLayer = Math.max(0, documentOps.getLayersForSheet(targetSheet).length - 1);
+          if ((s.layer || 0) > maxLayer) s.layer = maxLayer;
+          if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
+            s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));
+          } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+            s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
+          }
+        }
+      }
       s._cachedPath2D = null;
     }
+
+    for (const img of (state.selectedImages || [])) {
+      if (!viewport) continue;
+      const oldSheet = img.sheet || 0;
+      const oldPl = viewport.getPageLayout(oldSheet);
+      const wxCenter = oldPl.x + img.x + (img.width || 0) / 2;
+      const wyCenter = oldPl.y + img.y + (img.height || 0) / 2;
+      const targetSheet = resolveTargetSheet(wxCenter, wyCenter, oldSheet);
+      if (targetSheet !== oldSheet) {
+        const newPl = viewport.getPageLayout(targetSheet);
+        img.x = (oldPl.x + img.x) - newPl.x;
+        img.y = (oldPl.y + img.y) - newPl.y;
+        img.sheet = targetSheet;
+        const maxLayer = Math.max(0, documentOps.getLayersForSheet(targetSheet).length - 1);
+        if ((img.layer || 0) > maxLayer) img.layer = maxLayer;
+      }
+    }
+
+    for (const t of (state.selectedTextObjects || [])) {
+      if (!viewport) continue;
+      const oldSheet = t.sheet || 0;
+      const oldPl = viewport.getPageLayout(oldSheet);
+      const wxCenter = oldPl.x + t.x + (t.width || 120) / 2;
+      const wyCenter = oldPl.y + t.y + (t.height || 32) / 2;
+      const targetSheet = resolveTargetSheet(wxCenter, wyCenter, oldSheet);
+      if (targetSheet !== oldSheet) {
+        const newPl = viewport.getPageLayout(targetSheet);
+        t.x = (oldPl.x + t.x) - newPl.x;
+        t.y = (oldPl.y + t.y) - newPl.y;
+        t.sheet = targetSheet;
+      }
+    }
+
     documentOps.rebuildStrokesBySheet();
 
     // 3. Commit the transform transaction to history with both initial and final geometry
@@ -408,6 +527,7 @@ export function onLassoUp(e, viewport) {
       finalStrokes: (state.selectedStrokes || []).map(s => ({
         id: s.id,
         sheet: s.sheet ?? 0,
+        layer: s.layer ?? 0,
         kind: s.kind || s.tool || 'pen',
         rgb: s.rgb || [0, 0, 0],
         base_width: s.base_width || s.baseWidth || 1.6,
@@ -423,14 +543,17 @@ export function onLassoUp(e, viewport) {
         height: img.height,
         dataUrl: img.dataUrl || img.data_url || '',
         data_url: img.dataUrl || img.data_url || '',
+        layer: img.layer || 0,
+        aboveInk: !!(img.aboveInk || img.above_ink),
       })),
       finalTextObjects: (state.selectedTextObjects || []).map(t => ({
         id: t.id,
+        sheet: t.sheet || 0,
         x: t.x,
         y: t.y,
         fontSize: t.fontSize,
         width: t.width,
-        height: t.height
+        height: t.height,
       })),
     }, { recordHistory: true });
 
@@ -441,12 +564,13 @@ export function onLassoUp(e, viewport) {
     state.transformCenterPt = null;
     state.transformStartAngle = null;
     state.transformCurrentAngle = null;
-    state.transformLastDx = null;
-    state.transformLastDy = null;
-    state.transformLastScaleX = null;
-    state.transformLastScaleY = null;
-    state.transformLastOriginX = null;
-    state.transformLastOriginY = null;
+    state.transformLastDx = 0;
+    state.transformLastDy = 0;
+    state.transformLastScaleX = 1.0;
+    state.transformLastScaleY = 1.0;
+    state.transformLastOriginX = undefined;
+    state.transformLastOriginY = undefined;
+    state.transformHasMoved = false;
     state.transformInitialStrokes = null;
     state.transformInitialImages = null;
     state.transformInitialTextObjects = null;
@@ -540,7 +664,7 @@ function selectObjectsInPolygon(polygon, viewport) {
   }
 
   for (const img of (state.images || [])) {
-    if (img.deleted) continue;
+    if (!documentOps.isImageInteractable(img)) continue;
     const pl = viewport.getPageLayout(img.sheet || 0);
     const cx = pl.x + img.x + img.width / 2;
     const cy = pl.y + img.y + img.height / 2;
@@ -585,7 +709,8 @@ export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
   const targetSheet = pageCoord.sheet;
   const pl = viewport.getPageLayout(targetSheet);
 
-  // 1. Text objects
+  // Top-to-bottom hit testing matching exact reverse visual paint order:
+  // 1. Text objects (topmost)
   for (let i = (state.textObjects || []).length - 1; i >= 0; i--) {
     const t = state.textObjects[i];
     if (t.deleted || t.sheet !== targetSheet) continue;
@@ -598,60 +723,77 @@ export function findObjectAtWorld(wx, wy, viewport, radius = 10) {
     }
   }
 
-  // 2. Images
-  for (let i = (state.images || []).length - 1; i >= 0; i--) {
-    const img = state.images[i];
-    if (img.deleted || img.sheet !== targetSheet) continue;
-    const x0 = pl.x + img.x;
-    const y0 = pl.y + img.y;
-    if (wx >= x0 && wx <= x0 + img.width && wy >= y0 && wy <= y0 + img.height) {
-      return { type: 'image', item: img };
-    }
-  }
-
-  // 3. Strokes (sheet-indexed — O(page strokes) instead of scanning entire document)
   const px = wx - pl.x;
   const py = wy - pl.y;
   const sheetStrokes = documentOps.getStrokesForSheet(targetSheet);
-  for (let i = sheetStrokes.length - 1; i >= 0; i--) {
-    const s = sheetStrokes[i];
-    if (!documentOps.isStrokeInteractable(s)) continue;
+  const sheetImgs = (state.images || []).filter(img => img && img.sheet === targetSheet && documentOps.isImageInteractable(img));
+  let maxLayer = Math.max(0, documentOps.getLayersForSheet(targetSheet).length - 1);
+  for (const img of sheetImgs) {
+    if ((img.layer || 0) > maxLayer) maxLayer = img.layer || 0;
+  }
+  for (const s of sheetStrokes) {
+    if (!s.deleted && (s.layer || 0) > maxLayer) maxLayer = s.layer || 0;
+  }
+
+  const hitTestImage = (img) => {
+    const x0 = pl.x + img.x;
+    const y0 = pl.y + img.y;
+    return wx >= x0 && wx <= x0 + img.width && wy >= y0 && wy <= y0 + img.height;
+  };
+
+  const hitTestStroke = (s) => {
+    if (!documentOps.isStrokeInteractable(s)) return false;
     if (!s.bbox && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
       s.bbox = window.Ink.computeStrokeBbox(s.points || s._pts || [], s.base_width);
     }
     const pad = radius + (s.base_width || 4);
     if (s.bbox && (px < s.bbox[0] - pad || px > s.bbox[2] + pad ||
                    py < s.bbox[1] - pad || py > s.bbox[3] + pad)) {
-      continue;
+      return false;
     }
     const pts = window.Ink && window.Ink.hitPoints ? window.Ink.hitPoints(s) : (s.points || s._pts || []);
-    if (!pts.length) continue;
-
-    // a filled shape is hit anywhere inside it
-    let hit = !!(s.shape && window.Ink && window.Ink.shapeContains && window.Ink.shapeContains(s, px, py));
-    if (!hit) {
-      const defaultW = s.base_width || 2;
-      for (let j = 0; j < pts.length; j++) {
-        const sx = pts[j].x;
-        const sy = pts[j].y;
-        const er = radius + (pts[j].w || defaultW) * 0.5;
-        const er2 = er * er;
-        const dx = px - sx;
-        const dy = py - sy;
-        if (dx * dx + dy * dy <= er2) {
-          hit = true;
-          break;
-        }
-        if (j < pts.length - 1) {
-          if (distToSegmentSq(px, py, sx, sy, pts[j + 1].x, pts[j + 1].y) <= er2) {
-            hit = true;
-            break;
-          }
-        }
+    if (!pts.length) return false;
+    if (s.shape && window.Ink && window.Ink.shapeContains && window.Ink.shapeContains(s, px, py)) {
+      return true;
+    }
+    const defaultW = s.base_width || 2;
+    for (let j = 0; j < pts.length; j++) {
+      const sx = pts[j].x;
+      const sy = pts[j].y;
+      const er = radius + (pts[j].w || defaultW) * 0.5;
+      const er2 = er * er;
+      const dx = px - sx;
+      const dy = py - sy;
+      if (dx * dx + dy * dy <= er2) return true;
+      if (j < pts.length - 1 && distToSegmentSq(px, py, sx, sy, pts[j + 1].x, pts[j + 1].y) <= er2) {
+        return true;
       }
     }
-    if (hit) {
-      return { type: 'stroke', item: s };
+    return false;
+  };
+
+  // 2. Walk layers top -> bottom. Within each layer, walk unified `(effectiveZ, naturalSeq)`
+  //    in exact reverse of compositor paint order so clicks always hit the topmost visible object.
+  for (let layerIdx = maxLayer; layerIdx >= 0; layerIdx--) {
+    /** @type {Array<{ type: 'image' | 'stroke', z: number, seq: number, item: any }>} */
+    const layerItems = [];
+    let seq = 0;
+    for (const img of sheetImgs) {
+      if ((img.layer || 0) !== layerIdx) continue;
+      layerItems.push({ type: 'image', z: documentOps.getEffectiveZ(img, 'image'), seq: seq++, item: img });
+    }
+    for (const s of sheetStrokes) {
+      if (s.deleted || (s.layer || 0) !== layerIdx) continue;
+      layerItems.push({ type: 'stroke', z: documentOps.getEffectiveZ(s, 'stroke'), seq: seq++, item: s });
+    }
+    layerItems.sort((a, b) => (a.z - b.z) || (a.seq - b.seq));
+    for (let i = layerItems.length - 1; i >= 0; i--) {
+      const entry = layerItems[i];
+      if (entry.type === 'image') {
+        if (hitTestImage(entry.item)) return { type: 'image', item: entry.item };
+      } else {
+        if (hitTestStroke(entry.item)) return { type: 'stroke', item: entry.item };
+      }
     }
   }
 
@@ -682,6 +824,7 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
   if (!ib) return;
 
   const mode = state.transformMode;
+  state.transformHasMoved = true;
 
   if (mode === 'vertex') {
     const idx = state.transformVertexIndex;
@@ -776,6 +919,7 @@ function renderWetTransform(pane, viewport) {
   if (!ib) return;
 
   const mode = state.transformMode;
+  state.transformHasMoved = true;
   const dx = state.transformLastDx || 0;
   const dy = state.transformLastDy || 0;
   const currentAngle = state.transformCurrentAngle || 0;

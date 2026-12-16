@@ -330,14 +330,28 @@ test('polishStrokePoints fairs tight small handwriting loops (r=6pt) without cor
 test('bridgeTimestampMs preserves relative dt across foreign epochs and bridged samples keep their own pressure', () => {
   // Foreign epoch (e.g. X11/GTK boot time or deterministic replay clock far from performance.now())
   const t0 = bridgeTimestampMs({ timeStamp: 9_000_000 });
+  // Interleaved bridged native evdev sub-sample (already in performance.now() epoch)
+  // must NOT clobber _domClockOffsetMs for subsequent foreign-epoch DOM events.
+  const bridgedTs = performance.now();
+  const tBridged = bridgeTimestampMs({ timeStamp: bridgedTs, _nativeBridgedPressure: true });
+  assert.equal(tBridged, bridgedTs, 'bridged sample must keep its exact performance.now() timestamp');
   const t1 = bridgeTimestampMs({ timeStamp: 9_000_016.5 });
   const t2 = bridgeTimestampMs({ timeStamp: 9_000_033.0 });
-  assert.ok(Math.abs((t1 - t0) - 16.5) < 0.05, `expected preserved dt=16.5ms, got ${t1 - t0}`);
+  assert.ok(Math.abs((t1 - t0) - 16.5) < 0.05, `expected preserved dt=16.5ms after bridged sample, got ${t1 - t0}`);
   assert.ok(Math.abs((t2 - t1) - 16.5) < 0.05, `expected preserved dt=16.5ms, got ${t2 - t1}`);
 
   // Bridged native evdev sub-samples must retain their own historical pressure
   const pBridged = resolvePressure({ pressure: 0.23, _nativeBridgedPressure: true, pointerType: 'pen' });
   assert.ok(Math.abs(pBridged - 0.23) < 1e-6, `expected bridged pressure 0.23, got ${pBridged}`);
+});
+
+test('OneEuro2D guards against non-monotonic timestamps without disabling filtering', () => {
+  const f = new Ink.OneEuro2D(2.34, 0.022, 9.3);
+  f.filterXY(100, 100, 1000);
+  f.filterXY(101, 100, 1004);
+  // Out-of-order / backward timestamp must not divide by 1e-4 and snap raw jitter through
+  f.filterXY(106, 100, 995);
+  assert.ok(f.x < 103.5, `expected OneEuro2D to stay damped on non-monotonic timestamp, got x=${f.x.toFixed(2)}`);
 });
 
 test('traceRibbonContour emits round outer joins at sharp 90 deg and hairpin turns without spikes', () => {

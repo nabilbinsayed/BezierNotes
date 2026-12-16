@@ -9,14 +9,12 @@ import * as templates from '../render/templates.js';
 import * as annotations from '../workspace/annotations.js';
 import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
-import { friendlyError } from '../app/document-loading.js';
+import { friendlyError, openPdfWithPasswordFlow } from '../app/document-loading.js';
 
 export function prepareAllImagesForSave() {
-  const templateImages = (state.pageInfos || [])
-    .map((pi, idx) => (pi && !pi.canvas && pi.template && pi.template !== 'blank') ? templates.renderPageTemplateBackgroundToDataUrl(pi, idx) : null)
-    .filter(Boolean);
-  const nonDeletedImages = (state.images || []).filter(img => !img.deleted && (!img.id || (!img.id.startsWith('template_bg_') && !img.id.startsWith('img_template_bg_'))));
-  return [...templateImages, ...nonDeletedImages];
+  // Paper templates are now emitted directly as deduplicated vector Form XObjects
+  // by inkwell-core from `pageInfos[i].template` (Plan 113 #1) — no 2x PNG rasterization.
+  return (state.images || []).filter(img => !img.deleted && (!img.id || (!img.id.startsWith('template_bg_') && !img.id.startsWith('img_template_bg_'))));
 }
 
 /**
@@ -127,8 +125,7 @@ export async function exportPdfWithDialog({ selectedPages = null, flatten = fals
   }
 }
 
-/** Apply the smart-export controls and dispatch the export. */
-export async function exportWithSelectedOptions() {
+function resolveSelectedExportPages() {
   const totalPages = (state.pageInfos || []).length || 1;
   const rangeEl = /** @type {HTMLSelectElement | null} */ ($('exportRangeMode'));
   const mode = rangeEl ? rangeEl.value : 'all';
@@ -145,13 +142,168 @@ export async function exportWithSelectedOptions() {
 
   if (Array.isArray(selectedPages) && selectedPages.length === 0) {
     toast.showToast('No pages match the selected export filter', 'warning');
-    return false;
+    return { valid: false, selectedPages: null };
   }
+  return { valid: true, selectedPages };
+}
+
+/** Apply the smart-export controls and dispatch the export. */
+export async function exportWithSelectedOptions() {
+  const { valid, selectedPages } = resolveSelectedExportPages();
+  if (!valid) return false;
 
   const flattenCb = /** @type {HTMLInputElement | null} */ ($('exportFlattenCheckbox'));
   const flatten = !!(flattenCb && flattenCb.checked);
   $('exportModal') && $('exportModal').classList.add('hidden');
   return exportPdfWithDialog({ selectedPages, flatten });
+}
+
+/** Export selected pages as PNG image(s) without mutating the live session. */
+export async function exportPagesPngWithDialog({ selectedPages = null, dpi = 200 } = {}) {
+  try {
+    state.isSaving = true;
+    toolbar.updateSaveStatusUI('saving');
+    const imagesToSave = prepareAllImagesForSave();
+    const res = await ipc.exportPagesPngDialog({
+      selectedPages,
+      dpi,
+      strokes: state.strokes,
+      images: imagesToSave,
+      texts: state.textObjects,
+    });
+    toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+    const count = res && typeof res.pageCount === 'number' ? res.pageCount : 1;
+    toast.showToast(
+      count === 1 ? 'Exported page as PNG' : `Exported ${count} pages as PNG`,
+      'success',
+    );
+    return res || true;
+  } catch (e) {
+    const msg = friendlyError(e);
+    if (msg && msg !== 'CANCELLED') toast.showToast('PNG export failed: ' + msg, 'error');
+    toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+    return false;
+  } finally {
+    state.isSaving = false;
+  }
+}
+
+export async function exportPngWithSelectedOptions() {
+  const { valid, selectedPages } = resolveSelectedExportPages();
+  if (!valid) return false;
+  const dpiSel = /** @type {HTMLSelectElement | null} */ ($('exportPngDpiSelect'));
+  const dpi = dpiSel ? parseInt(dpiSel.value, 10) || 200 : 200;
+  $('exportModal') && $('exportModal').classList.add('hidden');
+  return exportPagesPngWithDialog({ selectedPages, dpi });
+}
+
+/** Split selected pages into individual 1-page PDF files inside a chosen folder. */
+export async function splitPdfIntoFilesWithDialog({ selectedPages = null, flatten = false } = {}) {
+  try {
+    state.isSaving = true;
+    toolbar.updateSaveStatusUI('saving');
+    const imagesToSave = prepareAllImagesForSave();
+    const res = await ipc.splitPdfIntoFilesDialog({
+      selectedPages,
+      flatten,
+      strokes: state.strokes,
+      images: imagesToSave,
+      texts: state.textObjects,
+    });
+    toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+    const count = res && typeof res.pageCount === 'number' ? res.pageCount : 0;
+    toast.showToast(`Split into ${count} separate PDF file${count === 1 ? '' : 's'}`, 'success');
+    return res || true;
+  } catch (e) {
+    const msg = friendlyError(e);
+    if (msg && msg !== 'CANCELLED') toast.showToast('Split PDF failed: ' + msg, 'error');
+    toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+    return false;
+  } finally {
+    state.isSaving = false;
+  }
+}
+
+export async function splitPdfWithSelectedOptions() {
+  const { valid, selectedPages } = resolveSelectedExportPages();
+  if (!valid) return false;
+  const flattenCb = /** @type {HTMLInputElement | null} */ ($('exportFlattenCheckbox'));
+  const flatten = !!(flattenCb && flattenCb.checked);
+  $('exportModal') && $('exportModal').classList.add('hidden');
+  return splitPdfIntoFilesWithDialog({ selectedPages, flatten });
+}
+
+/** Merge 2+ PDFs from disk (or append 1+ PDFs onto the active document) and open the result. */
+export async function mergePdfsWithDialog({ includeCurrent = false } = {}) {
+  if (includeCurrent && (!state.pageInfos || !state.pageInfos.length || state.isWelcomeMode)) {
+    toast.showToast('Open a PDF first to append pages to it', 'info');
+    return false;
+  }
+  try {
+    const imagesToSave = includeCurrent ? prepareAllImagesForSave() : undefined;
+    const res = await ipc.mergePdfsDialog({
+      includeCurrent,
+      strokes: includeCurrent ? state.strokes : undefined,
+      images: imagesToSave,
+      texts: includeCurrent ? state.textObjects : undefined,
+    });
+    if (res && res.path) {
+      const srcCount = res.sourceCount || 2;
+      const pageCount = res.pageCount || 0;
+      toast.showToast(
+        `Merged ${srcCount} PDFs (${pageCount} page${pageCount === 1 ? '' : 's'})`,
+        'success',
+      );
+      await openPdfWithPasswordFlow(res.path);
+      return res;
+    }
+    return false;
+  } catch (e) {
+    const msg = friendlyError(e);
+    if (msg && msg !== 'CANCELLED') toast.showToast('Merge failed: ' + msg, 'error');
+    return false;
+  }
+}
+
+/** Convert 1+ PNG/JPEG images into a multi-page PDF and open it immediately. */
+export async function imagesToPdfWithDialog() {
+  try {
+    const res = await ipc.imagesToPdfDialog();
+    if (res && res.path) {
+      const pageCount = res.pageCount || 1;
+      toast.showToast(
+        `Created ${pageCount}-page PDF from image${pageCount === 1 ? '' : 's'}`,
+        'success',
+      );
+      await openPdfWithPasswordFlow(res.path);
+      return res;
+    }
+    return false;
+  } catch (e) {
+    const msg = friendlyError(e);
+    if (msg && msg !== 'CANCELLED') toast.showToast('Images to PDF failed: ' + msg, 'error');
+    return false;
+  }
+}
+
+/** Open the Export modal pre-focused on custom page range extraction/splitting. */
+export function openSplitExtractModal() {
+  if (!state.pageInfos || !state.pageInfos.length || state.isWelcomeMode) {
+    toast.showToast('Open a PDF first to split or extract pages', 'info');
+    return false;
+  }
+  const modal = $('exportModal');
+  if (!modal) return false;
+  refreshExportModal();
+  const rangeEl = /** @type {HTMLSelectElement | null} */ ($('exportRangeMode'));
+  if (rangeEl) {
+    rangeEl.value = 'custom';
+    syncExportCustomInputVisibility();
+  }
+  modal.classList.remove('hidden');
+  const input = /** @type {HTMLInputElement | null} */ ($('exportCustomRangeInput'));
+  if (input) setTimeout(() => input.focus(), 40);
+  return true;
 }
 
 /** Export the original pre-annotation PDF bytes without mutating the live session. */

@@ -9,6 +9,7 @@ pub async fn create_blank_document(
     title: Option<String>,
     width_pt: Option<f64>,
     height_pt: Option<f64>,
+    template: Option<String>,
     new_session: Option<bool>,
     doc_id: Option<String>,
     app: tauri::AppHandle,
@@ -53,7 +54,22 @@ pub async fn create_blank_document(
             }
         };
 
-        open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, new_session, doc_id, state.inner())
+        let mut res = open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, new_session, doc_id, state.inner())?;
+        let cleaned_tpl = template
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "blank");
+        if let Some(ref tpl) = cleaned_tpl {
+            let sess = state.session(Some(res.session_id.as_str()));
+            if let Some(doc) = lock_or_recover(&sess.doc, "doc").as_mut() {
+                if let Some(sheet) = doc.sheets.get_mut(0) {
+                    sheet.template = Some(tpl.clone());
+                }
+            }
+            if let Some(pi) = res.page_infos.get_mut(0) {
+                pi.template = Some(tpl.clone());
+            }
+        }
+        Ok(res)
     })
     .await
     .map_err(|e| format!("Create blank document task failed: {e}"))?
@@ -226,6 +242,7 @@ pub(super) fn open_pdf_bytes_inner(
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     sess.set_ink_lock(locked_reason.as_ref().map(|r| (lock_kind.unwrap_or(InkLockKind::CorruptSidecar), r.clone())));
     sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+    sess.has_own_sidecar.store(loaded.has_own_sidecar, std::sync::atomic::Ordering::Release);
     sess.clear_password();
     *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
     sess.set_owned_temp_path(Some(path.clone()));

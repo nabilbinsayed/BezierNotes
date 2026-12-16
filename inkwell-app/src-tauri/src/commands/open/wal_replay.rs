@@ -184,7 +184,7 @@ pub(super) fn replay_entries(
                     sheet.rotate_contents(orig_w, orig_h, clockwise);
                 }
             }
-            WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url } => {
+            WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url, layer, above_ink, z_order } => {
                 doc.push_image(sheet, inkwell_core::doc::ImageObject {
                     id: id.clone(),
                     sheet,
@@ -193,8 +193,11 @@ pub(super) fn replay_entries(
                     width,
                     height,
                     data_url: data_url.clone(),
+                    layer,
+                    above_ink,
+                    z_order,
                 });
-                images_map.insert(id.clone(), FrontendImage { id, sheet, x, y, width, height, data_url });
+                images_map.insert(id.clone(), FrontendImage { id, sheet, x, y, width, height, data_url, layer, above_ink, z_order });
                 replayed.images += 1;
             }
             WalEntry::ImageRemoved { id } => {
@@ -257,6 +260,9 @@ pub(super) fn replay_entries(
             width: img.width,
             height: img.height,
             data_url: img.data_url.clone(),
+            layer: img.layer,
+            above_ink: img.above_ink,
+            z_order: img.z_order,
         })
     }).collect();
 

@@ -121,6 +121,11 @@ export function reorderLayer(sheet, fromIdx, toIdx) {
       s.layer = mapLayer(s.layer);
     }
   }
+  for (const img of state.images || []) {
+    if (!img.deleted && (img.sheet || 0) === sheet) {
+      img.layer = mapLayer(img.layer);
+    }
+  }
   state.activeLayerIndex = mapLayer(state.activeLayerIndex || 0);
   state.isDirty = true;
   emit('layersChanged', { sheet, layers, activeLayerIndex: state.activeLayerIndex });
@@ -138,6 +143,16 @@ export function deleteLayer(sheet, idx) {
         s.deleted = true;
       } else if (cur > idx) {
         s.layer = cur - 1;
+      }
+    }
+  }
+  for (const img of state.images || []) {
+    if (!img.deleted && (img.sheet || 0) === sheet) {
+      const cur = img.layer || 0;
+      if (cur === idx) {
+        img.deleted = true;
+      } else if (cur > idx) {
+        img.layer = cur - 1;
       }
     }
   }

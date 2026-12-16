@@ -38,16 +38,32 @@ def run_tests():
             if not cond:
                 sys.exit(1)
 
-        # App now boots into the Welcome Home Screen; click New Note to enter document workspace
+        # App boots into the Welcome Home Screen; click New Note to open stationery setup dialog
         welcome_vis = page.evaluate("!document.getElementById('welcomeDropzone').classList.contains('hidden')")
         check("App boots on Welcome Home Screen by default", welcome_vis)
         page.click("#btnWelcomeNewNote")
+        new_note_open = page.evaluate("!document.getElementById('insertPageModal').classList.contains('hidden')")
+        check("New Note opens stationery setup dialog", new_note_open)
+        pos_hidden_new_note = page.evaluate("document.getElementById('insertPositionGroup').classList.contains('hidden')")
+        check("Position selector is hidden in New Note mode", pos_hidden_new_note)
+        # Pick Warm Ivory + College Ruled for new note
+        page.select_option("#insertTemplateSelect", "ruled")
+        page.click(".paper-swatch[data-paper='cream']")
+        page.click("#btnConfirmInsertPage")
         page.wait_for_selector("#btnHeaderAddPage", state="visible")
+        first_page_tpl = page.evaluate("window.state.pageInfos[0] && window.state.pageInfos[0].template")
+        check("New Note applies chosen paper color & pattern (ruled@cream)", first_page_tpl == "ruled@cream")
 
-        print("\n=== D1: Open Insert Page Modal ===")
+        print("\n=== D1: Open Insert Page Modal & Remembered Preferences ===")
         page.click("#btnHeaderAddPage")
         is_open = page.evaluate("!document.getElementById('insertPageModal').classList.contains('hidden')")
         check("Insert Page modal opens on header add page click", is_open)
+        remembered_tpl = page.evaluate("document.getElementById('insertTemplateSelect').value")
+        check("Insert Page modal remembers last-used pattern (ruled)", remembered_tpl == "ruled")
+        remembered_cream = page.evaluate("document.querySelector('.paper-swatch[data-paper=\"cream\"]').classList.contains('active')")
+        check("Insert Page modal remembers last-used paper color (cream)", remembered_cream)
+        # Reset paper color back to white before D4 so cornell test verifies exact 'cornell' spec
+        page.click(".paper-swatch[data-paper='white']")
         landscape_default = page.evaluate("document.querySelector('input[name=\"pageOrientation\"][value=\"landscape\"]').checked")
         check("Landscape orientation is toggled on by default", landscape_default)
 
@@ -117,6 +133,16 @@ def run_tests():
         check("Modal re-opened", page.evaluate("!document.getElementById('insertPageModal').classList.contains('hidden')"))
         page.keyboard.press("Escape")
         check("Escape key dismisses modal", page.evaluate("document.getElementById('insertPageModal').classList.contains('hidden')"))
+
+        print("\n=== D6: Split View Per-Pane Add Page Button ===")
+        page.evaluate("window.commands.execute('view.toggleSplit')")
+        page.wait_for_selector("#btnRightPaneAddPage", state="visible")
+        before_split_pages = page.evaluate("window.state.pageInfos.length")
+        page.click("#btnRightPaneAddPage")
+        check("Right pane + button opens Insert Page modal", page.evaluate("!document.getElementById('insertPageModal').classList.contains('hidden')"))
+        page.click("#btnConfirmInsertPage")
+        after_split_pages = page.evaluate("window.state.pageInfos.length")
+        check("Submitting from right pane + inserts a new page", after_split_pages == before_split_pages + 1)
 
         print(f"\nBrowser errors count: {len(errors)}")
         check("Zero browser errors throughout test", len(errors) == 0)

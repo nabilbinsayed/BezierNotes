@@ -209,6 +209,10 @@ pub enum StylusMessage {
     },
     #[serde(rename = "sample")]
     Sample(NativeStylusSample),
+    #[serde(rename = "permission_denied")]
+    PermissionDenied {
+        hint: String,
+    },
 }
 
 #[cfg(target_os = "linux")]
@@ -508,6 +512,9 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                 Direct evdev stylus streaming is inactive (falling back to browser PointerEvents). \
                                 To enable native evdev streaming, add your user to the input group: 'sudo usermod -aG input $USER' and log back in."
                             );
+                            let _ = channel.send(StylusMessage::PermissionDenied {
+                                hint: "sudo usermod -aG input $USER".to_string(),
+                            });
                             permission_warned = true;
                         }
                         let sleep_duration = if permission_warned {
@@ -535,6 +542,9 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                     Run 'sudo usermod -aG input $USER' to grant access. Retrying in 10s...",
                                     dev.path
                                 );
+                                let _ = channel.send(StylusMessage::PermissionDenied {
+                                    hint: "sudo usermod -aG input $USER".to_string(),
+                                });
                                 permission_warned = true;
                             }
                             active_device = None;

@@ -4,6 +4,7 @@ set -e
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export GDK_BACKEND="${GDK_BACKEND:-wayland,x11}"
+export GTK_USE_PORTAL="${GTK_USE_PORTAL:-1}"
 export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-0}"
 
 if [ -f "$DIR/libpdfium.so" ]; then
@@ -54,12 +55,6 @@ elif [ -f "$DIR/inkwell-app" ]; then
     exec "$DIR/inkwell-app" "$@"
 elif [ -f "$DIR/Inkwell" ]; then
     exec "$DIR/Inkwell" "$@"
-elif [ -n "$RELEASE_BIN" ] && [ -n "$DEBUG_BIN" ]; then
-    if [ "$RELEASE_BIN" -nt "$DEBUG_BIN" ]; then
-        exec "$RELEASE_BIN" "$@"
-    else
-        exec "$DEBUG_BIN" "$@"
-    fi
 elif [ -n "$RELEASE_BIN" ]; then
     exec "$RELEASE_BIN" "$@"
 elif [ -n "$DEBUG_BIN" ]; then

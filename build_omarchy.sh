@@ -71,13 +71,21 @@ fi
 
 # 4. Build Tauri App
 echo -e "\n${BOLD}[4/6] Building Tauri desktop application...${RESET}"
-cd "$SCRIPT_DIR/inkwell-app/src-tauri"
-cargo build --release
+cd "$SCRIPT_DIR"
+cargo build --release -p inkwell-app
 echo -e "${GREEN}✓ Tauri release binary compiled successfully.${RESET}"
 
-# Also make sure release target has updated libpdfium
-mkdir -p "$SCRIPT_DIR/target/release"
+# Also make sure release target and ~/.local/lib/beziernotes have updated binary + libpdfium
+mkdir -p "$SCRIPT_DIR/target/release" "$HOME/.local/lib/beziernotes" "$HOME/.local/bin"
 cp -u "$PDFIUM_BIN" "$SCRIPT_DIR/target/release/libpdfium.so" 2>/dev/null || true
+install -m 755 "$SCRIPT_DIR/target/release/inkwell-app" "$HOME/.local/lib/beziernotes/inkwell-app"
+cp -u "$PDFIUM_BIN" "$HOME/.local/lib/beziernotes/libpdfium.so" 2>/dev/null || true
+cat > "$HOME/.local/bin/beziernotes" <<'WRAP'
+#!/usr/bin/env bash
+export LD_LIBRARY_PATH="$HOME/.local/lib/beziernotes${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$HOME/.local/lib/beziernotes/inkwell-app" "$@"
+WRAP
+chmod 755 "$HOME/.local/bin/beziernotes"
 
 # 5. Install Desktop Entry and Icons
 echo -e "\n${BOLD}[5/6] Installing desktop launcher & icons...${RESET}"

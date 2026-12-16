@@ -10,6 +10,8 @@ import * as toast from './toast.js';
 
 let _printInProgress = false;
 
+const DIRECT_PRINT_MAX_PAGES = 40;
+
 export function clearPrintContainer() {
   const container = $('printSheetContainer');
   if (!container) return;
@@ -19,31 +21,61 @@ export function clearPrintContainer() {
   container.innerHTML = '';
 }
 
-export async function preparePrintSheets({ maxDim = 1600 } = {}) {
+export async function preparePrintSheets({ maxDim = 1600, pageIndices = null } = {}) {
   const container = $('printSheetContainer');
   if (!container) return [];
   const total = state.pageInfos ? state.pageInfos.length : 0;
   if (!total) return [];
 
+  const indices = Array.isArray(pageIndices) && pageIndices.length
+    ? pageIndices.filter(i => Number.isInteger(i) && i >= 0 && i < total)
+    : Array.from({ length: total }, (_, i) => i);
+
+  // Moderate resolution on medium documents so WebView RAM stays comfortable.
+  const effectiveMaxDim = indices.length > 20 ? Math.min(maxDim, 1200) : maxDim;
+
   clearPrintContainer();
   const created = [];
-  for (let i = 0; i < total; i++) {
+  for (let k = 0; k < indices.length; k++) {
+    const i = indices[k];
     const wrapper = document.createElement('div');
     wrapper.className = 'print-page-wrapper';
     wrapper.setAttribute('data-page-index', String(i));
-    const canvas = await compositor.renderPageForPrint(i, maxDim);
+    const canvas = await compositor.renderPageForPrint(i, effectiveMaxDim);
     if (canvas) {
       wrapper.appendChild(canvas);
     }
     container.appendChild(wrapper);
     created.push(wrapper);
+    if (k > 0 && k % 4 === 0) {
+      await new Promise(r => setTimeout(r, 0));
+    }
   }
   return created;
 }
 
-export async function printDocument({ invokeNativePrint = true } = {}) {
+export async function printDocument({ invokeNativePrint = true, forceAll = false } = {}) {
   if (!state.pageInfos || !state.pageInfos.length) {
     toast.showToast('Open a document first before printing.', 'info');
+    return false;
+  }
+  const total = state.pageInfos.length;
+  if (invokeNativePrint && !forceAll && total > DIRECT_PRINT_MAX_PAGES) {
+    toast.showToast(
+      `This document has ${total} pages. Export a flattened PDF (or a custom page range) to print cleanly without exhausting memory.`,
+      'info',
+      {
+        actions: [
+          {
+            label: 'Open Export…',
+            onClick: () => {
+              const btn = $('btnHeaderExport');
+              if (btn) btn.click();
+            },
+          },
+        ],
+      },
+    );
     return false;
   }
   if (_printInProgress) return false;

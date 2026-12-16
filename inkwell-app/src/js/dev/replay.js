@@ -105,8 +105,13 @@ export async function replay(capture, { speed = 1, onFrame = null, reset = true 
       penDown[penDown.length - 1][1] = performance.now();
       canvas.dispatchEvent(pointerEvent('pointerup', cx, cy, 0, 0));
     }
-    // let the last frame land
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // let the last frame land (bounded so occluded Wayland windows never stall)
+    await new Promise(r => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; r(); } };
+      requestAnimationFrame(() => requestAnimationFrame(fin));
+      setTimeout(fin, 120);
+    });
   } finally {
     frameLoop = false;
   }

@@ -57,6 +57,9 @@ def run_tests():
         page.wait_for_function("() => window.state !== undefined && window.documentOps !== undefined")
         if page.locator("#btnWelcomeNewNote").is_visible():
             page.click("#btnWelcomeNewNote")
+            page.wait_for_timeout(100)
+            if page.locator("#btnConfirmInsertPage").is_visible():
+                page.click("#btnConfirmInsertPage")
             page.wait_for_timeout(150)
 
         # Inject test document with sample strokes

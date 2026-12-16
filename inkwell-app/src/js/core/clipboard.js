@@ -378,6 +378,9 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
       height: img.height,
       dataUrl: url,
       data_url: url,
+      layer: typeof img.layer === 'number' ? img.layer : 0,
+      aboveInk: Boolean(img.aboveInk || img.above_ink),
+      above_ink: Boolean(img.aboveInk || img.above_ink),
       deleted: false,
     };
 
@@ -455,6 +458,54 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
   const naturalW = imgEl.naturalWidth || imgEl.width || 320;
   const naturalH = imgEl.naturalHeight || imgEl.height || 240;
 
+  // Optimize oversized pasted/inserted opaque PNGs (e.g. clipboard screenshots/posters
+  // that arrive as multi-megabyte raw PNGs) into compact JPEG (~15-25x smaller) while
+  // preserving small images, diagrams, and any image with real transparency untouched.
+  let finalDataUrl = dataUrl;
+  let finalEl = imgEl;
+  if (
+    typeof document !== 'undefined' &&
+    dataUrl.startsWith('data:image/png;base64,') &&
+    (dataUrl.length > 260_000 || Math.max(naturalW, naturalH) > 1600)
+  ) {
+    try {
+      const maxEdge = 1600;
+      const scale = Math.max(naturalW, naturalH) > maxEdge ? (maxEdge / Math.max(naturalW, naturalH)) : 1;
+      const cw = Math.max(1, Math.round(naturalW * scale));
+      const ch = Math.max(1, Math.round(naturalH * scale));
+      const off = document.createElement('canvas');
+      off.width = cw;
+      off.height = ch;
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.drawImage(imgEl, 0, 0, cw, ch);
+        const pxData = octx.getImageData(0, 0, cw, ch).data;
+        let hasAlpha = false;
+        for (let i = 3; i < pxData.length; i += 4) {
+          if (pxData[i] < 255) {
+            hasAlpha = true;
+            break;
+          }
+        }
+        if (!hasAlpha) {
+          const jpegUrl = off.toDataURL('image/jpeg', 0.88);
+          if (jpegUrl && jpegUrl.startsWith('data:image/jpeg;base64,') && jpegUrl.length < dataUrl.length * 0.7) {
+            finalDataUrl = jpegUrl;
+            const jpegEl = new Image();
+            await /** @type {Promise<void>} */ (new Promise(resolve => {
+              jpegEl.onload = () => resolve();
+              jpegEl.onerror = () => resolve();
+              jpegEl.src = jpegUrl;
+            }));
+            if (jpegEl.naturalWidth > 0) finalEl = jpegEl;
+          }
+        }
+      }
+    } catch (_) {
+      // Keep original dataUrl if canvas inspection is unavailable.
+    }
+  }
+
   // 2. Determine target page layout & scale constraints
   const pi = (state.pageInfos && state.pageInfos[activeSheet]) || { width_pt: 595, height_pt: 842 };
   const pageW = pi.width_pt || 595;
@@ -495,6 +546,10 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
   x = Math.round(x * 10) / 10;
   y = Math.round(y * 10) / 10;
 
+  const activeLayer = typeof options.layer === 'number'
+    ? options.layer
+    : documentOps.getActiveLayerIndex(activeSheet);
+  const aboveInk = Boolean(options.aboveInk);
   const newImage = {
     id: customId || ('img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
     sheet: activeSheet,
@@ -502,10 +557,13 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
     y,
     width: w,
     height: h,
-    dataUrl,
-    data_url: dataUrl,
-    _el: imgEl,
+    dataUrl: finalDataUrl,
+    data_url: finalDataUrl,
+    _el: finalEl,
     deleted: false,
+    layer: activeLayer,
+    aboveInk,
+    above_ink: aboveInk,
     kind: options.kind || undefined,
     label: options.label || undefined,
     createdAt: Date.now(),

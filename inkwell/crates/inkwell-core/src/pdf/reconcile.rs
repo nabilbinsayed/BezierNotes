@@ -364,6 +364,9 @@ impl PdfFile {
                         if let Some(rest) = nm.strip_prefix("bn_mk_") {
                             return Some(format!("mk_{rest}"));
                         }
+                        if let Some(rest) = nm.strip_prefix("bn_tpl_") {
+                            return Some(format!("tpl_{rest}"));
+                        }
                         if !is_own_author {
                             return None;
                         }
@@ -662,6 +665,8 @@ impl PdfFile {
             b"/Square" => Some(ShapeObject {
                 id,
                 sheet: page_idx,
+                layer: 0,
+                z_order: None,
                 kind: ShapeKind::Rect,
                 points: make_box_pts(crect),
                 stroke_rgb,
@@ -676,6 +681,8 @@ impl PdfFile {
             b"/Circle" => Some(ShapeObject {
                 id,
                 sheet: page_idx,
+                layer: 0,
+                z_order: None,
                 kind: ShapeKind::Ellipse,
                 points: make_box_pts(crect),
                 stroke_rgb,
@@ -716,6 +723,8 @@ impl PdfFile {
                 Some(ShapeObject {
                     id,
                     sheet: page_idx,
+                    layer: 0,
+                    z_order: None,
                     kind: if arrow_start || arrow_end { ShapeKind::Arrow } else { ShapeKind::Line },
                     points: vec![p0, p1],
                     stroke_rgb,
@@ -748,6 +757,8 @@ impl PdfFile {
                     Some(ShapeObject {
                         id,
                         sheet: page_idx,
+                        layer: 0,
+                        z_order: None,
                         kind: if sub == b"/Polygon" { ShapeKind::Polygon } else { ShapeKind::Polyline },
                         points: pts,
                         stroke_rgb,

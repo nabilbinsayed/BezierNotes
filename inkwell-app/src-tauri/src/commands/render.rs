@@ -14,6 +14,7 @@ struct DocCacheKey {
     password: Option<String>,
     ink_locked: bool,
     replace_imported: bool,
+    has_own_sidecar: bool,
 }
 
 struct CachedPdfiumDoc<'a> {
@@ -63,6 +64,7 @@ struct RenderJob {
     password: Option<String>,
     ink_locked: bool,
     replace_imported: bool,
+    has_own_sidecar: bool,
     active_tile_renders: Arc<std::sync::atomic::AtomicUsize>,
     session_epoch: Arc<std::sync::atomic::AtomicU64>,
     epoch: u64,
@@ -261,6 +263,7 @@ fn run_render_worker(queues: SharedRenderQueues) {
             password: job.password.clone(),
             ink_locked: job.ink_locked,
             replace_imported: job.replace_imported,
+            has_own_sidecar: job.has_own_sidecar,
         };
 
         // Look up or load the persistent PdfDocument (2-slot LRU keeps split-view
@@ -294,7 +297,7 @@ fn run_render_worker(queues: SharedRenderQueues) {
         };
 
         let cached = &mut cached_docs[doc_idx];
-        let result = execute_render_job(cached, job.kind, job.ink_locked, job.replace_imported);
+        let result = execute_render_job(cached, job.kind, job.ink_locked, job.replace_imported, job.has_own_sidecar);
         drop(pdfium_guard);
         let _ = job.reply.send(result);
     }
@@ -305,6 +308,7 @@ fn execute_render_job(
     kind: RenderJobKind,
     ink_locked: bool,
     replace_imported: bool,
+    has_own_sidecar: bool,
 ) -> Result<RenderJobResult, String> {
     match kind {
         RenderJobKind::FullPage { page, scale } => {
@@ -314,7 +318,7 @@ fn execute_render_job(
                 .get(page as i32)
                 .map_err(|e| format!("PDFium page error: {e:?}"))?;
             if cached.stripped_pages.insert(page) {
-                strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
+                strip_own_annotations(&mut page_obj, ink_locked, replace_imported, has_own_sidecar);
             }
 
             let actual_w = page_obj.width().value as f64;
@@ -378,7 +382,7 @@ fn execute_render_job(
                 .get(page as i32)
                 .map_err(|e| format!("PDFium page error: {e:?}"))?;
             if cached.stripped_pages.insert(page) {
-                strip_own_annotations(&mut page_obj, ink_locked, replace_imported);
+                strip_own_annotations(&mut page_obj, ink_locked, replace_imported, has_own_sidecar);
             }
 
             let actual_w = page_obj.width().value as f64;
@@ -458,23 +462,38 @@ fn normalize_page_rgba_in_place(bytes: &mut [u8]) {
     }
 }
 
+/// Used by `merge_pdf_sources_ordered` to strip old BezierNotes Layer 2
+/// annotations from a sidecar-bearing source PDF whose `writable_base` could
+/// not be trimmed (e.g. third-party re-save on top of BezierNotes).
+pub(crate) fn strip_own_annotations_for_merge(page_obj: &mut PdfPage<'_>) {
+    strip_own_annotations(page_obj, false, false, true);
+}
+
 /// Filter out InkWell-authored annotations in-memory so they are not baked into
 /// the background bitmap tile (avoiding ghosting and preserving interactive
 /// erasing/selection). Third-party annotations are preserved. When locked,
 /// InkWell annotations stay rendered so unreadable/newer ink remains visible.
-fn strip_own_annotations(page_obj: &mut PdfPage<'_>, ink_locked: bool, replace_imported_ink: bool) {
-    if ink_locked {
+fn strip_own_annotations(
+    page_obj: &mut PdfPage<'_>,
+    ink_locked: bool,
+    replace_imported_ink: bool,
+    has_own_sidecar: bool,
+) {
+    if ink_locked || (!has_own_sidecar && !replace_imported_ink) {
         return;
     }
     /// Legacy authors (`/T`) the writer used before real author names were
     /// stamped. New saves also carry a `bn_*` `/NM` namespace so BezierNotes
-    /// always strips its own Layer 2 annotations even with custom `/T` authors.
+    /// always strips its own Layer 2 annotations even with custom `/T` authors,
+    /// ONLY when the matching sidecar was actually loaded (`has_own_sidecar`).
     const OWN_ANNOTATION_AUTHORS: [&str; 2] = ["Inkwell", "BezierNotes"];
     let annot_count = page_obj.annotations().len();
     for i in (0..annot_count).rev() {
         let should_strip = if let Ok(annot) = page_obj.annotations().get(i) {
-            let own_author = annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c));
-            let own_nm = annot.name().as_deref().is_some_and(inkwell_core::pdf::is_own_nm);
+            let own_author = has_own_sidecar
+                && annot.creator().as_deref().is_some_and(|c| OWN_ANNOTATION_AUTHORS.contains(&c));
+            let own_nm = has_own_sidecar
+                && annot.name().as_deref().is_some_and(inkwell_core::pdf::is_own_nm);
             let imported_editable = replace_imported_ink
                 && matches!(
                     annot.annotation_type(),
@@ -573,6 +592,7 @@ fn page_bitmap_for_scale_opts(
 
     let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
     let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
+    let has_own_sidecar = sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire);
     let password = sess.pdf_password.lock().ok().and_then(|g| g.clone());
 
     let started = Instant::now();
@@ -583,6 +603,7 @@ fn page_bitmap_for_scale_opts(
         password,
         ink_locked,
         replace_imported,
+        has_own_sidecar,
         active_tile_renders: sess.active_tile_renders.clone(),
         session_epoch: sess.render_epoch.clone(),
         epoch,
@@ -665,6 +686,7 @@ fn render_subrect_at_scale(
         .ok_or("No PDF loaded")?;
     let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
     let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
+    let has_own_sidecar = sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire);
     let password = sess.pdf_password.lock().ok().and_then(|g| g.clone());
     let page = req.page;
 
@@ -675,6 +697,7 @@ fn render_subrect_at_scale(
         password,
         ink_locked,
         replace_imported,
+        has_own_sidecar,
         active_tile_renders: sess.active_tile_renders.clone(),
         session_epoch: sess.render_epoch.clone(),
         epoch: req.epoch,
@@ -1014,6 +1037,7 @@ mod tile_pipeline_tests {
         let (clean_px, w1, h1) = page_bitmap_for_scale(&state, &sess, 0, 1.0).expect("clean page render");
 
         *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(annotated));
+        sess.has_own_sidecar.store(true, std::sync::atomic::Ordering::Release);
         sess.clear_page_caches();
         let (annot_px, w2, h2) = page_bitmap_for_scale(&state, &sess, 0, 1.0).expect("annotated page render");
 
@@ -1139,11 +1163,53 @@ mod tile_pipeline_tests {
         let loaded = pdfium.load_pdf_from_byte_slice(&saved, None).expect("load");
         let mut page = loaded.pages().get(0).expect("page 0");
         assert!(!page.annotations().is_empty(), "universal stamp must exist before strip");
-        strip_own_annotations(&mut page, false, false);
+        strip_own_annotations(&mut page, false, false, true);
         assert_eq!(
             page.annotations().len(),
             0,
             "strip_own_annotations must strip bn_ink_ universal stamps even with custom /T author"
+        );
+    }
+
+    #[test]
+    fn strip_own_annotations_keeps_orphan_universal_stamps_when_sidecar_absent() {
+        let _guard = pdfium_test_guard();
+        let pdfium = match inkwell_pdf::init_pdfium() {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let base = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/lecture.pdf"
+        ))
+        .expect("fixture");
+        let mut doc = Document::for_pdf(1);
+        let mut s = inkwell_core::Stroke::new(
+            0xDEAD_BEEF,
+            inkwell_core::ToolKind::Pen,
+            [0.1, 0.2, 0.9],
+            inkwell_core::Brush::default(),
+        );
+        s.samples.push(inkwell_core::Sample::new(60.0, 60.0, 0.8, 0.0));
+        s.samples.push(inkwell_core::Sample::new(220.0, 140.0, 0.8, 12.0));
+        doc.push_stroke(0, s);
+
+        let mut pf = PdfFile::open(base).unwrap();
+        pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
+        pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
+        let saved = pf.finish();
+
+        let loaded = pdfium.load_pdf_from_byte_slice(&saved, None).expect("load");
+        let mut page = loaded.pages().get(0).expect("page 0");
+        let before = page.annotations().len();
+        assert!(before > 0);
+        // When has_own_sidecar == false (e.g. merged PDF without sidecar),
+        // BezierNotes must keep the Universal stamps so pages never render blank.
+        strip_own_annotations(&mut page, false, false, false);
+        assert_eq!(
+            page.annotations().len(),
+            before,
+            "orphan bn_ink_ annotations must NOT be stripped when sidecar is absent"
         );
     }
 }

@@ -14,9 +14,9 @@
 
 ## High-Impact, Low-Risk Optimizations
 
-1. **Deduplicate & Vectorize Paper Templates (50 pages: ~2.2 MB → < 5 KB)**
-   - Emit ruled, grid, dot, dark, and Cornell templates as shared vector Form XObjects (one shared XObject per `(template, page_size)` across the document) instead of raster RGB + SMask PNGs per page.
-   - Omit `img_template_bg_*` base64 PNGs from Layer 3 `inkwell.doc` (reconstruct from `Sheet::template` on load, keeping backward compatibility for legacy files that still carry `img_template_bg_*`).
+1. **[DONE] Deduplicate & Vectorize Paper Templates (50 pages: ~2.2 MB → < 5 KB)**
+   - Emits plain/tinted, ruled, wide-ruled, grid, graph, dot, dark, Cornell, isometric, and music templates as shared vector Form XObjects (`inkwell-core/src/pdf/templates.rs`, one shared XObject per `(template, page_size, rotate)` across the document) instead of raster RGB + SMask PNGs per page.
+   - `prepareAllImagesForSave()` no longer rasterizes 2× PNGs or embeds `img_template_bg_*` base64 PNGs into Layer 3 `inkwell.doc`, while keeping full backward compatibility for legacy files that carry `img_template_bg_*`.
 
 2. **Share Document-Level `/ExtGState` Objects (~85 KB saved per 1,000 strokes)**
    - Allocate one shared `/GSn` (`Normal, ca=1`) and one shared `/GSm` (`Multiply, ca=0.42`) indirect object per `PdfFile` generation and reference them from every stroke `/AP` `/Resources` instead of inlining full `/ExtGState << /GSn << /Type /ExtGState /BM /Normal /ca 1 >> >>` dictionaries on every single stroke.

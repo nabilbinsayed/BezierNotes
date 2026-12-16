@@ -3,11 +3,12 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
-import { state, $ } from '../core/state.js';
+import { state, $, on } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as overlays from '../render/overlays.js';
 import { getViewport } from '../app/viewport-ref.js';
 import * as documentOps from '../core/document.js';
+import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 
 // worldToScreen() returns stage-local coordinates, but the popovers are
@@ -108,6 +109,7 @@ export function updateLassoSelectionPopover() {
     }
 
     updateShapeStyleControls();
+    updateImageLayerControls();
     pop.classList.remove('hidden');
     // Leave generous clearance above the 26 px top rotation stalk + 6 px knob
     // (and below the bottom corner rotation arcs when flipped beneath).
@@ -220,7 +222,151 @@ export function toggleShapeStyle(key) {
   }
 }
 
+function selectedImagesList() {
+  return (state.selectedImages || []).filter(im => im && !im.deleted);
+}
+
+function selectedStrokesList() {
+  return (state.selectedStrokes || []).filter(s => s && !s.deleted);
+}
+
+export function updateImageLayerControls() {
+  const wrap = $('lassoImageLayerControls');
+  if (!wrap) return;
+  const imgs = selectedImagesList();
+  const strokes = selectedStrokesList();
+  const hasAny = imgs.length > 0 || strokes.length > 0;
+  wrap.classList.toggle('hidden', !hasAny);
+  if (!hasAny) return;
+
+  const aboveBtn = $('btnImageAboveInk');
+  if (aboveBtn) {
+    aboveBtn.classList.toggle('hidden', imgs.length === 0);
+    if (imgs.length > 0) {
+      const allAbove = imgs.every(im => Boolean(im.aboveInk || im.above_ink));
+      aboveBtn.classList.toggle('active', allAbove);
+      aboveBtn.setAttribute('aria-pressed', String(allAbove));
+      const span = aboveBtn.querySelector('span');
+      if (span) span.textContent = allAbove ? 'Above Ink' : 'Below Ink';
+    }
+  }
+
+  const layerSel = /** @type {HTMLSelectElement | null} */ ($('selectImageLayer'));
+  if (layerSel) {
+    const first = imgs[0] || strokes[0];
+    const sheet = first ? (first.sheet || 0) : 0;
+    const layers = documentOps.getLayersForSheet(sheet);
+    layerSel.textContent = '';
+    layers.forEach((l, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = l.name || `Layer ${idx + 1}`;
+      layerSel.appendChild(opt);
+    });
+    const curLayer = Math.max(0, Math.min((first && first.layer) || 0, Math.max(0, layers.length - 1)));
+    layerSel.value = String(curLayer);
+  }
+}
+
+export function toggleSelectedImagesAboveInk() {
+  const imgs = selectedImagesList();
+  if (!imgs.length) return;
+  const nextAbove = !imgs.every(im => Boolean(im.aboveInk || im.above_ink));
+  const changed = documentOps.setImageLayerProps(imgs, { aboveInk: nextAbove });
+  for (const img of changed) {
+    ipc.journalImageMutation('upsert', img);
+  }
+  compositor.invalidateDryPageCache();
+  compositor.scheduleRedrawAll();
+  updateImageLayerControls();
+}
+
+export function moveSelectedObjectsOrder(direction) {
+  const imgs = selectedImagesList();
+  const strokes = selectedStrokesList();
+  if (!imgs.length && !strokes.length) return;
+  const { images: changedImgs, strokes: changedStrokes } = documentOps.reorderSelectionInLayer(
+    { images: imgs, strokes },
+    direction,
+  );
+  for (const img of changedImgs) {
+    ipc.journalImageMutation('upsert', img);
+  }
+  for (const s of changedStrokes) {
+    ipc.commitStroke(
+      s.sheet ?? 0,
+      s.kind || s.tool || 'pen',
+      s.rgb,
+      s.base_width || s.baseWidth || 1.6,
+      s.points,
+      s.id,
+      s.gamma ?? null,
+      s.layer ?? 0,
+      s.zOrder ?? s.z_order ?? null,
+    );
+  }
+  if (changedImgs.length || changedStrokes.length) {
+    compositor.invalidateDryPageCache();
+    compositor.scheduleRedrawAll();
+    updateImageLayerControls();
+  }
+}
+
+export function moveSelectedImagesOrder(direction) {
+  moveSelectedObjectsOrder(direction);
+}
+
 export function initLassoSelectionPopover() {
+  $('btnImageAboveInk') && $('btnImageAboveInk').addEventListener('click', () => {
+    toggleSelectedImagesAboveInk();
+  });
+  const layerSel = /** @type {HTMLSelectElement | null} */ ($('selectImageLayer'));
+  if (layerSel) {
+    layerSel.addEventListener('change', () => {
+      const imgs = selectedImagesList();
+      const strokes = selectedStrokesList();
+      const idx = parseInt(layerSel.value, 10);
+      if ((!imgs.length && !strokes.length) || Number.isNaN(idx)) return;
+      let anyChanged = false;
+      if (imgs.length) {
+        const changedImgs = documentOps.setImageLayerProps(imgs, { layer: idx });
+        for (const img of changedImgs) {
+          ipc.journalImageMutation('upsert', img);
+          anyChanged = true;
+        }
+      }
+      if (strokes.length) {
+        const changedStrokes = documentOps.setStrokesLayer(strokes, idx);
+        for (const s of changedStrokes) {
+          ipc.commitStroke(
+            s.sheet ?? 0,
+            s.kind || s.tool || 'pen',
+            s.rgb,
+            s.base_width || s.baseWidth || 1.6,
+            s.points,
+            s.id,
+            s.gamma ?? null,
+            s.layer ?? 0,
+          );
+          anyChanged = true;
+        }
+      }
+      if (anyChanged) {
+        compositor.invalidateDryPageCache();
+        compositor.scheduleRedrawAll();
+        updateImageLayerControls();
+      }
+    });
+  }
+  $('btnImageBringFront') && $('btnImageBringFront').addEventListener('click', () => {
+    moveSelectedObjectsOrder('front');
+  });
+  $('btnImageSendBack') && $('btnImageSendBack').addEventListener('click', () => {
+    moveSelectedObjectsOrder('back');
+  });
+  on('layersChanged', () => {
+    updateImageLayerControls();
+  });
   for (const [id, key] of [['btnShapeFill', 'fill'], ['btnShapeDash', 'dash'], ['btnShapeRound', 'round'], ['btnShapeArrow', 'arrow'], ['btnShapePenStyle', 'pen']]) {
     const b = $(id);
     if (b) b.addEventListener('click', () => toggleShapeStyle(key));

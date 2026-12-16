@@ -380,6 +380,7 @@ fn insert_blank_page_blocking(
     index: usize,
     width_pt: f64,
     height_pt: f64,
+    template: Option<String>,
     seq: u64,
 ) -> Result<PageInfo, String> {
     if index > pdf_sheet_count(sess) {
@@ -409,6 +410,12 @@ fn insert_blank_page_blocking(
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
     doc.insert_sheet(index);
+    let cleaned_tpl = template
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != "blank");
+    if let Some(sheet) = doc.sheets.get_mut(index) {
+        sheet.template = cleaned_tpl.clone();
+    }
 
     if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
         *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
@@ -432,7 +439,7 @@ fn insert_blank_page_blocking(
         page_index: index,
         width_pt,
         height_pt,
-        template: None,
+        template: cleaned_tpl,
         canvas: false,
     })
 }
@@ -442,6 +449,7 @@ pub async fn insert_blank_page(
     index: usize,
     width_pt: f64,
     height_pt: f64,
+    template: Option<String>,
     seq: Option<u64>,
     doc_id: Option<String>,
     app: tauri::AppHandle,
@@ -451,7 +459,7 @@ pub async fn insert_blank_page(
         let state = app.state::<AppState>();
         let sess = state.session(doc_id.as_deref());
         let seq = journal_seq(&sess, seq);
-        insert_blank_page_blocking(state.inner(), &sess, index, width_pt, height_pt, seq)
+        insert_blank_page_blocking(state.inner(), &sess, index, width_pt, height_pt, template, seq)
     })
     .await
     .map_err(|e| format!("Insert page task failed: {e}"))?
@@ -611,6 +619,9 @@ fn duplicate_page_blocking(
             width: img.width,
             height: img.height,
             data_url: img.data_url,
+            layer: img.layer,
+            above_ink: img.above_ink,
+            z_order: img.z_order,
         }, seq);
     }
     for txt in cloned_texts {
@@ -956,7 +967,7 @@ mod tests {
         *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
         *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
 
-        insert_blank_page_blocking(&state, &sess, 1, 595.0, 842.0, 1).expect("native insert");
+        insert_blank_page_blocking(&state, &sess, 1, 595.0, 842.0, None, 1).expect("native insert");
         let after_insert = sess.original_pdf_bytes.lock().unwrap().as_ref().unwrap().clone();
         assert!(after_insert.starts_with(&orig), "insert must preserve original PDF bytes as prefix");
 
@@ -986,6 +997,8 @@ mod tests {
         doc.upsert_shape(0, inkwell_core::shape::ShapeObject {
             id: "shp_rot_1".into(),
             sheet: 0,
+            layer: 0,
+            z_order: None,
             kind: inkwell_core::shape::ShapeKind::Rect,
             points: vec![[100.0, 200.0], [180.0, 260.0]],
             stroke_rgb: [0.0, 0.0, 0.0],

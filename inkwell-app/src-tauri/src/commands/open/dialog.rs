@@ -15,7 +15,7 @@ pub async fn open_pdf_dialog(
     let file_option = tauri::async_runtime::spawn_blocking(move || {
         window.dialog()
             .file()
-            .add_filter("PDF Document", &["pdf"])
+            .add_filter("PDF Document", &["pdf", "PDF"])
             .blocking_pick_file()
     })
     .await
@@ -174,6 +174,7 @@ fn open_pdf_blocking(
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     sess.set_ink_lock(locked_reason.as_ref().map(|r| (lock_kind.unwrap_or(InkLockKind::CorruptSidecar), r.clone())));
     sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+    sess.has_own_sidecar.store(loaded.has_own_sidecar, std::sync::atomic::Ordering::Release);
     sess.clear_password();
     *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
     sess.set_owned_temp_path(None);

@@ -139,6 +139,11 @@ pub struct DocSession {
     /// Set when fallback recovery imported third-party annotations lacking
     /// `/Inkw_Sid`, so tile rendering and saves replace them cleanly without duplication.
     pub replace_imported_ink: std::sync::atomic::AtomicBool,
+    /// Set when the open PDF carried a readable BezierNotes sidecar (or has been
+    /// saved by BezierNotes in this session). Only then should tile rendering
+    /// strip BezierNotes Layer 2 annotations (`bn_*` / `BezierNotes`) to avoid
+    /// double-drawing over the live frontend canvas.
+    pub has_own_sidecar: std::sync::atomic::AtomicBool,
 }
 
 impl Default for DocSession {
@@ -165,6 +170,7 @@ impl Default for DocSession {
             ink_locked: Mutex::new(None),
             ink_lock_kind: Mutex::new(None),
             replace_imported_ink: std::sync::atomic::AtomicBool::new(false),
+            has_own_sidecar: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

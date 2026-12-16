@@ -6,6 +6,8 @@
 import { state, $, on, emit, emitZoomChanged, warnDurability } from './core/state.js';
 import * as commandsModule from './core/commands.js';
 import * as documentOps from './core/document.js';
+import * as sessions from './core/sessions.js';
+import * as clipboard from './core/clipboard.js';
 import * as ipc from './core/ipc.js';
 import * as latencyModule from './dev/latency.js';
 import * as forms from './workspace/forms.js';
@@ -190,6 +192,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (totalDisplay) {
       totalDisplay.textContent = `${payload.totalPages || 1}`;
     }
+    const leftTotal = $('leftPanePageTotal');
+    const rightTotal = $('rightPanePageTotal');
+    const leftTab = sessions.getTabForPane('left');
+    const rightTab = sessions.getTabForPane('right');
+    const activeTotal = (state.pageInfos || []).length || 1;
+    if (leftTotal) leftTotal.textContent = `${(leftTab && leftTab.pageInfos ? leftTab.pageInfos.length : activeTotal) || 1}`;
+    if (rightTotal) rightTotal.textContent = `${(rightTab && rightTab.pageInfos ? rightTab.pageInfos.length : activeTotal) || 1}`;
     if (payload.pane === 'right') {
       const rightEl = $('rightPanePageNum');
       if (rightEl) rightEl.textContent = `${payload.pageIndex + 1}`;
@@ -205,6 +214,13 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (leftEl) leftEl.textContent = `${(left !== undefined ? left : 0) + 1}`;
     const rightEl = $('rightPanePageNum');
     if (rightEl) rightEl.textContent = `${(right !== undefined ? right : 0) + 1}`;
+    const leftTab = sessions.getTabForPane('left');
+    const rightTab = sessions.getTabForPane('right');
+    const activeTotal = (state.pageInfos || []).length || 1;
+    const leftTotal = $('leftPanePageTotal');
+    const rightTotal = $('rightPanePageTotal');
+    if (leftTotal) leftTotal.textContent = `${(leftTab && leftTab.pageInfos ? leftTab.pageInfos.length : activeTotal) || 1}`;
+    if (rightTotal) rightTotal.textContent = `${(rightTab && rightTab.pageInfos ? rightTab.pageInfos.length : activeTotal) || 1}`;
     const activeSheet = (state.activePane === 'right' && state.splitMode)
       ? (right !== undefined ? right : 0)
       : (left !== undefined ? left : 0);
@@ -407,6 +423,41 @@ window.addEventListener('DOMContentLoaded', async () => {
         openPdfWithPasswordFlow(paths[0]);
       }
     }).catch(err => console.warn('[inkwell] file-drop listener error:', err));
+
+    window.__TAURI__.event.listen('inkwell://image-drop', async evt => {
+      const paths = evt && evt.payload;
+      if (!Array.isArray(paths) || paths.length === 0) return;
+      try {
+        if (state.isWelcomeMode || !state.pageInfos || state.pageInfos.length === 0) {
+          const res = await ipc.imagesToPdfFromPathsDialog(paths);
+          if (res && res.path) {
+            toast.showToast(`Created ${res.pageCount || 1}-page PDF from dropped images`, 'success');
+            await openPdfWithPasswordFlow(res.path);
+          }
+          return;
+        }
+        const activeSheet = (state.splitMode && state.drawingPane === 'right')
+          ? (state.rightSheet || 0)
+          : (state.leftSheet || 0);
+        let inserted = 0;
+        for (const p of paths) {
+          if (typeof p !== 'string') continue;
+          const dataUrl = await ipc.readDroppedImageDataUrl(p);
+          if (dataUrl) {
+            const pasted = await clipboard.pasteImageDataUrl(dataUrl, activeSheet, null);
+            if (pasted) inserted++;
+          }
+        }
+        if (inserted > 0) {
+          toast.showToast(`Inserted ${inserted} dropped image${inserted === 1 ? '' : 's'}`, 'success');
+        }
+      } catch (err) {
+        const msg = String(err || '');
+        if (!msg.includes('CANCELLED')) {
+          toast.showToast('Image drop failed: ' + msg, 'error');
+        }
+      }
+    }).catch(err => console.warn('[inkwell] image-drop listener error:', err));
   }
 
   // Check for initial file passed via CLI argument or #cRestoreSession setting

@@ -626,6 +626,47 @@ body.split-resizing * {
 .pane-nav-subcluster[data-pane="left"] { left: 12px; max-width: calc(var(--split-x, 50%) - 24px); }
 .pane-nav-subcluster[data-pane="right"] { left: calc(var(--split-x, 50%) + 12px); max-width: calc(100% - var(--split-x, 50%) - 24px); }
 .pane-nav-subcluster:hover, .pane-nav-subcluster:focus-within { opacity: 1; }
+.pane-nav-subcluster.active {
+  border-color: var(--accent);
+  opacity: 1;
+}
+.pane-page-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.pane-page-btn:hover {
+  background: var(--hover);
+}
+.pane-page-total {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.pane-add-btn {
+  color: var(--accent-ink);
+}
+.pane-add-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.pane-close-split-btn {
+  color: var(--text-dim);
+}
+.pane-close-split-btn:hover {
+  color: var(--text-main);
+  background: var(--hover);
+}
 .pane-stock {
   width: 9px;
   height: 12px;

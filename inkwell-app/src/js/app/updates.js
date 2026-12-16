@@ -31,7 +31,12 @@ export async function checkForUpdates({ force = false } = {}) {
     console.info('[inkwell/updates] update check failed:', err);
     return null;
   }
-  if (!status || !status.configured) return status;
+  if (!status || !status.configured) {
+    if (force && status && status.unsupportedReason) {
+      toast.showToast(status.unsupportedReason, 'info');
+    }
+    return status;
+  }
   try {
     localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
   } catch (_) {
@@ -55,13 +60,31 @@ export async function installUpdate() {
       return false;
     }
   }
+  let unlisten = null;
   try {
+    const listen = window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen;
+    if (typeof listen === 'function') {
+      unlisten = await listen('update-download-progress', (ev) => {
+        const p = ev && ev.payload;
+        if (!p) return;
+        if (p.finished) {
+          toast.showToast('Installing update and restarting…', 'info');
+        } else if (p.total && p.total > 0) {
+          const pct = Math.min(100, Math.round((p.downloaded / p.total) * 100));
+          toast.showToast(`Downloading update… ${pct}%`, 'info');
+        }
+      });
+    }
     toast.showToast('Downloading the update…', 'info');
     await ipc.installUpdate();
     return true;
   } catch (err) {
     toast.showToast('Update failed: ' + err, 'error');
     return false;
+  } finally {
+    if (typeof unlisten === 'function') {
+      try { unlisten(); } catch (_) {}
+    }
   }
 }
 

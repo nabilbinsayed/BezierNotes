@@ -105,6 +105,9 @@ export function buildSavePayload(strokes, images, texts) {
       sheet: s.sheet || 0,
       deleted: !!s.deleted,
       layer: s.layer || 0,
+      z_order: typeof (s.zOrder ?? s.z_order) === 'number' && Number.isFinite(s.zOrder ?? s.z_order)
+        ? Math.trunc(s.zOrder ?? s.z_order)
+        : null,
       text_markup: s.textMarkup || s.text_markup || null,
       points: (s.points || []).map(p => ({
         x: p.x !== undefined ? p.x : (p[0] !== undefined ? p[0] : 0),
@@ -122,6 +125,11 @@ export function buildSavePayload(strokes, images, texts) {
       width: img.width || 0,
       height: img.height || 0,
       data_url: img.dataUrl || img.data_url || '',
+      layer: img.layer || 0,
+      above_ink: !!(img.aboveInk || img.above_ink),
+      z_order: typeof (img.zOrder ?? img.z_order) === 'number' && Number.isFinite(img.zOrder ?? img.z_order)
+        ? Math.trunc(img.zOrder ?? img.z_order)
+        : null,
     })),
     texts: (texts || []).filter(t => !t.deleted).map(t => ({
       id: String(t.id),
@@ -157,6 +165,9 @@ export function buildSavePayload(strokes, images, texts) {
     })(),
     annotStyle: state.pdfAnnotStyle === 'strict' ? 'strict' : 'universal',
     authorName: (state.annotAuthor && state.annotAuthor.trim()) ? state.annotAuthor.trim() : null,
+    pageTemplates: (state.pageInfos || []).map(pi =>
+      (pi && !pi.canvas && pi.template && pi.template !== 'blank') ? String(pi.template) : null
+    ),
   };
   return payload;
 }
@@ -312,11 +323,140 @@ export async function exportPdfCustom({ selectedPages = null, flatten = false, s
     ...payload,
     selectedPages: Array.isArray(selectedPages) && selectedPages.length ? selectedPages : null,
     flatten: !!flatten,
+    docId: state.activeSessionId || null,
   });
 }
 
 export async function exportOriginalPdfDialog() {
-  return await invokeTauri('export_original_pdf_dialog', {});
+  return await invokeTauri('export_original_pdf_dialog', {
+    docId: state.activeSessionId || null,
+  });
+}
+
+/**
+ * Merge 2+ PDF files from disk (or append 1+ PDFs to the active document when
+ * `includeCurrent` is true) into a new standard PDF.
+ * @param {{includeCurrent?: boolean, strokes?: any[], images?: any[], texts?: any[]}} options
+ */
+export async function mergePdfsDialog({ includeCurrent = false, strokes, images, texts } = {}) {
+  const args = {
+    includeCurrent: !!includeCurrent,
+    docId: includeCurrent ? (state.activeSessionId || null) : null,
+  };
+  if (includeCurrent) {
+    Object.assign(
+      args,
+      buildSavePayload(
+        strokes || state.strokes,
+        images || state.images,
+        texts || state.textObjects,
+      ),
+    );
+  }
+  return await invokeTauri('merge_pdfs_dialog', args);
+}
+
+/** Open multi-PDF picker and return cover thumbnail previews + metadata. */
+export async function pickPdfFilesWithPreviews() {
+  return await invokeTauri('pick_pdf_files_with_previews', {});
+}
+
+/** Return cover thumbnail preview + page count for the currently open session document. */
+export async function inspectCurrentPdfPreview() {
+  return await invokeTauri('inspect_current_pdf_preview', {
+    docId: state.activeSessionId || null,
+  });
+}
+
+/**
+ * Merge an ordered list of PDF sources (each `{ kind: 'current'|'path', path?, pageRange? }`)
+ * into a new standard PDF.
+ * @param {{items: Array<{kind: string, path?: string|null, pageRange?: string|null}>, strokes?: any[], images?: any[], texts?: any[]}} options
+ */
+export async function mergeOrderedPdfsDialog({ items, strokes, images, texts }) {
+  const hasCurrent = Array.isArray(items) && items.some(it => it && it.kind === 'current');
+  const args = {
+    items: Array.isArray(items) ? items : [],
+    docId: hasCurrent ? (state.activeSessionId || null) : null,
+  };
+  if (hasCurrent) {
+    Object.assign(
+      args,
+      buildSavePayload(
+        strokes || state.strokes,
+        images || state.images,
+        texts || state.textObjects,
+      ),
+    );
+  }
+  return await invokeTauri('merge_ordered_pdfs_dialog', args);
+}
+
+/** Open multi-image picker and return dimensions + crisp thumbnails. */
+export async function pickImageFilesWithPreviews() {
+  return await invokeTauri('pick_image_files_with_previews', {});
+}
+
+/**
+ * Build a multi-page PDF from ordered images with per-image rotation and page layout mode.
+ * @param {{items: Array<{path: string, rotateDeg?: number}>, pageMode?: string}} options
+ */
+export async function imagesToPdfOrderedDialog({ items, pageMode = 'fit-image' }) {
+  return await invokeTauri('images_to_pdf_ordered_dialog', {
+    items: Array.isArray(items) ? items : [],
+    pageMode,
+  });
+}
+
+/** Convert 1+ PNG/JPEG images from disk into a multi-page standard PDF. */
+export async function imagesToPdfDialog() {
+  return await invokeTauri('images_to_pdf_dialog', {});
+}
+
+/** Convert dropped PNG/JPEG image paths into a multi-page standard PDF. */
+export async function imagesToPdfFromPathsDialog(paths) {
+  return await invokeTauri('images_to_pdf_from_paths_dialog', { paths: Array.isArray(paths) ? paths : [] });
+}
+
+/** Read a dropped local raster image as a base64 data URL for insertion onto the active page. */
+export async function readDroppedImageDataUrl(path) {
+  return await invokeTauri('read_dropped_image_data_url', { path });
+}
+
+/**
+ * Export selected pages (or all pages) of the active document as PNG image(s).
+ * @param {{selectedPages?: number[]|null, dpi?: number, strokes?: any[], images?: any[], texts?: any[]}} options
+ */
+export async function exportPagesPngDialog({ selectedPages = null, dpi = 200, strokes, images, texts } = {}) {
+  const payload = buildSavePayload(
+    strokes || state.strokes,
+    images || state.images,
+    texts || state.textObjects,
+  );
+  return await invokeTauri('export_pages_png_dialog', {
+    ...payload,
+    selectedPages: Array.isArray(selectedPages) && selectedPages.length ? selectedPages : null,
+    dpi: Number.isFinite(Number(dpi)) ? Number(dpi) : 200,
+    docId: state.activeSessionId || null,
+  });
+}
+
+/**
+ * Split selected pages (or all pages) into individual 1-page PDF files in a chosen folder.
+ * @param {{selectedPages?: number[]|null, flatten?: boolean, strokes?: any[], images?: any[], texts?: any[]}} options
+ */
+export async function splitPdfIntoFilesDialog({ selectedPages = null, flatten = false, strokes, images, texts } = {}) {
+  const payload = buildSavePayload(
+    strokes || state.strokes,
+    images || state.images,
+    texts || state.textObjects,
+  );
+  return await invokeTauri('split_pdf_into_files_dialog', {
+    ...payload,
+    selectedPages: Array.isArray(selectedPages) && selectedPages.length ? selectedPages : null,
+    flatten: !!flatten,
+    docId: state.activeSessionId || null,
+  });
 }
 
 export async function loadKeymap() {
@@ -344,12 +484,12 @@ export async function checkExternalFileChange() {
   }
 }
 
-export async function newWhiteboard({ newSession = false, docId = null } = {}) {
-  return await invokeTauri('create_blank_document', { newSession, docId });
+export async function newWhiteboard({ newSession = false, docId = null, widthPt = null, heightPt = null, template = null } = {}) {
+  return await invokeTauri('create_blank_document', { newSession, docId, widthPt, heightPt, template });
 }
 
-export async function insertBlankPage(afterIndex = 0, widthPt = 595.0, heightPt = 842.0) {
-  return await invokeTauri('insert_blank_page', { index: afterIndex, widthPt, heightPt, seq: nextJournalSeq(), docId: state.activeSessionId || null });
+export async function insertBlankPage(afterIndex = 0, widthPt = 595.0, heightPt = 842.0, template = null) {
+  return await invokeTauri('insert_blank_page', { index: afterIndex, widthPt, heightPt, template, seq: nextJournalSeq(), docId: state.activeSessionId || null });
 }
 
 export async function getPageLinks(pageIndex, docId = null) {
@@ -412,7 +552,7 @@ export async function prefetchPage(pageIndex, px, docId = null, scale = null) {
  * @param {number | null} [gamma]
  * @param {number | null} [layer]
  */
-export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null, layer = null) {
+export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null, layer = null, zOrder = null) {
   // Shapes ride in the stroke list (Plan 095). Every path that commits a
   // stroke (create, transform, erase, undo, paste) commits a shape through
   // here too; journal it as the shape it is.
@@ -420,8 +560,23 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
   const cachedStroke = idKey !== null
     ? (state._strokesById?.get(idKey) || (state.strokes || []).find(s => String(s.id) === idKey))
     : null;
+  const resolvedZ = (typeof zOrder === 'number' && Number.isFinite(zOrder))
+    ? Math.trunc(zOrder)
+    : (cachedStroke && typeof (cachedStroke.zOrder ?? cachedStroke.z_order) === 'number' && Number.isFinite(cachedStroke.zOrder ?? cachedStroke.z_order)
+      ? Math.trunc(cachedStroke.zOrder ?? cachedStroke.z_order)
+      : null);
   if (cachedStroke && isShape(cachedStroke)) {
-    const shape = toBackendShape({ ...cachedStroke, sheet: sheet || 0, rgb: rgb || cachedStroke.rgb, base_width: baseWidth || cachedStroke.base_width, points: points || cachedStroke.points });
+    const resolvedShapeLayer = layer != null ? (Number(layer) || 0) : (cachedStroke.layer || 0);
+    const shape = toBackendShape({
+      ...cachedStroke,
+      sheet: sheet || 0,
+      layer: resolvedShapeLayer,
+      zOrder: resolvedZ,
+      z_order: resolvedZ,
+      rgb: rgb || cachedStroke.rgb,
+      base_width: baseWidth || cachedStroke.base_width,
+      points: points || cachedStroke.points,
+    });
     await journalShapeMutation('upsert', shape);
     return idKey;
   }
@@ -451,6 +606,7 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
     clientId: clientId ? String(clientId) : null,
     gamma: resolvedGamma,
     layer: resolvedLayer,
+    zOrder: resolvedZ,
   });
 }
 
@@ -488,6 +644,11 @@ export function journalImageMutation(op, imgObj) {
         width: imgObj.width ?? 0,
         height: imgObj.height ?? 0,
         data_url: url,
+        layer: imgObj.layer || 0,
+        above_ink: !!(imgObj.aboveInk || imgObj.above_ink),
+        z_order: typeof (imgObj.zOrder ?? imgObj.z_order) === 'number' && Number.isFinite(imgObj.zOrder ?? imgObj.z_order)
+          ? Math.trunc(imgObj.zOrder ?? imgObj.z_order)
+          : null,
       },
       imageId: null,
     }).catch(e => {

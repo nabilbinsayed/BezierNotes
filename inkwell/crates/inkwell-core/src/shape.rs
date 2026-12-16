@@ -34,10 +34,18 @@ fn one() -> f64 {
     1.0
 }
 
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShapeObject {
     pub id: String,
     pub sheet: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub layer: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_order: Option<i64>,
     pub kind: ShapeKind,
     pub points: Vec<[f64; 2]>,
     pub stroke_rgb: [f64; 3],
@@ -319,6 +327,8 @@ pub fn fixtures() -> Vec<ShapeObject> {
     let base = |id: &str, kind: ShapeKind, points: Vec<[f64; 2]>| ShapeObject {
         id: id.into(),
         sheet: 0,
+        layer: 0,
+        z_order: None,
         kind,
         points,
         stroke_rgb: [0.1, 0.2, 0.6],

@@ -65,6 +65,7 @@ pub async fn save_pdf(
     doc_id: Option<String>,
     annot_style: Option<String>,
     author_name: Option<String>,
+    page_templates: Option<Vec<Option<String>>>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -88,6 +89,7 @@ pub async fn save_pdf(
             target_override,
             payload,
             layers,
+            page_templates,
             journal_seq,
             annot_style.as_deref(),
             author_name.as_deref(),
@@ -156,7 +158,7 @@ pub(super) fn save_blocking_with_layers(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
 ) -> Result<SaveOutcome, String> {
-    save_blocking_with_options(state, sess, generation, target_override, payload, layers, journal_seq, None, None)
+    save_blocking_with_options(state, sess, generation, target_override, payload, layers, None, journal_seq, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,6 +169,7 @@ pub(super) fn save_blocking_with_options(
     target_override: Option<PathBuf>,
     payload: SavePayload,
     layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
     journal_seq: Option<u64>,
     annot_style: Option<&str>,
     author_name: Option<&str>,
@@ -188,6 +191,7 @@ pub(super) fn save_blocking_with_options(
     let (images, strokes, texts, bookmarks, shapes) = payload;
     apply_frontend_layers(sess, layers)?;
     apply_frontend_payload(sess, images, strokes, texts, bookmarks, shapes)?;
+    apply_frontend_templates(sess, page_templates)?;
     // Clocks are stamped here, at the persistence boundary: every object
     // that appeared, changed or vanished since the last load or save gets a
     // fresh Lamport value from this device (Plan 091).
@@ -226,7 +230,9 @@ pub(super) fn save_blocking_with_options(
     };
 
     let replace_imported = sess.replace_imported_ink.load(Ordering::Acquire);
+    let has_own_sidecar = sess.has_own_sidecar.load(Ordering::Acquire);
     pdf_file.set_replace_imported_ink(replace_imported);
+    pdf_file.set_preserve_orphan_own_annots(!has_own_sidecar);
     configure_pdf_writer(&mut pdf_file, annot_style, author_name);
     pdf_file.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP)
         .map_err(|e| format!("Failed to write document annotations: {e}"))?;
@@ -235,6 +241,7 @@ pub(super) fn save_blocking_with_options(
     atomic_write(&target_path, &final_bytes)
         .map_err(|e| format!("Failed atomic save to {:?}: {e}", target_path))?;
     sess.replace_imported_ink.store(false, Ordering::Release);
+    sess.has_own_sidecar.store(true, Ordering::Release);
     // Our own write must never be reported as an external modification.
     sess.record_disk_stamp(&target_path);
     // Earlier interrupted saves may have left temps in the (synced) folder.
@@ -316,6 +323,7 @@ pub async fn save_pdf_dialog(
     doc_id: Option<String>,
     annot_style: Option<String>,
     author_name: Option<String>,
+    page_templates: Option<Vec<Option<String>>>,
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -346,6 +354,7 @@ pub async fn save_pdf_dialog(
             doc_id,
             annot_style,
             author_name,
+            page_templates,
             window,
             state,
         )
@@ -353,6 +362,66 @@ pub async fn save_pdf_dialog(
     } else {
         Err("CANCELLED".to_string())
     }
+}
+
+fn run_qpdf_encrypt(plain_pdf: &Path, out_tmp: &Path, arg_lines: &mut [u8]) -> Result<(), (bool, String)> {
+    let mut child = match std::process::Command::new("qpdf")
+        .arg("@-")
+        .arg(plain_pdf)
+        .arg(out_tmp)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            arg_lines.fill(0);
+            let install_hint = if cfg!(target_os = "windows") {
+                "install qpdf from https://qpdf.sourceforge.io and add it to PATH"
+            } else {
+                "install with your package manager, e.g. sudo pacman -S qpdf or sudo apt install qpdf"
+            };
+            return Err((
+                false,
+                format!(
+                    "Password-protected export requires 'qpdf' on PATH ({install_hint}). You can still use 'Unlock & Edit' to save an unencrypted copy."
+                ),
+            ));
+        }
+        Err(e) => {
+            arg_lines.fill(0);
+            return Err((false, format!("Failed to launch qpdf for encryption: {e}")));
+        }
+    };
+
+    {
+        use std::io::Write;
+        let write_res = if let Some(mut stdin) = child.stdin.take() {
+            let w = stdin.write_all(arg_lines);
+            let f = stdin.flush();
+            w.and(f)
+        } else {
+            Err(std::io::Error::other("qpdf stdin unavailable"))
+        };
+        arg_lines.fill(0);
+        if let Err(e) = write_res {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err((false, format!("Failed writing arguments to qpdf: {e}")));
+        }
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| (false, format!("Failed waiting for qpdf: {e}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let is_old_qpdf_flag_err = stderr.contains("unrecognized argument --user-");
+        return Err((is_old_qpdf_flag_err, format!("qpdf failed to encrypt PDF: {}", stderr.trim())));
+    }
+    Ok(())
 }
 
 pub(super) fn encrypt_pdf_with_qpdf(
@@ -377,55 +446,24 @@ pub(super) fn encrypt_pdf_with_qpdf(
     let scratch_dir = ensure_private_scratch_dir()?;
     let enc_tmp = create_private_temp_path(&scratch_dir, "enc", ".pdf")?;
 
-    let mut child = match std::process::Command::new("qpdf")
-        .arg("@-")
-        .arg(plain_pdf)
-        .arg(&enc_tmp.0)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+    // Prefer qpdf >= 11.7.0 flag syntax (handles arbitrary passwords including leading '-').
+    let mut modern_args = format!(
+        "--encrypt\n--user-password={user_password}\n--owner-password={owner_pw}\n--bits=256\n--\n"
+    )
+    .into_bytes();
+    if let Err((is_old_flag_err, err_msg)) = run_qpdf_encrypt(plain_pdf, &enc_tmp.0, &mut modern_args) {
+        if !is_old_flag_err {
+            return Err(err_msg);
+        }
+        // Fallback for qpdf < 11.7.0 (e.g. Ubuntu 22.04's qpdf 10.6), which uses positional args.
+        if user_password.starts_with('-') || owner_pw.starts_with('-') {
             return Err(
-                "Password-protected export requires 'qpdf' on PATH (install with: sudo pacman -S qpdf). You can still use 'Unlock & Edit' to save an unencrypted copy."
+                "Your installed qpdf is older than 11.7 and cannot accept passwords starting with '-'. Choose a password that doesn't start with '-' or upgrade qpdf."
                     .to_string(),
             );
         }
-        Err(e) => {
-            return Err(format!("Failed to launch qpdf for encryption: {e}"));
-        }
-    };
-
-    {
-        use std::io::Write;
-        let mut arg_lines = format!(
-            "--encrypt\n--user-password={user_password}\n--owner-password={owner_pw}\n--bits=256\n--\n"
-        )
-        .into_bytes();
-        let write_res = if let Some(mut stdin) = child.stdin.take() {
-            let w = stdin.write_all(&arg_lines);
-            let f = stdin.flush();
-            w.and(f)
-        } else {
-            Err(std::io::Error::other("qpdf stdin unavailable"))
-        };
-        arg_lines.fill(0);
-        if let Err(e) = write_res {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("Failed writing arguments to qpdf: {e}"));
-        }
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed waiting for qpdf: {e}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("qpdf failed to encrypt PDF: {}", stderr.trim()));
+        let mut legacy_args = format!("--encrypt\n{user_password}\n{owner_pw}\n256\n--\n").into_bytes();
+        run_qpdf_encrypt(plain_pdf, &enc_tmp.0, &mut legacy_args).map_err(|(_, m)| m)?;
     }
 
     let enc_bytes = std::fs::read(&enc_tmp.0)
@@ -516,6 +554,7 @@ pub async fn save_reencrypted_pdf(
         let mut pdf_file = PdfFile::open(writable_bytes)
             .map_err(|e| format!("Could not prepare writable PDF base: {e}"))?;
         pdf_file.set_replace_imported_ink(sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire));
+        pdf_file.set_preserve_orphan_own_annots(!sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire));
         configure_pdf_writer(&mut pdf_file, annot_style.as_deref(), author_name.as_deref());
         pdf_file
             .write_document(&doc_clone, inkwell_core::pdf::DEFAULT_GROUP)
@@ -645,6 +684,7 @@ mod save_pipeline_tests {
             (None, None, None, None, Some(shapes.clone())),
             None,
             None,
+            None,
             Some("strict"),
             Some("Test Author"),
         )
@@ -728,6 +768,7 @@ mod save_pipeline_tests {
             d.push_image(0, inkwell_core::doc::ImageObject {
                 id: "img_1".into(), sheet: 0, x: 40.0, y: 50.0, width: 30.0, height: 20.0,
                 data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==".into(),
+                ..Default::default()
             });
             d.bookmarks.push(inkwell_core::doc::Bookmark { id: "bm".into(), page: 0, label: "Intro".into(), created_at: 9 });
         }
@@ -828,6 +869,7 @@ mod save_pipeline_tests {
             width: 10.0,
             height: 10.0,
             data_url: String::new(),
+            ..Default::default()
         };
         let res = apply_frontend_payload(&sess, Some(vec![bad_image]), None, None, None, None);
         assert!(res.is_err());
@@ -918,6 +960,7 @@ mod save_pipeline_tests {
             sheet: 0,
             deleted: false,
             layer: 0,
+            z_order: None,
         };
         let layer1_stroke = FrontendStroke {
             id: "102".into(),
@@ -974,7 +1017,7 @@ mod save_pipeline_tests {
         let nl_err = encrypt_pdf_with_qpdf(&plain, &final_out, "bad\npw", "owner").unwrap_err();
         assert!(nl_err.contains("control characters"), "unexpected msg: {nl_err}");
 
-        let res = encrypt_pdf_with_qpdf(&plain, &final_out, "-s3cr@t pw", "owner");
+        let res = encrypt_pdf_with_qpdf(&plain, &final_out, "s3cr@t pw", "owner");
         if std::process::Command::new("qpdf").arg("--version").output().is_err() {
             let err = res.expect_err("expected missing-qpdf guidance when qpdf is absent");
             assert!(err.contains("qpdf"), "expected qpdf mention, got: {err}");
@@ -985,6 +1028,12 @@ mod save_pipeline_tests {
                 PdfFile::open(std::fs::read(&final_out).unwrap()),
                 Err(inkwell_core::pdfobj::Error::Encrypted)
             ));
+            // Leading-dash passwords succeed on qpdf >= 11.7 and give a clear message on older qpdf.
+            let dash_out = dir.path().join("protected-dash.pdf");
+            match encrypt_pdf_with_qpdf(&plain, &dash_out, "-s3cr@t pw", "owner") {
+                Ok(()) => assert!(dash_out.exists()),
+                Err(msg) => assert!(msg.contains("older than 11.7"), "unexpected msg: {msg}"),
+            }
         }
     }
 

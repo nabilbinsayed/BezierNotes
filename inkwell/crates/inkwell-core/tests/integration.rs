@@ -517,6 +517,9 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
         width: 200.0,
         height: 120.0,
         data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==".to_string(),
+        layer: 0,
+        above_ink: false,
+        z_order: None,
     }).unwrap();
     w.append(&WalEntry::ImageRemoved { id: "img_test_1".to_string() }).unwrap();
     w.append(&WalEntry::TextUpsert {
@@ -850,6 +853,7 @@ fn test_sidecar_roundtrip_with_images_and_text() {
         width: 200.0,
         height: 120.0,
         data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==".to_string(),
+        ..Default::default()
     });
 
     // 3. Add a sticky note text object
@@ -948,6 +952,7 @@ fn test_pdf_file_incremental_save_with_images_and_text() {
         width: 150.0,
         height: 100.0,
         data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==".to_string(),
+        ..Default::default()
     });
 
     // 3. Add text
@@ -1032,6 +1037,7 @@ fn image_and_text_annots_carry_inkwell_creator_tag() {
         width: 100.0,
         height: 100.0,
         data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==".to_string(),
+        ..Default::default()
     });
 
     doc.upsert_text(0, inkwell_core::doc::TextObject {
@@ -1089,6 +1095,7 @@ fn test_transparent_image_smask_generation() {
         width: 100.0,
         height: 100.0,
         data_url: png_base64,
+        ..Default::default()
     });
 
     let mut f = PdfFile::open(fixture()).unwrap();
@@ -1173,6 +1180,7 @@ fn test_annotation_layering_order_preserves_ink_visibility() {
         width: 595.0,
         height: 842.0,
         data_url: png_base64.clone(),
+        ..Default::default()
     });
 
     // 2. User embedded image
@@ -1184,6 +1192,7 @@ fn test_annotation_layering_order_preserves_ink_visibility() {
         width: 200.0,
         height: 200.0,
         data_url: png_base64,
+        ..Default::default()
     });
 
     // 3. Ink stroke (drawn on top of template and image)
@@ -1272,6 +1281,7 @@ fn test_cross_sheet_move_deduplication() {
         width: 100.0,
         height: 100.0,
         data_url: "data:image/png;base64,abc".to_string(),
+        ..Default::default()
     };
     doc.push_image(0, img.clone());
     assert_eq!(doc.sheets[0].images.len(), 1);
@@ -1352,6 +1362,7 @@ fn test_duplicate_page_distinct_ids() {
         width: 50.0,
         height: 50.0,
         data_url: "data:image/png;base64,123".to_string(),
+        ..Default::default()
     });
     doc.upsert_text(0, inkwell_core::doc::TextObject {
         id: "orig_txt_1".to_string(),
@@ -1394,6 +1405,7 @@ fn test_duplicate_page_distinct_ids() {
         width: 60.0,
         height: 60.0,
         data_url: "data:image/png;base64,456".to_string(),
+        ..Default::default()
     });
     assert_eq!(doc.sheets[0].images.len(), 1, "Sheet 0 image must remain intact");
     assert_eq!(doc.sheets[0].images[0].id, "orig_img_1");
@@ -2067,6 +2079,8 @@ fn stripped_inkw_sid_falls_back_to_nm_or_foreign_without_silent_drop() {
     doc.upsert_shape(0, ShapeObject {
         id: "rect_nm".into(),
         sheet: 0,
+        layer: 0,
+        z_order: None,
         kind: ShapeKind::Rect,
         points: vec![[50.0, 50.0], [120.0, 90.0]],
         stroke_rgb: [0.0, 0.0, 0.0],
@@ -2099,6 +2113,7 @@ fn stripped_inkw_sid_falls_back_to_nm_or_foreign_without_silent_drop() {
         width: 40.0,
         height: 40.0,
         data_url: png_1x1.into(),
+        ..Default::default()
     });
 
     let mut pf = PdfFile::open(fixture()).unwrap();
@@ -2201,6 +2216,8 @@ fn nan_corner_radius_and_layer_lock_and_rotation_preserve_invariants() {
     doc.upsert_shape(0, ShapeObject {
         id: "nan_rect".into(),
         sheet: 0,
+        layer: 0,
+        z_order: None,
         kind: ShapeKind::Rect,
         points: vec![[20.0, 20.0], [100.0, 80.0]],
         stroke_rgb: [0.1, 0.2, 0.3],
@@ -2255,6 +2272,8 @@ fn nan_corner_radius_and_layer_lock_and_rotation_preserve_invariants() {
     sh.shapes.push(ShapeObject {
         id: "r1".into(),
         sheet: 0,
+        layer: 0,
+        z_order: None,
         kind: ShapeKind::Line,
         points: vec![[100.0, 200.0], [150.0, 260.0]],
         stroke_rgb: [0.0, 0.0, 0.0],

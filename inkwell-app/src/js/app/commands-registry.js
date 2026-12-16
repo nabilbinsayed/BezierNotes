@@ -36,7 +36,8 @@ import {
 } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { exportOriginalPdfWithDialog, exportPdfWithDialog, prepareAllImagesForSave } from '../ui/export-modal.js';
-import { openInsertPageModal } from '../ui/insert-page-modal.js';
+import { openInsertPageModal, openNewNoteModal } from '../ui/insert-page-modal.js';
+import { quickInsertPageWithPrefs } from './ui-bindings.js';
 import { cycleReadingMode } from '../ui/reading-mode.js';
 import { hideExternalChangeBanner } from '../ui/external-change.js';
 import { noteFlushed } from './autosave.js';
@@ -59,10 +60,26 @@ export function registerCoreCommands() {
 
   reg.register({
     id: 'file.newWhiteboard',
-    title: 'New Whiteboard',
+    title: 'New Note',
     category: 'File',
     shortcut: 'Ctrl+N',
-    execute: () => createNewWhiteboard(),
+    execute: () => openNewNoteModal(),
+  });
+
+  reg.register({
+    id: 'file.insertPage',
+    title: 'Insert Page…',
+    category: 'Page',
+    shortcut: 'Ctrl+Shift+N',
+    execute: () => openInsertPageModal(),
+  });
+
+  reg.register({
+    id: 'file.quickInsertPage',
+    title: 'Quick Insert Page (Last Used Style)',
+    category: 'Page',
+    shortcut: 'Alt+N',
+    execute: () => quickInsertPageWithPrefs(),
   });
 
   async function saveDocumentTarget({ targetPath = null, defaultName = null, silent = false, reason = 'manual', clearExternalBanner = false } = {}) {
@@ -538,12 +555,24 @@ export function registerCoreCommands() {
   });
 
   reg.register({
+    id: 'help.showOnboarding',
+    title: 'Show Getting Started Guide',
+    category: 'Help',
+    execute: async () => {
+      const fr = await import('../ui/first-run.js');
+      fr.showOnboardingGuide();
+    },
+  });
+
+  reg.register({
     id: 'help.checkUpdates',
     title: 'Check for Updates',
     category: 'Help',
     execute: async () => {
       const status = await (await import('./updates.js')).checkForUpdates({ force: true });
-      if (status && !status.configured) toast.showToast(`Automatic updates aren't set up in this build (version ${status.current}).`, 'info');
+      if (status && !status.configured && !status.unsupportedReason) {
+        toast.showToast(`Automatic updates aren't set up in this build (version ${status.current}).`, 'info');
+      }
       return status;
     },
   });
@@ -586,6 +615,55 @@ export function registerCoreCommands() {
     title: 'Add Canvas Page (Infinite)',
     category: 'Pages',
     execute: async () => (await import('./ui-bindings.js')).addCanvasPage(),
+  });
+
+  reg.register({
+    id: 'drawer.pdfTools',
+    title: 'Open PDF Tools Sidebar',
+    category: 'PDF Tools',
+    execute: () => drawers.toggleDrawer('pdftools'),
+  });
+
+  reg.register({
+    id: 'pdf.merge',
+    title: 'Merge PDFs Studio…',
+    category: 'PDF Tools',
+    execute: async () => (await import('../ui/pdf-tools-studio.js')).openMergePdfStudio({ includeCurrent: false }),
+  });
+
+  reg.register({
+    id: 'pdf.append',
+    title: 'Append PDF to Current Document…',
+    category: 'PDF Tools',
+    execute: async () => (await import('../ui/pdf-tools-studio.js')).openMergePdfStudio({ includeCurrent: true }),
+  });
+
+  reg.register({
+    id: 'pdf.imagesToPdf',
+    title: 'Images to PDF Studio…',
+    category: 'PDF Tools',
+    execute: async () => (await import('../ui/pdf-tools-studio.js')).openImagesToPdfStudio(),
+  });
+
+  reg.register({
+    id: 'pdf.splitExtract',
+    title: 'Split / Extract Pages Studio…',
+    category: 'PDF Tools',
+    execute: async () => (await import('../ui/pdf-tools-studio.js')).openPageToolsStudio('extract'),
+  });
+
+  reg.register({
+    id: 'pdf.splitFiles',
+    title: 'Split Pages into Individual PDFs…',
+    category: 'PDF Tools',
+    execute: async () => (await import('../ui/pdf-tools-studio.js')).openPageToolsStudio('split'),
+  });
+
+  reg.register({
+    id: 'pdf.exportPng',
+    title: 'Export Pages as PNG Studio…',
+    category: 'PDF Tools',
+    execute: async () => (await import('../ui/pdf-tools-studio.js')).openPageToolsStudio('png'),
   });
 
   reg.register({

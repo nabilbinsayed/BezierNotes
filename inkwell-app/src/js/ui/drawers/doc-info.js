@@ -36,6 +36,9 @@ export function updateHardwareDiagnosticsUI(diag) {
     } else if (diag.pressureSource === 'browser') {
       _diagElements.pressureSource.textContent = 'Browser (PointerEvent)';
       _diagElements.pressureSource.className = 'diag-badge';
+    } else if (diag.pressureSource === 'permission_denied') {
+      _diagElements.pressureSource.textContent = 'Needs input group';
+      _diagElements.pressureSource.className = 'diag-badge';
     } else {
       _diagElements.pressureSource.textContent = 'Fallback (0.5)';
       _diagElements.pressureSource.className = 'diag-badge';

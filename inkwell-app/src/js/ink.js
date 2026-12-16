@@ -75,8 +75,9 @@ class OneEuro2D {
       this.tPrev = t;
       return;
     }
-    const dt = Math.max(1e-4, t - this.tPrev);
-    this.tPrev = t;
+    const rawDt = t - this.tPrev;
+    const dt = rawDt > 1e-4 ? rawDt : (1 / 233);
+    this.tPrev = rawDt > 0 ? t : this.tPrev;
     const rawDx = (vx - this.x) / dt;
     const rawDy = (vy - this.y) / dt;
     if (!this.hasDeriv) {
@@ -426,7 +427,6 @@ function fairStrokeTail(pts, windowCount = 6, strength = 0.72, baseWidth = 3.0) 
 function subdivideTailChord(pts, baseWidth = 3.0) {
   const len = pts ? pts.length : 0;
   if (len < 4) return 0;
-  const p0 = pts[len - 4];
   const p1 = pts[len - 3];
   const p2 = pts[len - 2];
   const p3 = pts[len - 1];
@@ -436,6 +436,16 @@ function subdivideTailChord(pts, baseWidth = 3.0) {
   // Only subdivide sparse chords (e.g. 60 Hz curves); dense 233 Hz strokes stay untouched.
   const minChord = Math.max(1.8, baseWidth * 0.58);
   if (chordLen < minChord) return 0;
+
+  // Use an arc-length-balanced backward anchor for p0 so previously-subdivided
+  // micro-segments right behind p1 don't skew the incoming tangent and create
+  // chamfered-polygon corners.
+  const backSpan = Math.min(chordLen, Math.max(4.0, baseWidth * 2.0));
+  const rawP0 = pts[len - 4];
+  const rawL0 = Math.hypot(p1.x - rawP0.x, p1.y - rawP0.y);
+  const p0 = (len > 4 && rawL0 < backSpan * 0.75)
+    ? walkArcSpan(pts, len - 3, -1, backSpan, false, len)
+    : rawP0;
 
   const d0x = p1.x - p0.x, d0y = p1.y - p0.y;
   const d2x = p3.x - p2.x, d2y = p3.y - p2.y;
@@ -483,7 +493,9 @@ function subdivideTailChord(pts, baseWidth = 3.0) {
   };
 
   let totalAdded = 0;
-  const subdivs1 = Math.min(5, Math.max(2, Math.ceil(bend / 0.18)));
+  const minSubStep = Math.max(1.2, baseWidth * 0.45);
+  const maxSubByLen = Math.max(2, Math.floor(chordLen / minSubStep));
+  const subdivs1 = Math.min(5, maxSubByLen, Math.max(2, Math.ceil(bend / 0.18)));
   const ins1 = sampleSpan(p1, c1, p2, subdivs1);
   if (ins1.length) {
     pts.splice(len - 2, 0, ...ins1);
@@ -492,7 +504,8 @@ function subdivideTailChord(pts, baseWidth = 3.0) {
 
   // On the very first 4-point arc of a sparse 60 Hz stroke, also refine the opening chord p0 -> p1
   if (len === 4 && l0 >= minChord && Math.acos(cos1) > 0.16 && cubics[0]) {
-    const subdivs0 = Math.min(4, Math.max(2, Math.ceil(Math.acos(cos1) / 0.18)));
+    const maxSub0 = Math.max(2, Math.floor(l0 / minSubStep));
+    const subdivs0 = Math.min(4, maxSub0, Math.max(2, Math.ceil(Math.acos(cos1) / 0.18)));
     const ins0 = sampleSpan(p0, cubics[0], p1, subdivs0);
     if (ins0.length) {
       pts.splice(1, 0, ...ins0);

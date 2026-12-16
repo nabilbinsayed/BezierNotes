@@ -11,6 +11,7 @@ import { renderThumbnails } from './thumbnails.js';
 import { renderOutline } from './outline.js';
 import { bindSearchEvents, executeSearch } from './search.js';
 import { bindLayerEvents, renderLayers } from './layers.js';
+import { bindPdfToolsDrawerEvents, renderPdfToolsDrawer } from './pdf-tools.js';
 
 export function initDrawers() {
   bindRailButtons();
@@ -18,6 +19,13 @@ export function initDrawers() {
   bindSearchEvents();
   bindBookmarkEvents();
   bindLayerEvents();
+  bindPdfToolsDrawerEvents();
+  on('documentChanged', () => {
+    if (state.activeDrawer === 'pdftools') renderPdfToolsDrawer();
+  });
+  on('pageChanged', () => {
+    if (state.activeDrawer === 'pdftools') renderPdfToolsDrawer();
+  });
 }
 
 function bindRailButtons() {
@@ -27,6 +35,7 @@ function bindRailButtons() {
   $('btnRailBookmarks') && $('btnRailBookmarks').addEventListener('click', () => toggleDrawer('bookmarks'));
   $('btnRailAnnotations') && $('btnRailAnnotations').addEventListener('click', () => toggleDrawer('annotations'));
   $('btnRailLayers') && $('btnRailLayers').addEventListener('click', () => toggleDrawer('layers'));
+  $('btnRailPdfTools') && $('btnRailPdfTools').addEventListener('click', () => toggleDrawer('pdftools'));
   $('btnRailDocInfo') && $('btnRailDocInfo').addEventListener('click', () => toggleDrawer('docinfo'));
   $('btnRailSettings') && $('btnRailSettings').addEventListener('click', () => {
     if ($('settingsModal')) openSettingsModal();
@@ -77,6 +86,7 @@ export function openDrawer(drawerName) {
     bookmarks: $('btnRailBookmarks'),
     annotations: $('btnRailAnnotations'),
     layers: $('btnRailLayers'),
+    pdftools: $('btnRailPdfTools'),
     docinfo: $('btnRailDocInfo'),
   };
 
@@ -85,7 +95,9 @@ export function openDrawer(drawerName) {
 
   // Show corresponding drawer pane
   document.querySelectorAll('.drawer-content').forEach(view => view.classList.add('hidden'));
-  const targetId = drawerName === 'docinfo' ? 'drawerDocInfo' : `drawer${drawerName.charAt(0).toUpperCase() + drawerName.slice(1)}`;
+  const targetId = drawerName === 'docinfo'
+    ? 'drawerDocInfo'
+    : (drawerName === 'pdftools' ? 'drawerPdfTools' : `drawer${drawerName.charAt(0).toUpperCase() + drawerName.slice(1)}`);
   const targetView = $(`drawerView_${drawerName}`) || $(targetId);
   if (targetView) targetView.classList.remove('hidden');
 
@@ -99,6 +111,7 @@ export function openDrawer(drawerName) {
       docinfo: 'Document Details',
       annotations: 'Annotations & Review',
       layers: 'Layers',
+      pdftools: 'PDF Tools',
       settings: 'Preferences',
     };
     titleEl.textContent = titles[drawerName] || drawerName;
@@ -110,6 +123,7 @@ export function openDrawer(drawerName) {
   else if (drawerName === 'docinfo') renderDocInfo();
   else if (drawerName === 'annotations') annotations.renderAnnotations();
   else if (drawerName === 'layers') renderLayers();
+  else if (drawerName === 'pdftools') renderPdfToolsDrawer();
 
   emit('drawerOpened', { drawer: drawerName });
 }

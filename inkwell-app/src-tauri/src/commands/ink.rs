@@ -26,6 +26,7 @@ pub async fn commit_stroke(
     client_id: Option<String>,
     gamma: Option<f64>,
     layer: Option<usize>,
+    z_order: Option<i64>,
     seq: Option<u64>,
     doc_id: Option<String>,
     state: State<'_, AppState>,
@@ -72,8 +73,16 @@ pub async fn commit_stroke(
         samples: pts,
     };
 
+    let stroke_hex = stroke.id_hex();
     doc.remove_stroke(stroke_id);
     doc.push_stroke_to_layer(sheet, layer.unwrap_or(0), stroke.clone());
+    if let Some(sh) = doc.sheets.get_mut(sheet) {
+        if let Some(z) = z_order {
+            sh.stroke_z_orders.insert(stroke_hex, z);
+        } else {
+            sh.stroke_z_orders.remove(&stroke_hex);
+        }
+    }
 
     // Offload WAL append to background worker thread channel.
     journal(&sess, &state.journal_alarm, WalEntry::Added { sheet, stroke }, seq);
@@ -212,6 +221,9 @@ pub async fn journal_image_mutation(
                 width: img.width,
                 height: img.height,
                 data_url: img.data_url.clone(),
+                layer: img.layer,
+                above_ink: img.above_ink,
+                z_order: img.z_order,
             }, seq);
         }
     } else if op == "remove" || op == "delete" {
@@ -231,6 +243,9 @@ pub async fn journal_image_mutation(
                         width: img.width,
                         height: img.height,
                         data_url: img.data_url.clone(),
+                        layer: img.layer,
+                        above_ink: img.above_ink,
+                        z_order: img.z_order,
                     });
                 }
             } else if op == "remove" || op == "delete" {
@@ -367,6 +382,7 @@ pub(super) fn apply_frontend_payload_to_doc(
                 layer.strokes.clear();
             }
             sheet.stroke_markups.clear();
+            sheet.stroke_z_orders.clear();
         }
         for fs in stroke_list {
             if !fs.deleted {
@@ -383,6 +399,11 @@ pub(super) fn apply_frontend_payload_to_doc(
                         doc.sheets[fs.sheet]
                             .stroke_markups
                             .insert(core_stroke.id_hex(), mk.clone());
+                    }
+                    if let Some(z) = fs.z_order {
+                        doc.sheets[fs.sheet]
+                            .stroke_z_orders
+                            .insert(core_stroke.id_hex(), z);
                     }
                     doc.sheets[fs.sheet].layers[fs.layer].strokes.push(core_stroke);
                 }
@@ -413,7 +434,10 @@ pub(super) fn apply_frontend_payload_to_doc(
                 y: img.y,
                 width: img.width,
                 height: img.height,
-                data_url: img.data_url.clone(),
+                data_url: inkwell_core::pdf::compact_oversized_opaque_png_data_url(&img.data_url),
+                layer: img.layer,
+                above_ink: img.above_ink,
+                z_order: img.z_order,
             });
         }
     }
@@ -502,6 +526,36 @@ pub(super) fn apply_frontend_layers_to_doc(
             }
         }
         target.layers = rebuilt;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_frontend_templates_to_doc(
+    doc: &mut Document,
+    page_templates: Option<Vec<Option<String>>>,
+) {
+    let Some(templates) = page_templates else { return };
+    for (idx, tpl_opt) in templates.into_iter().enumerate() {
+        if idx >= doc.sheets.len() {
+            break;
+        }
+        let cleaned = tpl_opt
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "blank");
+        doc.sheets[idx].template = cleaned;
+    }
+}
+
+pub(super) fn apply_frontend_templates(
+    sess: &DocSession,
+    page_templates: Option<Vec<Option<String>>>,
+) -> Result<(), String> {
+    if page_templates.is_none() {
+        return Ok(());
+    }
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
+    if let Some(doc) = doc_guard.as_mut() {
+        apply_frontend_templates_to_doc(doc, page_templates);
     }
     Ok(())
 }
@@ -731,6 +785,7 @@ mod tests {
             width: 595.0,
             height: 842.0,
             data_url: "data:image/png;base64,AA==".into(),
+            ..Default::default()
         });
         doc.push_image(0, inkwell_core::doc::ImageObject {
             id: "img_1".into(),
@@ -740,6 +795,7 @@ mod tests {
             width: 50.0,
             height: 50.0,
             data_url: "data:image/png;base64,AA==".into(),
+            ..Default::default()
         });
         *sess.doc.lock().unwrap() = Some(doc);
         *sess.pdf_bytes.lock().unwrap() = Some(std::sync::Arc::new(b"%PDF-1.6\nbody".to_vec()));

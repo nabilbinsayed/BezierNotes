@@ -42,12 +42,24 @@ fn main() {
         }
     }
 
-    // Re-run this script if source libraries or any frontend files in ../src change.
+    // Re-run this script if source libraries or any nested frontend files in ../src change.
     println!("cargo:rerun-if-changed=../../bin/pdfium.dll");
     println!("cargo:rerun-if-changed=../../bin/libpdfium.so");
     println!("cargo:rerun-if-changed=../../bin/libpdfium.dylib");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=../src/index.html");
-    println!("cargo:rerun-if-changed=../src/css");
-    println!("cargo:rerun-if-changed=../src/js");
+    emit_rerun_recursive(&manifest_dir.join("..").join("src"));
+}
+
+fn emit_rerun_recursive(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed={}", dir.display());
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                emit_rerun_recursive(&path);
+            } else {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+        }
+    }
 }

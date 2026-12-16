@@ -3,6 +3,7 @@
 use std::io::Write;
 
 use base64::Engine;
+use sha2::{Digest, Sha256};
 
 use super::{
     canvas_rect_to_pdf, canvas_to_pdf_pt, fmt_coord, fmt_rect, format_pdf_date, upright_ap_matrix,
@@ -11,6 +12,55 @@ use super::{
 use crate::doc;
 use crate::ink::{ribbon_path, PathCmd, Stroke, ToolKind};
 use crate::text_shape;
+
+fn image_has_transparency(img: &image::DynamicImage) -> bool {
+    if !img.color().has_alpha() {
+        return false;
+    }
+    let rgba = img.to_rgba8();
+    rgba.pixels().any(|p| p[3] < 255)
+}
+
+/// Compact an oversized (`> 400 KB`) opaque PNG data URL into a clean JPEG data
+/// URL (max 1600 px on the longest edge, quality 88) whenever JPEG is at least
+/// 2x smaller. Small PNGs, diagrams, and any image with real transparency are
+/// returned completely unchanged.
+pub fn compact_oversized_opaque_png_data_url(data_url: &str) -> String {
+    if data_url.len() <= 400_000 || !data_url.starts_with("data:image/png;base64,") {
+        return data_url.to_string();
+    }
+    let Some(idx) = data_url.find("base64,") else {
+        return data_url.to_string();
+    };
+    let Ok(raw_bytes) = base64::engine::general_purpose::STANDARD.decode(data_url[idx + 7..].trim()) else {
+        return data_url.to_string();
+    };
+    let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(&raw_bytes)).with_guessed_format() else {
+        return data_url.to_string();
+    };
+    let Ok(dynamic_img) = reader.decode() else {
+        return data_url.to_string();
+    };
+    if image_has_transparency(&dynamic_img) {
+        return data_url.to_string();
+    }
+    let resized = if dynamic_img.width().max(dynamic_img.height()) > 1600 {
+        dynamic_img.resize(1600, 1600, image::imageops::FilterType::Triangle)
+    } else {
+        dynamic_img
+    };
+    let rgb = resized.to_rgb8();
+    let mut jpeg_buf = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_buf, 88);
+    if enc.encode_image(&rgb).is_ok() && !jpeg_buf.is_empty() && jpeg_buf.len() * 2 < raw_bytes.len() {
+        format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&jpeg_buf)
+        )
+    } else {
+        data_url.to_string()
+    }
+}
 
 impl PdfFile {
     /// Whether emitted `/NM` names should use BezierNotes's unambiguous `bn_*`
@@ -28,7 +78,7 @@ impl PdfFile {
     /// Build `/T <author>` plus optional `/CreationDate` and `/M` metadata
     /// tokens for an annotation, preserving original third-party provenance
     /// when `preserved` is present.
-    fn annot_meta_fields(&self, preserved: Option<&doc::AnnotMeta>, default_author: &str) -> String {
+    pub(super) fn annot_meta_fields(&self, preserved: Option<&doc::AnnotMeta>, default_author: &str) -> String {
         let author_token = if let Some(a) = preserved.and_then(|m| m.author.as_deref()).filter(|s| !s.trim().is_empty()) {
             pdf_text_string(a.trim())
         } else if let Some(ref a) = self.author {
@@ -282,41 +332,76 @@ impl PdfFile {
         let b64 = &img.data_url[idx + 7..];
         let raw_bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
 
-        let dynamic_img = image::ImageReader::new(std::io::Cursor::new(raw_bytes))
-            .with_guessed_format().ok()?
-            .decode().ok()?;
-        let rgb = dynamic_img.to_rgb8();
-        let (w, h) = rgb.dimensions();
-        let rgb_bytes = rgb.into_raw();
-
-        let smask_xobject = if dynamic_img.color().has_alpha() {
-            let rgba = dynamic_img.to_rgba8();
-            let alpha_bytes: Vec<u8> = rgba.pixels().map(|p| p[3]).collect();
-            let smask_id = self.add_stream(
-                &format!(
-                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
-                     /ColorSpace /DeviceGray /BitsPerComponent 8"
-                ),
-                &alpha_bytes,
-                true,
-            );
-            Some(smask_id)
+        let img_hash: Vec<u8> = Sha256::digest(&raw_bytes).to_vec();
+        let img_xobject = if let Some(&cached) = self.image_xobj_cache.get(&img_hash) {
+            cached
         } else {
-            None
-        };
+            let reader = image::ImageReader::new(std::io::Cursor::new(&raw_bytes))
+                .with_guessed_format()
+                .ok()?;
+            let fmt = reader.format();
+            let dynamic_img = reader.decode().ok()?;
+            let rgb = dynamic_img.to_rgb8();
+            let (w, h) = rgb.dimensions();
+            let has_trans = image_has_transparency(&dynamic_img);
 
-        let img_dict = match smask_xobject {
-            Some(smask_id) => format!(
-                "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
-                 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {smask_id} 0 R"
-            ),
-            None => format!(
-                "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
-                 /ColorSpace /DeviceRGB /BitsPerComponent 8"
-            ),
-        };
+            let use_dct = !has_trans
+                && (fmt == Some(image::ImageFormat::Jpeg) || (u64::from(w) * u64::from(h) >= 250_000));
 
-        let img_xobject = self.add_stream(&img_dict, &rgb_bytes, true);
+            let xobj = if use_dct {
+                let quality = if fmt == Some(image::ImageFormat::Jpeg) { 90 } else { 88 };
+                let mut jpeg_buf = Vec::new();
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_buf, quality);
+                if enc.encode_image(&rgb).is_ok()
+                    && !jpeg_buf.is_empty()
+                    && (fmt == Some(image::ImageFormat::Jpeg) || jpeg_buf.len() * 2 < raw_bytes.len())
+                {
+                    let img_dict = format!(
+                        "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                         /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"
+                    );
+                    self.add_stream(&img_dict, &jpeg_buf, false)
+                } else {
+                    let img_dict = format!(
+                        "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                         /ColorSpace /DeviceRGB /BitsPerComponent 8"
+                    );
+                    self.add_stream(&img_dict, &rgb.into_raw(), true)
+                }
+            } else {
+                let rgb_bytes = rgb.into_raw();
+                let smask_xobject = if has_trans {
+                    let rgba = dynamic_img.to_rgba8();
+                    let alpha_bytes: Vec<u8> = rgba.pixels().map(|p| p[3]).collect();
+                    let smask_id = self.add_stream(
+                        &format!(
+                            "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                             /ColorSpace /DeviceGray /BitsPerComponent 8"
+                        ),
+                        &alpha_bytes,
+                        true,
+                    );
+                    Some(smask_id)
+                } else {
+                    None
+                };
+
+                let img_dict = match smask_xobject {
+                    Some(smask_id) => format!(
+                        "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                         /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {smask_id} 0 R"
+                    ),
+                    None => format!(
+                        "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                         /ColorSpace /DeviceRGB /BitsPerComponent 8"
+                    ),
+                };
+
+                self.add_stream(&img_dict, &rgb_bytes, true)
+            };
+            self.image_xobj_cache.insert(img_hash, xobj);
+            xobj
+        };
 
         let annot_w = img.width;
         let annot_h = img.height;
@@ -846,7 +931,7 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn escape_pdf_string(s: &str) -> String {
+pub(super) fn escape_pdf_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {

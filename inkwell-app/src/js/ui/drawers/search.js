@@ -381,22 +381,38 @@ export function renderSearchResults(searchItems) {
     return;
   }
 
-  container.innerHTML = searchItems.map((item, idx) => {
-    return `
-      <div class="search-result-card" data-page="${item.page_index}" data-idx="${idx}">
-        <div class="search-result-header">
-          <span class="search-page-badge">Page ${item.page_index + 1}</span>
-          <span class="search-match-count">${item.match_count || 1} match${(item.match_count || 1) > 1 ? 'es' : ''}</span>
-        </div>
-        <div class="search-snippet">${escapeHtml(item.snippet)}</div>
-      </div>
-    `;
-  }).join('');
+  container.textContent = '';
+  const frag = document.createDocumentFragment();
+  searchItems.forEach((item, idx) => {
+    const card = document.createElement('div');
+    card.className = 'search-result-card';
+    card.dataset.page = String(item.page_index);
+    card.dataset.idx = String(idx);
 
-  container.querySelectorAll('.search-result-card').forEach(node => {
-    const el = /** @type {HTMLElement} */ (node);
-    el.addEventListener('click', () => {
-      const pageStr = el.dataset.page;
+    const header = document.createElement('div');
+    header.className = 'search-result-header';
+
+    const pageBadge = document.createElement('span');
+    pageBadge.className = 'search-page-badge';
+    pageBadge.textContent = `Page ${item.page_index + 1}`;
+
+    const matchCount = item.match_count || 1;
+    const countSpan = document.createElement('span');
+    countSpan.className = 'search-match-count';
+    countSpan.textContent = `${matchCount} match${matchCount > 1 ? 'es' : ''}`;
+
+    header.appendChild(pageBadge);
+    header.appendChild(countSpan);
+
+    const snippetEl = document.createElement('div');
+    snippetEl.className = 'search-snippet';
+    snippetEl.textContent = String(item.snippet || '');
+
+    card.appendChild(header);
+    card.appendChild(snippetEl);
+
+    card.addEventListener('click', () => {
+      const pageStr = card.dataset.page;
       if (pageStr !== '') {
         const pageIdx = parseInt(pageStr, 10);
         if (!isNaN(pageIdx)) {
@@ -406,11 +422,14 @@ export function renderSearchResults(searchItems) {
             focusSearchMatch(matchLogicalIdx, { scroll: true });
           } else if (typeof goToPage === 'function') {
             goToPage(pageIdx, getTargetNavPane());
-            container.querySelectorAll('.search-result-card').forEach(item => item.classList.remove('active'));
-            el.classList.add('active');
+            container.querySelectorAll('.search-result-card').forEach(c => c.classList.remove('active'));
+            card.classList.add('active');
           }
         }
       }
     });
+
+    frag.appendChild(card);
   });
+  container.appendChild(frag);
 }

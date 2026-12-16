@@ -91,6 +91,9 @@ def run_tests():
         page.wait_for_selector("#app-container", state="attached", timeout=5000)
         if page.locator("#btnWelcomeNewNote").is_visible():
             page.click("#btnWelcomeNewNote")
+            page.wait_for_timeout(100)
+            if page.locator("#btnConfirmInsertPage").is_visible():
+                page.click("#btnConfirmInsertPage")
             page.wait_for_selector("#btnHeaderSave", state="visible", timeout=5000)
 
         # -------------------------------------------------------------

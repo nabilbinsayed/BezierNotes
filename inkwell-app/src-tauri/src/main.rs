@@ -48,6 +48,17 @@ macro_rules! app_invoke_handler {
             commands::save::save_pdf_dialog,
             commands::export::export_pdf_custom_dialog,
             commands::export::export_original_pdf_dialog,
+            commands::pdf_tools::merge_pdfs_dialog,
+            commands::pdf_tools::merge_ordered_pdfs_dialog,
+            commands::pdf_tools::pick_pdf_files_with_previews,
+            commands::pdf_tools::inspect_current_pdf_preview,
+            commands::pdf_tools::images_to_pdf_dialog,
+            commands::pdf_tools::images_to_pdf_ordered_dialog,
+            commands::pdf_tools::pick_image_files_with_previews,
+            commands::pdf_tools::images_to_pdf_from_paths_dialog,
+            commands::pdf_tools::read_dropped_image_data_url,
+            commands::pdf_tools::export_pages_png_dialog,
+            commands::pdf_tools::split_pdf_into_files_dialog,
             commands::ink::get_document_info,
             commands::pages::insert_blank_page,
             commands::text::search_pdf,
@@ -98,6 +109,14 @@ fn main() {
     {
         if std::env::var("GDK_BACKEND").is_err() {
             std::env::set_var("GDK_BACKEND", "wayland,x11");
+        }
+        // Route GtkFileChooserNative (rfd / tauri-plugin-dialog and WebKitGTK
+        // <input type="file">) through the desktop's XDG FileChooser portal
+        // (Strata, Dolphin, Nautilus, COSMIC Files, etc.) when available.
+        // GTK3 automatically falls back to its built-in dialog if no portal is
+        // running, and users can still opt out with GTK_USE_PORTAL=0.
+        if std::env::var_os("GTK_USE_PORTAL").is_none() {
+            std::env::set_var("GTK_USE_PORTAL", "1");
         }
     }
 
@@ -238,6 +257,22 @@ fn main() {
                         .collect();
                     if !pdf_paths.is_empty() {
                         let _ = window.emit("inkwell://file-drop", pdf_paths);
+                    }
+                    let img_paths: Vec<String> = paths
+                        .iter()
+                        .filter(|p| {
+                            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                                e.eq_ignore_ascii_case("png")
+                                    || e.eq_ignore_ascii_case("jpg")
+                                    || e.eq_ignore_ascii_case("jpeg")
+                                    || e.eq_ignore_ascii_case("webp")
+                                    || e.eq_ignore_ascii_case("gif")
+                            })
+                        })
+                        .map(|p| p.to_string_lossy().to_string())
+                        .collect();
+                    if !img_paths.is_empty() {
+                        let _ = window.emit("inkwell://image-drop", img_paths);
                     }
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {

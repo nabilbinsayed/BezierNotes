@@ -18,11 +18,18 @@ export {
   clearPageInk,
   restyleShapes,
   convertStrokesToShapes,
+  setStrokesLayer,
+  reorderStrokes,
   replaceAnnotations,
 } from './document/strokes.js';
 
 export {
   ensureImageElement,
+  isImageInteractable,
+  getEffectiveZ,
+  setImageLayerProps,
+  reorderSelectionInLayer,
+  reorderImages,
   upsertImage,
   deleteImage,
   upsertTextObject,

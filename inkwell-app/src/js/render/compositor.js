@@ -50,7 +50,15 @@ export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) 
     // instead of blowing away a 2,000-stroke page cache on every pen-up.
     if (type === 'add_stroke' && payload && payload.stroke) {
       const s = payload.stroke;
-      if (s.kind !== 'highlighter' && !s.shape && paintStrokeIntoDryCache(s)) {
+      const sheet = s.sheet || 0;
+      const sLayer = s.layer || 0;
+      const hasAboveContent = (state.images || []).some(im =>
+        im && !im.deleted && (im.sheet || 0) === sheet &&
+        ((im.layer || 0) > sLayer || Boolean(im.aboveInk || im.above_ink))
+      ) || (documentOps.getStrokesForSheet(sheet) || []).some(other =>
+        other && !other.deleted && (other.layer || 0) > sLayer
+      );
+      if (!hasAboveContent && s.kind !== 'highlighter' && !s.shape && paintStrokeIntoDryCache(s)) {
         return;
       }
     }
@@ -275,7 +283,7 @@ export function redrawTiles() {
     for (const pl of visiblePages) {
       sawAnyPage = true;
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
-      if (!pi || pi.template !== 'dark') allVisibleDarkTemplate = false;
+      if (!pi || !templates.isDarkPaper(pi.template)) allVisibleDarkTemplate = false;
       templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane);
     }
     _tctx.restore();
@@ -378,7 +386,7 @@ function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
     const pushTarget = (arr, idx) => {
       if (idx < 0 || idx >= pageInfos.length) return;
       const pi = pageInfos[idx];
-      if (!pi || pi.canvas || pi.template === 'dark') return;
+      if (!pi || pi.canvas || templates.hasCustomPaperColor(pi.template)) return;
       arr.push({
         sheet: idx,
         width_pt: pi.width_pt || 595,
@@ -612,40 +620,6 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
     templates.drawPageTemplateGuidelines(ctx, pi.template, pageW, pageH);
   }
 
-  // 1. Embedded images (rendered with clean source-over, never multiplied)
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.globalAlpha = 1.0;
-  if (imgList.length) {
-    for (const img of imgList) {
-      if (!img.deleted && img.sheet === pl.sheet) {
-        if (inBoundsOnly || overflowOnly) {
-          const fits = itemWithinPage(img.x, img.y, img.x + img.width, img.y + img.height, pageW, pageH);
-          if (inBoundsOnly ? !fits : fits) continue;
-        }
-        if (active && state.transformMode && (state.selectedImages || []).some(si => String(si.id) === String(img.id))) {
-          continue;
-        }
-        let el = img._el;
-        const url = img.dataUrl || img.data_url;
-        if (!el && url && typeof Image !== 'undefined') {
-          el = new Image();
-          el.onload = () => {
-            // The bitmap only becomes drawable now: drop the stale page cache.
-            invalidateDryPageCache(img.sheet);
-            scheduleRedrawAll();
-          };
-          el.src = url;
-          img._el = el;
-        }
-        if (el && el.complete && el.naturalWidth > 0) {
-          try {
-            ctx.drawImage(el, img.x, img.y, img.width, img.height);
-          } catch (_) {}
-        }
-      }
-    }
-  }
-
   const sheetStrokes = (window.Ink && typeof window.Ink.drawStroke === 'function')
     ? (active ? documentOps.getStrokesForSheet(pl.sheet) : model.strokesForSheet(pl.sheet))
     : [];
@@ -653,28 +627,95 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
     ? (sheet, layerIdx) => documentOps.isLayerVisible(sheet, layerIdx)
     : (sheet, layerIdx) => model.isLayerVisible(sheet, layerIdx);
 
-  // 2. Optical highlighter strokes (drawn below text and opaque ink with multiply)
+  // Determine highest layer index present across layers config, images, and strokes.
+  const configuredLayers = active
+    ? documentOps.getLayersForSheet(pl.sheet).length
+    : ((model && model.sheetLayers && model.sheetLayers[pl.sheet] && model.sheetLayers[pl.sheet].length) || 1);
+  let maxLayer = Math.max(0, configuredLayers - 1);
+  for (const img of imgList) {
+    if (!img.deleted && img.sheet === pl.sheet && (img.layer || 0) > maxLayer) maxLayer = img.layer || 0;
+  }
   for (const s of sheetStrokes) {
-    if (s.deleted || s.kind !== 'highlighter') continue;
-    if (!layerVisible(pl.sheet, s.layer || 0)) continue;
+    if (!s.deleted && (s.layer || 0) > maxLayer) maxLayer = s.layer || 0;
+  }
+
+  const drawSingleImage = (img) => {
+    if (inBoundsOnly || overflowOnly) {
+      const fits = itemWithinPage(img.x, img.y, img.x + img.width, img.y + img.height, pageW, pageH);
+      if (inBoundsOnly ? !fits : fits) return;
+    }
+    if (active && state.transformMode && (state.selectedImages || []).some(si => String(si.id) === String(img.id))) {
+      return;
+    }
+    let el = img._el;
+    const url = img.dataUrl || img.data_url;
+    if (!el && url && typeof Image !== 'undefined') {
+      el = new Image();
+      el.onload = () => {
+        invalidateDryPageCache(img.sheet);
+        scheduleRedrawAll();
+      };
+      el.src = url;
+      img._el = el;
+    }
+    if (el && el.complete && el.naturalWidth > 0) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1.0;
+      try {
+        ctx.drawImage(el, img.x, img.y, img.width, img.height);
+      } catch (_) {}
+    }
+  };
+
+  const drawSingleStroke = (s) => {
     if (inBoundsOnly || overflowOnly) {
       const fits = strokeWithinPage(s, pageW, pageH);
-      if (inBoundsOnly ? !fits : fits) continue;
+      if (inBoundsOnly ? !fits : fits) return;
     } else if (s.bbox) {
-      const margin = s.base_width || 16;
+      const margin = s.base_width || (s.kind === 'highlighter' ? 16 : 4);
       if (
         s.bbox[2] < -margin ||
         s.bbox[0] > pageW + margin ||
         s.bbox[3] < -margin ||
         s.bbox[1] > pageH + margin
       ) {
-        continue;
+        return;
       }
     }
+    if (s.kind !== 'highlighter') {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1.0;
+    }
     window.Ink.drawStroke(ctx, s);
+  };
+
+  // Render strictly layer-by-layer (Layer 0 at bottom -> higher layers on top).
+  // Within each layer, unify images, strokes, and shapes by `(effectiveZ, naturalOrder)`
+  // so Front/Back works seamlessly across images, shapes, and freehand ink.
+  for (let layerIdx = 0; layerIdx <= maxLayer; layerIdx++) {
+    if (!layerVisible(pl.sheet, layerIdx)) continue;
+    /** @type {Array<{ kind: 'image' | 'stroke', z: number, seq: number, item: any }>} */
+    const layerItems = [];
+    let seq = 0;
+    for (const img of imgList) {
+      if (img.deleted || img.sheet !== pl.sheet || (img.layer || 0) !== layerIdx) continue;
+      layerItems.push({ kind: 'image', z: documentOps.getEffectiveZ(img, 'image'), seq: seq++, item: img });
+    }
+    for (const s of sheetStrokes) {
+      if (s.deleted || (s.layer || 0) !== layerIdx) continue;
+      layerItems.push({ kind: 'stroke', z: documentOps.getEffectiveZ(s, 'stroke'), seq: seq++, item: s });
+    }
+    layerItems.sort((a, b) => (a.z - b.z) || (a.seq - b.seq));
+    for (const entry of layerItems) {
+      if (entry.kind === 'image') {
+        drawSingleImage(entry.item);
+      } else {
+        drawSingleStroke(entry.item);
+      }
+    }
   }
 
-  // 3. Direct in-place text objects (source-over, crisp and legible)
+  // 5. Direct in-place text objects (always crisp & legible on top)
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1.0;
   if (txtList.length) {
@@ -702,29 +743,6 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
         ctx.restore();
       }
     }
-  }
-
-  // 4. Opaque vector ink strokes (source-over on top of text and highlighters)
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.globalAlpha = 1.0;
-  for (const s of sheetStrokes) {
-    if (s.deleted || s.kind === 'highlighter') continue;
-    if (!layerVisible(pl.sheet, s.layer || 0)) continue;
-    if (inBoundsOnly || overflowOnly) {
-      const fits = strokeWithinPage(s, pageW, pageH);
-      if (inBoundsOnly ? !fits : fits) continue;
-    } else if (s.bbox) {
-      const margin = s.base_width || 4;
-      if (
-        s.bbox[2] < -margin ||
-        s.bbox[0] > pageW + margin ||
-        s.bbox[3] < -margin ||
-        s.bbox[1] > pageH + margin
-      ) {
-        continue;
-      }
-    }
-    window.Ink.drawStroke(ctx, s);
   }
 }
 
@@ -1075,11 +1093,12 @@ export async function renderPageForPrint(sheetIndex, maxPx = 1600) {
   if (!ctx) return canvas;
 
   ctx.save();
-  ctx.fillStyle = pi.template === 'dark' ? '#1e222d' : '#ffffff';
+  const printParsed = templates.parseTemplateSpec(pi.template);
+  ctx.fillStyle = printParsed.paperHex;
   ctx.fillRect(0, 0, outW, outH);
 
   // Rasterize full PDF base page when available
-  if (!pi.canvas && pi.template !== 'dark') {
+  if (!pi.canvas && !templates.hasCustomPaperColor(pi.template)) {
     try {
       const px = Math.min(2048, Math.max(outW, outH));
       const tile = await tiles.fetchTile(sheetIndex, [0, 0, wPt, hPt], px);

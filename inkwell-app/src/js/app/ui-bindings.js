@@ -37,11 +37,36 @@ import {
   unlockActiveEncryptedDocument,
 } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
-import { exportOriginalPdfWithDialog, exportWithSelectedOptions, refreshExportModal, syncExportCustomInputVisibility } from '../ui/export-modal.js';
+import {
+  exportOriginalPdfWithDialog,
+  exportPngWithSelectedOptions,
+  exportWithSelectedOptions,
+  refreshExportModal,
+  splitPdfWithSelectedOptions,
+  syncExportCustomInputVisibility,
+} from '../ui/export-modal.js';
+import {
+  openImagesToPdfStudio,
+  openMergePdfStudio,
+  pickPdfAndOpenPageStudio,
+} from '../ui/pdf-tools-studio.js';
 import { checkForExternalChanges, keepMineExternal, mergeExternal, reloadExternalPdf, saveCopyExternal } from '../ui/external-change.js';
 import { bindMergeUi } from '../ui/merge.js';
 import { initModalFocusTrap } from '../ui/focus-trap.js';
-import { closeInsertPageModal, openInsertPageModal } from '../ui/insert-page-modal.js';
+import { showOnboardingGuide } from '../ui/first-run.js';
+import {
+  closeInsertPageModal,
+  getModalMode,
+  getModalTargetPane,
+  getSavedPageSetupPrefs,
+  openInsertPageModal,
+  openNewNoteModal,
+  readCurrentPageSetup,
+  resolvePageDimensions,
+  resolveSpacingPt,
+  savePageSetupPrefs,
+} from '../ui/insert-page-modal.js';
+import * as templates from '../render/templates.js';
 import { initLassoSelectionPopover } from '../ui/popovers.js';
 import { cycleReadingMode, setReadingMode } from '../ui/reading-mode.js';
 import { exportKeymapJson, importKeymapFromText, renderShortcutsEditor } from '../ui/shortcuts-editor.js';
@@ -129,6 +154,94 @@ export function updatePaneHighlights() {
   }
 }
 
+async function focusPaneAndSyncTab(pane) {
+  const vp = getViewport();
+  const targetPane = pane === 'right' ? 'right' : 'left';
+  if (vp && vp.splitMode) {
+    const paneTab = sessions.getTabForPane(targetPane);
+    if (paneTab && paneTab.id !== sessions.getActiveTabId()) {
+      sessions.activateTab(paneTab.id, vp);
+      ipc.seedJournalSeq(paneTab.journalSeqBase || 0);
+      toolbar.syncDocumentChrome();
+      toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
+      try {
+        await ipc.setActiveSession(paneTab.id);
+      } catch (err) {
+        console.warn('[inkwell/ui] setActiveSession failed:', err);
+      }
+      emit('tabFocusedFromPane', { tab: paneTab });
+    }
+  }
+  state.activePane = targetPane;
+  state.drawingPane = targetPane;
+  if (vp) vp.activePane = targetPane;
+  emit('activePaneChanged', { pane: targetPane });
+}
+
+async function executeInsertPageWithSetup(setup, explicitPane = null) {
+  try {
+    const vp = getViewport();
+    const targetPane = explicitPane || (vp && vp.splitMode ? (state.drawingPane || state.activePane || 'left') : 'left');
+    if (vp && vp.splitMode && explicitPane) {
+      await focusPaneAndSyncTab(targetPane);
+    }
+    if (setup.size === 'canvas') {
+      await addCanvasPage();
+      return;
+    }
+
+    const curSheet = vp ? vp.getActivePageInView(targetPane) : 0;
+    const totalPages = state.pageInfos ? state.pageInfos.filter(p => !p.canvas).length : 0;
+    const curPageInfo = (state.pageInfos && state.pageInfos[curSheet]) || { width_pt: 842.0, height_pt: 595.0 };
+    const { width, height } = resolvePageDimensions(setup, curPageInfo);
+    const templateSpec = setup.templateSpec || 'blank';
+
+    let targetIndex = curSheet + 1;
+    if (setup.position === 'before_current') {
+      targetIndex = curSheet;
+    } else if (setup.position === 'document_start') {
+      targetIndex = 0;
+    } else if (setup.position === 'document_end') {
+      targetIndex = totalPages;
+    }
+    targetIndex = Math.min(targetIndex, totalPages);
+
+    await ipc.insertBlankPage(targetIndex, width, height, templateSpec !== 'blank' ? templateSpec : null);
+    const newPageInfo = {
+      page_index: targetIndex,
+      width_pt: width,
+      height_pt: height,
+      template: templateSpec,
+    };
+    documentOps.insertPageAtIndex(targetIndex, newPageInfo);
+    if (vp) vp.updateDocumentLayout(state.pageInfos);
+    navigation.goToPage(targetIndex, vp && vp.splitMode ? targetPane : navigation.getTargetPane(vp), vp);
+    drawers.renderThumbnails();
+    compositor.redrawAll();
+
+    const styleDesc = templates.describeTemplateSpec(templateSpec);
+    toast.showToast(`Inserted page ${targetIndex + 1} (${styleDesc})`, 'success');
+  } catch (err) {
+    const msg = friendlyError(err);
+    if (msg) toast.showToast('Failed to insert page: ' + msg, 'error');
+  }
+}
+
+export async function quickInsertPageWithPrefs(pane = null) {
+  if (state.isWelcomeMode || !state.pageInfos || !state.pageInfos.length) {
+    openNewNoteModal();
+    return;
+  }
+  const prefs = getSavedPageSetupPrefs();
+  const spacingPt = resolveSpacingPt(prefs.pattern, prefs.spacingMode);
+  const templateSpec = templates.formatTemplateSpec({
+    pattern: prefs.pattern,
+    paper: prefs.paper,
+    spacing: prefs.spacingMode === 'standard' ? null : spacingPt,
+  });
+  await executeInsertPageWithSetup({ ...prefs, templateSpec }, pane);
+}
+
 export function bindAllUIEvents() {
   // Reading mode triggers
   $('btnMorePresentation') && $('btnMorePresentation').addEventListener('click', () => {
@@ -177,6 +290,10 @@ export function bindAllUIEvents() {
       toolManager.setStylusButtonAction(2, selectStylusBtn2.value);
     });
   }
+  $('btnSettingsShowOnboarding') && $('btnSettingsShowOnboarding').addEventListener('click', () => {
+    showOnboardingGuide();
+  });
+
   $('btnResetShortcuts') && $('btnResetShortcuts').addEventListener('click', () => {
     commandsModule.commands.resetKeybindings();
     renderShortcutsEditor();
@@ -245,11 +362,14 @@ export function bindAllUIEvents() {
   $('btnWelcomeOpen') && $('btnWelcomeOpen').addEventListener('click', openFileTrigger);
 
   // File New triggers
-  $('btnHeaderNewNote') && $('btnHeaderNewNote').addEventListener('click', () => createNewWhiteboard());
-  $('btnWelcomeNewNote') && $('btnWelcomeNewNote').addEventListener('click', () => createNewWhiteboard());
+  $('btnHeaderNewNote') && $('btnHeaderNewNote').addEventListener('click', () => {
+    $('newDocMenu') && $('newDocMenu').classList.add('hidden');
+    openNewNoteModal();
+  });
+  $('btnWelcomeNewNote') && $('btnWelcomeNewNote').addEventListener('click', () => openNewNoteModal());
   $('btnMoreNewNote') && $('btnMoreNewNote').addEventListener('click', () => {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
-    createNewWhiteboard();
+    openNewNoteModal();
   });
   $('btnMoreInsertImage') && $('btnMoreInsertImage').addEventListener('click', () => {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
@@ -267,18 +387,9 @@ export function bindAllUIEvents() {
       if (!file) return;
       try {
         const activeSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
-        let targetPagePt = null;
-        if (getViewport()) {
-          const pl = getViewport().getPageLayout(activeSheet);
-          if (pl) {
-            const pw = pl.width || pl.w || 595.0;
-            const ph = pl.height || pl.h || 842.0;
-            targetPagePt = { px: Math.max(0, pw / 2 - 100), py: Math.max(0, ph / 2 - 100) };
-          }
-        }
         const dataUrl = await clipboard.blobToDataUrl(file);
         if (dataUrl) {
-          const pastedImg = await clipboard.pasteImageDataUrl(dataUrl, activeSheet, targetPagePt);
+          const pastedImg = await clipboard.pasteImageDataUrl(dataUrl, activeSheet, null);
           if (pastedImg) {
             compositor.redrawAll();
             toast.showToast('Inserted image', 'info');
@@ -471,6 +582,27 @@ export function bindAllUIEvents() {
   $('btnRightPaneNext') && $('btnRightPaneNext').addEventListener('click', () => {
     const cur = getViewport() ? getViewport().getActivePageInView('right') : 0;
     navigation.goToPage(cur + 1, 'right', getViewport());
+  });
+  $('btnLeftPanePageJump') && $('btnLeftPanePageJump').addEventListener('click', async () => {
+    await focusPaneAndSyncTab('left');
+    toolbar.openGoToPageModal();
+  });
+  $('btnRightPanePageJump') && $('btnRightPanePageJump').addEventListener('click', async () => {
+    await focusPaneAndSyncTab('right');
+    toolbar.openGoToPageModal();
+  });
+  $('btnLeftPaneAddPage') && $('btnLeftPaneAddPage').addEventListener('click', async e => {
+    await focusPaneAndSyncTab('left');
+    if (e.shiftKey) await quickInsertPageWithPrefs('left');
+    else openInsertPageModal({ pane: 'left' });
+  });
+  $('btnRightPaneAddPage') && $('btnRightPaneAddPage').addEventListener('click', async e => {
+    await focusPaneAndSyncTab('right');
+    if (e.shiftKey) await quickInsertPageWithPrefs('right');
+    else openInsertPageModal({ pane: 'right' });
+  });
+  $('btnRightPaneCloseSplit') && $('btnRightPaneCloseSplit').addEventListener('click', () => {
+    commandsModule.commands.execute('view.toggleSplit');
   });
 
   // Dual-Pane Cluster Per-Pane Zoom Controls
@@ -701,6 +833,26 @@ export function bindAllUIEvents() {
   if (exportOrigBtn) {
     exportOrigBtn.addEventListener('click', () => { exportOriginalPdfWithDialog(); });
   }
+  const exportPngBtn = $('btnExportPagesPng');
+  if (exportPngBtn) {
+    exportPngBtn.addEventListener('click', () => { exportPngWithSelectedOptions(); });
+  }
+  const splitFilesBtn = $('btnSplitPdfFiles');
+  if (splitFilesBtn) {
+    splitFilesBtn.addEventListener('click', () => { splitPdfWithSelectedOptions(); });
+  }
+  $('btnWelcomeToolMerge') && $('btnWelcomeToolMerge').addEventListener('click', () => {
+    openMergePdfStudio({ includeCurrent: false });
+  });
+  $('btnWelcomeToolImages') && $('btnWelcomeToolImages').addEventListener('click', () => {
+    openImagesToPdfStudio();
+  });
+  $('btnWelcomeToolSplit') && $('btnWelcomeToolSplit').addEventListener('click', () => {
+    pickPdfAndOpenPageStudio('extract');
+  });
+  $('btnWelcomeToolPng') && $('btnWelcomeToolPng').addEventListener('click', () => {
+    pickPdfAndOpenPageStudio('png');
+  });
   $('btnHeaderExport') && $('btnHeaderExport').addEventListener('click', refreshExportModal);
   const exportRangeInput = $('exportCustomRangeInput');
   if (exportRangeInput) {
@@ -787,121 +939,56 @@ export function bindAllUIEvents() {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
     openInsertPageModal();
   });
-  $('btnHeaderAddPage') && $('btnHeaderAddPage').addEventListener('click', openInsertPageModal);
-  $('btnAddPage') && $('btnAddPage').addEventListener('click', openInsertPageModal);
+  $('btnHeaderAddPage') && $('btnHeaderAddPage').addEventListener('click', e => {
+    if (e.shiftKey) quickInsertPageWithPrefs();
+    else openInsertPageModal();
+  });
+  $('btnAddPage') && $('btnAddPage').addEventListener('click', () => openInsertPageModal());
   $('btnCloseInsertPageModal') && $('btnCloseInsertPageModal').addEventListener('click', closeInsertPageModal);
   $('btnCancelInsertPage') && $('btnCancelInsertPage').addEventListener('click', closeInsertPageModal);
   $('insertPageModal') && $('insertPageModal').addEventListener('click', e => {
     if (e.target === $('insertPageModal')) closeInsertPageModal();
   });
 
-  $('insertPaperSizeSelect') && $('insertPaperSizeSelect').addEventListener('change', e => {
-    const customRow = $('customDimRow');
-    if (customRow) {
-      if (/** @type {HTMLSelectElement} */ (e.target).value === 'custom') {
-        customRow.classList.remove('hidden');
-      } else {
-        customRow.classList.add('hidden');
-      }
-    }
-  });
-
   $('insertPageForm') && $('insertPageForm').addEventListener('submit', async e => {
     e.preventDefault();
+    const mode = getModalMode();
+    const targetPane = getModalTargetPane();
+    const setup = readCurrentPageSetup();
     closeInsertPageModal();
-    try {
-      const curSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
-      // canvas pages (Plan 097) always come last: PDF pages go before them
-      const totalPages = state.pageInfos ? state.pageInfos.filter(p => !p.canvas).length : 0;
-      const curPageInfo = (state.pageInfos && state.pageInfos[curSheet]) || { width_pt: 595.0, height_pt: 842.0 };
 
-      // 1. Resolve base width and height in points
-      const sizePreset = $select('insertPaperSizeSelect') ? $select('insertPaperSizeSelect').value : 'match_current';
-      if (sizePreset === 'canvas') {
-        await addCanvasPage();
-        return;
-      }
-      let width = 595.0;
-      let height = 842.0;
-
-      switch (sizePreset) {
-        case 'match_current':
-          width = curPageInfo.width_pt || 595.0;
-          height = curPageInfo.height_pt || 842.0;
-          break;
-        case 'a4':
-          width = 595.0; height = 842.0;
-          break;
-        case 'letter':
-          width = 612.0; height = 792.0;
-          break;
-        case 'a3':
-          width = 842.0; height = 1191.0;
-          break;
-        case 'legal':
-          width = 612.0; height = 1008.0;
-          break;
-        case 'widescreen':
-          width = 960.0; height = 540.0;
-          break;
-        case 'custom': {
-          const wInput = parseFloat($input('customPageWidth') ? $input('customPageWidth').value : '595');
-          const hInput = parseFloat($input('customPageHeight') ? $input('customPageHeight').value : '842');
-          width = !isNaN(wInput) && wInput >= 72 ? wInput : 595.0;
-          height = !isNaN(hInput) && hInput >= 72 ? hInput : 842.0;
-          break;
-        }
-      }
-
-      // 2. Resolve orientation
-      const orientationEl = /** @type {HTMLInputElement | null} */ (document.querySelector('input[name="pageOrientation"]:checked'));
-      const orientation = orientationEl?.value || 'landscape';
-      if (orientation === 'landscape' && width < height) {
-        const tmp = width; width = height; height = tmp;
-      } else if (orientation === 'portrait' && width > height) {
-        const tmp = width; width = height; height = tmp;
-      }
-
-      // 3. Resolve template
-      const templateSel = $select('insertTemplateSelect');
-      const template = templateSel ? templateSel.value : 'blank';
-
-      // 4. Resolve target insertion index
-      const posSel = $select('insertPositionSelect');
-      const posChoice = posSel ? posSel.value : 'after_current';
-      let targetIndex = curSheet + 1;
-      if (posChoice === 'before_current') {
-        targetIndex = curSheet;
-      } else if (posChoice === 'document_start') {
-        targetIndex = 0;
-      } else if (posChoice === 'document_end') {
-        targetIndex = totalPages;
-      }
-
-      targetIndex = Math.min(targetIndex, totalPages);
-
-      // 5. Execute insertion
-      await ipc.insertBlankPage(targetIndex, width, height);
-      const newPageInfo = {
-        page_index: targetIndex,
-        width_pt: width,
-        height_pt: height,
-        template,
-      };
-      documentOps.insertPageAtIndex(targetIndex, newPageInfo);
-      if (getViewport()) getViewport().updateDocumentLayout(state.pageInfos);
-      navigation.goToPage(targetIndex, navigation.getTargetPane(getViewport()), getViewport());
-      drawers.renderThumbnails();
-      compositor.redrawAll();
-
-      const templateName = templateSel && templateSel.selectedOptions[0]
-        ? templateSel.selectedOptions[0].textContent
-        : template;
-      toast.showToast(`Inserted page ${targetIndex + 1} (${templateName})`, 'success');
-    } catch (err) {
-      const msg = friendlyError(err);
-      if (msg) toast.showToast('Failed to insert page: ' + msg, 'error');
+    if (mode === 'new-note') {
+      savePageSetupPrefs({
+        newNoteSize: setup.size,
+        customW: setup.customW,
+        customH: setup.customH,
+        orientation: setup.orientation,
+        pattern: setup.pattern,
+        paper: setup.paper,
+        customHex: setup.customHex,
+        spacingMode: setup.spacingMode,
+      });
+      const { width, height } = resolvePageDimensions(setup, null);
+      await createNewWhiteboard({
+        widthPt: width,
+        heightPt: height,
+        template: setup.templateSpec,
+      });
+      return;
     }
+
+    savePageSetupPrefs({
+      position: setup.position,
+      size: setup.size,
+      customW: setup.customW,
+      customH: setup.customH,
+      orientation: setup.orientation,
+      pattern: setup.pattern,
+      paper: setup.paper,
+      customHex: setup.customHex,
+      spacingMode: setup.spacingMode,
+    });
+    await executeInsertPageWithSetup(setup, targetPane);
   });
 
   // Go To Page form
@@ -948,7 +1035,7 @@ export function bindAllUIEvents() {
   $('btnDocInfoClose') && $('btnDocInfoClose').addEventListener('click', () => commandsModule.commands.execute('file.close'));
   $('btnDocInfoReveal') && $('btnDocInfoReveal').addEventListener('click', () => commandsModule.commands.execute('file.reveal'));
   $('btnDocInfoInsertPage') && $('btnDocInfoInsertPage').addEventListener('click', () => openInsertPageModal());
-  $('btnDocInfoNewWhiteboard') && $('btnDocInfoNewWhiteboard').addEventListener('click', () => createNewWhiteboard());
+  $('btnDocInfoNewWhiteboard') && $('btnDocInfoNewWhiteboard').addEventListener('click', () => openNewNoteModal());
 
   // Text selection popover actions
   $('btnTextCopy') && $('btnTextCopy').addEventListener('click', () => {

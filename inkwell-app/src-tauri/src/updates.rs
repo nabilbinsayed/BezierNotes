@@ -11,24 +11,44 @@
 //! while the document is dirty (the frontend saves first).
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::UpdaterExt;
 
-/// Whether this build carries an updater public key.
+/// Whether this runtime packaging supports self-replacing in-app updates.
+/// On Linux, only AppImage bundles can be replaced in-place by `tauri-plugin-updater`;
+/// `.deb`, `.rpm`, AUR, and local builds are updated via the package manager.
+fn supports_in_app_update() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// Whether this build carries an updater public key AND can self-update.
 pub fn configured<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.config()
+    let has_key = app.config()
         .plugins
         .0
         .get("updater")
         .and_then(|u| u.get("pubkey"))
         .and_then(|k| k.as_str())
-        .is_some_and(|k| !k.trim().is_empty())
+        .is_some_and(|k| !k.trim().is_empty());
+    has_key && supports_in_app_update()
 }
 
 /// Register the updater plugin when configured (call from `setup`).
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     if !configured(app) {
-        eprintln!("[inkwell] Auto-update not configured (no updater pubkey); update checks are off.");
+        if !supports_in_app_update() {
+            eprintln!("[inkwell] Auto-update skipped (non-AppImage Linux install); use package manager.");
+        } else {
+            eprintln!("[inkwell] Auto-update not configured (no updater pubkey); update checks are off.");
+        }
         return;
     }
     if let Err(e) = app.plugin(tauri_plugin_updater::Builder::new().build()) {
@@ -37,17 +57,35 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
 }
 
 #[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
     pub configured: bool,
     pub current: String,
     /// The newer version available, if any.
     pub available: Option<String>,
     pub notes: Option<String>,
+    /// Human-readable reason when in-app updates are disabled for this install type.
+    pub unsupported_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressPayload {
+    downloaded: u64,
+    total: Option<u64>,
+    finished: bool,
 }
 
 #[tauri::command]
 pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
     let mut st = UpdateStatus { current: env!("CARGO_PKG_VERSION").into(), ..Default::default() };
+    if !supports_in_app_update() {
+        st.unsupported_reason = Some(
+            "In-app updates apply to AppImage installs. Update via your system package manager or GitHub Releases."
+                .into(),
+        );
+        return Ok(st);
+    }
     if !configured(&app) {
         return Ok(st);
     }
@@ -63,6 +101,9 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
 /// Download, verify (signature) and install the update, then restart.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    if !supports_in_app_update() {
+        return Err("In-app updates apply to AppImage installs. Update via your package manager or GitHub Releases.".into());
+    }
     if !configured(&app) {
         return Err("Updates are not configured in this build.".into());
     }
@@ -76,6 +117,43 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err("No update is available any more.".into());
     };
-    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    let downloaded = AtomicU64::new(0);
+    let last_pct = AtomicU64::new(u64::MAX);
+    let progress_app = app.clone();
+    let done_app = app.clone();
+    update
+        .download_and_install(
+            move |chunk_len, content_len| {
+                let total_so_far = downloaded.fetch_add(chunk_len as u64, Ordering::Relaxed) + chunk_len as u64;
+                let pct = content_len
+                    .filter(|&t| t > 0)
+                    .map(|t| ((total_so_far.saturating_mul(100)) / t).min(100))
+                    .unwrap_or(0);
+                // Throttle UI progress events to every 5% (or every ~512 KB when total is unknown).
+                let bucket = if content_len.is_some() { pct / 5 } else { total_so_far / (512 * 1024) };
+                if last_pct.swap(bucket, Ordering::Relaxed) != bucket {
+                    let _ = progress_app.emit(
+                        "update-download-progress",
+                        UpdateProgressPayload {
+                            downloaded: total_so_far,
+                            total: content_len,
+                            finished: false,
+                        },
+                    );
+                }
+            },
+            move || {
+                let _ = done_app.emit(
+                    "update-download-progress",
+                    UpdateProgressPayload {
+                        downloaded: 0,
+                        total: None,
+                        finished: true,
+                    },
+                );
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
     app.restart();
 }

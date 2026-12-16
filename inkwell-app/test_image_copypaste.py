@@ -96,6 +96,9 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     if pg.locator("#btnWelcomeNewNote").is_visible():
         pg.click("#btnWelcomeNewNote")
+        pg.wait_for_timeout(100)
+        if pg.locator("#btnConfirmInsertPage").is_visible():
+            pg.click("#btnConfirmInsertPage")
         pg.wait_for_timeout(150)
 
     # Load 1-page blank document

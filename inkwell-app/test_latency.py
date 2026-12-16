@@ -178,6 +178,10 @@ def measure(self_test):
         btn = pg.locator("#btnWelcomeNewNote")
         if btn.count() > 0 and btn.is_visible():
             btn.click()
+            pg.wait_for_timeout(150)
+            confirm = pg.locator("#btnConfirmInsertPage")
+            if confirm.count() > 0 and confirm.is_visible():
+                confirm.click()
             pg.wait_for_timeout(400)
         calib = pg.evaluate(CALIBRATE)
         results = {}

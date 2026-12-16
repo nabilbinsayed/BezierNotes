@@ -19,7 +19,12 @@ function tauriInvoke(cmd, args) {
   return inv(cmd, args);
 }
 
-const nextFrame = () => /** @type {Promise<void>} */ (new Promise(r => requestAnimationFrame(() => r())));
+const nextFrame = () => /** @type {Promise<void>} */ (new Promise(r => {
+  let done = false;
+  const finish = () => { if (!done) { done = true; r(); } };
+  requestAnimationFrame(finish);
+  setTimeout(finish, 120);
+}));
 
 function activeStrokes() {
   return (state.strokes || []).filter(s => s && !s.deleted);
@@ -144,6 +149,16 @@ async function dispatchQaMethod(method, params = {}) {
         await nextFrame();
         return { clicked: true, tag: el.tagName.toLowerCase(), id: el.id || null };
       }
+      if (action === 'click_at') {
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + Number(params.x || 0);
+        const cy = rect.top + Number(params.y || 0);
+        const base = { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: cx, clientY: cy, button: 0 };
+        el.dispatchEvent(new PointerEvent('pointerdown', { ...base, buttons: 1 }));
+        el.dispatchEvent(new PointerEvent('pointerup', { ...base, buttons: 0 }));
+        await nextFrame();
+        return { clickedAt: [cx, cy], tag: el.tagName.toLowerCase(), id: el.id || null };
+      }
       const rect = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       return {
@@ -158,6 +173,11 @@ async function dispatchQaMethod(method, params = {}) {
     }
 
     case 'capture_stage': {
+      if (compositor && typeof compositor.redrawTiles === 'function') {
+        compositor.redrawTiles();
+        await new Promise(r => setTimeout(r, 350));
+        compositor.redrawTiles();
+      }
       if (compositor && typeof compositor.redrawAll === 'function') {
         compositor.redrawAll();
       }

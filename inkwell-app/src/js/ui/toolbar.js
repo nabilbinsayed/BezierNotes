@@ -177,51 +177,97 @@ export function syncDocumentChrome() {
     const splitTabs = sessions.getSplitPaneTabIds();
     const multiTab = tabs.length > 1;
     if (!hasDoc && tabs.length === 0) {
-      tabList.innerHTML = '';
+      tabList.textContent = '';
       setActiveStock('none');
     } else if (tabs.length === 0) {
-      const fullTitle = state.currentDocPath || rawName;
+      const fullTitle = String(state.currentDocPath || rawName);
       const stock = stockForKey(fullTitle);
       setActiveStock(stock);
-      tabList.innerHTML = `
-        <div class="active-doc-pill doc-tab active" title="${escapeHtml(fullTitle)}" data-stock="${stock}">
-          <span class="tab-stock" aria-hidden="true"></span>
-          <span class="active-doc-pill-title">${escapeHtml(dirtyMark + rawName)}</span>
-          <button type="button" id="btnActiveTabClose" class="active-doc-pill-close doc-tab-close" title="Close Document (Ctrl+W)" aria-label="Close document"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-        </div>
-      `;
-      const closeBtn = $('btnActiveTabClose');
-      if (closeBtn) {
-        closeBtn.addEventListener('click', e => {
-          e.stopPropagation();
-          commandsModule.commands.execute('file.close');
-        });
-      }
+      tabList.textContent = '';
+      const pill = document.createElement('div');
+      pill.className = 'active-doc-pill doc-tab active';
+      pill.title = fullTitle;
+      pill.dataset.stock = stock;
+
+      const stockDot = document.createElement('span');
+      stockDot.className = 'tab-stock';
+      stockDot.setAttribute('aria-hidden', 'true');
+
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'active-doc-pill-title';
+      titleSpan.textContent = dirtyMark + rawName;
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.id = 'btnActiveTabClose';
+      closeBtn.className = 'active-doc-pill-close doc-tab-close';
+      closeBtn.title = 'Close Document (Ctrl+W)';
+      closeBtn.setAttribute('aria-label', 'Close document');
+      closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      closeBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        commandsModule.commands.execute('file.close');
+      });
+
+      pill.appendChild(stockDot);
+      pill.appendChild(titleSpan);
+      pill.appendChild(closeBtn);
+      tabList.appendChild(pill);
     } else {
       if (!hasDoc) setActiveStock('none');
-      tabList.innerHTML = tabs.map(t => {
+      tabList.textContent = '';
+      const frag = document.createDocumentFragment();
+      for (const t of tabs) {
         const isActive = t.id === activeTabId;
         const stock = stockForTab(t, tabs);
         if (isActive && hasDoc) setActiveStock(stock);
         const tDirty = isActive ? !!state.isDirty : !!t.isDirty;
         const tMark = tDirty ? '* ' : '';
         const tName = t.title || (t.path ? t.path.split(/[\\/]/).pop() : 'Untitled.pdf');
-        const tFull = t.path || tName;
+        const tFull = String(t.path || tName);
         const isPinnedRight = !!(_viewport && _viewport.splitMode && splitTabs.right === t.id);
-        const cls = isActive ? 'active-doc-pill doc-tab active' : 'doc-tab';
-        const closeId = isActive ? 'id="btnActiveTabClose"' : '';
-        const splitBtnHtml = multiTab
-          ? `<button type="button" class="doc-tab-split${isPinnedRight ? ' pinned' : ''}" data-split-tab="${escapeHtml(t.id)}" title="${isPinnedRight ? 'Unpin from Right Split Pane' : 'Open Side-by-Side in Right Split Pane'}" aria-label="Split right pane"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg></button>`
-          : '';
-        return `
-          <div class="${cls}" data-tab-id="${escapeHtml(t.id)}" title="${escapeHtml(tFull)}" data-stock="${stock}">
-            <span class="tab-stock" aria-hidden="true"></span>
-            <span class="${isActive ? 'active-doc-pill-title' : 'doc-tab-title'}">${escapeHtml(tMark + tName)}</span>
-            ${splitBtnHtml}
-            <button type="button" ${closeId} class="active-doc-pill-close doc-tab-close" data-close-tab="${escapeHtml(t.id)}" title="Close Tab (Ctrl+W)" aria-label="Close tab"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-          </div>
-        `;
-      }).join('');
+
+        const tabEl = document.createElement('div');
+        tabEl.className = isActive ? 'active-doc-pill doc-tab active' : 'doc-tab';
+        tabEl.dataset.tabId = String(t.id);
+        tabEl.title = tFull;
+        tabEl.dataset.stock = stock;
+
+        const stockDot = document.createElement('span');
+        stockDot.className = 'tab-stock';
+        stockDot.setAttribute('aria-hidden', 'true');
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = isActive ? 'active-doc-pill-title' : 'doc-tab-title';
+        titleSpan.textContent = tMark + tName;
+
+        tabEl.appendChild(stockDot);
+        tabEl.appendChild(titleSpan);
+
+        if (multiTab) {
+          const splitBtn = document.createElement('button');
+          splitBtn.type = 'button';
+          splitBtn.className = isPinnedRight ? 'doc-tab-split pinned' : 'doc-tab-split';
+          splitBtn.dataset.splitTab = String(t.id);
+          splitBtn.title = isPinnedRight ? 'Unpin from Right Split Pane' : 'Open Side-by-Side in Right Split Pane';
+          splitBtn.setAttribute('aria-label', 'Split right pane');
+          splitBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg>';
+          tabEl.appendChild(splitBtn);
+        }
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        if (isActive) closeBtn.id = 'btnActiveTabClose';
+        closeBtn.className = 'active-doc-pill-close doc-tab-close';
+        closeBtn.dataset.closeTab = String(t.id);
+        closeBtn.title = 'Close Tab (Ctrl+W)';
+        closeBtn.setAttribute('aria-label', 'Close tab');
+        closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+        tabEl.appendChild(closeBtn);
+
+        frag.appendChild(tabEl);
+      }
+      tabList.appendChild(frag);
 
       tabList.querySelectorAll('.doc-tab[data-tab-id]').forEach(el => {
         const tid = el.getAttribute('data-tab-id');

@@ -6,6 +6,217 @@ import { state, emit } from '../state.js';
 import * as history from '../history.js';
 import { noteFont } from '../note-font.js';
 import { notifyMutation, rebuildStrokesBySheet } from './mutations.js';
+import { isLayerVisible, isLayerLocked, getLayersForSheet } from './layers.js';
+
+export function isImageInteractable(img) {
+  if (!img || img.deleted) return false;
+  const sheet = img.sheet || 0;
+  const layer = img.layer || 0;
+  return isLayerVisible(sheet, layer) && !isLayerLocked(sheet, layer);
+}
+
+/**
+ * Canonical per-layer stacking order unifying images, strokes, and parametric
+ * shapes (`None` / `null` falls back to natural tier: Below Ink image -100,
+ * Highlighter 0, Pen/Shape 100, Above Ink image 200).
+ * @param {any} item
+ * @param {'image' | 'stroke'} kind
+ */
+export function getEffectiveZ(item, kind) {
+  const zRaw = item && (item.zOrder ?? item.z_order);
+  if (typeof zRaw === 'number' && Number.isFinite(zRaw)) return zRaw;
+  if (kind === 'image') {
+    return (item && (item.aboveInk || item.above_ink)) ? 200 : -100;
+  }
+  return (item && item.kind === 'highlighter') ? 0 : 100;
+}
+
+function layerZExtents(sheet, layer) {
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const img of (state.images || [])) {
+    if (!img || img.deleted || (img.sheet || 0) !== sheet || (img.layer || 0) !== layer) continue;
+    const z = getEffectiveZ(img, 'image');
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  for (const s of (state.strokes || [])) {
+    if (!s || s.deleted || (s.sheet || 0) !== sheet || (s.layer || 0) !== layer) continue;
+    const z = getEffectiveZ(s, 'stroke');
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return {
+    minZ: Number.isFinite(minZ) ? minZ : -100,
+    maxZ: Number.isFinite(maxZ) ? maxZ : 100,
+  };
+}
+
+/** Update layer index and/or above-ink z-order on one or more images. */
+export function setImageLayerProps(images, { layer = undefined, aboveInk = undefined } = {}) {
+  const list = Array.isArray(images) ? images.filter(im => im && !im.deleted) : [];
+  if (!list.length) return [];
+  const changed = [];
+  for (const img of list) {
+    let dirty = false;
+    if (typeof layer === 'number' && Number.isFinite(layer)) {
+      const sheetLayers = getLayersForSheet(img.sheet || 0);
+      const clamped = Math.max(0, Math.min(Math.floor(layer), Math.max(0, sheetLayers.length - 1)));
+      if ((img.layer || 0) !== clamped) {
+        img.layer = clamped;
+        dirty = true;
+      }
+    }
+    if (typeof aboveInk === 'boolean') {
+      const prev = Boolean(img.aboveInk || img.above_ink);
+      const { minZ, maxZ } = layerZExtents(img.sheet || 0, img.layer || 0);
+      const targetZ = aboveInk ? Math.max(maxZ + 1, 200) : Math.min(minZ - 1, -100);
+      if (prev !== aboveInk || (img.zOrder ?? img.z_order) !== targetZ) {
+        img.aboveInk = aboveInk;
+        img.above_ink = aboveInk;
+        img.zOrder = targetZ;
+        img.z_order = targetZ;
+        dirty = true;
+      }
+    }
+    if (dirty) changed.push(img);
+  }
+  if (changed.length) {
+    notifyMutation('update_image_layer', { images: changed });
+  }
+  return changed;
+}
+
+/**
+ * Unified Front / Back stacking for any mix of selected images, shapes, and
+ * strokes within each object's `(sheet, layer)`. Putting a shape behind an
+ * image (or an image in front of a shape) on the same layer works immediately
+ * and persists across saves.
+ */
+export function reorderSelectionInLayer({ images = [], strokes = [] } = {}, direction = 'front') {
+  const selImgs = Array.isArray(images) ? images.filter(im => im && !im.deleted) : [];
+  const selStrokes = Array.isArray(strokes) ? strokes.filter(s => s && !s.deleted) : [];
+  if (!selImgs.length && !selStrokes.length) return { images: [], strokes: [] };
+
+  /** @type {Map<string, { sheet: number, layer: number, imgs: any[], strokes: any[] }>} */
+  const groups = new Map();
+  const addToGroup = (sheet, layer, bucket, item) => {
+    const key = `${sheet}:${layer}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { sheet, layer, imgs: [], strokes: [] };
+      groups.set(key, g);
+    }
+    g[bucket].push(item);
+  };
+  for (const img of selImgs) addToGroup(img.sheet || 0, img.layer || 0, 'imgs', img);
+  for (const s of selStrokes) addToGroup(s.sheet || 0, s.layer || 0, 'strokes', s);
+
+  const changedImgs = [];
+  const changedStrokes = [];
+  const isFront = direction === 'front' || direction === 'forward';
+
+  for (const g of groups.values()) {
+    const { minZ, maxZ } = layerZExtents(g.sheet, g.layer);
+    const items = [
+      ...g.imgs.map(item => ({ kind: /** @type {'image'} */ ('image'), item, z: getEffectiveZ(item, 'image') })),
+      ...g.strokes.map(item => ({ kind: /** @type {'stroke'} */ ('stroke'), item, z: getEffectiveZ(item, 'stroke') })),
+    ];
+    items.sort((a, b) => a.z - b.z);
+
+    if (isFront) {
+      let nextZ = Math.max(maxZ, 100) + 1;
+      for (const entry of items) {
+        entry.item.zOrder = nextZ;
+        entry.item.z_order = nextZ;
+        if (entry.kind === 'image') {
+          entry.item.aboveInk = true;
+          entry.item.above_ink = true;
+          changedImgs.push(entry.item);
+        } else {
+          changedStrokes.push(entry.item);
+        }
+        nextZ += 1;
+      }
+    } else {
+      let nextZ = Math.min(minZ, -100) - items.length;
+      for (const entry of items) {
+        entry.item.zOrder = nextZ;
+        entry.item.z_order = nextZ;
+        if (entry.kind === 'image') {
+          entry.item.aboveInk = false;
+          entry.item.above_ink = false;
+          changedImgs.push(entry.item);
+        } else {
+          changedStrokes.push(entry.item);
+        }
+        nextZ += 1;
+      }
+    }
+  }
+
+  if (changedImgs.length && Array.isArray(state.images) && state.images.length > 1) {
+    const idSet = new Set(changedImgs.map(im => String(im.id)));
+    const rest = state.images.filter(im => !idSet.has(String(im.id)));
+    const picked = state.images.filter(im => idSet.has(String(im.id)));
+    state.images = isFront ? [...rest, ...picked] : [...picked, ...rest];
+  }
+  if (changedStrokes.length && Array.isArray(state.strokes) && state.strokes.length > 1) {
+    const idSet = new Set(changedStrokes.map(s => String(s.id)));
+    const rest = state.strokes.filter(s => !idSet.has(String(s.id)));
+    const picked = state.strokes.filter(s => idSet.has(String(s.id)));
+    state.strokes = isFront ? [...rest, ...picked] : [...picked, ...rest];
+    rebuildStrokesBySheet();
+  }
+
+  if (changedImgs.length || changedStrokes.length) {
+    notifyMutation('reorder_selection_z', { images: changedImgs, strokes: changedStrokes, direction });
+  }
+  return { images: changedImgs, strokes: changedStrokes };
+}
+
+/** Reorder selected image(s) within `state.images` ('front' | 'back' | 'forward' | 'backward'). */
+export function reorderImages(images, direction) {
+  const list = Array.isArray(images) ? images.filter(im => im && !im.deleted) : [];
+  if (!list.length || !Array.isArray(state.images) || state.images.length < 2) return false;
+  const idSet = new Set(list.map(im => String(im.id)));
+  let moved = false;
+
+  if (direction === 'front') {
+    const rest = state.images.filter(im => !idSet.has(String(im.id)));
+    const picked = state.images.filter(im => idSet.has(String(im.id)));
+    state.images = [...rest, ...picked];
+    moved = true;
+  } else if (direction === 'back') {
+    const rest = state.images.filter(im => !idSet.has(String(im.id)));
+    const picked = state.images.filter(im => idSet.has(String(im.id)));
+    state.images = [...picked, ...rest];
+    moved = true;
+  } else if (direction === 'forward') {
+    for (let i = state.images.length - 2; i >= 0; i--) {
+      if (idSet.has(String(state.images[i].id)) && !idSet.has(String(state.images[i + 1].id))) {
+        const tmp = state.images[i + 1];
+        state.images[i + 1] = state.images[i];
+        state.images[i] = tmp;
+        moved = true;
+      }
+    }
+  } else if (direction === 'backward') {
+    for (let i = 1; i < state.images.length; i++) {
+      if (idSet.has(String(state.images[i].id)) && !idSet.has(String(state.images[i - 1].id))) {
+        const tmp = state.images[i - 1];
+        state.images[i - 1] = state.images[i];
+        state.images[i] = tmp;
+        moved = true;
+      }
+    }
+  }
+
+  if (moved) {
+    notifyMutation('reorder_images', { images: list, direction });
+  }
+  return moved;
+}
 
 export function ensureImageElement(img, onLoaded) {
   if (!img) return null;
@@ -39,6 +250,9 @@ export function upsertImage(imageObj, { recordHistory = true, isNew = false } = 
   const url = imageObj.dataUrl || imageObj.data_url || '';
   imageObj.dataUrl = url;
   imageObj.data_url = url;
+  imageObj.layer = typeof imageObj.layer === 'number' && Number.isFinite(imageObj.layer) ? imageObj.layer : 0;
+  imageObj.aboveInk = Boolean(imageObj.aboveInk ?? imageObj.above_ink);
+  imageObj.above_ink = imageObj.aboveInk;
   ensureImageElement(imageObj);
 
   const existingIdx = state.images.findIndex(img => String(img.id) === String(imageObj.id));
@@ -224,6 +438,7 @@ function snapshotTransformedStroke(s) {
   const snap = {
     id: s.id,
     sheet: s.sheet ?? 0,
+    layer: s.layer ?? 0,
     kind: s.kind || s.tool || 'pen',
     rgb: s.rgb || [0, 0, 0],
     base_width: s.base_width || s.baseWidth || 1.6,
@@ -234,7 +449,7 @@ function snapshotTransformedStroke(s) {
 }
 
 function snapshotTransformedImage(img) {
-  return { id: img.id, sheet: img.sheet ?? 0, x: img.x, y: img.y, width: img.width, height: img.height };
+  return { id: img.id, sheet: img.sheet ?? 0, layer: img.layer ?? 0, x: img.x, y: img.y, width: img.width, height: img.height };
 }
 
 function snapshotTransformedText(t) {
@@ -252,12 +467,15 @@ export function applyTransformSnapshot(tx, isUndo) {
     if (s) {
       s.points = snap.points.map(p => ({ ...p }));
       if (snap.sheet !== undefined) s.sheet = snap.sheet;
+      if (snap.layer !== undefined) s.layer = snap.layer;
       if (snap.kind) s.kind = snap.kind;
       if (snap.rgb) s.rgb = snap.rgb;
       if (snap.base_width) s.base_width = snap.base_width;
       if (snap.shape) s.shape = JSON.parse(JSON.stringify(snap.shape));
       s._cachedPath2D = null;
-      if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+      if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
+        s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));
+      } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
         s.bbox = window.Ink.computeStrokeBbox(s.points || [], s.base_width);
       }
       updatedStrokes.push(s);
@@ -272,6 +490,7 @@ export function applyTransformSnapshot(tx, isUndo) {
     const img = (state.images || []).find(im => im.id === snap.id);
     if (img) {
       if (snap.sheet !== undefined) img.sheet = snap.sheet;
+      if (snap.layer !== undefined) img.layer = snap.layer;
       img.x = snap.x; img.y = snap.y;
       img.width = snap.width; img.height = snap.height;
       updatedImages.push(img);

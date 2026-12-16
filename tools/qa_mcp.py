@@ -85,8 +85,10 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["click", "query"], "default": "query"},
+                "action": {"type": "string", "enum": ["click", "query", "click_at"], "default": "query"},
                 "selector": {"type": "string"},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
             },
             "required": ["selector"],
         },

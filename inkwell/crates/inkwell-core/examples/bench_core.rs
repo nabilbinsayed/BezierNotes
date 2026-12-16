@@ -103,6 +103,7 @@ fn main() {
             width: 120.0,
             height: 80.0,
             data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==".into(),
+            ..Default::default()
         },
     );
 

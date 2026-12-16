@@ -337,39 +337,113 @@ export function renderAnnotations(options = {}) {
     groups.get(item.page).push(item);
   }
 
-  const html = [];
+  list.textContent = '';
+  const frag = document.createDocumentFragment();
   for (const [page, pageItems] of groups) {
-    html.push(`
-      <div class="annotation-group" data-page="${page}">
-        <div class="annotation-group-header">
-          <span class="annotation-page-chip">Page ${page + 1}</span>
-          <span class="annotation-group-count">${pageItems.length}</span>
-        </div>`);
+    const groupEl = document.createElement('div');
+    groupEl.className = 'annotation-group';
+    groupEl.dataset.page = String(page);
+
+    const headerEl = document.createElement('div');
+    headerEl.className = 'annotation-group-header';
+    const pageChip = document.createElement('span');
+    pageChip.className = 'annotation-page-chip';
+    pageChip.textContent = `Page ${page + 1}`;
+    const countChip = document.createElement('span');
+    countChip.className = 'annotation-group-count';
+    countChip.textContent = String(pageItems.length);
+    headerEl.appendChild(pageChip);
+    headerEl.appendChild(countChip);
+    groupEl.appendChild(headerEl);
+
     for (const item of pageItems) {
       const when = formatWhen(item.createdAt);
-      html.push(`
-        <div class="annotation-card" data-annotation-id="${escapeHtml(item.id)}" data-category="${item.category}" tabindex="0" role="button" aria-label="${escapeHtml(item.title)} on page ${page + 1}">
-          <span class="annotation-type-icon tone-${item.category}" style="--annotation-color:${item.color}">${item.icon}</span>
-          <span class="annotation-card-body">
-            <span class="annotation-card-title">${escapeHtml(item.title)}${when ? `<span class="annotation-time">${escapeHtml(when)}</span>` : ''}</span>
-            <span class="annotation-card-snippet">${escapeHtml(item.snippet || '')}</span>
-          </span>
-          <span class="annotation-card-actions">
-            ${item.category === 'note' ? `<button type="button" class="annotation-action-btn annotation-edit" title="Edit text note" aria-label="Edit text note">${SVG_ICONS.edit}</button>` : ''}
-            <button type="button" class="annotation-action-btn annotation-goto" title="Jump to annotation" aria-label="Jump to annotation">${SVG_ICONS.target}</button>
-            <button type="button" class="annotation-action-btn annotation-delete" title="Delete annotation (undoable)" aria-label="Delete annotation">${SVG_ICONS.trash}</button>
-          </span>
-        </div>`);
+      const card = document.createElement('div');
+      card.className = 'annotation-card';
+      card.dataset.annotationId = String(item.id ?? '');
+      card.dataset.category = String(item.category ?? '');
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', `${item.title || ''} on page ${page + 1}`);
+
+      const iconEl = document.createElement('span');
+      iconEl.className = `annotation-type-icon tone-${String(item.category || '').replace(/[^a-z0-9_-]/gi, '')}`;
+      if (typeof item.color === 'string' && /^#[0-9a-f]{3,8}$|^rgba?\([0-9.,\s%]+\)$/i.test(item.color.trim())) {
+        iconEl.style.setProperty('--annotation-color', item.color.trim());
+      }
+      // item.icon is an internal static SVG constant from SVG_ICONS
+      iconEl.innerHTML = item.icon;
+
+      const body = document.createElement('span');
+      body.className = 'annotation-card-body';
+
+      const titleRow = document.createElement('span');
+      titleRow.className = 'annotation-card-title';
+      titleRow.appendChild(document.createTextNode(String(item.title || '')));
+      if (when) {
+        const timeEl = document.createElement('span');
+        timeEl.className = 'annotation-time';
+        timeEl.textContent = when;
+        titleRow.appendChild(timeEl);
+      }
+
+      const snippetEl = document.createElement('span');
+      snippetEl.className = 'annotation-card-snippet';
+      snippetEl.textContent = String(item.snippet || '');
+
+      body.appendChild(titleRow);
+      body.appendChild(snippetEl);
+
+      const actions = document.createElement('span');
+      actions.className = 'annotation-card-actions';
+
+      if (item.category === 'note') {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'annotation-action-btn annotation-edit';
+        editBtn.title = 'Edit text note';
+        editBtn.setAttribute('aria-label', 'Edit text note');
+        editBtn.innerHTML = SVG_ICONS.edit;
+        actions.appendChild(editBtn);
+      }
+
+      const gotoBtn = document.createElement('button');
+      gotoBtn.type = 'button';
+      gotoBtn.className = 'annotation-action-btn annotation-goto';
+      gotoBtn.title = 'Jump to annotation';
+      gotoBtn.setAttribute('aria-label', 'Jump to annotation');
+      gotoBtn.innerHTML = SVG_ICONS.target;
+      actions.appendChild(gotoBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'annotation-action-btn annotation-delete';
+      delBtn.title = 'Delete annotation (undoable)';
+      delBtn.setAttribute('aria-label', 'Delete annotation');
+      delBtn.innerHTML = SVG_ICONS.trash;
+      actions.appendChild(delBtn);
+
+      card.appendChild(iconEl);
+      card.appendChild(body);
+      card.appendChild(actions);
+      groupEl.appendChild(card);
     }
-    html.push('</div>');
+
+    frag.appendChild(groupEl);
   }
   if (items.length > visibleItems.length) {
-    html.push(`<button type="button" class="annotation-load-more" data-remaining="${items.length - visibleItems.length}">
-      Show ${Math.min(RENDER_CHUNK, items.length - visibleItems.length)} more
-      <span>${items.length - visibleItems.length} remaining</span>
-    </button>`);
+    const remaining = items.length - visibleItems.length;
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'annotation-load-more';
+    moreBtn.dataset.remaining = String(remaining);
+    moreBtn.appendChild(document.createTextNode(`Show ${Math.min(RENDER_CHUNK, remaining)} more `));
+    const remSpan = document.createElement('span');
+    remSpan.textContent = `${remaining} remaining`;
+    moreBtn.appendChild(remSpan);
+    frag.appendChild(moreBtn);
   }
-  list.innerHTML = html.join('');
+  list.appendChild(frag);
   if (keepScroll) list.scrollTop = keepScroll;
 }
 

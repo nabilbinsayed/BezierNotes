@@ -67,6 +67,20 @@ export function showContextMenu(screenX, screenY, contextInfo = {}) {
       const convItem = $('ctxMenuConvertToShape');
       if (convItem) convItem.classList.toggle('hidden', !convertible);
       setItemEnabled('ctxMenuConvertToShape', !!convertible);
+
+      const selImgs = (state.selectedImages || []).filter(im => im && !im.deleted);
+      const selStrokes = (state.selectedStrokes || []).filter(s => s && !s.deleted);
+      const hasSelImg = selImgs.length > 0;
+      const hasOrderable = hasSelImg || selStrokes.length > 0;
+      const allAbove = hasSelImg && selImgs.every(im => Boolean(im.aboveInk || im.above_ink));
+      const toggleAboveItem = $('ctxMenuImageToggleAbove');
+      if (toggleAboveItem) toggleAboveItem.classList.toggle('hidden', !hasSelImg);
+      const toggleAboveLbl = $('ctxMenuImageToggleAboveLabel');
+      if (toggleAboveLbl) toggleAboveLbl.textContent = allAbove ? 'Send Below Ink' : 'Bring Above Ink';
+      const frontItem = $('ctxMenuImageFront');
+      if (frontItem) frontItem.classList.toggle('hidden', !hasOrderable);
+      const backItem = $('ctxMenuImageBack');
+      if (backItem) backItem.classList.toggle('hidden', !hasOrderable);
     });
   });
 
@@ -117,5 +131,23 @@ export function initContextMenu() {
   $('ctxMenuConvertToShape') && $('ctxMenuConvertToShape').addEventListener('click', () => {
     hideContextMenu();
     commandsModule.commands.execute('edit.convertToShape');
+  });
+
+  $('ctxMenuImageToggleAbove') && $('ctxMenuImageToggleAbove').addEventListener('click', async () => {
+    hideContextMenu();
+    const { toggleSelectedImagesAboveInk } = await import('./popovers.js');
+    toggleSelectedImagesAboveInk();
+  });
+
+  $('ctxMenuImageFront') && $('ctxMenuImageFront').addEventListener('click', async () => {
+    hideContextMenu();
+    const { moveSelectedObjectsOrder } = await import('./popovers.js');
+    moveSelectedObjectsOrder('front');
+  });
+
+  $('ctxMenuImageBack') && $('ctxMenuImageBack').addEventListener('click', async () => {
+    hideContextMenu();
+    const { moveSelectedObjectsOrder } = await import('./popovers.js');
+    moveSelectedObjectsOrder('back');
   });
 }

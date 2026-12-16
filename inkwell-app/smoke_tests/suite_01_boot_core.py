@@ -33,6 +33,10 @@ def run(h: SmokeHarness) -> None:
     welcome_btn = pg.locator("#btnWelcomeNewNote")
     if welcome_btn.count() > 0 and welcome_btn.is_visible():
         welcome_btn.click()
+        pg.wait_for_timeout(150)
+        confirm_btn = pg.locator("#btnConfirmInsertPage")
+        if confirm_btn.count() > 0 and confirm_btn.is_visible():
+            confirm_btn.click()
         pg.wait_for_timeout(300)
 
     # -------------------------------------------------------------

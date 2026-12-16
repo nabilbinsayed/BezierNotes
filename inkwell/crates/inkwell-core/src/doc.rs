@@ -32,7 +32,11 @@ impl Layer {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ImageObject {
     pub id: String,
     pub sheet: usize,
@@ -41,6 +45,14 @@ pub struct ImageObject {
     pub width: f64,
     pub height: f64,
     pub data_url: String,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub layer: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub above_ink: bool,
+    /// Optional explicit stacking order within `(sheet, layer)` unifying
+    /// images, strokes, and parametric shapes (`None` = natural tier).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_order: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,6 +126,10 @@ pub struct Sheet {
     /// `/QuadPoints` while preserving full stroke undo/eraser compatibility.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stroke_markups: BTreeMap<String, TextMarkupMeta>,
+    /// Explicit per-stroke stacking order within its layer keyed by lowercase
+    /// 32-hex stroke id (unifies strokes with shapes and images on the same layer).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stroke_z_orders: BTreeMap<String, i64>,
     /// Preserved third-party annotation provenance (`/T` author, `/M` modified)
     /// keyed by object sid (`<32-hex>`, `shp_<id>`, `txt_<id>`, `img_<id>`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -139,6 +155,7 @@ impl Sheet {
             template: None,
             shapes: Vec::new(),
             stroke_markups: BTreeMap::new(),
+            stroke_z_orders: BTreeMap::new(),
             annot_meta: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
@@ -155,6 +172,7 @@ impl Sheet {
             template: Some("dot".into()),
             shapes: Vec::new(),
             stroke_markups: BTreeMap::new(),
+            stroke_z_orders: BTreeMap::new(),
             annot_meta: BTreeMap::new(),
             page_id: 0,
             order_key: String::new(),
@@ -372,6 +390,7 @@ impl Document {
         let target_idx = index + 1;
         let seed = ((index as u128) << 64) | (target_idx as u128);
         let mut new_markups = BTreeMap::new();
+        let mut new_z_orders = BTreeMap::new();
         for (i, layer) in cloned.layers.iter_mut().enumerate() {
             for (j, stroke) in layer.strokes.iter_mut().enumerate() {
                 let old_hex = stroke.id_hex();
@@ -379,9 +398,13 @@ impl Document {
                 if let Some(meta) = self.sheets[index].stroke_markups.get(&old_hex) {
                     new_markups.insert(stroke.id_hex(), meta.clone());
                 }
+                if let Some(&z) = self.sheets[index].stroke_z_orders.get(&old_hex) {
+                    new_z_orders.insert(stroke.id_hex(), z);
+                }
             }
         }
         cloned.stroke_markups = new_markups;
+        cloned.stroke_z_orders = new_z_orders;
         for (i, img) in cloned.images.iter_mut().enumerate() {
             img.sheet = target_idx;
             img.id = format!("{}_dup_{}_{}", img.id, target_idx, i);
@@ -525,6 +548,7 @@ impl Document {
                 if let Some(i) = l.strokes.iter().position(|s| s.id == id) {
                     l.strokes.remove(i);
                     sh.stroke_markups.remove(&id_hex);
+                    sh.stroke_z_orders.remove(&id_hex);
                     return true;
                 }
             }
@@ -686,6 +710,10 @@ fn image_hash(page: u128, im: &ImageObject) -> u64 {
     let mut h = Fnv::new();
     h.word(page as u64).word((page >> 64) as u64);
     h.q(im.x, POS_Q).q(im.y, POS_Q).q(im.width, POS_Q).q(im.height, POS_Q).bytes(im.data_url.as_bytes());
+    h.word(im.layer as u64).word(im.above_ink as u64);
+    if let Some(z) = im.z_order {
+        h.word(1).word(z as u64);
+    }
     h.finish()
 }
 
@@ -722,7 +750,10 @@ fn shape_hash(page: u128, s: &ShapeObject) -> u64 {
     for d in s.dash.iter().flatten() {
         h.q(*d, POS_Q);
     }
-    h.word(s.arrow_start as u64).word(s.arrow_end as u64);
+    h.word(s.arrow_start as u64).word(s.arrow_end as u64).word(s.layer as u64);
+    if let Some(z) = s.z_order {
+        h.word(1).word(z as u64);
+    }
     h.finish()
 }
 

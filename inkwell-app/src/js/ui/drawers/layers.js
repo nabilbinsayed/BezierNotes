@@ -22,6 +22,51 @@ function syncLayersToBackendAndCanvas(sheet) {
   renderLayers();
 }
 
+function layerContentSummary(sheet, idx) {
+  let strokeCount = 0;
+  let shapeCount = 0;
+  let imgCount = 0;
+  for (const s of (state.strokes || [])) {
+    if (s && !s.deleted && (s.sheet || 0) === sheet && (s.layer || 0) === idx) {
+      if (s.shape) shapeCount++;
+      else strokeCount++;
+    }
+  }
+  for (const img of (state.images || [])) {
+    if (img && !img.deleted && (img.sheet || 0) === sheet && (img.layer || 0) === idx) {
+      imgCount++;
+    }
+  }
+  const parts = [];
+  if (imgCount) parts.push(`${imgCount} ${imgCount === 1 ? 'image' : 'images'}`);
+  if (shapeCount) parts.push(`${shapeCount} ${shapeCount === 1 ? 'shape' : 'shapes'}`);
+  if (strokeCount) parts.push(`${strokeCount} ${strokeCount === 1 ? 'stroke' : 'strokes'}`);
+  return parts.length ? parts.join(' · ') : 'Empty';
+}
+
+function journalSheetLayerObjects(sheet) {
+  for (const img of (state.images || [])) {
+    if (img && !img.deleted && (img.sheet || 0) === sheet) {
+      ipc.journalImageMutation('upsert', img);
+    }
+  }
+  for (const s of (state.strokes || [])) {
+    if (s && !s.deleted && (s.sheet || 0) === sheet) {
+      ipc.commitStroke(
+        s.sheet ?? 0,
+        s.kind || s.tool || 'pen',
+        s.rgb,
+        s.base_width || s.baseWidth || 1.6,
+        s.points,
+        s.id,
+        s.gamma ?? null,
+        s.layer ?? 0,
+        s.zOrder ?? s.z_order ?? null,
+      );
+    }
+  }
+}
+
 export function renderLayers() {
   const listEl = $('layersList');
   if (!listEl) return;
@@ -32,21 +77,120 @@ export function renderLayers() {
   const layers = documentOps.getLayersForSheet(sheet);
   const activeIdx = documentOps.getActiveLayerIndex(sheet);
 
-  listEl.innerHTML = layers.map((layer, idx) => {
+  listEl.textContent = '';
+  const frag = document.createDocumentFragment();
+  // Display highest layer on top (matching visual stacking order) down to Layer 0 at bottom.
+  for (let idx = layers.length - 1; idx >= 0; idx--) {
+    const layer = layers[idx];
     const isActive = idx === activeIdx;
     const visLabel = layer.visible ? 'Hide layer' : 'Show layer';
     const lockLabel = layer.locked ? 'Unlock layer' : 'Lock layer';
-    const delDisabled = layers.length <= 1 ? ' disabled' : '';
-    return `
-      <div class="layer-row${isActive ? ' active' : ''}" data-layer-idx="${idx}" role="listitem">
-        <button type="button" class="layer-select-btn" data-layer-action="select" data-layer-idx="${idx}" aria-label="Select layer ${escapeHtml(layer.name)}">${escapeHtml(layer.name)}</button>
-        <button type="button" class="layer-action-btn layer-vis-btn" data-layer-action="toggle-vis" data-layer-idx="${idx}" aria-pressed="${!layer.visible}" title="${visLabel}" aria-label="${visLabel}">${layer.visible ? icon('eye', 15) : icon('eyeOff', 15)}</button>
-        <button type="button" class="layer-action-btn layer-lock-btn" data-layer-action="toggle-lock" data-layer-idx="${idx}" aria-pressed="${!!layer.locked}" title="${lockLabel}" aria-label="${lockLabel}">${layer.locked ? icon('lock', 15) : icon('unlock', 15)}</button>
-        <button type="button" class="layer-action-btn layer-rename-btn" data-layer-action="rename" data-layer-idx="${idx}" title="Rename layer" aria-label="Rename layer ${escapeHtml(layer.name)}">${icon('pencil', 14)}</button>
-        <button type="button" class="layer-action-btn layer-del-btn" data-layer-action="delete" data-layer-idx="${idx}" title="Delete layer" aria-label="Delete layer ${escapeHtml(layer.name)}"${delDisabled}>${icon('x', 14)}</button>
-      </div>
-    `;
-  }).join('');
+    const layerName = String(layer.name || `Layer ${idx + 1}`);
+
+    const row = document.createElement('div');
+    row.className = isActive ? 'layer-row active' : 'layer-row';
+    row.dataset.layerIdx = String(idx);
+    row.setAttribute('role', 'listitem');
+
+    const headerRow = document.createElement('div');
+    headerRow.className = 'layer-row-header';
+
+    const selectBtn = document.createElement('button');
+    selectBtn.type = 'button';
+    selectBtn.className = 'layer-select-btn';
+    selectBtn.dataset.layerAction = 'select';
+    selectBtn.dataset.layerIdx = String(idx);
+    selectBtn.setAttribute('aria-label', `Select layer ${layerName}`);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'layer-name-text';
+    nameSpan.textContent = layerName;
+
+    const metaSpan = document.createElement('span');
+    metaSpan.className = 'layer-meta-text';
+    metaSpan.textContent = layerContentSummary(sheet, idx);
+
+    selectBtn.appendChild(nameSpan);
+    selectBtn.appendChild(metaSpan);
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'layer-action-btn layer-up-btn';
+    upBtn.dataset.layerAction = 'move-up';
+    upBtn.dataset.layerIdx = String(idx);
+    upBtn.title = 'Move layer higher (in front)';
+    upBtn.setAttribute('aria-label', `Move layer ${layerName} higher`);
+    if (idx >= layers.length - 1) upBtn.disabled = true;
+    upBtn.innerHTML = icon('chevronUp', 14);
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'layer-action-btn layer-down-btn';
+    downBtn.dataset.layerAction = 'move-down';
+    downBtn.dataset.layerIdx = String(idx);
+    downBtn.title = 'Move layer lower (behind)';
+    downBtn.setAttribute('aria-label', `Move layer ${layerName} lower`);
+    if (idx <= 0) downBtn.disabled = true;
+    downBtn.innerHTML = icon('chevronDown', 14);
+
+    headerRow.appendChild(selectBtn);
+    if (layers.length > 1) {
+      headerRow.appendChild(upBtn);
+      headerRow.appendChild(downBtn);
+    }
+
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'layer-row-actions';
+
+    const visBtn = document.createElement('button');
+    visBtn.type = 'button';
+    visBtn.className = 'layer-action-btn layer-vis-btn';
+    visBtn.dataset.layerAction = 'toggle-vis';
+    visBtn.dataset.layerIdx = String(idx);
+    visBtn.setAttribute('aria-pressed', String(!layer.visible));
+    visBtn.title = visLabel;
+    visBtn.setAttribute('aria-label', visLabel);
+    visBtn.innerHTML = layer.visible ? icon('eye', 15) : icon('eyeOff', 15);
+
+    const lockBtn = document.createElement('button');
+    lockBtn.type = 'button';
+    lockBtn.className = 'layer-action-btn layer-lock-btn';
+    lockBtn.dataset.layerAction = 'toggle-lock';
+    lockBtn.dataset.layerIdx = String(idx);
+    lockBtn.setAttribute('aria-pressed', String(!!layer.locked));
+    lockBtn.title = lockLabel;
+    lockBtn.setAttribute('aria-label', lockLabel);
+    lockBtn.innerHTML = layer.locked ? icon('lock', 15) : icon('unlock', 15);
+
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'layer-action-btn layer-rename-btn';
+    renameBtn.dataset.layerAction = 'rename';
+    renameBtn.dataset.layerIdx = String(idx);
+    renameBtn.title = 'Rename layer';
+    renameBtn.setAttribute('aria-label', `Rename layer ${layerName}`);
+    renameBtn.innerHTML = icon('pencil', 14);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'layer-action-btn layer-del-btn';
+    delBtn.dataset.layerAction = 'delete';
+    delBtn.dataset.layerIdx = String(idx);
+    delBtn.title = 'Delete layer';
+    delBtn.setAttribute('aria-label', `Delete layer ${layerName}`);
+    if (layers.length <= 1) delBtn.disabled = true;
+    delBtn.innerHTML = icon('x', 14);
+
+    actionsRow.appendChild(visBtn);
+    actionsRow.appendChild(lockBtn);
+    actionsRow.appendChild(renameBtn);
+    actionsRow.appendChild(delBtn);
+
+    row.appendChild(headerRow);
+    row.appendChild(actionsRow);
+    frag.appendChild(row);
+  }
+  listEl.appendChild(frag);
 
   listEl.querySelectorAll('[data-layer-action]').forEach(node => {
     const btn = /** @type {HTMLElement} */ (node);
@@ -56,6 +200,16 @@ export function renderLayers() {
       if (action === 'select') {
         documentOps.setActiveLayer(sheet, idx);
         renderLayers();
+      } else if (action === 'move-up') {
+        if (documentOps.reorderLayer(sheet, idx, idx + 1)) {
+          journalSheetLayerObjects(sheet);
+          syncLayersToBackendAndCanvas(sheet);
+        }
+      } else if (action === 'move-down') {
+        if (documentOps.reorderLayer(sheet, idx, idx - 1)) {
+          journalSheetLayerObjects(sheet);
+          syncLayersToBackendAndCanvas(sheet);
+        }
       } else if (action === 'toggle-vis') {
         documentOps.toggleLayerVisibility(sheet, idx);
         syncLayersToBackendAndCanvas(sheet);
@@ -92,6 +246,7 @@ export function renderLayers() {
         input.select();
       } else if (action === 'delete') {
         if (documentOps.deleteLayer(sheet, idx)) {
+          journalSheetLayerObjects(sheet);
           syncLayersToBackendAndCanvas(sheet);
         }
       }
@@ -112,6 +267,9 @@ export function bindLayerEvents() {
     if (state.activeDrawer === 'layers') renderLayers();
   });
   on('layersChanged', () => {
+    if (state.activeDrawer === 'layers') renderLayers();
+  });
+  on('documentChanged', () => {
     if (state.activeDrawer === 'layers') renderLayers();
   });
 }

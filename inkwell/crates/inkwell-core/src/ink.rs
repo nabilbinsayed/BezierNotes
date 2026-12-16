@@ -412,10 +412,7 @@ pub fn is_closed_loop(pts: &[Sample], brush_width: f64) -> bool {
     }
     // Enclosed area must exceed disk of radius 0.5 * width
     let area = area2.abs() * 0.5;
-    if area < std::f64::consts::PI * (brush_width * 0.5).powi(2) {
-        return false;
-    }
-    true
+    area >= std::f64::consts::PI * (brush_width * 0.5).powi(2)
 }
 
 /// Build the closed outline polygon of a variable-width stroke.

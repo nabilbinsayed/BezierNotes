@@ -32,6 +32,9 @@ def test_resize_behavior():
         pg.wait_for_timeout(200)
         if pg.locator("#btnWelcomeNewNote").is_visible():
             pg.click("#btnWelcomeNewNote")
+            pg.wait_for_timeout(100)
+            if pg.locator("#btnConfirmInsertPage").is_visible():
+                pg.click("#btnConfirmInsertPage")
             pg.wait_for_timeout(200)
 
         # Check small window canvas dimensions

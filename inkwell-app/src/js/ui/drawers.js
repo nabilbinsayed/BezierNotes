@@ -41,3 +41,4 @@ export {
 } from './drawers/search.js';
 
 export { renderLayers } from './drawers/layers.js';
+export { renderPdfToolsDrawer } from './drawers/pdf-tools.js';

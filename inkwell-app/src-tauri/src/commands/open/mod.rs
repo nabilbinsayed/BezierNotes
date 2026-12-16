@@ -23,6 +23,7 @@ pub(super) struct LoadedDoc {
     pub locked: Option<String>,
     pub lock_kind: Option<InkLockKind>,
     pub replace_imported_ink: bool,
+    pub has_own_sidecar: bool,
 }
 
 pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
@@ -62,6 +63,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                     locked: None,
                     lock_kind: None,
                     replace_imported_ink: report.imported_foreign_any,
+                    has_own_sidecar: true,
                 };
             }
             LoadedDoc {
@@ -70,6 +72,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                 locked: None,
                 lock_kind: None,
                 replace_imported_ink: false,
+                has_own_sidecar: true,
             }
         }
         Ok(SidecarStatus::Stale(d)) => {
@@ -81,6 +84,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                     locked: None,
                     lock_kind: None,
                     replace_imported_ink: report.imported_foreign_any,
+                    has_own_sidecar: true,
                 };
             }
             LoadedDoc {
@@ -89,6 +93,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                 locked: None,
                 lock_kind: None,
                 replace_imported_ink: false,
+                has_own_sidecar: true,
             }
         }
         Ok(SidecarStatus::Absent) => {
@@ -104,6 +109,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                         locked: None,
                         lock_kind: None,
                         replace_imported_ink: report.imported_foreign_any,
+                        has_own_sidecar: false,
                     };
                 }
             }
@@ -113,6 +119,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
                 locked: None,
                 lock_kind: None,
                 replace_imported_ink: false,
+                has_own_sidecar: false,
             }
         }
         Ok(SidecarStatus::TooNew(v)) => LoadedDoc {
@@ -125,6 +132,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
             )),
             lock_kind: Some(InkLockKind::NewerFormat),
             replace_imported_ink: false,
+            has_own_sidecar: false,
         },
         Ok(SidecarStatus::Corrupt(e)) => LoadedDoc {
             doc: Document::for_pdf(n_pages),
@@ -136,6 +144,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
             )),
             lock_kind: Some(InkLockKind::CorruptSidecar),
             replace_imported_ink: false,
+            has_own_sidecar: false,
         },
         Err(e) => LoadedDoc {
             doc: Document::for_pdf(n_pages),
@@ -147,6 +156,7 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
             )),
             lock_kind: Some(InkLockKind::CorruptSidecar),
             replace_imported_ink: false,
+            has_own_sidecar: false,
         },
     }
 }
@@ -186,6 +196,7 @@ pub async fn close_document(
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     sess.set_ink_lock(None);
     sess.replace_imported_ink.store(false, std::sync::atomic::Ordering::Release);
+    sess.has_own_sidecar.store(false, std::sync::atomic::Ordering::Release);
     sess.clear_password();
     sess.cleanup_owned_temp();
     *lock_or_recover(&sess.doc, "doc") = None;

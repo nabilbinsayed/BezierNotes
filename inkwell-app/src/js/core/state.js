@@ -191,6 +191,7 @@ export const state = {
   transformInitialImages: null,
   /** @type {any} */
   transformInitialTextObjects: null,
+  transformHasMoved: false,
   /** @type {any} */
   laserPos: null,
   /** @type {any} */

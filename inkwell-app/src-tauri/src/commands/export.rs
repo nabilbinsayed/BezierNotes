@@ -108,7 +108,7 @@ fn build_subset_export_base(
     Ok((bytes, remapped))
 }
 
-type ExportPayload = (
+pub(super) type ExportPayload = (
     Option<Vec<FrontendImage>>,
     Option<Vec<FrontendStroke>>,
     Option<Vec<FrontendText>>,
@@ -116,8 +116,8 @@ type ExportPayload = (
     Option<Vec<inkwell_core::shape::ShapeObject>>,
 );
 
-fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(out_path_str);
+pub(super) fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
+    let mut path = PathBuf::from(out_path_str.trim());
     refuse_parent_dir(&path, "the export path")?;
     let is_pdf = path
         .extension()
@@ -125,7 +125,11 @@ fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
         .map(|ext| ext.eq_ignore_ascii_case("pdf"))
         .unwrap_or(false);
     if !is_pdf {
-        return Err("Invalid export path: destination file must have a .pdf extension".to_string());
+        if path.extension().is_none() {
+            path.set_extension("pdf");
+        } else {
+            return Err("Invalid export path: destination file must have a .pdf extension".to_string());
+        }
     }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
@@ -136,17 +140,17 @@ fn validate_export_path(out_path_str: &str) -> Result<PathBuf, String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn export_blocking(
+pub(super) fn build_export_pdf_bytes(
     state: &AppState,
     sess: &DocSession,
-    path: PathBuf,
     payload: ExportPayload,
     layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: bool,
     annot_style: Option<&str>,
     author_name: Option<&str>,
-) -> Result<String, String> {
+) -> Result<Vec<u8>, String> {
     refuse_if_ink_locked(sess)?;
 
     // Snapshot under short, non-nested locks so exporting never holds `doc` or
@@ -162,6 +166,7 @@ fn export_blocking(
     let (images, strokes, texts, bookmarks, shapes) = payload;
     apply_frontend_layers_to_doc(&mut export_doc, layers)?;
     apply_frontend_payload_to_doc(&mut export_doc, images, strokes, texts, bookmarks, shapes)?;
+    apply_frontend_templates_to_doc(&mut export_doc, page_templates);
 
     // Resolve the requested page subset (0-based, deduplicated, order preserved).
     let mut subset: Option<Vec<u32>> = None;
@@ -203,7 +208,10 @@ fn export_blocking(
 
     // An export is a new file, so a repaired base needs no backup.
     let (_repaired, mut pdf_file) = open_writable_base(state, &base_bytes)?;
-    pdf_file.set_replace_imported_ink(true);
+    let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
+    let has_own_sidecar = sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire);
+    pdf_file.set_replace_imported_ink(replace_imported);
+    pdf_file.set_preserve_orphan_own_annots(!has_own_sidecar);
     configure_pdf_writer(&mut pdf_file, annot_style, author_name);
 
     if flatten {
@@ -216,7 +224,33 @@ fn export_blocking(
             .map_err(|e| format!("Failed to write document annotations: {e}"))?;
     }
 
-    let final_bytes = pdf_file.finish();
+    Ok(pdf_file.finish())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_blocking(
+    state: &AppState,
+    sess: &DocSession,
+    path: PathBuf,
+    payload: ExportPayload,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
+    selected_pages: Option<Vec<u32>>,
+    flatten: bool,
+    annot_style: Option<&str>,
+    author_name: Option<&str>,
+) -> Result<String, String> {
+    let final_bytes = build_export_pdf_bytes(
+        state,
+        sess,
+        payload,
+        layers,
+        page_templates,
+        selected_pages,
+        flatten,
+        annot_style,
+        author_name,
+    )?;
     atomic_write(&path, &final_bytes)
         .map_err(|e| format!("Failed atomic export to {:?}: {e}", path))?;
 
@@ -241,6 +275,7 @@ pub(crate) async fn export_pdf_custom(
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
@@ -261,6 +296,7 @@ pub(crate) async fn export_pdf_custom(
             path,
             payload,
             layers,
+            page_templates,
             selected_pages,
             do_flatten,
             annot_style.as_deref(),
@@ -280,6 +316,7 @@ pub async fn export_pdf_custom_dialog(
     bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
@@ -295,7 +332,7 @@ pub async fn export_pdf_custom_dialog(
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "InkWell Export".to_string());
+            .unwrap_or_else(|| "BezierNotes Export".to_string());
         if flatten.unwrap_or(false) {
             format!("{base} (flattened).pdf")
         } else {
@@ -329,6 +366,7 @@ pub async fn export_pdf_custom_dialog(
             bookmarks,
             shapes,
             layers,
+            page_templates,
             selected_pages,
             flatten,
             doc_id,
@@ -387,7 +425,7 @@ pub async fn export_original_pdf_dialog(
             .as_ref()
             .and_then(|p| p.file_stem())
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "InkWell".to_string());
+            .unwrap_or_else(|| "BezierNotes".to_string());
         format!("{base} (original).pdf")
     };
     let app = {
@@ -649,6 +687,7 @@ mod export_pipeline_tests {
             width: 595.0,
             height: 842.0,
             data_url: "data:image/png;base64,AA==".to_string(),
+            ..Default::default()
         });
         assert!(
             !canvas_sheet_has_content(&sheet),
@@ -684,6 +723,7 @@ mod export_pipeline_tests {
             sheet: 0,
             deleted: false,
             layer: 0,
+            z_order: None,
             points: vec![
                 FrontendSample { x: 20.0, y: 20.0, w: 2.0, p: 0.7, t: 0.0 },
                 FrontendSample { x: 80.0, y: 50.0, w: 2.0, p: 0.8, t: 8.0 },
@@ -702,6 +742,7 @@ mod export_pipeline_tests {
             &sess,
             out_path.clone(),
             (None, Some(vec![stroke]), None, Some(vec![bm]), None),
+            None,
             None,
             None,
             false,

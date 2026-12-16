@@ -21,15 +21,19 @@ function newId() {
 
 /** A new shape stroke. `points` are `[x, y]` pairs in page space. */
 export function makeShapeStroke({
-  id = newId(), kind, sheet = 0, points, rgb = [0.08, 0.09, 0.14], width = 1.6,
+  id = newId(), kind, sheet = 0, layer = 0, zOrder = null, points, rgb = [0.08, 0.09, 0.14], width = 1.6,
   fill = null, opacity = 1, dash = null, cornerRadius = 0, arrowStart = false, arrowEnd = false,
 }) {
+  const resolvedZ = typeof zOrder === 'number' && Number.isFinite(zOrder) ? zOrder : null;
   const s = {
     id,
     kind: 'pen',
     rgb: [...rgb],
     base_width: width,
     sheet,
+    layer: Number(layer) || 0,
+    zOrder: resolvedZ,
+    z_order: resolvedZ,
     points: points.map(([x, y]) => ({ x, y, p: 1, w: width, sk: kind })),
     deleted: false,
     shape: { kind, fill: fill ? [...fill] : null, opacity, dash: dash ? [...dash] : null, cornerRadius, arrowStart, arrowEnd },
@@ -54,9 +58,12 @@ export function refreshShapeGeometry(s) {
 /** The backend's `ShapeObject` for a shape stroke. */
 export function toBackendShape(s) {
   const d = s.shape;
+  const zRaw = s.zOrder ?? s.z_order;
   return {
     id: String(s.id),
     sheet: s.sheet || 0,
+    layer: s.layer || 0,
+    z_order: typeof zRaw === 'number' && Number.isFinite(zRaw) ? Math.trunc(zRaw) : null,
     kind: d.kind,
     points: (s.points || []).map(p => [p.x, p.y]),
     stroke_rgb: s.rgb || [0.08, 0.09, 0.14],
@@ -76,6 +83,8 @@ export function fromBackendShape(o) {
     id: o.id,
     kind: o.kind,
     sheet: o.sheet || 0,
+    layer: o.layer || 0,
+    zOrder: typeof o.z_order === 'number' ? o.z_order : null,
     points: o.points || [],
     rgb: o.stroke_rgb,
     width: o.stroke_width,
@@ -91,9 +100,9 @@ export function fromBackendShape(o) {
 /**
  * Build a parametric shape stroke from recognized geometry (`{ kind, corners, points }`)
  * and control/outline samples (`pts`). Reused by hold-to-snap and Convert to Shape.
- * @param {{ id?: string, sheet?: number, rgb?: number[], width?: number, opacity?: number, pts: any[], recognized: any }} opts
+ * @param {{ id?: string, sheet?: number, layer?: number, rgb?: number[], width?: number, opacity?: number, pts: any[], recognized: any }} opts
  */
-export function recognizedToShapeStroke({ id = undefined, sheet = 0, rgb = [0.08, 0.09, 0.14], width = 1.6, opacity = 1, pts, recognized }) {
+export function recognizedToShapeStroke({ id = undefined, sheet = 0, layer = 0, rgb = [0.08, 0.09, 0.14], width = 1.6, opacity = 1, pts, recognized }) {
   if (!recognized || !Array.isArray(pts) || pts.length < 2) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of pts) {
@@ -117,5 +126,5 @@ export function recognizedToShapeStroke({ id = undefined, sheet = 0, rgb = [0.08
   } else {
     return null;
   }
-  return makeShapeStroke({ id, kind, sheet, points, rgb, width, opacity });
+  return makeShapeStroke({ id, kind, sheet, layer, points, rgb, width, opacity });
 }

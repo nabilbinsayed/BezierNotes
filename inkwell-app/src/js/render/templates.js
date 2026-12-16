@@ -1,7 +1,155 @@
 /* ============================================================================
- * render/templates.js — Page Paper Backgrounds & Template Guidelines for Inkwell
- * Renders ruled, grid, dot, cornell, and dark slate vector stationery.
+ * render/templates.js — Page Paper Backgrounds & Vector Stationery Guidelines
+ * Supports curated archival & dark paper colors, custom hex paper colors,
+ * adjustable ruling spacing, and 9 crisp vector patterns with automatic
+ * contrast-aware ruling ink. Matches inkwell-core/src/pdf/templates.rs 1:1.
  * ========================================================================== */
+
+export const PAPER_COLORS = [
+  { id: 'white',    label: 'Pure White',       hex: '#ffffff' },
+  { id: 'cream',    label: 'Warm Ivory',       hex: '#faf6ed' },
+  { id: 'sepia',    label: 'Archival Sepia',   hex: '#f4ead5' },
+  { id: 'sage',     label: 'Soft Sage',        hex: '#eef3ec' },
+  { id: 'slate',    label: 'Dark Slate',       hex: '#0f172a' },
+  { id: 'obsidian', label: 'Obsidian',         hex: '#141418' },
+];
+
+export const PATTERN_OPTIONS = [
+  { id: 'blank',      label: 'Plain',            defaultSpacing: 24 },
+  { id: 'ruled',      label: 'College Ruled',    defaultSpacing: 28 },
+  { id: 'wide_ruled', label: 'Wide Ruled',       defaultSpacing: 34 },
+  { id: 'grid',       label: 'Square Grid',      defaultSpacing: 20 },
+  { id: 'graph',      label: 'Engineering Graph', defaultSpacing: 12 },
+  { id: 'dot',        label: 'Dot Grid',         defaultSpacing: 20 },
+  { id: 'cornell',    label: 'Cornell Notes',    defaultSpacing: 26 },
+  { id: 'isometric',  label: 'Isometric',        defaultSpacing: 24 },
+  { id: 'music',      label: 'Music Staff',      defaultSpacing: 7 },
+];
+
+const PAPER_HEX_BY_ID = Object.fromEntries(PAPER_COLORS.map(c => [c.id, c.hex]));
+const PAPER_ID_BY_HEX = Object.fromEntries(PAPER_COLORS.map(c => [c.hex.toLowerCase(), c.id]));
+const DEFAULT_SPACING_BY_PATTERN = Object.fromEntries(PATTERN_OPTIONS.map(p => [p.id, p.defaultSpacing]));
+
+function normalizeHex(raw) {
+  if (typeof raw !== 'string') return null;
+  const m = raw.trim().match(/^#?([0-9a-fA-F]{6})$/);
+  return m ? `#${m[1].toLowerCase()}` : null;
+}
+
+function hexToRgb255(hex) {
+  const h = normalizeHex(hex) || '#ffffff';
+  return [
+    parseInt(h.slice(1, 3), 16),
+    parseInt(h.slice(3, 5), 16),
+    parseInt(h.slice(5, 7), 16),
+  ];
+}
+
+function relativeLuminance(hex) {
+  const [r, g, b] = hexToRgb255(hex);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+/**
+ * Parse a template spec string (`"ruled"`, `"dark"`, `"grid@cream:24"`,
+ * `"dot@#1e293b"`, etc.) into normalized rendering parameters.
+ */
+export function parseTemplateSpec(raw) {
+  const trimmed = (typeof raw === 'string' ? raw : '').trim();
+  if (!trimmed || trimmed === 'blank') {
+    return {
+      pattern: 'blank',
+      paperId: 'white',
+      paperHex: '#ffffff',
+      isDark: false,
+      spacing: 24,
+      isPlainWhite: true,
+    };
+  }
+
+  let head = trimmed;
+  let spacingStr = null;
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx !== -1) {
+    head = trimmed.slice(0, colonIdx);
+    spacingStr = trimmed.slice(colonIdx + 1);
+  }
+
+  let rawPattern = head.trim();
+  let colorToken = null;
+  const atIdx = head.indexOf('@');
+  if (atIdx !== -1) {
+    rawPattern = head.slice(0, atIdx).trim();
+    colorToken = head.slice(atIdx + 1).trim();
+  }
+
+  const isLegacyDark = rawPattern === 'dark';
+  const pattern = isLegacyDark ? 'grid' : (DEFAULT_SPACING_BY_PATTERN[rawPattern] ? rawPattern : 'blank');
+  const defaultHex = isLegacyDark ? '#0f172a' : '#ffffff';
+
+  let paperHex = defaultHex;
+  if (colorToken) {
+    paperHex = PAPER_HEX_BY_ID[colorToken] || normalizeHex(colorToken) || defaultHex;
+  }
+  const paperId = PAPER_ID_BY_HEX[paperHex.toLowerCase()] || paperHex;
+  const parsedSpacing = spacingStr ? parseFloat(spacingStr) : NaN;
+  const defaultSpacing = DEFAULT_SPACING_BY_PATTERN[pattern] || 24;
+  const spacing = Number.isFinite(parsedSpacing)
+    ? Math.max(6, Math.min(72, parsedSpacing))
+    : defaultSpacing;
+
+  const isDark = relativeLuminance(paperHex) < 0.35;
+  const isPlainWhite = pattern === 'blank' && paperHex.toLowerCase() === '#ffffff';
+
+  return { pattern, paperId, paperHex, isDark, spacing, isPlainWhite };
+}
+
+/**
+ * Format `{ pattern, paper, spacing }` into a canonical, backward-compatible
+ * template spec string.
+ */
+export function formatTemplateSpec({ pattern = 'blank', paper = 'white', spacing = null } = {}) {
+  const pat = pattern === 'dark' ? 'dark' : (DEFAULT_SPACING_BY_PATTERN[pattern] ? pattern : 'blank');
+  if (pat === 'dark' && (!paper || paper === 'slate' || paper === '#0f172a') && (!spacing || spacing === 20)) {
+    return 'dark';
+  }
+  const normPat = pat === 'dark' ? 'grid' : pat;
+  const resolvedHex = PAPER_HEX_BY_ID[paper] || normalizeHex(paper) || (pat === 'dark' ? '#0f172a' : '#ffffff');
+  const paperToken = PAPER_ID_BY_HEX[resolvedHex.toLowerCase()] || resolvedHex.toLowerCase();
+  const defSpacing = DEFAULT_SPACING_BY_PATTERN[normPat] || 24;
+  const numSpacing = spacing != null ? Math.round(Number(spacing)) : defSpacing;
+  const hasCustomSpacing = normPat !== 'blank' && Number.isFinite(numSpacing) && numSpacing !== defSpacing;
+
+  if (normPat === 'grid' && paperToken === 'slate' && !hasCustomSpacing) {
+    return 'dark';
+  }
+  let out = normPat;
+  if (paperToken !== 'white') {
+    out += `@${paperToken}`;
+  }
+  if (hasCustomSpacing) {
+    out += `:${Math.max(6, Math.min(72, numSpacing))}`;
+  }
+  return out;
+}
+
+export function isDarkPaper(raw) {
+  return parseTemplateSpec(raw).isDark;
+}
+
+export function hasCustomPaperColor(raw) {
+  return parseTemplateSpec(raw).paperHex.toLowerCase() !== '#ffffff';
+}
+
+export function describeTemplateSpec(raw) {
+  const parsed = parseTemplateSpec(raw);
+  const patObj = PATTERN_OPTIONS.find(p => p.id === parsed.pattern);
+  const patLabel = patObj ? patObj.label : 'Plain';
+  const colorObj = PAPER_COLORS.find(c => c.id === parsed.paperId);
+  if (parsed.paperId === 'white') return patLabel;
+  const colorLabel = colorObj ? colorObj.label : parsed.paperHex.toUpperCase();
+  return `${patLabel} · ${colorLabel}`;
+}
 
 export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
   if (!pl || !ctx || !viewport) return;
@@ -10,16 +158,14 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
   const w = sx1 - sx0;
   const h = sy1 - sy0;
 
-  const template = (pi && pi.template) ? pi.template : 'blank';
-  const isDark = template === 'dark';
+  const parsed = parseTemplateSpec(pi && pi.template);
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(dpr, dpr);
 
   // Zero-blur layered soft paper elevation shadow: avoids WebKitGTK/Cairo's
-  // expensive per-frame CPU Gaussian blur (ctx.shadowBlur = 20 on 1200x1600+
-  // page rects took 10–25 ms/frame during scrolling).
+  // expensive per-frame CPU Gaussian blur.
   ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
   ctx.fillRect(sx0 - 6, sy0 + 2, w + 12, h + 14);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.09)';
@@ -28,126 +174,255 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
   ctx.fillRect(sx0 - 1, sy0 + 2, w + 2, h + 4);
 
   // Page paper surface
-  ctx.fillStyle = isDark ? '#0f172a' : '#ffffff';
+  ctx.fillStyle = parsed.paperHex;
   ctx.fillRect(sx0, sy0, w, h);
 
   // Subtle page border
-  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.12)';
+  ctx.strokeStyle = parsed.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';
   ctx.lineWidth = 1;
   ctx.strokeRect(sx0, sy0, w, h);
 
   ctx.restore();
 }
 
-let _dotCellLight = null;
-let _dotCellDark = null;
+const _dotPatternCache = new Map();
 
-function getDotPattern(ctx, isDark) {
-  let cell = isDark ? _dotCellDark : _dotCellLight;
+function getDotPattern(ctx, isDark, spacing) {
+  const key = `${isDark ? 'd' : 'l'}_${spacing}`;
+  let cell = _dotPatternCache.get(key);
   if (!cell) {
+    const s = Math.max(8, Math.min(72, Math.round(spacing)));
     cell = document.createElement('canvas');
-    cell.width = 20;
-    cell.height = 20;
+    cell.width = s;
+    cell.height = s;
     const cctx = cell.getContext('2d');
-    cctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(148, 163, 184, 0.8)';
-    cctx.beginPath();
-    cctx.arc(10, 10, 1.0, 0, Math.PI * 2);
-    cctx.fill();
-    if (isDark) _dotCellDark = cell;
-    else _dotCellLight = cell;
+    if (cctx) {
+      cctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(100, 116, 139, 0.52)';
+      cctx.beginPath();
+      cctx.arc(s * 0.5, s * 0.5, 1.0, 0, Math.PI * 2);
+      cctx.fill();
+    }
+    if (_dotPatternCache.size > 24) _dotPatternCache.clear();
+    _dotPatternCache.set(key, cell);
   }
   return ctx.createPattern(cell, 'repeat');
 }
 
-
 export function drawPageTemplateGuidelines(ctx, template, width, height) {
-  if (!template || template === 'blank' || !ctx) return;
-  const isDark = template === 'dark';
+  if (!template || !ctx) return;
+  const parsed = parseTemplateSpec(template);
+  if (parsed.pattern === 'blank') return;
+  const isDark = parsed.isDark;
+  const gap = parsed.spacing;
+
+  const strokeMain = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(100, 116, 139, 0.32)';
+  const strokeSoft = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(100, 116, 139, 0.22)';
+  const strokeBold = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(100, 116, 139, 0.48)';
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, width, height);
   ctx.clip();
 
-  if (template === 'ruled') {
-    const lineGap = 28;
-    const marginX = 72;
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.85)';
-    ctx.lineWidth = 0.8;
+  if (parsed.pattern === 'ruled' || parsed.pattern === 'wide_ruled') {
+    const marginX = Math.min(72, width * 0.18);
+    ctx.strokeStyle = strokeMain;
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    for (let y = 60; y < height - 20; y += lineGap) {
+    for (let y = 60; y < height - 20; y += gap) {
       ctx.moveTo(20, y);
       ctx.lineTo(width - 20, y);
     }
     ctx.stroke();
 
-    // Left red margin line
-    ctx.strokeStyle = isDark ? 'rgba(244, 63, 94, 0.45)' : 'rgba(248, 113, 113, 0.7)';
-    ctx.lineWidth = 1.0;
+    // Left vertical margin rule
+    ctx.strokeStyle = isDark ? 'rgba(244, 63, 94, 0.45)' : 'rgba(230, 88, 88, 0.58)';
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.moveTo(marginX, 20);
     ctx.lineTo(marginX, height - 20);
     ctx.stroke();
-  } else if (template === 'grid' || template === 'dark') {
-    const gridGap = 20;
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(203, 213, 225, 0.75)';
-    ctx.lineWidth = 0.6;
+  } else if (parsed.pattern === 'grid') {
+    ctx.strokeStyle = strokeSoft;
+    ctx.lineWidth = 0.55;
     ctx.beginPath();
-    for (let x = gridGap; x < width; x += gridGap) {
+    for (let x = gap; x < width; x += gap) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
     }
-    for (let y = gridGap; y < height; y += gridGap) {
+    for (let y = gap; y < height; y += gap) {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
     }
     ctx.stroke();
-  } else if (template === 'dot') {
-    const pattern = getDotPattern(ctx, isDark);
+  } else if (parsed.pattern === 'graph') {
+    const minor = gap;
+    ctx.strokeStyle = strokeSoft;
+    ctx.lineWidth = 0.45;
+    ctx.beginPath();
+    for (let ix = 1; ix * minor < width; ix++) {
+      if (ix % 5 === 0) continue;
+      ctx.moveTo(ix * minor, 0);
+      ctx.lineTo(ix * minor, height);
+    }
+    for (let iy = 1; iy * minor < height; iy++) {
+      if (iy % 5 === 0) continue;
+      ctx.moveTo(0, iy * minor);
+      ctx.lineTo(width, iy * minor);
+    }
+    ctx.stroke();
+
+    const major = minor * 5;
+    ctx.strokeStyle = strokeBold;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    for (let x = major; x < width; x += major) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    for (let y = major; y < height; y += major) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+  } else if (parsed.pattern === 'dot') {
+    const pattern = getDotPattern(ctx, isDark, gap);
     if (pattern) {
+      const off = 20 - gap * 0.5;
       ctx.save();
-      ctx.translate(10, 10);
+      ctx.translate(off, off);
       ctx.fillStyle = pattern;
-      ctx.fillRect(8, 8, width - 16, height - 16);
+      ctx.fillRect(gap * 0.5 - 2, gap * 0.5 - 2, Math.max(0, width - 32), Math.max(0, height - 32));
       ctx.restore();
     }
-  } else if (template === 'cornell') {
+  } else if (parsed.pattern === 'cornell') {
     const headerH = 72;
     const footerH = 108;
     const cueW = Math.max(120, width * 0.28);
-    const lineGap = 26;
 
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.2)' : 'rgba(148, 163, 184, 0.9)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = strokeBold;
+    ctx.lineWidth = 1.15;
     ctx.beginPath();
     ctx.moveTo(20, headerH); ctx.lineTo(width - 20, headerH);
     ctx.moveTo(20, height - footerH); ctx.lineTo(width - 20, height - footerH);
     ctx.moveTo(cueW, headerH); ctx.lineTo(cueW, height - footerH);
     ctx.stroke();
 
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.8)';
-    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = strokeSoft;
+    ctx.lineWidth = 0.65;
     ctx.beginPath();
-    for (let y = headerH + lineGap; y < height - footerH - 10; y += lineGap) {
+    for (let y = headerH + gap; y < height - footerH - 10; y += gap) {
       ctx.moveTo(cueW + 10, y);
       ctx.lineTo(width - 20, y);
     }
     ctx.stroke();
 
     ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.35)' : 'rgba(100, 116, 139, 0.6)';
-    ctx.font = 'bold 9px system-ui, sans-serif';
-    ctx.fillText('DATE / TOPIC', 24, headerH - 12);
-    ctx.fillText('CUES / QUESTIONS', 24, headerH + 18);
-    ctx.fillText('NOTES', cueW + 14, headerH + 18);
-    ctx.fillText('SUMMARY', 24, height - footerH + 18);
+    ctx.font = '600 9px Inter, system-ui, sans-serif';
+    ctx.fillText('Date / Topic', 24, headerH - 12);
+    ctx.fillText('Cues', 24, headerH + 18);
+    ctx.fillText('Notes', cueW + 14, headerH + 18);
+    ctx.fillText('Summary', 24, height - footerH + 18);
+  } else if (parsed.pattern === 'isometric') {
+    const dx = gap * 0.8660254;
+    const dy = gap * 0.5;
+    const slope = dy / dx;
+    const spanY = width * slope;
+    ctx.strokeStyle = strokeSoft;
+    ctx.lineWidth = 0.55;
+    ctx.beginPath();
+    for (let x = dx; x < width; x += dx) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    for (let y0 = -spanY; y0 < height + spanY; y0 += gap) {
+      ctx.moveTo(0, y0);
+      ctx.lineTo(width, y0 + spanY);
+      ctx.moveTo(0, y0);
+      ctx.lineTo(width, y0 - spanY);
+    }
+    ctx.stroke();
+  } else if (parsed.pattern === 'music') {
+    const lineGap = Math.max(5, Math.min(12, gap));
+    const staffH = lineGap * 4;
+    const staffStep = staffH + lineGap * 5;
+    const margin = Math.min(40, width * 0.08);
+    ctx.strokeStyle = strokeBold;
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    for (let top = 56; top + staffH < height - 36; top += staffStep) {
+      for (let k = 0; k < 5; k++) {
+        const y = top + k * lineGap;
+        ctx.moveTo(margin, y);
+        ctx.lineTo(width - margin, y);
+      }
+    }
+    ctx.stroke();
   }
 
   ctx.restore();
 }
 
+/**
+ * Draw a crisp, live stationery preview into a miniature `<canvas>` for the
+ * New Note & Insert Page dialog.
+ */
+export function drawTemplatePreview(canvas, templateSpec, widthPt = 842, heightPt = 595) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  // Render at 2x backing resolution for crisp miniature rulings
+  const cssW = canvas.clientWidth || 208;
+  const cssH = canvas.clientHeight || 220;
+  const targetW = Math.round(cssW * 2);
+  const targetH = Math.round(cssH * 2);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  const cw = canvas.width;
+  const ch = canvas.height;
+  ctx.clearRect(0, 0, cw, ch);
+
+  const parsed = parseTemplateSpec(templateSpec);
+  const pad = 20;
+  const availW = Math.max(40, cw - pad * 2);
+  const availH = Math.max(40, ch - pad * 2);
+  const aspect = (widthPt > 0 && heightPt > 0) ? (widthPt / heightPt) : (842 / 595);
+
+  let drawW = availW;
+  let drawH = drawW / aspect;
+  if (drawH > availH) {
+    drawH = availH;
+    drawW = drawH * aspect;
+  }
+  const ox = Math.round((cw - drawW) * 0.5);
+  const oy = Math.round((ch - drawH) * 0.5);
+
+  // Crisp subtle elevation shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+  ctx.fillRect(ox - 2, oy + 4, drawW + 4, drawH + 6);
+
+  // Paper surface
+  ctx.fillStyle = parsed.paperHex;
+  ctx.fillRect(ox, oy, drawW, drawH);
+
+  // Scale full-page guidelines cleanly into preview rect (slightly boosted contrast at miniature scale)
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.scale(drawW / widthPt, drawH / heightPt);
+  drawPageTemplateGuidelines(ctx, templateSpec, widthPt, heightPt);
+  ctx.restore();
+
+  // Paper hairline edge
+  ctx.strokeStyle = parsed.isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(15, 23, 42, 0.20)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(ox + 1, oy + 1, drawW - 2, drawH - 2);
+}
+
 export function renderPageTemplateBackgroundToDataUrl(pi, sheetIdx) {
   const canvas = document.createElement('canvas');
-  const dpr = 2; // Crisp 2x rasterization for PDF vector export
+  const dpr = 2;
   const width = (pi && pi.width_pt) || 595.0;
   const height = (pi && pi.height_pt) || 842.0;
 
@@ -156,17 +431,13 @@ export function renderPageTemplateBackgroundToDataUrl(pi, sheetIdx) {
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
 
-  if (pi && pi.template === 'dark') {
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, width, height);
-  } else {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  drawPageTemplateGuidelines(ctx, pi ? pi.template : 'blank', width, height);
-
   const tmpl = (pi && pi.template) ? pi.template : 'blank';
+  const parsed = parseTemplateSpec(tmpl);
+  ctx.fillStyle = parsed.paperHex;
+  ctx.fillRect(0, 0, width, height);
+
+  drawPageTemplateGuidelines(ctx, tmpl, width, height);
+
   return {
     id: `template_bg_${sheetIdx}_${tmpl}`,
     sheet: sheetIdx,

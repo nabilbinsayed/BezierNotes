@@ -372,19 +372,19 @@
 
 /* Recent Documents Section in Welcome Screen */
 .recent-files-section {
-  margin-top: 0; width: 100%; text-align: left;
+  margin-top: 0; width: 100%; text-align: left; border-top: 1px solid var(--line); padding-top: 22px;
 }
 
 .recent-files-header-row {
-  display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; padding: 0 2px;
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding: 0;
 }
 
 .recent-files-title {
-  font-size: 13px; font-weight: 600; color: var(--text-main);
+  font-size: 13px; font-weight: 600; color: var(--text-main); letter-spacing: 0.01em;
 }
 
 .btn-clear-recents {
-  background: transparent; border: none; font-size: 12px; font-weight: 500; color: var(--text-dim); cursor: pointer; padding: 4px 6px; border-radius: var(--r-sm);
+  background: transparent; border: none; font-size: 12px; font-weight: 500; color: var(--text-dim); cursor: pointer; padding: 4px 8px; margin-right: -8px; border-radius: var(--r-sm); transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .btn-clear-recents:hover {
@@ -392,12 +392,12 @@
 }
 
 .recent-files-list {
-  display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; margin: 0 -2px; padding: 2px;
+  display: flex; flex-direction: column; gap: 4px; max-height: min(360px, 44vh); overflow-y: auto; margin: 0 -10px; padding: 2px 0 8px;
 }
 
 .recent-file-item {
-  display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px 6px 10px; background: transparent;
-  border: 1px solid transparent; border-radius: var(--r-md); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out);
+  display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 8px 10px; background: transparent;
+  border: 1px solid transparent; border-radius: var(--r-md); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 
 .recent-file-item:hover {
@@ -416,6 +416,7 @@
 .recent-file-info {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -429,7 +430,7 @@
 }
 
 .recent-file-name {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text-main);
   white-space: nowrap;
@@ -438,8 +439,9 @@
 }
 
 .recent-file-time {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 

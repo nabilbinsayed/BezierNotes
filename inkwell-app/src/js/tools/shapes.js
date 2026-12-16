@@ -99,6 +99,7 @@ export function onShapeUp(e, viewport) {
   const stroke = shapesModel.makeShapeStroke({
     kind: shapeKind,
     sheet: activeSheet,
+    layer: documentOps.getActiveLayerIndex(activeSheet),
     points: pts,
     rgb: state.color || [0.08, 0.09, 0.14],
     width: state.baseWidth || 1.6,

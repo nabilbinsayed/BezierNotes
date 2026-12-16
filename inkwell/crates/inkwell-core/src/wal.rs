@@ -76,6 +76,12 @@ pub enum WalEntry {
         width: f64,
         height: f64,
         data_url: String,
+        #[serde(default)]
+        layer: usize,
+        #[serde(default)]
+        above_ink: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        z_order: Option<i64>,
     },
     ImageRemoved {
         id: String,
