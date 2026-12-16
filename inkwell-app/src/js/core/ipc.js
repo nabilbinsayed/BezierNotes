@@ -361,6 +361,13 @@ export async function pickPdfFilesWithPreviews() {
   return await invokeTauri('pick_pdf_files_with_previews', {});
 }
 
+/** Build cover thumbnail previews + metadata for dropped local PDF paths. */
+export async function inspectPdfPathsWithPreviews(paths) {
+  return await invokeTauri('inspect_pdf_paths_with_previews', {
+    paths: Array.isArray(paths) ? paths : [],
+  });
+}
+
 /** Return cover thumbnail preview + page count for the currently open session document. */
 export async function inspectCurrentPdfPreview() {
   return await invokeTauri('inspect_current_pdf_preview', {
@@ -395,6 +402,13 @@ export async function mergeOrderedPdfsDialog({ items, strokes, images, texts }) 
 /** Open multi-image picker and return dimensions + crisp thumbnails. */
 export async function pickImageFilesWithPreviews() {
   return await invokeTauri('pick_image_files_with_previews', {});
+}
+
+/** Build dimensions + crisp thumbnails for dropped local image paths. */
+export async function inspectImagePathsWithPreviews(paths) {
+  return await invokeTauri('inspect_image_paths_with_previews', {
+    paths: Array.isArray(paths) ? paths : [],
+  });
 }
 
 /**

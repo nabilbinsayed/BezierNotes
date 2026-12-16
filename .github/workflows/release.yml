@@ -82,6 +82,8 @@ jobs:
           Copy-Item "bin/pdfium.dll" -Destination "$dist/bin/"
           Copy-Item "Launch BezierNotes.bat" -Destination "$dist/"
           Copy-Item "README.md" -Destination "$dist/"
+          Copy-Item "LICENSE" -Destination "$dist/"
+          Copy-Item "THIRD_PARTY_NOTICES.md" -Destination "$dist/"
           Compress-Archive -Path "$dist/*" -DestinationPath "$dist.zip"
 
       - name: Upload Windows Artifacts
@@ -160,6 +162,8 @@ jobs:
           cp bin/libpdfium.so "$DIST/bin/"
           cp "Launch BezierNotes.sh" "$DIST/"
           cp README.md "$DIST/"
+          cp LICENSE "$DIST/"
+          cp THIRD_PARTY_NOTICES.md "$DIST/"
           tar -czf "$DIST.tar.gz" "$DIST"
 
       - name: Upload Linux Artifacts

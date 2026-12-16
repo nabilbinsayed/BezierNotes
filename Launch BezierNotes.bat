@@ -17,8 +17,12 @@ if exist "%~dp0beziernotes.exe" (
     set "BIN=%~dp0target\x86_64-pc-windows-msvc\release\beziernotes.exe"
 ) else if exist "%~dp0target\release\beziernotes.exe" (
     set "BIN=%~dp0target\release\beziernotes.exe"
+) else if exist "%~dp0target\release\inkwell-app.exe" (
+    set "BIN=%~dp0target\release\inkwell-app.exe"
 ) else if exist "%~dp0target\debug\beziernotes.exe" (
     set "BIN=%~dp0target\debug\beziernotes.exe"
+) else if exist "%~dp0target\debug\inkwell-app.exe" (
+    set "BIN=%~dp0target\debug\inkwell-app.exe"
 ) else if exist "%~dp0inkwell-app\src-tauri\target\x86_64-pc-windows-msvc\release\inkwell-app.exe" (
     set "BIN=%~dp0inkwell-app\src-tauri\target\x86_64-pc-windows-msvc\release\inkwell-app.exe"
 ) else if exist "%~dp0inkwell-app\src-tauri\target\release\inkwell-app.exe" (

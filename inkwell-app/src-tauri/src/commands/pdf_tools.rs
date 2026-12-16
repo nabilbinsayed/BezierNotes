@@ -477,6 +477,63 @@ pub(crate) fn merge_pdf_sources_ordered(
     Ok((pf.finish(), total_pages))
 }
 
+/// Build cover thumbnails + metadata for an explicit list of PDF paths on disk
+/// (used when dropping PDFs directly onto the Merge PDFs Studio).
+#[tauri::command]
+pub async fn inspect_pdf_paths_with_previews(
+    paths: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<PdfFilePreview>, String> {
+    let mut cleaned = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let pb = PathBuf::from(&raw);
+        refuse_parent_dir(&pb, "the dropped PDF path")?;
+        if pb
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            cleaned.push(pb);
+        }
+    }
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+        let pdfium = pdfium_guard
+            .as_ref()
+            .ok_or("PDFium is unavailable, so PDF previews cannot be rendered")?;
+        let mut previews = Vec::with_capacity(cleaned.len());
+        for pb in cleaned {
+            let bytes = std::fs::read(&pb)
+                .map_err(|e| format!("Could not read {}: {e}", pb.display()))?;
+            let file_size = bytes.len() as u64;
+            let name = pb
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Document.pdf".to_string());
+            let (page_count, width_pt, height_pt, thumb) =
+                render_first_page_thumb_data_url(pdfium, &bytes, 160)?;
+            previews.push(PdfFilePreview {
+                kind: "path".to_string(),
+                path: Some(pb.to_string_lossy().to_string()),
+                name,
+                page_count,
+                file_size,
+                width_pt,
+                height_pt,
+                thumbnail_data_url: thumb,
+            });
+        }
+        Ok(previews)
+    })
+    .await
+    .map_err(|e| format!("PDF preview task failed: {e}"))?
+}
+
 /// Open a native multi-PDF picker and return cover thumbnails + metadata for each PDF.
 #[tauri::command]
 pub async fn pick_pdf_files_with_previews(
@@ -720,6 +777,54 @@ pub async fn merge_ordered_pdfs_dialog(
     })
     .await
     .map_err(|e| format!("Ordered merge task failed: {e}"))?
+}
+
+/// Build dimensions + crisp thumbnails for an explicit list of PNG/JPEG paths
+/// on disk (used when dropping images onto the Images-to-PDF Studio or Welcome screen).
+#[tauri::command]
+pub async fn inspect_image_paths_with_previews(
+    paths: Vec<String>,
+) -> Result<Vec<ImageFilePreview>, String> {
+    let mut cleaned = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let pb = PathBuf::from(&raw);
+        refuse_parent_dir(&pb, "the dropped image path")?;
+        let ext = pb
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if matches!(ext.as_str(), "png" | "jpg" | "jpeg") {
+            cleaned.push(pb);
+        }
+    }
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut previews = Vec::with_capacity(cleaned.len());
+        for pb in cleaned {
+            let bytes = std::fs::read(&pb)
+                .map_err(|e| format!("Could not read image {}: {e}", pb.display()))?;
+            let file_size = bytes.len() as u64;
+            let name = pb
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Image".to_string());
+            let (width, height, thumb_png) = inkwell_core::pdf::make_image_preview_png(&bytes, 180)?;
+            previews.push(ImageFilePreview {
+                path: pb.to_string_lossy().to_string(),
+                name,
+                width,
+                height,
+                file_size,
+                thumbnail_data_url: format!("data:image/png;base64,{}", encode_base64_standard(&thumb_png)),
+            });
+        }
+        Ok(previews)
+    })
+    .await
+    .map_err(|e| format!("Image preview task failed: {e}"))?
 }
 
 /// Open a native multi-image picker and return dimensions + crisp thumbnails.

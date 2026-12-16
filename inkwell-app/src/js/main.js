@@ -12,6 +12,13 @@ import * as ipc from './core/ipc.js';
 import * as latencyModule from './dev/latency.js';
 import * as forms from './workspace/forms.js';
 import { initFirstRun } from './ui/first-run.js';
+import {
+  addImagePathsToImagesStudio,
+  addPdfPathsToMergeStudio,
+  isImagesStudioOpen,
+  isMergeStudioOpen,
+  openImagesToPdfStudio,
+} from './ui/pdf-tools-studio.js';
 import { initTheme } from './ui/theme.js';
 import { initUpdates } from './app/updates.js';
 import * as compositor from './render/compositor.js';
@@ -417,9 +424,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   // Plan 106 F3: Native Tauri drag-and-drop opens PDFs by real disk path
   // (preserving Save Target, WAL journaling, and Conflict Copy guards).
   if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
-    window.__TAURI__.event.listen('inkwell://file-drop', evt => {
+    window.__TAURI__.event.listen('inkwell://file-drop', async evt => {
       const paths = evt && evt.payload;
-      if (Array.isArray(paths) && paths.length > 0 && typeof paths[0] === 'string') {
+      if (!Array.isArray(paths) || paths.length === 0) return;
+      if (isMergeStudioOpen()) {
+        await addPdfPathsToMergeStudio(paths);
+        return;
+      }
+      if (typeof paths[0] === 'string') {
         openPdfWithPasswordFlow(paths[0]);
       }
     }).catch(err => console.warn('[inkwell] file-drop listener error:', err));
@@ -428,12 +440,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       const paths = evt && evt.payload;
       if (!Array.isArray(paths) || paths.length === 0) return;
       try {
+        if (isImagesStudioOpen()) {
+          await addImagePathsToImagesStudio(paths);
+          return;
+        }
         if (state.isWelcomeMode || !state.pageInfos || state.pageInfos.length === 0) {
-          const res = await ipc.imagesToPdfFromPathsDialog(paths);
-          if (res && res.path) {
-            toast.showToast(`Created ${res.pageCount || 1}-page PDF from dropped images`, 'success');
-            await openPdfWithPasswordFlow(res.path);
-          }
+          openImagesToPdfStudio();
+          await addImagePathsToImagesStudio(paths);
           return;
         }
         const activeSheet = (state.splitMode && state.drawingPane === 'right')

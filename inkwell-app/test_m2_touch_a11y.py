@@ -303,6 +303,9 @@ def run_tests():
             ("Confirm Delete Page Modal", "#confirmDeletePageModal", "dialog", "confirmDeletePageTitle"),
             ("Command Palette Modal", "#cmdPaletteModal", "dialog", None),
             ("Preferences Modal", "#settingsModal", "dialog", None),
+            ("Merge PDFs Studio Modal", "#mergePdfStudioModal", "dialog", "mergeStudioTitle"),
+            ("Images to PDF Studio Modal", "#imagesToPdfStudioModal", "dialog", "imagesStudioTitle"),
+            ("Page Tools Studio Modal", "#pageToolsStudioModal", "dialog", "pageToolsStudioTitle"),
         ]
 
         for desc, sel, expected_role, labelled_by in modals:

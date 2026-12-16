@@ -416,6 +416,38 @@ function ensureMergeStudioBound() {
   }
 }
 
+export function isMergeStudioOpen() {
+  const modal = $('mergePdfStudioModal');
+  return !!(modal && !modal.classList.contains('hidden'));
+}
+
+export async function addPdfPathsToMergeStudio(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return false;
+  try {
+    const previews = await ipc.inspectPdfPathsWithPreviews(paths);
+    if (!Array.isArray(previews) || previews.length === 0) return false;
+    for (const p of previews) {
+      _mergeItems.push({
+        id: uid('pdf'),
+        kind: 'path',
+        path: p.path || null,
+        name: p.name || 'Document.pdf',
+        pageCount: p.pageCount || 1,
+        fileSize: p.fileSize || 0,
+        thumbnailDataUrl: p.thumbnailDataUrl || null,
+        pageRange: '',
+      });
+    }
+    renderMergeStudio();
+    toast.showToast(`Added ${previews.length} PDF${previews.length === 1 ? '' : 's'} to Merge Studio`, 'info');
+    return true;
+  } catch (err) {
+    const msg = friendlyError(err);
+    if (msg && msg !== 'CANCELLED') toast.showToast('Could not add dropped PDFs: ' + msg, 'error');
+    return false;
+  }
+}
+
 export async function openMergePdfStudio({ includeCurrent = false } = {}) {
   ensureMergeStudioBound();
   _mergeItems = [];
@@ -663,6 +695,38 @@ function ensureImagesStudioBound() {
     modal.addEventListener('click', e => {
       if (e.target === modal) closeImagesToPdfStudio();
     });
+  }
+}
+
+export function isImagesStudioOpen() {
+  const modal = $('imagesToPdfStudioModal');
+  return !!(modal && !modal.classList.contains('hidden'));
+}
+
+export async function addImagePathsToImagesStudio(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) return false;
+  try {
+    const previews = await ipc.inspectImagePathsWithPreviews(paths);
+    if (!Array.isArray(previews) || previews.length === 0) return false;
+    for (const p of previews) {
+      _imageItems.push({
+        id: uid('img'),
+        path: p.path,
+        name: p.name || 'Image',
+        width: p.width || 0,
+        height: p.height || 0,
+        fileSize: p.fileSize || 0,
+        thumbnailDataUrl: p.thumbnailDataUrl || '',
+        rotateDeg: 0,
+      });
+    }
+    renderImagesStudio();
+    toast.showToast(`Added ${previews.length} image${previews.length === 1 ? '' : 's'} to Images Studio`, 'info');
+    return true;
+  } catch (err) {
+    const msg = friendlyError(err);
+    if (msg && msg !== 'CANCELLED') toast.showToast('Could not add dropped images: ' + msg, 'error');
+    return false;
   }
 }
 

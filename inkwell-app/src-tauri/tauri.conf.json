@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "category": "Productivity",
+    "license": "GPL-3.0-only",
     "targets": ["nsis", "appimage", "deb"],
     "fileAssociations": [
       {

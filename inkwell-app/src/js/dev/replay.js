@@ -106,12 +106,12 @@ export async function replay(capture, { speed = 1, onFrame = null, reset = true 
       canvas.dispatchEvent(pointerEvent('pointerup', cx, cy, 0, 0));
     }
     // let the last frame land (bounded so occluded Wayland windows never stall)
-    await new Promise(r => {
+    await /** @type {Promise<void>} */ (new Promise(r => {
       let done = false;
-      const fin = () => { if (!done) { done = true; r(); } };
+      const fin = () => { if (!done) { done = true; r(undefined); } };
       requestAnimationFrame(() => requestAnimationFrame(fin));
       setTimeout(fin, 120);
-    });
+    }));
   } finally {
     frameLoop = false;
   }
