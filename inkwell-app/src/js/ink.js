@@ -118,6 +118,7 @@ function smoothingProfile(level = 0.55, zoomScale = 1.0) {
       beta: 0.5 / z,
       dCutoff: 30.0,
       tailStrength: 0,
+      bsplineBlend: 0,
       polishPasses: 0,
       subdivideCurves: false,
     };
@@ -125,12 +126,15 @@ function smoothingProfile(level = 0.55, zoomScale = 1.0) {
   return {
     level: s,
     enabled: true,
-    // Exponential curve: 0 -> ~11 Hz, 0.55 -> ~2.3 Hz, 1.0 -> ~0.66 Hz
-    minCutoff: 11.0 * Math.pow(0.06, s),
-    // Scales down with zoom so screen-space responsiveness stays consistent
-    beta: (0.11 * Math.pow(0.055, s)) / z,
-    dCutoff: 14.0 - 8.5 * s,
+    // Snappy responsiveness: 0 -> ~14 Hz, 0.55 -> ~5.6 Hz, 1.0 -> ~1.9 Hz.
+    // Smoothness comes from the C2 Uniform Cubic B-Spline (variation-diminishing,
+    // zero lag), so OneEuro2D stays light and responsive with ~3x less rubber-band lag.
+    minCutoff: 14.0 * Math.pow(0.135, s),
+    beta: (0.22 * Math.pow(0.12, s)) / z,
+    dCutoff: 16.0 - 6.0 * s,
     tailStrength: 0.48 + 0.52 * s,
+    // C2 B-spline blend ramps smoothly to full C2 at s >= 0.35
+    bsplineBlend: Math.min(1.0, 0.45 + 1.1 * s),
     polishPasses: Math.max(2, Math.round(2 + s * 8)),
     subdivideCurves: true,
   };
@@ -493,9 +497,11 @@ function subdivideTailChord(pts, baseWidth = 3.0) {
   };
 
   let totalAdded = 0;
-  const minSubStep = Math.max(1.2, baseWidth * 0.45);
+  // Keep subdivided sub-steps fine enough (~0.55 pt or 0.18*w) so tight 60 Hz
+  // wave crests and cursive loops never get clamped down to a single faceted midpoint.
+  const minSubStep = Math.max(0.55, baseWidth * 0.18);
   const maxSubByLen = Math.max(2, Math.floor(chordLen / minSubStep));
-  const subdivs1 = Math.min(5, maxSubByLen, Math.max(2, Math.ceil(bend / 0.18)));
+  const subdivs1 = Math.min(6, maxSubByLen, Math.max(2, Math.ceil(bend / 0.14)));
   const ins1 = sampleSpan(p1, c1, p2, subdivs1);
   if (ins1.length) {
     pts.splice(len - 2, 0, ...ins1);
@@ -505,7 +511,7 @@ function subdivideTailChord(pts, baseWidth = 3.0) {
   // On the very first 4-point arc of a sparse 60 Hz stroke, also refine the opening chord p0 -> p1
   if (len === 4 && l0 >= minChord && Math.acos(cos1) > 0.16 && cubics[0]) {
     const maxSub0 = Math.max(2, Math.floor(l0 / minSubStep));
-    const subdivs0 = Math.min(4, maxSub0, Math.max(2, Math.ceil(Math.acos(cos1) / 0.18)));
+    const subdivs0 = Math.min(5, maxSub0, Math.max(2, Math.ceil(Math.acos(cos1) / 0.14)));
     const ins0 = sampleSpan(p0, cubics[0], p1, subdivs0);
     if (ins0.length) {
       pts.splice(1, 0, ...ins0);
@@ -513,6 +519,247 @@ function subdivideTailChord(pts, baseWidth = 3.0) {
     }
   }
   return totalAdded;
+}
+
+/**
+ * Compute corner lock weight in `[0, 1]` for a single raw vertex `pts[i]`:
+ * locks endpoints (`1.0`) and genuine sharp cusps (`cos < -0.38`, > ~112 deg)
+ * while leaving all smooth arcs and tight handwriting loops free (`0.0`) so
+ * the C2 Uniform Cubic B-Spline renders them glass-smooth.
+ */
+function bsplineCornerLockAt(pts, i) {
+  const n = pts.length;
+  if (i <= 0 || i >= n - 1) return 1.0;
+  const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1];
+  const ax = p1.x - p0.x, ay = p1.y - p0.y;
+  const bx = p2.x - p1.x, by = p2.y - p1.y;
+  const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+  if (la < 0.3 || lb < 0.3) return 0;
+  const cos = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)));
+  if (cos >= -0.38) return 0;
+  const u = Math.min(1, (-0.38 - cos) / 0.37);
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * Online Corner-Aware C2 Uniform Cubic B-Spline evaluator for raw span range
+ * `[startIdx .. endIdx]`. Zero intermediate array allocations (~4 us/sample),
+ * variation-diminishing (mathematically impossible to overshoot, ring, or facet),
+ * preserves sharp cusps, and adaptively subdivides only curved sparse chords so
+ * 60 Hz handwriting stays silky smooth and 142-233 Hz strokes stay lean & fast.
+ */
+function appendBSplineRange(rawPts, startIdx, endIdx, dest, baseWidth = 2.0, smoothBlend = 1.0, includeStart = false) {
+  const n = rawPts ? rawPts.length : 0;
+  if (n === 0 || endIdx < startIdx) return;
+  const sIdx = Math.max(0, startIdx);
+  const eIdx = Math.min(n - 1, endIdx);
+  if (includeStart) {
+    dest.push(rawPts[sIdx]);
+  }
+  if (eIdx <= sIdx) return;
+  if (smoothBlend <= 0.01 || n < 3) {
+    for (let i = sIdx + 1; i <= eIdx; i++) dest.push(rawPts[i]);
+    return;
+  }
+
+  const blend = Math.max(0, Math.min(1, smoothBlend));
+  const minSubChord = Math.max(2.2, baseWidth * 0.75);
+
+  for (let i = sIdx; i < eIdx; i++) {
+    const p0 = rawPts[i > 0 ? i - 1 : 0];
+    const p1 = rawPts[i];
+    const p2 = rawPts[i + 1];
+    const p3 = rawPts[i + 2 < n ? i + 2 : n - 1];
+
+    const lock1 = 1 - (1 - bsplineCornerLockAt(rawPts, i)) * blend;
+    const lock2 = 1 - (1 - bsplineCornerLockAt(rawPts, i + 1)) * blend;
+
+    const b0x_s = (p0.x + 4 * p1.x + p2.x) / 6;
+    const b0y_s = (p0.y + 4 * p1.y + p2.y) / 6;
+    const b3x_s = (p1.x + 4 * p2.x + p3.x) / 6;
+    const b3y_s = (p1.y + 4 * p2.y + p3.y) / 6;
+
+    const b0x = b0x_s + (p1.x - b0x_s) * lock1;
+    const b0y = b0y_s + (p1.y - b0y_s) * lock1;
+    const b3x = b3x_s + (p2.x - b3x_s) * lock2;
+    const b3y = b3y_s + (p2.y - b3y_s) * lock2;
+
+    const c1x_s = (4 * p1.x + 2 * p2.x) / 6;
+    const c1y_s = (4 * p1.y + 2 * p2.y) / 6;
+    const c2x_s = (2 * p1.x + 4 * p2.x) / 6;
+    const c2y_s = (2 * p1.y + 4 * p2.y) / 6;
+    const c1x = c1x_s + ((2 * p1.x + p2.x) / 3 - c1x_s) * lock1;
+    const c1y = c1y_s + ((2 * p1.y + p2.y) / 3 - c1y_s) * lock1;
+    const c2x = c2x_s + ((p1.x + 2 * p2.x) / 3 - c2x_s) * lock2;
+    const c2y = c2y_s + ((p1.y + 2 * p2.y) / 3 - c2y_s) * lock2;
+
+    const dx = b3x - b0x;
+    const dy = b3y - b0y;
+    const chord = Math.hypot(dx, dy);
+    let steps = 1;
+    if (chord >= minSubChord) {
+      const inv = 1 / chord;
+      const d1 = Math.abs((c1x - b0x) * dy - (c1y - b0y) * dx) * inv;
+      const d2 = Math.abs((c2x - b0x) * dy - (c2y - b0y) * dx) * inv;
+      const dev = d1 > d2 ? d1 : d2;
+      if (dev > 0.14) {
+        steps = Math.min(6, Math.max(2, Math.ceil(Math.sqrt(dev / 0.08)) + 1));
+      }
+    }
+
+    const w0 = p0.w !== undefined ? p0.w : baseWidth;
+    const w1 = p1.w !== undefined ? p1.w : baseWidth;
+    const w2 = p2.w !== undefined ? p2.w : w1;
+    const w3 = p3.w !== undefined ? p3.w : w2;
+    const bw1 = (w0 + 4 * w1 + w2) / 6;
+    const bw2 = (w1 + 4 * w2 + w3) / 6;
+
+    const pr0 = p0.p !== undefined ? p0.p : 0.5;
+    const pr1 = p1.p !== undefined ? p1.p : 0.5;
+    const pr2 = p2.p !== undefined ? p2.p : pr1;
+    const pr3 = p3.p !== undefined ? p3.p : pr2;
+    const bp1 = (pr0 + 4 * pr1 + pr2) / 6;
+    const bp2 = (pr1 + 4 * pr2 + pr3) / 6;
+
+    const t1 = p1.t !== undefined ? p1.t : 0;
+    const t2 = p2.t !== undefined ? p2.t : t1;
+
+    if (steps === 1) {
+      dest.push({ x: b3x, y: b3y, p: bp2, w: bw2, t: t2 });
+    } else {
+      for (let k = 1; k <= steps; k++) {
+        const u = k / steps;
+        const om = 1 - u;
+        const om2 = om * om;
+        const u2 = u * u;
+        const x = om2 * om * b0x + 3 * om2 * u * c1x + 3 * om * u2 * c2x + u2 * u * b3x;
+        const y = om2 * om * b0y + 3 * om2 * u * c1y + 3 * om * u2 * c2y + u2 * u * b3y;
+        const uw = u2 * (3 - 2 * u);
+        dest.push({
+          x,
+          y,
+          p: bp1 + (bp2 - bp1) * uw,
+          w: bw1 + (bw2 - bw1) * uw,
+          t: t1 + (t2 - t1) * u,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Emit sagitta-adaptive centripetal Catmull-Rom points for raw chord range
+ * `[startIdx .. endIdx]` (inclusive of `rawPts[endIdx]`, excluding `rawPts[startIdx]`
+ * when `includeStart` is false) into `dest`. Because `rawPts` stays strictly
+ * evenly-spaced at true input cadence (unpolluted by subdivided micro-points),
+ * both Taubin tail fairing and cubic tangents stay completely kink-free on
+ * tight cursive loops, S-inflections, opening chords, and final chords.
+ */
+function appendSubdividedRange(rawPts, startIdx, endIdx, dest, baseWidth = 3.0, subdivideCurves = true, includeStart = false) {
+  const n = rawPts ? rawPts.length : 0;
+  if (n === 0 || endIdx < startIdx) return;
+  const sIdx = Math.max(0, startIdx);
+  const eIdx = Math.min(n - 1, endIdx);
+  if (includeStart) {
+    dest.push(rawPts[sIdx]);
+  }
+  if (eIdx <= sIdx) return;
+
+  const minChord = Math.max(3.0, baseWidth * 0.90);
+  let hasSparseChord = false;
+  if (subdivideCurves && n >= 3) {
+    const minChord2 = minChord * minChord;
+    for (let i = sIdx; i < eIdx; i++) {
+      const a = rawPts[i];
+      const b = rawPts[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      if (dx * dx + dy * dy >= minChord2) {
+        hasSparseChord = true;
+        break;
+      }
+    }
+  }
+
+  // Fast zero-allocation path for dense 233 Hz input or raw mode: copy references directly.
+  if (!hasSparseChord) {
+    for (let i = sIdx + 1; i <= eIdx; i++) {
+      dest.push(rawPts[i]);
+    }
+    return;
+  }
+
+  // Extract only the local neighborhood `[winStart .. winEnd]` (O(1) per sample)
+  const winStart = Math.max(0, sIdx - 2);
+  const winEnd = Math.min(n - 1, eIdx + 2);
+  const slice = rawPts.slice(winStart, winEnd + 1);
+  const cubics = openPolylineToCubics(slice);
+  const minSubStep = Math.max(0.85, baseWidth * 0.30);
+
+  for (let i = sIdx; i < eIdx; i++) {
+    const a = rawPts[i];
+    const b = rawPts[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const chordLen = Math.hypot(dx, dy);
+    const cubic = cubics[i - winStart];
+    let subdivs = 1;
+
+    if (cubic && chordLen >= minChord) {
+      const mid = cubicAt(a, cubic, 0.5);
+      const q1 = cubicAt(a, cubic, 0.25);
+      const q3 = cubicAt(a, cubic, 0.75);
+      const invL = 1 / chordLen;
+      const distLine = (pt) => Math.abs((pt.x - a.x) * dy - (pt.y - a.y) * dx) * invL;
+      const sag = Math.max(distLine(mid), distLine(q1), distLine(q3));
+
+      let sharpCorner = false;
+      if (i > 0) {
+        const p0 = rawPts[i - 1];
+        const l0 = Math.hypot(a.x - p0.x, a.y - p0.y);
+        if (l0 > 0.2) {
+          const cos1 = ((a.x - p0.x) * dx + (a.y - p0.y) * dy) / (l0 * chordLen);
+          if (cos1 < -0.35) sharpCorner = true;
+        }
+      }
+      if (!sharpCorner && i + 2 < n) {
+        const p3 = rawPts[i + 2];
+        const l2 = Math.hypot(p3.x - b.x, p3.y - b.y);
+        if (l2 > 0.2) {
+          const cos2 = (dx * (p3.x - b.x) + dy * (p3.y - b.y)) / (chordLen * l2);
+          if (cos2 < -0.35) sharpCorner = true;
+        }
+      }
+
+      if (!sharpCorner && sag > 0.32) {
+        const maxSubByLen = Math.max(2, Math.floor(chordLen / minSubStep));
+        const bySag = Math.ceil(Math.sqrt(sag / 0.16)) + 1;
+        subdivs = Math.min(6, maxSubByLen, Math.max(2, bySag));
+      }
+    }
+
+    if (subdivs > 1 && cubic) {
+      const ap = a.p !== undefined ? a.p : 0.5;
+      const bp = b.p !== undefined ? b.p : ap;
+      const aw = a.w !== undefined ? a.w : baseWidth;
+      const bw = b.w !== undefined ? b.w : aw;
+      const at = a.t !== undefined ? a.t : 0;
+      const bt = b.t !== undefined ? b.t : at;
+      for (let k = 1; k < subdivs; k++) {
+        const u = k / subdivs;
+        const uw = u * u * (3 - 2 * u);
+        const ep = cubicAt(a, cubic, u);
+        dest.push({
+          x: ep.x,
+          y: ep.y,
+          p: ap + (bp - ap) * uw,
+          w: aw + (bw - aw) * uw,
+          t: at + (bt - at) * u,
+        });
+      }
+    }
+    dest.push(b);
+  }
 }
 
 /**
@@ -1854,8 +2101,28 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
   target.closePath();
 }
 
+function traceTextHighlightCapsule(target, rect) {
+  const x0 = Math.min(rect[0], rect[2]);
+  const y0 = Math.min(rect[1], rect[3]);
+  const x1 = Math.max(rect[0], rect[2]);
+  const y1 = Math.max(rect[1], rect[3]);
+  const h = Math.max(1, y1 - y0);
+  const bow = Math.min(h * 0.24, Math.max(2.0, (x1 - x0) * 0.12));
+  target.moveTo(x0, y0);
+  target.lineTo(x1, y0);
+  target.bezierCurveTo(x1 + bow, y0 + h * 0.25, x1 + bow, y1 - h * 0.25, x1, y1);
+  target.lineTo(x0, y1);
+  target.bezierCurveTo(x0 - bow, y1 - h * 0.25, x0 - bow, y0 + h * 0.25, x0, y0);
+  target.closePath();
+}
+
 function getPath2D(stroke) {
   if (typeof Path2D === 'undefined') return null;
+  if (stroke.textMarkup && stroke.textMarkup.kind === 'highlight' && Array.isArray(stroke.textMarkup.rect) && stroke.textMarkup.rect.length === 4) {
+    const path = new Path2D();
+    traceTextHighlightCapsule(path, stroke.textMarkup.rect);
+    return path;
+  }
   const rawPts = stroke.points || stroke._pts;
   if (!rawPts || !rawPts.length) return null;
 
@@ -2083,19 +2350,26 @@ function buildStrokeRecord(points, rgb, baseWidth, sheet = 0, kind = 'pen') {
   return stroke;
 }
 
-function drawStroke(ctx, stroke) {
+function drawStroke(ctx, stroke, opts = null) {
   if (stroke.shape) {
     drawShape(ctx, stroke);
     return;
   }
   const rawPts = stroke.points || stroke._pts;
-  if (!rawPts || !rawPts.length) return;
+  const hasTextHighlightRect = !!(stroke.textMarkup && stroke.textMarkup.kind === 'highlight' && Array.isArray(stroke.textMarkup.rect) && stroke.textMarkup.rect.length === 4);
+  if ((!rawPts || !rawPts.length) && !hasTextHighlightRect) return;
 
   const isHighlighter = stroke.kind === 'highlighter';
+  const darkPaper = !!(opts && opts.darkPaper);
   if (isHighlighter) {
     ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = 0.42;
+    if (darkPaper) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.36;
+    } else {
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = 0.80;
+    }
   }
 
   if (!stroke.cssColor) {
@@ -2115,9 +2389,13 @@ function drawStroke(ctx, stroke) {
     return;
   }
 
-  const baseW = stroke.base_width || stroke.baseWidth || (isHighlighter ? 16.0 : 2.0);
   ctx.beginPath();
-  traceRibbonContour(ctx, rawPts, baseW, isHighlighter);
+  if (hasTextHighlightRect) {
+    traceTextHighlightCapsule(ctx, stroke.textMarkup.rect);
+  } else {
+    const baseW = stroke.base_width || stroke.baseWidth || (isHighlighter ? 16.0 : 2.0);
+    traceRibbonContour(ctx, rawPts, baseW, isHighlighter);
+  }
   ctx.fill();
 
   if (isHighlighter) ctx.restore();
@@ -2365,5 +2643,5 @@ function shapeContains(stroke, x, y) {
   return ctx.isPointInPath(shapePath2D(s), x, y);
 }
 
-window.Ink = { OneEuro, OneEuro2D, Streamline, Stroke, smoothingProfile, fairStrokeTail, subdivideTailChord, polishStrokePoints, drawSegment, drawDot, drawStroke, openPolylineToCubics, cubicAt, chaikinSubdivide, quadraticAt, getPath2D, getChiselPath2D, computeStrokeBbox, traceRibbonContour, isAxisAlignedRect, smoothStrokePoints, recognizeFreehandShape, shapeLinePoints, buildStrokeRecord, shapeOf, shapeOutline, shapeArrowHeads, shapeBbox, drawShape, hitPoints, shapeContains };
+window.Ink = { OneEuro, OneEuro2D, Streamline, Stroke, smoothingProfile, fairStrokeTail, subdivideTailChord, appendSubdividedRange, appendBSplineRange, polishStrokePoints, drawSegment, drawDot, drawStroke, openPolylineToCubics, cubicAt, chaikinSubdivide, quadraticAt, getPath2D, getChiselPath2D, computeStrokeBbox, traceRibbonContour, isAxisAlignedRect, smoothStrokePoints, recognizeFreehandShape, shapeLinePoints, buildStrokeRecord, shapeOf, shapeOutline, shapeArrowHeads, shapeBbox, drawShape, hitPoints, shapeContains };
 

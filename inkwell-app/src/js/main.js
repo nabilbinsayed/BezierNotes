@@ -75,6 +75,7 @@ function journaled(promise, what) {
 
 window.addEventListener('DOMContentLoaded', async () => {
   const tilesCanvas = $('tiles');
+  const highlightsCanvas = $('highlights');
   const dryCanvas = $('dry');
   const wetCanvas = $('wet');
 
@@ -97,7 +98,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     _viewport.attachListeners($('stage'));
   }
 
-  compositor.initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport: _viewport });
+  compositor.initCompositor({ tilesCanvas, highlightsCanvas, dryCanvas, wetCanvas, viewport: _viewport });
   initAutosave();
   // Notes drawn before the web fonts load use a fallback face; repaint once they arrive.
   preloadNoteFonts(() => {

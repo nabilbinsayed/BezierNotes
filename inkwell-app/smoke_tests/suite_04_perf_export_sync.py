@@ -537,15 +537,18 @@ def run(h: SmokeHarness) -> None:
     pg.locator("#btnDockEraser").click()
     pg.wait_for_timeout(60)
     second_mode = pg.evaluate("window.state.eraserMode")
+    pg.locator("#btnDockEraser").click()
+    pg.wait_for_timeout(60)
+    third_mode = pg.evaluate("window.state.eraserMode")
     eraser_btn_state = pg.evaluate("""(() => {
       const b = document.getElementById('btnDockEraser');
       return { title: b.title, partialClass: b.classList.contains('eraser-partial'), mode: b.dataset.eraserMode };
     })()""")
-    check("clicking the active eraser toggles whole-stroke ↔ partial split with a clear indicator",
-          first_mode == "stroke" and second_mode == "partial" and
+    check("clicking the active eraser toggles partial split ↔ whole-stroke with a clear indicator",
+          first_mode == "partial" and second_mode == "stroke" and third_mode == "partial" and
           eraser_btn_state["partialClass"] and eraser_btn_state["mode"] == "partial" and
           "Partial" in eraser_btn_state["title"],
-          f"first={first_mode} second={second_mode} btn={eraser_btn_state}")
+          f"first={first_mode} second={second_mode} third={third_mode} btn={eraser_btn_state}")
 
     partial_erase_res = pg.evaluate("""import('./js/tools/eraser.js').then((eraserTool) => {
       const vp = window.getViewport();

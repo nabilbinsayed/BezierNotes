@@ -937,7 +937,7 @@ export function serializeSelectionToSvg() {
     const pathData = recorder.d.trim();
     if (pathData) {
       if (isHighlighter) {
-        svgElements += `  <path d="${pathData}" fill="${color}" opacity="0.45" style="mix-blend-mode: multiply;" />\n`;
+        svgElements += `  <path d="${pathData}" fill="${color}" opacity="0.80" style="mix-blend-mode: multiply;" />\n`;
       } else {
         svgElements += `  <path d="${pathData}" fill="${color}" />\n`;
       }

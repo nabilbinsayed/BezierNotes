@@ -724,7 +724,7 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                             let pressure_changed = (norm_p - last_sent_pressure).abs() >= 0.003;
                                             let motion_due = is_now_down
                                                 && pos_changed
-                                                && elapsed >= Duration::from_micros(3000);
+                                                && elapsed >= Duration::from_micros(2000);
                                             let tilt_due = tilt_changed && elapsed >= Duration::from_millis(16);
                                             let heartbeat_needed = is_now_down && elapsed >= Duration::from_millis(16);
 

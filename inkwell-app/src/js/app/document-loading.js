@@ -52,6 +52,7 @@ function saveRecentFiles(list) {
 
 export function recordRecentFile(pathStr, title = null) {
   if (!pathStr || typeof pathStr !== 'string') return;
+  _recentThumbCache.delete(pathStr);
   const cleanName = title || pathStr.split(/[\\/]/).pop() || 'Document.pdf';
   const next = [
     { path: pathStr, title: cleanName, lastOpened: Date.now() },
@@ -62,12 +63,14 @@ export function recordRecentFile(pathStr, title = null) {
 }
 
 export function removeRecentFile(pathStr) {
+  _recentThumbCache.delete(pathStr);
   const next = loadRecentFiles().filter(entry => entry.path !== pathStr);
   saveRecentFiles(next);
   renderRecentFiles();
 }
 
 export function clearRecentFiles() {
+  _recentThumbCache.clear();
   saveRecentFiles([]);
   renderRecentFiles();
 }
@@ -81,21 +84,253 @@ function formatRecentAge(ts) {
   return new Date(ts).toLocaleDateString();
 }
 
+function parentFolderLabel(pathStr) {
+  const parts = String(pathStr || '').split(/[\\/]+/).filter(Boolean);
+  if (parts.length >= 2) return parts[parts.length - 2];
+  return 'Local PDF';
+}
+
+function shelfMotifIndex(key) {
+  const s = String(key || '');
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) + h) ^ s.charCodeAt(i);
+  }
+  return (h >>> 0) % 4;
+}
+
+function buildShelfCoverEl(motifIdx) {
+  const cover = document.createElement('div');
+  cover.className = 'recent-file-cover';
+  cover.setAttribute('aria-hidden', 'true');
+
+  const spine = document.createElement('span');
+  spine.className = 'recent-file-stock';
+  cover.appendChild(spine);
+
+  const page = document.createElement('div');
+  const paperVariants = ['paper-grid', 'paper-plain', 'paper-ruled', 'paper-dark'];
+  page.className = `recent-cover-page ${paperVariants[motifIdx % paperVariants.length]}`;
+
+  const lTitle = document.createElement('span');
+  lTitle.className = 'cover-line cover-line-title';
+  const l1 = document.createElement('span');
+  l1.className = 'cover-line cover-line-long';
+  const l2 = document.createElement('span');
+  l2.className = 'cover-line cover-line-mid';
+  page.appendChild(lTitle);
+  page.appendChild(l1);
+  page.appendChild(l2);
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('class', 'cover-ink-motif');
+  svg.setAttribute('viewBox', '0 0 120 140');
+  svg.setAttribute('fill', 'none');
+  if (motifIdx === 0) {
+    const p1 = document.createElementNS(svgNS, 'path');
+    p1.setAttribute('d', 'M18 76 C32 64, 48 86, 64 72 C78 60, 90 78, 102 68');
+    p1.setAttribute('stroke', '#1f3b73');
+    p1.setAttribute('stroke-width', '2.1');
+    p1.setAttribute('stroke-linecap', 'round');
+    const p2 = document.createElementNS(svgNS, 'path');
+    p2.setAttribute('d', 'M22 102 L92 102 M34 114 L78 114');
+    p2.setAttribute('stroke', '#b9553c');
+    p2.setAttribute('stroke-width', '1.6');
+    p2.setAttribute('stroke-linecap', 'round');
+    p2.setAttribute('opacity', '0.58');
+    svg.appendChild(p1);
+    svg.appendChild(p2);
+  } else if (motifIdx === 1) {
+    const hl = document.createElementNS(svgNS, 'rect');
+    hl.setAttribute('x', '16');
+    hl.setAttribute('y', '52');
+    hl.setAttribute('width', '76');
+    hl.setAttribute('height', '9');
+    hl.setAttribute('rx', '3');
+    hl.setAttribute('fill', '#eab308');
+    hl.setAttribute('opacity', '0.45');
+    const p1 = document.createElementNS(svgNS, 'path');
+    p1.setAttribute('d', 'M18 92 C36 80, 56 100, 88 86');
+    p1.setAttribute('stroke', '#1f2330');
+    p1.setAttribute('stroke-width', '1.9');
+    p1.setAttribute('stroke-linecap', 'round');
+    p1.setAttribute('opacity', '0.78');
+    svg.appendChild(hl);
+    svg.appendChild(p1);
+  } else if (motifIdx === 2) {
+    const poly = document.createElementNS(svgNS, 'polygon');
+    poly.setAttribute('points', '60,58 78,69 78,90 60,101 42,90 42,69');
+    poly.setAttribute('stroke', '#33302c');
+    poly.setAttribute('stroke-width', '1.7');
+    poly.setAttribute('opacity', '0.68');
+    const circ = document.createElementNS(svgNS, 'circle');
+    circ.setAttribute('cx', '60');
+    circ.setAttribute('cy', '79.5');
+    circ.setAttribute('r', '9');
+    circ.setAttribute('stroke', '#33302c');
+    circ.setAttribute('stroke-width', '1.2');
+    circ.setAttribute('stroke-dasharray', '3 2');
+    circ.setAttribute('opacity', '0.5');
+    svg.appendChild(poly);
+    svg.appendChild(circ);
+  } else {
+    const circ = document.createElementNS(svgNS, 'circle');
+    circ.setAttribute('cx', '58');
+    circ.setAttribute('cy', '84');
+    circ.setAttribute('r', '20');
+    circ.setAttribute('stroke', '#d9a93e');
+    circ.setAttribute('stroke-width', '1.8');
+    circ.setAttribute('fill', 'rgba(217,169,62,0.12)');
+    const axis = document.createElementNS(svgNS, 'path');
+    axis.setAttribute('d', 'M28 114 L90 64');
+    axis.setAttribute('stroke', '#7cb3f4');
+    axis.setAttribute('stroke-width', '1.6');
+    axis.setAttribute('stroke-linecap', 'round');
+    axis.setAttribute('opacity', '0.85');
+    svg.appendChild(circ);
+    svg.appendChild(axis);
+  }
+  page.appendChild(svg);
+  cover.appendChild(page);
+  return cover;
+}
+
+let _showAllRecents = false;
+const DEFAULT_VISIBLE_RECENTS = 4;
+/** @type {Map<string, { dataUrl: string | null, pageCount: number }>} */
+const _recentThumbCache = new Map();
+/** @type {Set<string>} */
+const _recentThumbInFlight = new Set();
+let _recentThumbRenderEpoch = 0;
+
+function applyCoverThumbnail(coverEl, thumbEntry) {
+  if (!coverEl || !thumbEntry || !thumbEntry.dataUrl) return;
+  const existing = coverEl.querySelector('.recent-cover-thumb-wrap');
+  if (existing) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'recent-cover-thumb-wrap';
+  const img = document.createElement('img');
+  img.className = 'recent-cover-thumb';
+  img.alt = '';
+  img.decoding = 'async';
+  img.draggable = false;
+  img.src = thumbEntry.dataUrl;
+  img.addEventListener('load', () => wrap.classList.add('loaded'), { once: true });
+  img.addEventListener('error', () => wrap.remove(), { once: true });
+  wrap.appendChild(img);
+  const removeBtn = coverEl.querySelector('.recent-file-remove-btn');
+  if (removeBtn) coverEl.insertBefore(wrap, removeBtn);
+  else coverEl.appendChild(wrap);
+  if (img.complete && img.naturalWidth > 0) wrap.classList.add('loaded');
+}
+
+function hydrateRecentThumbnails(visibleItems, epoch) {
+  const missing = [];
+  for (const it of visibleItems) {
+    const p = String(it.path || '');
+    if (!p || _recentThumbCache.has(p) || _recentThumbInFlight.has(p)) continue;
+    missing.push(p);
+    _recentThumbInFlight.add(p);
+  }
+  if (!missing.length) return;
+  ipc.getRecentPdfThumbnails(missing, 280)
+    .then(results => {
+      for (const p of missing) _recentThumbInFlight.delete(p);
+      if (!Array.isArray(results) || !results.length) return;
+      for (const rec of results) {
+        if (!rec || typeof rec.path !== 'string') continue;
+        _recentThumbCache.set(rec.path, {
+          dataUrl: typeof rec.thumbnail_data_url === 'string' && rec.thumbnail_data_url.startsWith('data:image/')
+            ? rec.thumbnail_data_url
+            : null,
+          pageCount: Number(rec.page_count) || 0,
+        });
+      }
+      const listEl = $('recentFilesList');
+      if (!listEl) return;
+      const cards = listEl.querySelectorAll('.recent-file-item');
+      for (const card of cards) {
+        const p = card.getAttribute('data-path') || '';
+        const entry = _recentThumbCache.get(p);
+        if (!entry || !entry.dataUrl) continue;
+        const coverEl = card.querySelector('.recent-file-cover');
+        applyCoverThumbnail(coverEl, entry);
+      }
+    })
+    .catch(() => {
+      for (const p of missing) _recentThumbInFlight.delete(p);
+    });
+}
+
 export function renderRecentFiles() {
   const container = $('recentFilesContainer');
   const listEl = $('recentFilesList');
   if (!container || !listEl) return;
+  const epoch = ++_recentThumbRenderEpoch;
   const items = loadRecentFiles();
   state.recentFiles = items;
-  if (!items.length) {
-    container.classList.add('hidden');
-    listEl.innerHTML = '';
+
+  const filterInput = /** @type {HTMLInputElement | null} */ ($('inputWelcomeFilter'));
+  const query = filterInput ? filterInput.value.trim().toLowerCase() : '';
+  const searchWrap = $('welcomeSearchWrap');
+  const clearBtn = $('btnClearRecents');
+  const toggleBtn = $('btnToggleAllRecents');
+  const dropCard = $('btnWelcomeDropCard');
+  const newCard = $('btnWelcomeNewCard');
+  const heading = $('welcomeShelfHeading');
+  const emptyEl = $('welcomeFilterEmpty');
+
+  if (items.length <= DEFAULT_VISIBLE_RECENTS) {
+    _showAllRecents = false;
+  }
+
+  container.classList.remove('hidden');
+  if (searchWrap) searchWrap.classList.toggle('hidden', items.length < 2);
+  if (clearBtn) clearBtn.classList.toggle('hidden', items.length === 0);
+  if (dropCard) dropCard.classList.toggle('hidden', items.length > 0);
+  if (newCard) newCard.classList.toggle('hidden', query.length > 0);
+  if (heading) heading.textContent = items.length > 0 ? 'Recent Notebooks' : 'Start a Notebook';
+
+  if (toggleBtn) {
+    const canToggle = !query && items.length > DEFAULT_VISIBLE_RECENTS;
+    toggleBtn.classList.toggle('hidden', !canToggle);
+    if (canToggle) {
+      toggleBtn.textContent = _showAllRecents ? 'Show fewer' : `Show all (${items.length})`;
+    }
+    const toggleAny = /** @type {any} */ (toggleBtn);
+    if (!toggleAny._inkwellToggleBound) {
+      toggleAny._inkwellToggleBound = true;
+      toggleBtn.addEventListener('click', () => {
+        _showAllRecents = !_showAllRecents;
+        renderRecentFiles();
+      });
+    }
+  }
+
+  const matchedItems = query
+    ? items.filter(it =>
+        String(it.title || '').toLowerCase().includes(query) ||
+        String(it.path || '').toLowerCase().includes(query)
+      )
+    : items;
+  const visibleItems = (!query && !_showAllRecents)
+    ? matchedItems.slice(0, DEFAULT_VISIBLE_RECENTS)
+    : matchedItems;
+
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', !(query.length > 0 && visibleItems.length === 0));
+  }
+
+  listEl.textContent = '';
+  if (!visibleItems.length) {
     return;
   }
-  container.classList.remove('hidden');
-  listEl.textContent = '';
+
   const frag = document.createDocumentFragment();
-  for (const item of items) {
+  const usedInRow = new Set();
+  for (let idx = 0; idx < visibleItems.length; idx++) {
+    const item = visibleItems[idx];
     const row = document.createElement('div');
     row.className = 'recent-file-item';
     row.setAttribute('role', 'button');
@@ -104,9 +339,30 @@ export function renderRecentFiles() {
     row.title = String(item.path || '');
     row.dataset.stock = stockForKey(item.path);
 
-    const stockDot = document.createElement('span');
-    stockDot.className = 'recent-file-stock';
-    stockDot.setAttribute('aria-hidden', 'true');
+    if (idx % 4 === 0) usedInRow.clear();
+    let motifIdx = shelfMotifIndex(item.path);
+    while (usedInRow.has(motifIdx) && usedInRow.size < 4) {
+      motifIdx = (motifIdx + 1) % 4;
+    }
+    usedInRow.add(motifIdx);
+    const cover = buildShelfCoverEl(motifIdx);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'recent-file-remove-btn';
+    removeBtn.title = 'Remove from recent list';
+    removeBtn.setAttribute('aria-label', `Remove ${item.title || 'file'} from recent list`);
+    removeBtn.textContent = '×';
+    removeBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      removeRecentFile(item.path);
+    });
+    cover.appendChild(removeBtn);
+
+    const cachedThumb = _recentThumbCache.get(String(item.path || ''));
+    if (cachedThumb && cachedThumb.dataUrl) {
+      applyCoverThumbnail(cover, cachedThumb);
+    }
 
     const info = document.createElement('div');
     info.className = 'recent-file-info';
@@ -115,23 +371,28 @@ export function renderRecentFiles() {
     nameEl.className = 'recent-file-name';
     nameEl.textContent = item.title || String(item.path || '').split(/[\\/]/).pop() || 'Document.pdf';
 
+    const subRow = document.createElement('div');
+    subRow.className = 'shelf-card-sub';
+
     const pathEl = document.createElement('span');
     pathEl.className = 'recent-file-path';
-    pathEl.textContent = String(item.path || '');
-
-    info.appendChild(nameEl);
-    info.appendChild(pathEl);
+    pathEl.textContent = parentFolderLabel(item.path);
 
     const timeEl = document.createElement('span');
     timeEl.className = 'recent-file-time';
     timeEl.textContent = formatRecentAge(item.lastOpened);
 
-    row.appendChild(stockDot);
+    subRow.appendChild(pathEl);
+    subRow.appendChild(timeEl);
+    info.appendChild(nameEl);
+    info.appendChild(subRow);
+
+    row.appendChild(cover);
     row.appendChild(info);
-    row.appendChild(timeEl);
     frag.appendChild(row);
   }
   listEl.appendChild(frag);
+  hydrateRecentThumbnails(visibleItems, epoch);
 
   const recentsEl = /** @type {any} */ (listEl);
   if (!recentsEl._inkwellRecentsBound) {
@@ -142,12 +403,16 @@ export function renderRecentFiles() {
       await openPdfWithPasswordFlow(p);
     };
     listEl.addEventListener('click', e => {
-      const item = /** @type {HTMLElement | null} */ (e.target)?.closest('.recent-file-item');
+      const target = /** @type {HTMLElement | null} */ (e.target);
+      if (target && target.closest('.recent-file-remove-btn')) return;
+      const item = target?.closest('.recent-file-item');
       if (item) activateItem(item);
     });
     listEl.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      const item = /** @type {HTMLElement | null} */ (e.target)?.closest('.recent-file-item');
+      const target = /** @type {HTMLElement | null} */ (e.target);
+      if (target && target.closest('.recent-file-remove-btn')) return;
+      const item = target?.closest('.recent-file-item');
       if (item) {
         e.preventDefault();
         activateItem(item);

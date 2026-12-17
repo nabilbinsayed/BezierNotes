@@ -378,3 +378,272 @@ test('traceRibbonContour emits round outer joins at sharp 90 deg and hairpin tur
     }
   }
 });
+
+test('full online pen pipeline stays smooth on 60 Hz cursive waves and loops without polygonal kinks', () => {
+  const runOnline = (rawSamples, baseW = 3.0) => {
+    const prof = Ink.smoothingProfile(0.55, 1.0);
+    const f = new Ink.OneEuro2D(prof.minCutoff, prof.beta, prof.dCutoff);
+    const pts = [];
+    let chunked = 0;
+    for (const s of rawSamples) {
+      f.filterXY(s.x, s.y, s.t);
+      const px = f.x, py = f.y;
+      if (pts.length && Math.hypot(px - pts[pts.length - 1].x, py - pts[pts.length - 1].y) < 0.33) continue;
+      pts.push({ x: px, y: py, p: s.p, w: baseW * (0.3 + 0.7 * s.p), t: s.t });
+      if (pts.length >= 3) {
+        const maxWin = Math.min(12, Math.max(0, pts.length - chunked - 1));
+        if (maxWin >= 2) Ink.fairStrokeTail(pts, maxWin, prof.tailStrength, baseW);
+      }
+      if (pts.length >= 4) Ink.subdivideTailChord(pts, baseW);
+      while (pts.length - 12 - chunked >= 24) chunked += 24;
+    }
+    let maxAngle = 0, sumSq = 0, n = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const dx0 = pts[i].x - pts[i - 1].x, dy0 = pts[i].y - pts[i - 1].y;
+      const dx1 = pts[i + 1].x - pts[i].x, dy1 = pts[i + 1].y - pts[i].y;
+      const l0 = Math.hypot(dx0, dy0), l1 = Math.hypot(dx1, dy1);
+      if (l0 < 0.05 || l1 < 0.05) continue;
+      const ang = Math.acos(Math.max(-1, Math.min(1, (dx0 * dx1 + dy0 * dy1) / (l0 * l1)))) * 180 / Math.PI;
+      if (ang > maxAngle) maxAngle = ang;
+      sumSq += ang * ang;
+      n++;
+    }
+    return { count: pts.length, maxAngleDeg: maxAngle, rmsAngleDeg: Math.sqrt(sumSq / Math.max(1, n)) };
+  };
+
+  // 60 Hz cursive sine wave with ±0.6 pt hand tremor
+  const wave60 = [];
+  for (let i = 0; i <= 30; i++) {
+    wave60.push({ x: 50 + i * 3.0, y: 100 + 10 * Math.sin(i * 0.5) + (i % 2 === 0 ? 0.6 : -0.6), p: 0.6, t: i * 16.67 });
+  }
+  const waveMetrics = runOnline(wave60);
+  assert.ok(
+    waveMetrics.maxAngleDeg <= 24.0 && waveMetrics.rmsAngleDeg <= 8.5,
+    `60 Hz wave developed polygonal kinks: max=${waveMetrics.maxAngleDeg.toFixed(1)}deg rms=${waveMetrics.rmsAngleDeg.toFixed(1)}deg`,
+  );
+
+  // Fast 60 Hz cursive loop with ±0.45 pt tremor
+  const loop60 = [];
+  for (let i = 0; i <= 24; i++) {
+    const th = (i / 12) * Math.PI * 2;
+    const trem = i % 2 === 0 ? 0.45 : -0.45;
+    loop60.push({ x: 100 + (12 + trem) * Math.cos(th), y: 100 + (12 + trem) * Math.sin(th), p: 0.65, t: i * 16.67 });
+  }
+  const loopMetrics = runOnline(loop60);
+  assert.ok(
+    loopMetrics.maxAngleDeg <= 18.0 && loopMetrics.rmsAngleDeg <= 7.5,
+    `60 Hz cursive loop lost smoothness: max=${loopMetrics.maxAngleDeg.toFixed(1)}deg rms=${loopMetrics.rmsAngleDeg.toFixed(1)}deg`,
+  );
+});
+
+test('buildNativeBridgeSamples aligns Wayland compositor lag and skips stationary packets without sawtooth kinks', () => {
+  const ring = [];
+  for (let i = 0; i <= 28; i++) {
+    const t = i * 4.29;
+    const th = -Math.PI * 0.42 + Math.PI * 0.84 * (i / 28);
+    const cx = 400 + 28 * Math.cos(th);
+    const cy = 300 + 44 * Math.sin(th);
+    ring.push({ tMs: t, xNorm: cx / 1920, yNorm: cy / 1080, pressure: 0.6, down: true });
+    // Inject a stationary pressure-only heartbeat sample right after every 4th move
+    if (i % 4 === 2) {
+      ring.push({ tMs: t + 1.8, xNorm: cx / 1920, yNorm: cy / 1080, pressure: 0.62, down: true });
+    }
+  }
+
+  for (const lagMs of [0, 8, 16]) {
+    const domEvts = [];
+    for (let f = 0; f <= 7; f++) {
+      const domT = f * 16.67;
+      const srcT = Math.max(0, domT - lagMs);
+      const nearest = ring.reduce((a, b) => (Math.abs(b.tMs - srcT) < Math.abs(a.tMs - srcT) ? b : a));
+      domEvts.push({ clientX: nearest.xNorm * 1920, clientY: nearest.yNorm * 1080, tMs: domT });
+    }
+    const fed = [];
+    for (let f = 0; f < domEvts.length; f++) {
+      if (f > 0) {
+        const subs = buildNativeBridgeSamples(ring, domEvts[f - 1], domEvts[f], { scaleX: 1920, scaleY: 1080, count: 6 });
+        for (const s of subs) fed.push({ x: s.clientX, y: s.clientY });
+      }
+      fed.push({ x: domEvts[f].clientX, y: domEvts[f].clientY });
+    }
+    let maxBend = 0;
+    for (let i = 1; i < fed.length - 1; i++) {
+      const ax = fed[i].x - fed[i - 1].x, ay = fed[i].y - fed[i - 1].y;
+      const bx = fed[i + 1].x - fed[i].x, by = fed[i + 1].y - fed[i].y;
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (la < 0.2 || lb < 0.2) continue;
+      const deg = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)))) * 180 / Math.PI;
+      if (deg > maxBend) maxBend = deg;
+    }
+    assert.ok(
+      maxBend <= 12.0,
+      `bridge developed sawtooth kinks at lag=${lagMs}ms: maxBend=${maxBend.toFixed(1)}deg`,
+    );
+  }
+});
+
+test('separated raw-tail fairing + appendSubdividedRange keeps fast 5-point 60 Hz parentheses smooth to the final tip', () => {
+  const raw = [
+    { x: 100, y: 100, t: 0 },
+    { x: 112, y: 112, t: 16.7 },
+    { x: 118, y: 128, t: 33.3 },
+    { x: 110, y: 146, t: 50.0 },
+    { x: 96, y: 162, t: 66.7 },
+  ];
+  const prof = Ink.smoothingProfile(0.55, 1.5);
+  const f2d = new Ink.OneEuro2D(prof.minCutoff, prof.beta, prof.dCutoff);
+  const rawPts = [];
+  const out = [];
+  for (const r of raw) {
+    f2d.filterXY(r.x, r.y, r.t);
+    rawPts.push({ x: f2d.x, y: f2d.y, p: 0.6, w: 2.0, t: r.t });
+    if (rawPts.length >= 3) Ink.fairStrokeTail(rawPts, 12, prof.tailStrength, 2.0);
+    out.length = 0;
+    Ink.appendSubdividedRange(rawPts, 0, rawPts.length - 1, out, 2.0, true, true);
+  }
+  let maxSeg = 0, maxBend = 0;
+  for (let i = 1; i < out.length; i++) {
+    maxSeg = Math.max(maxSeg, Math.hypot(out[i].x - out[i - 1].x, out[i].y - out[i - 1].y));
+  }
+  for (let i = 1; i < out.length - 1; i++) {
+    const ax = out[i].x - out[i - 1].x, ay = out[i].y - out[i - 1].y;
+    const bx = out[i + 1].x - out[i].x, by = out[i + 1].y - out[i].y;
+    const deg = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by))))) * 180 / Math.PI;
+    if (deg > maxBend) maxBend = deg;
+  }
+  assert.ok(out.length >= 16, `expected subdivided curve, got ${out.length} pts`);
+  assert.ok(maxSeg <= 6.0, `final or interior chord stayed unsubdivided: maxSeg=${maxSeg.toFixed(1)}pt`);
+  assert.ok(maxBend <= 12.0, `fast 60 Hz parenthesis stayed polygonal: maxBend=${maxBend.toFixed(1)}deg`);
+});
+
+test('online C2 Uniform Cubic B-Spline (appendBSplineRange) is snappy, silky on 60 Hz curves, sharp on cusps, and lean at 233 Hz', () => {
+  const maxBendOf = (pts) => {
+    let maxBend = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const ax = pts[i].x - pts[i - 1].x, ay = pts[i].y - pts[i - 1].y;
+      const bx = pts[i + 1].x - pts[i].x, by = pts[i + 1].y - pts[i].y;
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (la < 0.05 || lb < 0.05) continue;
+      const deg = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)))) * 180 / Math.PI;
+      if (deg > maxBend) maxBend = deg;
+    }
+    return maxBend;
+  };
+
+  const runIncrementalBSpline = (samples, baseW = 2.0, zoom = 1.0) => {
+    const prof = Ink.smoothingProfile(0.55, zoom);
+    const f2d = new Ink.OneEuro2D(prof.minCutoff, prof.beta, prof.dCutoff);
+    const rawPts = [];
+    const out = [];
+    let settledRawIdx = 0;
+    let settledOutLen = 0;
+    let maxLag = 0;
+    for (const s of samples) {
+      f2d.filterXY(s.x, s.y, s.t);
+      maxLag = Math.max(maxLag, Math.hypot(f2d.x - s.x, f2d.y - s.y));
+      rawPts.push({ x: f2d.x, y: f2d.y, p: s.p ?? 0.6, w: baseW, t: s.t });
+      const nRaw = rawPts.length;
+      if (nRaw === 1) {
+        out.push({ ...rawPts[0] });
+        settledOutLen = 1;
+        continue;
+      }
+      const maxSafe = nRaw - 4;
+      if (maxSafe > settledRawIdx) {
+        out.length = settledOutLen;
+        Ink.appendBSplineRange(rawPts, settledRawIdx, maxSafe, out, baseW, prof.bsplineBlend, false);
+        settledRawIdx = maxSafe;
+        settledOutLen = out.length;
+      }
+      out.length = settledOutLen;
+      Ink.appendBSplineRange(rawPts, settledRawIdx, nRaw - 1, out, baseW, prof.bsplineBlend, false);
+    }
+    // Verify incremental settled output matches full one-shot evaluation bit-for-bit
+    const oneShot = [];
+    Ink.appendBSplineRange(rawPts, 0, rawPts.length - 1, oneShot, baseW, prof.bsplineBlend, true);
+    assert.equal(out.length, oneShot.length, 'incremental B-Spline length must equal one-shot evaluation');
+    for (let i = 0; i < out.length; i++) {
+      assert.ok(
+        Math.abs(out[i].x - oneShot[i].x) < 1e-9 && Math.abs(out[i].y - oneShot[i].y) < 1e-9,
+        `incremental prefix diverged at i=${i}`,
+      );
+    }
+    return { out, maxLag, maxBend: maxBendOf(out) };
+  };
+
+  // 1. Fast 5-point 60 Hz parenthesis: snappy (< 3.8 px lag) AND silky (maxBend <= 10 deg)
+  const paren60 = [
+    { x: 100, y: 100, t: 0 },
+    { x: 112, y: 112, t: 16.7 },
+    { x: 118, y: 128, t: 33.3 },
+    { x: 110, y: 146, t: 50.0 },
+    { x: 96, y: 162, t: 66.7 },
+  ];
+  const pRes = runIncrementalBSpline(paren60, 2.0, 1.5);
+  assert.ok(pRes.maxLag <= 3.8, `expected snappy filter lag <= 3.8 px, got ${pRes.maxLag.toFixed(2)} px`);
+  assert.ok(pRes.maxBend <= 10.0, `expected silky 60 Hz parenthesis (<= 10 deg), got ${pRes.maxBend.toFixed(1)} deg`);
+
+  // 2. Tight 60 Hz cursive loop (r = 8 pt) with tremor: smooth (maxBend <= 18 deg)
+  const tightLoop = [];
+  for (let i = 0; i <= 16; i++) {
+    const th = (i / 10) * Math.PI * 2;
+    const trem = i % 2 === 0 ? 0.35 : -0.35;
+    tightLoop.push({ x: 80 + (8 + trem) * Math.cos(th), y: 80 + (8 + trem) * Math.sin(th), t: i * 16.67 });
+  }
+  const lRes = runIncrementalBSpline(tightLoop, 2.0, 1.0);
+  assert.ok(lRes.maxBend <= 18.0, `expected smooth tight 60 Hz loop (<= 18 deg), got ${lRes.maxBend.toFixed(1)} deg`);
+
+  // 3. Sharp 135 deg V cusp must stay crisp (< 0.35 pt from apex)
+  const vRaw = [
+    { x: 0, y: 0, p: 0.6, w: 2.0, t: 0 },
+    { x: 10, y: 24, p: 0.6, w: 2.0, t: 16 },
+    { x: 20, y: 48, p: 0.6, w: 2.0, t: 32 },
+    { x: 30, y: 24, p: 0.6, w: 2.0, t: 48 },
+    { x: 40, y: 0, p: 0.6, w: 2.0, t: 64 },
+  ];
+  const vOut = [];
+  Ink.appendBSplineRange(vRaw, 0, vRaw.length - 1, vOut, 2.0, 1.0, true);
+  const apexDist = Math.min(...vOut.map(p => Math.hypot(p.x - 20, p.y - 48)));
+  assert.ok(apexDist < 0.35, `expected sharp V cusp locked (< 0.35 pt), got ${apexDist.toFixed(3)} pt`);
+
+  // 4. Dense 233 Hz curve must stay lean (no unnecessary point bloat)
+  const dense233 = [];
+  for (let i = 0; i <= 60; i++) {
+    const th = (i / 60) * Math.PI * 1.5;
+    dense233.push({ x: 100 + 25 * Math.cos(th), y: 100 + 25 * Math.sin(th), t: i * 4.29 });
+  }
+  const dRes = runIncrementalBSpline(dense233, 2.2, 1.0);
+  assert.ok(dRes.out.length <= dense233.length * 1.15, `expected lean 233 Hz output, got ${dRes.out.length} from ${dense233.length}`);
+});
+
+test('buildNativeBridgeSamples reports calibrated compositor lag via outMeta', () => {
+  const posAt = (t) => {
+    const th = -Math.PI * 0.6 + Math.PI * 1.4 * (t / 120);
+    return {
+      xNorm: (400 + 45 * Math.cos(th)) / 1920,
+      yNorm: (300 + 55 * Math.sin(th)) / 1080,
+    };
+  };
+  const ring = [];
+  for (let i = 0; i <= 30; i++) {
+    const t = i * 4.0;
+    const p = posAt(t);
+    ring.push({ tMs: t, xNorm: p.xNorm, yNorm: p.yNorm, pressure: 0.6, down: true });
+  }
+  const trueLag = 14;
+  const domPrevT = 40;
+  const domCurT = 56.67;
+  const pS = posAt(domPrevT - trueLag);
+  const cS = posAt(domCurT - trueLag);
+  const meta = {};
+  const subs = buildNativeBridgeSamples(
+    ring,
+    { clientX: pS.xNorm * 1920, clientY: pS.yNorm * 1080, tMs: domPrevT },
+    { clientX: cS.xNorm * 1920, clientY: cS.yNorm * 1080, tMs: domCurT },
+    { scaleX: 1920, scaleY: 1080, count: 6, lagMs: 0 },
+    meta,
+  );
+  assert.ok(subs.length >= 2, `expected recovered sub-samples at 14ms lag, got ${subs.length}`);
+  assert.equal(meta.matched, true);
+  assert.ok(Math.abs(meta.lagMs - trueLag) <= 2, `expected meta.lagMs near ${trueLag}ms, got ${meta.lagMs}ms`);
+});

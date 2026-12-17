@@ -52,6 +52,7 @@ macro_rules! app_invoke_handler {
             commands::pdf_tools::merge_ordered_pdfs_dialog,
             commands::pdf_tools::pick_pdf_files_with_previews,
             commands::pdf_tools::inspect_pdf_paths_with_previews,
+            commands::pdf_tools::get_recent_pdf_thumbnails,
             commands::pdf_tools::inspect_current_pdf_preview,
             commands::pdf_tools::images_to_pdf_dialog,
             commands::pdf_tools::images_to_pdf_ordered_dialog,

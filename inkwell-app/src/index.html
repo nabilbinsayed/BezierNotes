@@ -538,66 +538,30 @@
     <div id="stage" class="stage">
       <!-- Welcome / Dropzone CTA Overlay -->
       <div id="welcomeDropzone" class="welcome-dropzone">
-        <div class="welcome-card">
-          <h2>Open a lecture and start writing</h2>
-          <p>Your ink is saved inside the PDF itself, so the file opens in any reader.</p>
-          <div class="welcome-buttons-row">
-            <button id="btnWelcomeOpen" class="btn-primary-accent btn-hero" aria-label="Open PDF Document">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
-              <span>Open PDF…</span>
-              <kbd class="btn-kbd">Ctrl O</kbd>
-            </button>
-            <button id="btnWelcomeNewNote" class="btn-secondary-pill btn-hero" aria-label="Start Blank Whiteboard">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-              <span>New note</span>
-              <kbd class="btn-kbd">Ctrl N</kbd>
-            </button>
-            <span class="drop-hint-text">or drop a PDF anywhere in this window · <button id="btnWelcomeTour" type="button" class="welcome-tour-link">Take a quick tour</button></span>
-          </div>
-          <section class="welcome-tools-section" aria-label="PDF Tools">
-            <div class="welcome-section-header">
-              <h4 class="recent-files-title">PDF Tools</h4>
-              <span class="welcome-section-sub">Start directly with a visual tool</span>
+        <div class="welcome-card welcome-shelf-shell">
+          <header class="welcome-header">
+            <div class="welcome-header-copy">
+              <h2>Library</h2>
+              <p class="welcome-subtitle">Drop any PDF onto the desk, or <button id="btnWelcomeTour" type="button" class="welcome-tour-link">take a quick tour</button>.</p>
             </div>
-            <div class="welcome-tools-grid">
-              <button id="btnWelcomeToolMerge" type="button" class="welcome-tool-card">
-                <span class="welcome-tool-icon" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-                </span>
-                <span class="welcome-tool-body">
-                  <span class="welcome-tool-title">Merge PDFs</span>
-                  <span class="welcome-tool-desc">Combine, reorder &amp; preview PDFs</span>
-                </span>
+            <div class="welcome-buttons-row">
+              <div id="welcomeSearchWrap" class="welcome-search-wrap hidden">
+                <svg class="welcome-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="inputWelcomeFilter" type="search" class="welcome-search-input" placeholder="Filter recent…" aria-label="Filter recent documents" autocomplete="off">
+              </div>
+              <button id="btnWelcomeNewNote" class="btn-secondary-pill btn-hero" aria-label="Start Blank Whiteboard">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                <span>New note</span>
+                <kbd class="btn-kbd">Ctrl N</kbd>
               </button>
-              <button id="btnWelcomeToolImages" type="button" class="welcome-tool-card">
-                <span class="welcome-tool-icon" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                </span>
-                <span class="welcome-tool-body">
-                  <span class="welcome-tool-title">Images to PDF</span>
-                  <span class="welcome-tool-desc">Arrange &amp; rotate photos into a PDF</span>
-                </span>
-              </button>
-              <button id="btnWelcomeToolSplit" type="button" class="welcome-tool-card">
-                <span class="welcome-tool-icon" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
-                </span>
-                <span class="welcome-tool-body">
-                  <span class="welcome-tool-title">Split &amp; Extract</span>
-                  <span class="welcome-tool-desc">Pick pages visually to extract or split</span>
-                </span>
-              </button>
-              <button id="btnWelcomeToolPng" type="button" class="welcome-tool-card">
-                <span class="welcome-tool-icon" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                </span>
-                <span class="welcome-tool-body">
-                  <span class="welcome-tool-title">PDF to PNG</span>
-                  <span class="welcome-tool-desc">Render pages at 150–300 DPI</span>
-                </span>
+              <button id="btnWelcomeOpen" class="btn-primary-accent btn-hero" aria-label="Open PDF Document">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
+                <span>Open PDF…</span>
+                <kbd class="btn-kbd">Ctrl O</kbd>
               </button>
             </div>
-          </section>
+          </header>
+
           <section id="firstRunCards" class="first-run hidden" aria-label="Getting started">
             <div class="first-run-card">
               <h3>1 · Open a PDF</h3>
@@ -615,13 +579,91 @@
             </div>
             <button id="btnFirstRunDone" type="button" class="btn-secondary-pill first-run-done">Got it</button>
           </section>
-          <div id="recentFilesContainer" class="recent-files-section hidden">
+
+          <section id="recentFilesContainer" class="recent-files-section welcome-shelf-section" aria-label="Notebooks">
             <div class="recent-files-header-row">
-              <h4 class="recent-files-title">Recent</h4>
-              <button id="btnClearRecents" class="btn-clear-recents" title="Clear document history">Clear list</button>
+              <h4 id="welcomeShelfHeading" class="recent-files-title">Recent Notebooks</h4>
+              <div class="recent-files-header-actions">
+                <button id="btnToggleAllRecents" type="button" class="btn-clear-recents hidden">Show all</button>
+                <button id="btnClearRecents" type="button" class="btn-clear-recents hidden" title="Clear document history">Clear list</button>
+              </div>
             </div>
-            <div id="recentFilesList" class="recent-files-list"></div>
-          </div>
+            <div class="welcome-shelf-grid">
+              <button id="btnWelcomeNewCard" type="button" class="shelf-new-card" aria-label="Create a new notebook">
+                <span class="shelf-new-cover" aria-hidden="true">
+                  <span class="shelf-new-plus">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                  </span>
+                  <span class="shelf-new-label">New Notebook</span>
+                  <span class="shelf-paper-dots">
+                    <span class="shelf-paper-dot dot-cream"></span>
+                    <span class="shelf-paper-dot dot-ruled"></span>
+                    <span class="shelf-paper-dot dot-dark"></span>
+                  </span>
+                </span>
+                <span class="shelf-card-meta">
+                  <span class="recent-file-name">Blank · Grid · Dark</span>
+                  <span class="shelf-card-sub"><span>Ctrl N</span></span>
+                </span>
+              </button>
+              <button id="btnWelcomeDropCard" type="button" class="shelf-drop-card hidden" aria-label="Open a PDF from disk">
+                <span class="shelf-drop-cover" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 8 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>
+                  <span class="shelf-drop-label">Open or Drop PDF</span>
+                </span>
+                <span class="shelf-card-meta">
+                  <span class="recent-file-name">Annotate any PDF</span>
+                  <span class="shelf-card-sub"><span>Ctrl O</span></span>
+                </span>
+              </button>
+              <div id="recentFilesList" class="recent-files-list"></div>
+            </div>
+            <div id="welcomeFilterEmpty" class="recent-files-empty hidden">No matching notebooks.</div>
+          </section>
+
+          <section class="welcome-tools-section" aria-label="PDF Tools">
+            <div class="welcome-section-header">
+              <h4 class="recent-files-title">PDF Tools</h4>
+            </div>
+            <div class="welcome-tools-grid">
+              <button id="btnWelcomeToolMerge" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">Merge PDFs</span>
+                  <span class="welcome-tool-desc">Combine &amp; reorder</span>
+                </span>
+              </button>
+              <button id="btnWelcomeToolImages" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">Images to PDF</span>
+                  <span class="welcome-tool-desc">Photos &amp; scans</span>
+                </span>
+              </button>
+              <button id="btnWelcomeToolSplit" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">Split &amp; Extract</span>
+                  <span class="welcome-tool-desc">Pick pages visually</span>
+                </span>
+              </button>
+              <button id="btnWelcomeToolPng" type="button" class="welcome-tool-card">
+                <span class="welcome-tool-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </span>
+                <span class="welcome-tool-body">
+                  <span class="welcome-tool-title">PDF to PNG</span>
+                  <span class="welcome-tool-desc">150–300 DPI export</span>
+                </span>
+              </button>
+            </div>
+          </section>
         </div>
       </div>
 
@@ -974,6 +1016,7 @@
 
       <!-- Canvases -->
       <canvas id="tiles" draggable="false"></canvas>
+      <canvas id="highlights" draggable="false"></canvas>
       <canvas id="dry" draggable="false"></canvas>
       <canvas id="wet" class="tool-pen" draggable="false"></canvas>
       <div id="splitDivider" class="split-divider hidden" draggable="false" role="separator" aria-orientation="vertical" aria-label="Resize split panes" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0"></div>
@@ -1033,12 +1076,22 @@
         </button>
 
         <button id="btnDockHighlighter" class="dock-btn yellow-tip" title="Translucent Highlighter (M)" aria-label="Highlighter tool">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11-6 6v3h3l6-6"/><path d="m22 7-3-3a2.5 2.5 0 0 0-3.5 0L7 12l5 5 8.5-8.5a2.5 2.5 0 0 0 0-3.5z"/></svg>
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="19" width="18" height="3" rx="1.2" fill="currentColor" fill-opacity="0.28" stroke="none"/>
+            <path d="M15.6 3.4a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8l-8.4 8.4-5-5 8.4-8.4z"/>
+            <path d="m7.2 11.8-2.4 2.4a1 1 0 0 0-.27.5L4 17.5a.5.5 0 0 0 .5.5l2.8-.53a1 1 0 0 0 .5-.27l2.4-2.4"/>
+            <path d="m12.8 6.2 5 5"/>
+          </svg>
           <span class="dock-shortcut">M</span>
         </button>
 
-        <button id="btnDockEraser" class="dock-btn" title="Vector Eraser (E)" aria-label="Eraser tool">
-          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l12.4-12.4a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L9.7 22.3a1 1 0 0 1-1.4 0L7 21z"/><path d="M22 21H7"/></svg>
+        <button id="btnDockEraser" class="dock-btn eraser-partial" data-eraser-mode="partial" title="Eraser — Partial split (click to switch to whole stroke)" aria-label="Eraser tool">
+          <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m11.5 7.5 5 5-4.8 4.8a2.2 2.2 0 0 1-3.1 0l-2-2a2.2 2.2 0 0 1 0-3.1l4.9-4.7z" fill="currentColor" fill-opacity="0.18" stroke="none"/>
+            <path d="m6.6 12.2 7.3-7.3a2.2 2.2 0 0 1 3.1 0l3.1 3.1a2.2 2.2 0 0 1 0 3.1l-7.8 7.8a2.2 2.2 0 0 1-1.56.65H8.2a2.2 2.2 0 0 1-1.56-.65l-1.9-1.9a2.2 2.2 0 0 1 0-3.1l1.86-1.7z"/>
+            <path d="m11.5 7.5 5 5"/>
+            <path d="M13 19.5h8"/>
+          </svg>
           <span class="dock-shortcut">E</span>
         </button>
 
@@ -1120,8 +1173,34 @@
           </div>
         </div>
 
+        <!-- Eraser Mode & Precision Disc Size -->
+        <div class="inspector-section" id="popoverEraserSection" style="display:none;">
+          <div class="inspector-row-header">
+            <span class="inspector-label">Eraser Mode</span>
+          </div>
+          <div class="eraser-mode-segmented" role="group" aria-label="Eraser Mode">
+            <button type="button" id="btnEraserModePartial" class="eraser-mode-btn active" data-eraser-mode="partial">Partial (Precision)</button>
+            <button type="button" id="btnEraserModeStroke" class="eraser-mode-btn" data-eraser-mode="stroke">Whole Stroke</button>
+          </div>
+          <div id="popoverEraserSizeWrap" style="margin-top: 10px;">
+            <div class="inspector-row-header">
+              <span class="inspector-label">Eraser Size</span>
+              <span id="popoverEraserSizeVal" class="inspector-val-badge">14 px</span>
+            </div>
+            <div class="width-presets-row" id="eraserSizePresetsRow">
+              <button type="button" class="btn-eraser-size-preset" data-eraser-size="8">8 px</button>
+              <button type="button" class="btn-eraser-size-preset active" data-eraser-size="14">14 px</button>
+              <button type="button" class="btn-eraser-size-preset" data-eraser-size="24">24 px</button>
+              <button type="button" class="btn-eraser-size-preset" data-eraser-size="36">36 px</button>
+            </div>
+            <div class="inspector-slider-wrap">
+              <input type="range" id="popoverEraserSizeSlider" min="4" max="48" step="1" value="14" class="custom-range-slider" aria-label="Eraser radius slider">
+            </div>
+          </div>
+        </div>
+
         <!-- Width Preset Pills & Precision Range Slider -->
-        <div class="inspector-section">
+        <div class="inspector-section" id="popoverWidthSection">
           <div class="inspector-row-header">
             <span class="inspector-label">Stroke Width</span>
             <span id="popoverWidthVal" class="inspector-val-badge">3 pt</span>

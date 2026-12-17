@@ -165,8 +165,28 @@ export const state = {
   /** @type {any} */
   cur: null,             // current in-progress Stroke instance
   isErasing: false,
-  eraserMode: 'stroke',  // 'stroke' (whole stroke) | 'partial' (segment split)
-  eraserRadius: 12,      // partial-eraser disc radius in points
+  /** @type {'partial' | 'stroke'} */
+  eraserMode: (() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+        ? localStorage.getItem('inkwell.eraserMode')
+        : null;
+      return saved === 'stroke' ? 'stroke' : 'partial';
+    } catch (_) {
+      return 'partial';
+    }
+  })(),
+  eraserRadius: (() => {
+    try {
+      const raw = typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function'
+        ? localStorage.getItem('inkwell.eraserRadius')
+        : null;
+      const n = raw != null ? parseFloat(raw) : NaN;
+      return Number.isFinite(n) ? Math.max(4, Math.min(48, n)) : 14;
+    } catch (_) {
+      return 14;
+    }
+  })(),
   /** @type {any} */
   handDownPt: null,
   /** @type {any} */

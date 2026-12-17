@@ -368,6 +368,19 @@ export async function inspectPdfPathsWithPreviews(paths) {
   });
 }
 
+/** Fetch best-effort page-1 cover thumbnails for Home Page recent PDFs. */
+export async function getRecentPdfThumbnails(paths, maxPx = 280) {
+  try {
+    const res = await invokeTauri('get_recent_pdf_thumbnails', {
+      paths: Array.isArray(paths) ? paths : [],
+      maxPx,
+    });
+    return Array.isArray(res) ? res : [];
+  } catch (_) {
+    return [];
+  }
+}
+
 /** Return cover thumbnail preview + page count for the currently open session document. */
 export async function inspectCurrentPdfPreview() {
   return await invokeTauri('inspect_current_pdf_preview', {

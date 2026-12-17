@@ -228,7 +228,7 @@ impl PdfFile {
 
         let mut gstates = String::from("/GSn << /Type /ExtGState /BM /Normal /ca 1 >>");
         if needs_multiply {
-            gstates.push_str(" /GSm << /Type /ExtGState /BM /Multiply /ca 0.42 >>");
+            gstates.push_str(" /GSm << /Type /ExtGState /BM /Multiply /ca 0.80 >>");
         }
         let ap = self.add_stream(
             &format!(
@@ -764,12 +764,15 @@ impl PdfFile {
             return None;
         }
         let [r, g, b] = stroke.rgb.map(|c| c.clamp(0.0, 1.0));
-        let pad = if meta.kind == doc::TextMarkupKind::Highlight {
-            1.0
+        let h_canvas = (y1 - y0).max(1.0);
+        let bow = (h_canvas * 0.24).min(((x1 - x0) * 0.12).max(2.0));
+        let (pad_x, pad_y) = if meta.kind == doc::TextMarkupKind::Highlight {
+            (bow + 1.0, 1.0)
         } else {
-            stroke.brush.base_width.clamp(0.8, 4.0) * 0.5 + 1.0
+            let p = stroke.brush.base_width.clamp(0.8, 4.0) * 0.5 + 1.0;
+            (p, p)
         };
-        let rect = canvas_rect_to_pdf([x0 - pad, y0 - pad, x1 + pad, y1 + pad], page_box, rotate);
+        let rect = canvas_rect_to_pdf([x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y], page_box, rotate);
         let rx0 = rect[0];
         let ry0 = rect[1];
         let bw = (rect[2] - rx0).max(0.01);
@@ -782,14 +785,26 @@ impl PdfFile {
         let mut ap_stream = Vec::new();
         let res_gs = match meta.kind {
             doc::TextMarkupKind::Highlight => {
-                let gs = self.add(b"<< /Type /ExtGState /ca 0.35 /CA 0.35 /BM /Multiply >>".to_vec());
+                // Vivid Okular/Poppler-style highlight: `/BM /Multiply` lets
+                // black PDF text stay 100% crisp on top while gently bowed
+                // left/right cubic endcaps hug the glyph line cleanly.
+                let gs = self.add(b"<< /Type /ExtGState /ca 0.80 /CA 0.80 /BM /Multiply >>".to_vec());
+                let rc1 = canvas_to_pdf_pt(x1 + bow, y0 + h_canvas * 0.25, page_box, rotate);
+                let rc2 = canvas_to_pdf_pt(x1 + bow, y1 - h_canvas * 0.25, page_box, rotate);
+                let lc1 = canvas_to_pdf_pt(x0 - bow, y1 - h_canvas * 0.25, page_box, rotate);
+                let lc2 = canvas_to_pdf_pt(x0 - bow, y0 + h_canvas * 0.25, page_box, rotate);
                 let _ = writeln!(
                     ap_stream,
-                    "q /GS0 gs {r:.3} {g:.3} {b:.3} rg {} {} m {} {} l {} {} l {} {} l h f Q",
+                    "q /GS0 gs {r:.3} {g:.3} {b:.3} rg {} {} m {} {} l {} {} {} {} {} {} c {} {} l {} {} {} {} {} {} c h f Q",
                     fmt_coord(tl.0 - rx0), fmt_coord(tl.1 - ry0),
                     fmt_coord(tr.0 - rx0), fmt_coord(tr.1 - ry0),
+                    fmt_coord(rc1.0 - rx0), fmt_coord(rc1.1 - ry0),
+                    fmt_coord(rc2.0 - rx0), fmt_coord(rc2.1 - ry0),
                     fmt_coord(br.0 - rx0), fmt_coord(br.1 - ry0),
                     fmt_coord(bl.0 - rx0), fmt_coord(bl.1 - ry0),
+                    fmt_coord(lc1.0 - rx0), fmt_coord(lc1.1 - ry0),
+                    fmt_coord(lc2.0 - rx0), fmt_coord(lc2.1 - ry0),
+                    fmt_coord(tl.0 - rx0), fmt_coord(tl.1 - ry0),
                 );
                 format!("/ExtGState << /GS0 {gs} 0 R >>")
             }

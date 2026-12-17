@@ -489,16 +489,20 @@ export function attachPointerHandlers(wetCanvas) {
         if (
           state.cur &&
           useNativeBridge &&
-          events.length === 1 &&
           _prevPenMove &&
           typeof toolManager.drainNativeSubSamples === 'function'
         ) {
+          // Always drain native 233 Hz sub-samples AND advance _bridgePrevAnchor
+          // even across coalesced batches (events.length > 1) so the evdev bridge
+          // never goes stale and silently drops back to 60 Hz.
           const subSamples = toolManager.drainNativeSubSamples(null, subEvt.clientX, subEvt.clientY, curTMs);
           for (let k = 0; k < subSamples.length; k++) {
             const subS = subSamples[k];
             const subLoc = localXY(subS, _activeGesturePane);
             penTool.onPenMove(subS, subLoc.ptWorld, subLoc.pane, getViewport(), { render: false, rawEvent: e });
           }
+        } else if (state.cur && useNativeBridge && typeof toolManager.recordBridgeAnchor === 'function') {
+          toolManager.recordBridgeAnchor(subEvt.clientX, subEvt.clientY, curTMs);
         }
         const isLastInBatch = (i === events.length - 1);
         penTool.onPenMove(subEvt, ptWorld, pane, getViewport(), { render: isLastInBatch, rawEvent: e });

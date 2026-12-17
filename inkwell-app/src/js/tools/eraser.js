@@ -15,6 +15,8 @@ let erasedStrokesInGesture = new Set();
 // Snapshot of every live stroke at gesture start. Used to consolidate a whole
 // erase gesture (including repeated fragment splits) into ONE undo entry.
 let _gestureSnapshot = null;
+/** @type {[number, number] | null} */
+let _lastEraseWorld = null;
 
 // ---- Uniform 2D spatial hash grid for O(1) eraser hit-testing ------------
 const GRID_CELL = 64;
@@ -81,24 +83,70 @@ function invalidateEraserGrid() {
   _gridSheet = -1;
 }
 
+function drawEraserReticle(ptWorld, pane, viewport) {
+  if (!viewport || !ptWorld) return;
+  const { wctx } = compositor.getContexts();
+  if (!wctx) return;
+  const z = (pane === 'right' && viewport.splitMode) ? viewport.rightZoom : viewport.zoom;
+  const partial = state.eraserMode === 'partial';
+  const rScreen = partial
+    ? Math.max(4, Math.min(64, state.eraserRadius || 14))
+    : Math.max(8, 14);
+  const [sx, sy] = viewport.worldToScreen(ptWorld[0], ptWorld[1], pane);
+  compositor.clearWet();
+  wctx.save();
+  compositor.clipToPane(wctx, pane);
+  wctx.beginPath();
+  wctx.arc(sx, sy, rScreen, 0, Math.PI * 2);
+  wctx.fillStyle = partial ? 'rgba(201, 154, 50, 0.14)' : 'rgba(220, 68, 55, 0.14)';
+  wctx.fill();
+  wctx.lineWidth = 1.5;
+  wctx.strokeStyle = partial ? 'rgba(201, 154, 50, 0.85)' : 'rgba(220, 68, 55, 0.85)';
+  if (!partial) wctx.setLineDash([3, 3]);
+  wctx.stroke();
+  wctx.restore();
+  void z;
+}
+
 export function onEraserDown(e, ptWorld, pane, viewport) {
   state.isErasing = true;
   erasedInGesture.clear();
   erasedStrokesInGesture.clear();
+  _lastEraseWorld = ptWorld ? [ptWorld[0], ptWorld[1]] : null;
   _gestureSnapshot = new Map();
   for (const s of (state.strokes || [])) {
     if (!s.deleted) _gestureSnapshot.set(String(s.id), s);
   }
   eraseStrokesAt(ptWorld, pane, viewport);
+  drawEraserReticle(ptWorld, pane, viewport);
 }
 
 export function onEraserMove(e, ptWorld, pane, viewport) {
-  if (!state.isErasing) return;
+  if (!state.isErasing || !ptWorld) return;
+  // Sweep along the drag segment so fast swipes never skip over thin strokes.
+  if (_lastEraseWorld && viewport) {
+    const z = (pane === 'right' && viewport.splitMode) ? viewport.rightZoom : viewport.zoom;
+    const stepWorld = Math.max(2, ((state.eraserRadius || 14) * 0.45) / Math.max(0.25, z || 1));
+    const dx = ptWorld[0] - _lastEraseWorld[0];
+    const dy = ptWorld[1] - _lastEraseWorld[1];
+    const dist = Math.hypot(dx, dy);
+    if (dist > stepWorld) {
+      const steps = Math.min(32, Math.ceil(dist / stepWorld));
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps;
+        eraseStrokesAt([_lastEraseWorld[0] + dx * t, _lastEraseWorld[1] + dy * t], pane, viewport);
+      }
+    }
+  }
   eraseStrokesAt(ptWorld, pane, viewport);
+  _lastEraseWorld = [ptWorld[0], ptWorld[1]];
+  drawEraserReticle(ptWorld, pane, viewport);
 }
 
 export function onEraserUp() {
   state.isErasing = false;
+  _lastEraseWorld = null;
+  compositor.clearWet();
   commitErasedStrokes();
 }
 
@@ -146,7 +194,16 @@ function commitErasedStrokes() {
     });
   }
   for (const f of added) {
-    ipc.commitStroke(f.sheet, f.kind || 'pen', f.rgb, f.base_width || 1.6, f.points, f.id)
+    ipc.commitStroke(
+      f.sheet,
+      f.kind || 'pen',
+      f.rgb,
+      f.base_width || 1.6,
+      f.points,
+      f.id,
+      f.gamma != null ? f.gamma : 1.0,
+      f.layer ?? 0,
+    )
       .then(serverId => { if (serverId) f.id = String(serverId); })
       .catch(err => {
         console.warn('[inkwell/eraser] commitStroke (fragment) error:', err);
@@ -178,9 +235,9 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
   const pyLocal = wy - pl.y;
 
   const z = (pane === 'right' && viewport.splitMode) ? viewport.rightZoom : viewport.zoom;
-  const radius = Math.max(8, 14 / z);
   const partial = state.eraserMode === 'partial';
-  const discRadius = Math.max(2, (state.eraserRadius || 12) / z);
+  const discRadius = Math.max(2, (state.eraserRadius || 14) / z);
+  const radius = partial ? discRadius : Math.max(8, 14 / z);
   let hitAny = false;
   let splitAny = false;
 
@@ -325,7 +382,7 @@ export function splitStrokeByCircle(stroke, cx, cy, r) {
   if (!pts || pts.length < 2) return null;
 
   const radius = Math.max(0.5, r || 0);
-  const step = Math.max(2.5, radius * 0.45);
+  const step = Math.max(1.2, Math.min(2.5, radius * 0.35));
   const baseW = stroke.base_width || stroke.baseWidth || 1.6;
   const defaultW = baseW;
   const widthAt = (p, fallback) => (p && p.w !== undefined && !isNaN(p.w)) ? p.w : fallback;
@@ -373,7 +430,7 @@ export function splitStrokeByCircle(stroke, cx, cy, r) {
           x: a.x + dx * t,
           y: a.y + dy * t,
           w: widthAt(a, defaultW) + (widthAt(b, defaultW) - widthAt(a, defaultW)) * t,
-          p: a.p,
+          p: a.p !== undefined && b.p !== undefined ? a.p + (b.p - a.p) * t : a.p,
         };
       }
     }
@@ -420,7 +477,14 @@ export function splitStrokeByCircle(stroke, cx, cy, r) {
     const record = (window.Ink && typeof window.Ink.buildStrokeRecord === 'function')
       ? window.Ink.buildStrokeRecord(runPts, stroke.rgb, baseW, stroke.sheet || 0, stroke.kind || 'pen')
       : null;
-    if (record) fragments.push(record);
+    if (record) {
+      record.layer = stroke.layer || 0;
+      if (stroke.gamma != null) record.gamma = stroke.gamma;
+      if (stroke.zOrder != null) record.zOrder = stroke.zOrder;
+      if (stroke.z_order != null) record.z_order = stroke.z_order;
+      if (stroke.textMarkup) record.textMarkup = stroke.textMarkup;
+      fragments.push(record);
+    }
   }
   return fragments;
 }

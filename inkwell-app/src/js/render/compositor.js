@@ -13,8 +13,8 @@ import * as overlays from './overlays.js';
 import * as ipc from '../core/ipc.js';
 import { noteFont } from '../core/note-font.js';
 
-let _tilesCanvas, _dryCanvas, _wetCanvas;
-let _tctx, _dctx, _wctx;
+let _tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas;
+let _tctx, _hctx, _dctx, _wctx;
 let _viewport = null;
 let _stageRect = null;
 
@@ -24,13 +24,15 @@ let _needDryFrame = false;
 const _afterFrameHooks = [];
 let _redrawTilesEpoch = 0;
 
-export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) {
+export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas, wetCanvas, viewport }) {
   _tilesCanvas = tilesCanvas;
+  _highlightsCanvas = highlightsCanvas || (typeof document !== 'undefined' ? document.getElementById('highlights') : null);
   _dryCanvas = dryCanvas;
   _wetCanvas = wetCanvas;
   _viewport = viewport;
 
   _tctx = makeCtx(_tilesCanvas);
+  _hctx = makeCtx(_highlightsCanvas);
   _dctx = makeCtx(_dryCanvas);
   _wctx = makeCtx(_wetCanvas);
 
@@ -72,11 +74,16 @@ export function initCompositor({ tilesCanvas, dryCanvas, wetCanvas, viewport }) 
 }
 
 export function getCanvases() {
-  return { tilesCanvas: _tilesCanvas, dryCanvas: _dryCanvas, wetCanvas: _wetCanvas };
+  return { tilesCanvas: _tilesCanvas, highlightsCanvas: _highlightsCanvas, dryCanvas: _dryCanvas, wetCanvas: _wetCanvas };
 }
 
 export function getContexts() {
-  return { tctx: _tctx, dctx: _dctx, wctx: _wctx };
+  return { tctx: _tctx, hctx: _hctx, dctx: _dctx, wctx: _wctx };
+}
+
+export function isSheetDarkPaper(sheet = 0) {
+  const pi = state.pageInfos && state.pageInfos[sheet];
+  return !!(pi && templates.isDarkPaper(pi.template));
 }
 
 export function makeCtx(canvas) {
@@ -149,7 +156,7 @@ export function resize() {
   if (!r || r.width <= 0 || r.height <= 0) return;
   state.dpr = Math.max(1, window.devicePixelRatio || 1);
 
-  for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
+  for (const c of [_tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas]) {
     if (!c) continue;
     c.width = Math.round(r.width * state.dpr);
     c.height = Math.round(r.height * state.dpr);
@@ -158,10 +165,11 @@ export function resize() {
   }
 
   _tctx = makeCtx(_tilesCanvas);
+  _hctx = makeCtx(_highlightsCanvas);
   _dctx = makeCtx(_dryCanvas);
   _wctx = makeCtx(_wetCanvas);
 
-  for (const ctx of [_tctx, _dctx, _wctx]) {
+  for (const ctx of [_tctx, _hctx, _dctx, _wctx]) {
     if (ctx) ctx.scale(state.dpr, state.dpr);
   }
 
@@ -291,7 +299,7 @@ export function redrawTiles() {
   const nativeDark = sawAnyPage && allVisibleDarkTemplate ? 'true' : 'false';
   if (nativeDark !== _lastNativeDark) {
     _lastNativeDark = nativeDark;
-    for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
+    for (const c of [_tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas]) {
       if (c && c.dataset) {
         if (nativeDark === 'true') c.dataset.nativeDark = 'true';
         else delete c.dataset.nativeDark;
@@ -606,7 +614,7 @@ function strokeWithinPage(s, w, h) {
  * alongside the cached bitmap so margin ink stays crisp without disqualifying
  * the other 2,000 in-bounds strokes from caching).
  */
-function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
+function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all', opts = null) {
   const active = !model || model.isActive;
   const imgList = active ? (state.images || []) : (model.images || []);
   const txtList = active ? (state.textObjects || []) : (model.textObjects || []);
@@ -614,9 +622,11 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
   const pageH = pl.height;
   const inBoundsOnly = filterMode === 'inBounds';
   const overflowOnly = filterMode === 'overflow';
+  const drawMode = (opts && opts.drawMode) || 'all'; // 'all' | 'opaque' | 'highlights'
+  const isDarkPage = !!(pi && templates.isDarkPaper(pi.template));
 
   // 0. Page template guidelines (always inside page bounds)
-  if (!overflowOnly && pi && pi.template && pi.template !== 'blank') {
+  if (drawMode !== 'highlights' && !overflowOnly && pi && pi.template && pi.template !== 'blank') {
     templates.drawPageTemplateGuidelines(ctx, pi.template, pageW, pageH);
   }
 
@@ -668,6 +678,9 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
   };
 
   const drawSingleStroke = (s) => {
+    const isMultiplyHighlight = s.kind === 'highlighter' && !isDarkPage;
+    if (drawMode === 'opaque' && isMultiplyHighlight) return;
+    if (drawMode === 'highlights' && !isMultiplyHighlight) return;
     if (inBoundsOnly || overflowOnly) {
       const fits = strokeWithinPage(s, pageW, pageH);
       if (inBoundsOnly ? !fits : fits) return;
@@ -686,7 +699,7 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1.0;
     }
-    window.Ink.drawStroke(ctx, s);
+    window.Ink.drawStroke(ctx, s, { darkPaper: isDarkPage });
   };
 
   // Render strictly layer-by-layer (Layer 0 at bottom -> higher layers on top).
@@ -697,12 +710,17 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
     /** @type {Array<{ kind: 'image' | 'stroke', z: number, seq: number, item: any }>} */
     const layerItems = [];
     let seq = 0;
-    for (const img of imgList) {
-      if (img.deleted || img.sheet !== pl.sheet || (img.layer || 0) !== layerIdx) continue;
-      layerItems.push({ kind: 'image', z: documentOps.getEffectiveZ(img, 'image'), seq: seq++, item: img });
+    if (drawMode !== 'highlights') {
+      for (const img of imgList) {
+        if (img.deleted || img.sheet !== pl.sheet || (img.layer || 0) !== layerIdx) continue;
+        layerItems.push({ kind: 'image', z: documentOps.getEffectiveZ(img, 'image'), seq: seq++, item: img });
+      }
     }
     for (const s of sheetStrokes) {
       if (s.deleted || (s.layer || 0) !== layerIdx) continue;
+      const isMultiplyHighlight = s.kind === 'highlighter' && !isDarkPage;
+      if (drawMode === 'opaque' && isMultiplyHighlight) continue;
+      if (drawMode === 'highlights' && !isMultiplyHighlight) continue;
       layerItems.push({ kind: 'stroke', z: documentOps.getEffectiveZ(s, 'stroke'), seq: seq++, item: s });
     }
     layerItems.sort((a, b) => (a.z - b.z) || (a.seq - b.seq));
@@ -714,6 +732,8 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all') {
       }
     }
   }
+
+  if (drawMode === 'highlights') return;
 
   // 5. Direct in-place text objects (always crisp & legible on top)
   ctx.globalCompositeOperation = 'source-over';
@@ -846,7 +866,7 @@ function getOrRenderDryPage(pl, pi, z, model = null) {
   offCtx.clearRect(0, 0, targetW, targetH);
   offCtx.save();
   offCtx.scale(renderScale, renderScale);
-  drawPageContent(offCtx, pl, pi, model, 'inBounds');
+  drawPageContent(offCtx, pl, pi, model, 'inBounds', { drawMode: _hctx ? 'opaque' : 'all' });
   offCtx.restore();
 
   const entry = {
@@ -876,6 +896,7 @@ export function isPageCacheable(sheetIndex) {
 }
 
 let _dryCanvasHasContent = false;
+let _highlightsCanvasHasContent = false;
 
 export function redrawAll() {
   if (!_dctx || !_dryCanvas || !_viewport) return;
@@ -894,35 +915,50 @@ export function redrawAll() {
   );
 
   // Fast path for scrolling over plain/unannotated PDF pages: if nothing needs
-  // to be painted onto #dry and it is already clean, skip full-screen clearRect
-  // so WebKitGTK/Cairo does not re-composite the transparent #dry layer at 60Hz.
+  // to be painted onto #dry or #highlights and both are already clean, skip
+  // full-screen clearRect so WebKitGTK/Cairo does not re-composite at 60Hz.
   let anyDryContent = hasGlobalOverlays;
-  if (!anyDryContent && state.inkVisible) {
-    for (let p = 0; p < panes.length && !anyDryContent; p++) {
+  let anyHighlightContent = false;
+  if (state.inkVisible) {
+    for (let p = 0; p < panes.length; p++) {
       const model = paneModel(panes[p]);
       const vis = _viewport.getVisiblePages(panes[p]);
       if ((model.images && model.images.length) || (model.textObjects && model.textObjects.length)) {
         anyDryContent = true;
-        break;
       }
       for (let i = 0; i < vis.length; i++) {
         const pl = vis[i];
         const pi = model.pageInfos && model.pageInfos[pl.sheet];
+        const isDarkPage = !!(pi && templates.isDarkPaper(pi.template));
         if (pi && pi.template && pi.template !== 'blank') {
           anyDryContent = true;
-          break;
         }
         const strokes = model.strokesForSheet ? model.strokesForSheet(pl.sheet) : [];
         if (strokes && strokes.length > 0) {
-          anyDryContent = true;
-          break;
+          for (let j = 0; j < strokes.length; j++) {
+            const st = strokes[j];
+            if (!st || st.deleted) continue;
+            if (_hctx && st.kind === 'highlighter' && !isDarkPage) {
+              anyHighlightContent = true;
+            } else {
+              anyDryContent = true;
+            }
+            if (anyDryContent && anyHighlightContent) break;
+          }
         }
       }
     }
   }
-  if (!anyDryContent && !_dryCanvasHasContent) {
+  if (!anyDryContent && !_dryCanvasHasContent && !anyHighlightContent && !_highlightsCanvasHasContent) {
     if (!state.cur) clearWet();
     return;
+  }
+
+  if (_hctx && _highlightsCanvas && (anyHighlightContent || _highlightsCanvasHasContent)) {
+    _hctx.setTransform(1, 0, 0, 1, 0, 0);
+    _hctx.clearRect(0, 0, _highlightsCanvas.width, _highlightsCanvas.height);
+    _hctx.scale(state.dpr, state.dpr);
+    _highlightsCanvasHasContent = anyHighlightContent;
   }
 
   _dctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -940,6 +976,7 @@ export function redrawAll() {
   // objects are hidden from #dry while being dragged, which a page bitmap
   // cannot represent.
   const transformActive = !!state.transformMode;
+  const dryDrawOpts = { drawMode: _hctx ? 'opaque' : 'all' };
 
   for (const pane of panes) {
     const model = paneModel(pane);
@@ -952,6 +989,24 @@ export function redrawAll() {
     const zoomSettled = Math.abs(renderScale - _lastPaneRenderScale[pane]) < 1e-4;
     _lastPaneRenderScale[pane] = renderScale;
     const canUsePageCache = !transformActive && zoomSettled && renderScale <= DRY_CACHE_MAX_SCALE;
+
+    // Pass A: Multiply highlighters on #highlights (sits directly over #tiles
+    // with CSS mix-blend-mode: multiply so black PDF text stays razor-sharp on top).
+    if (_hctx && anyHighlightContent) {
+      _hctx.save();
+      clipToPane(_hctx, pane);
+      for (const pl of visiblePages) {
+        const pi = model.pageInfos && model.pageInfos[pl.sheet];
+        if (pi && templates.isDarkPaper(pi.template)) continue;
+        const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
+        _hctx.save();
+        _hctx.translate(psx, psy);
+        _hctx.scale(z, z);
+        drawPageContent(_hctx, pl, pi, model, 'all', { drawMode: 'highlights' });
+        _hctx.restore();
+      }
+      _hctx.restore();
+    }
 
     _dctx.save();
     clipToPane(_dctx, pane);
@@ -975,7 +1030,7 @@ export function redrawAll() {
             _dctx.save();
             _dctx.translate(psx, psy);
             _dctx.scale(z, z);
-            drawPageContent(_dctx, pl, pi, model, 'overflow');
+            drawPageContent(_dctx, pl, pi, model, 'overflow', dryDrawOpts);
             _dctx.restore();
           }
           continue;
@@ -994,7 +1049,7 @@ export function redrawAll() {
             _dctx.save();
             _dctx.translate(psx, psy);
             _dctx.scale(z, z);
-            drawPageContent(_dctx, pl, pi, model, 'overflow');
+            drawPageContent(_dctx, pl, pi, model, 'overflow', dryDrawOpts);
             _dctx.restore();
           }
           if (!zoomSettled && renderScale <= DRY_CACHE_MAX_SCALE) {
@@ -1010,7 +1065,7 @@ export function redrawAll() {
       _dctx.save();
       _dctx.translate(psx, psy);
       _dctx.scale(z, z);
-      drawPageContent(_dctx, pl, pi, model);
+      drawPageContent(_dctx, pl, pi, model, 'all', dryDrawOpts);
       _dctx.restore();
     }
     _dctx.restore();
@@ -1036,31 +1091,38 @@ export function redrawAll() {
 
 export function drawCommittedStroke(stroke) {
   if (!_dctx || !_viewport || !stroke) return;
-  _dryCanvasHasContent = true;
+  const sheet = stroke.sheet || 0;
+  const isDarkPage = isSheetDarkPaper(sheet);
+  const targetCtx = (_hctx && stroke.kind === 'highlighter' && !isDarkPage) ? _hctx : _dctx;
+  if (targetCtx === _hctx) {
+    _highlightsCanvasHasContent = true;
+  } else {
+    _dryCanvasHasContent = true;
+  }
   // For highlighter/shape commits (which cannot be painted incrementally onto
   // the top of the cached #dry page bitmap), drop the sheet cache. For opaque
   // pen strokes, `documentChanged` already painted the stroke into any cached
   // bitmap(s) for this sheet in O(1), so pan frames stay cached!
   if (stroke.kind === 'highlighter' || stroke.shape) {
-    invalidateDryPageCache(stroke.sheet || 0);
+    invalidateDryPageCache(sheet);
   }
   const activeTabId = sessions.getActiveTabId();
   for (const pane of visiblePanes()) {
     const tabForPane = sessions.getTabForPane(pane);
     if (tabForPane && activeTabId && tabForPane.id !== activeTabId) continue;
-    const pl = _viewport.getPageLayout(stroke.sheet || 0, pane);
-    _dctx.save();
-    _dctx.setTransform(1, 0, 0, 1, 0, 0);
-    _dctx.scale(state.dpr, state.dpr);
-    clipToPane(_dctx, pane);
+    const pl = _viewport.getPageLayout(sheet, pane);
+    targetCtx.save();
+    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+    targetCtx.scale(state.dpr, state.dpr);
+    clipToPane(targetCtx, pane);
     const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
     const z = pane === 'right' && _viewport.splitMode ? _viewport.rightZoom : _viewport.zoom;
-    _dctx.translate(psx, psy);
-    _dctx.scale(z, z);
+    targetCtx.translate(psx, psy);
+    targetCtx.scale(z, z);
     if (window.Ink && typeof window.Ink.drawStroke === 'function') {
-      window.Ink.drawStroke(_dctx, stroke);
+      window.Ink.drawStroke(targetCtx, stroke, { darkPaper: isDarkPage });
     }
-    _dctx.restore();
+    targetCtx.restore();
   }
 }
 

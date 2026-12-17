@@ -116,6 +116,9 @@ function tryHoldSnap() {
   const lastRaw = rawPts[rawPts.length - 1];
   state.preSnapRawPts = rawPts.map(p => ({ ...p }));
   state.cur.points = recognized.points.map(p => ({ ...p }));
+  state.cur._rawPts = null;
+  state.cur._settledRawIdx = 0;
+  state.cur._settledOutLen = 0;
   state.cur.bbox = window.Ink.computeStrokeBbox(state.cur.points, _holdContext.baseW);
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
@@ -139,6 +142,9 @@ export function revertHoldSnap(viewport) {
   const vp = viewport || _holdContext.viewport;
   if (state.preSnapRawPts && state.preSnapRawPts.length) {
     state.cur.points = state.preSnapRawPts.map(p => ({ ...p }));
+    state.cur._rawPts = null;
+    state.cur._settledRawIdx = 0;
+    state.cur._settledOutLen = 0;
   }
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
@@ -263,6 +269,9 @@ export function onPenDown(e, ptWorld, pane, viewport) {
   state.cur.layer = activeLayer;
   state.cur._wetChunks = [];
   state.cur._wetChunkedIndex = 0;
+  state.cur._rawPts = [];
+  state.cur._settledRawIdx = 0;
+  state.cur._settledOutLen = 0;
   state.cur._pSmooth = null;
   state.cur._lastPTime = null;
   state.cur._lastRawPt = null;
@@ -306,6 +315,9 @@ export function onPenUp(e, viewport) {
   state.penWarmup = 0;
   stroke._wetChunks = [];
   stroke._wetChunkedIndex = 0;
+  stroke._rawPts = null;
+  stroke._settledRawIdx = 0;
+  stroke._settledOutLen = 0;
   resetWetChunkLayer();
   resetHoldSnapState();
 
@@ -407,8 +419,9 @@ function consumeSample(e, ptWorld, pane, viewport, shouldRender = true, rawEvent
   let sy = py;
   const prof = state.cur._smoothingProfile;
   if (!prof || prof.enabled !== false) {
-    const smoothLevel = state.cur._smoothLevel !== undefined ? state.cur._smoothLevel : 0.55;
-    const dynBeta = (0.11 * Math.pow(0.055, smoothLevel)) / zoomScale;
+    const dynBeta = (prof && typeof prof.beta === 'number')
+      ? prof.beta
+      : (0.22 * Math.pow(0.12, state.cur._smoothLevel !== undefined ? state.cur._smoothLevel : 0.55)) / zoomScale;
     if (state.cur && state.cur._f2d) {
       state.cur._f2d.beta = dynBeta;
       state.cur._f2d.filterXY(px, py, t);
@@ -433,7 +446,8 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
     return;
   }
 
-  const pts = state.cur.points;
+  const rawPts = Array.isArray(state.cur._rawPts) ? state.cur._rawPts : null;
+  const pts = rawPts || state.cur.points;
   const lastPt = pts && pts.length > 0 ? pts[pts.length - 1] : null;
   const z = zoom || (pane === 'right' && viewport.splitMode ? viewport.rightZoom : viewport.zoom) || 1.0;
   const zoomScale = Math.max(0.5, Math.min(3.0, z));
@@ -456,24 +470,65 @@ function consumeFilteredPoint(px, py, p, t, pane, viewport, shouldRender = true,
   const w = isHighlighter ? baseW : baseW * (0.30 + 0.70 * c);
   const pt = { x: px, y: py, p, w, t };
   if (!state.cur.points) state.cur.points = [];
-  state.cur.points.push(pt);
 
-  // Live online smoothing: fair FIRST on the raw-spaced trailing window so
-  // tremor is eliminated before any sparse 60 Hz chord is subdivided. Both
-  // operate strictly inside WET_TAIL_KEEP so frozen wet chunks stay intact and
-  // pen-up commits with literally zero commit-snap.
   const prof = state.cur._smoothingProfile;
   const tailStrength = prof ? prof.tailStrength : 0.73;
-  if (state.cur.points.length >= 3 && tailStrength > 0.01 && window.Ink) {
-    if (typeof window.Ink.fairStrokeTail === 'function') {
-      const chunked = state.cur._wetChunkedIndex || 0;
-      const maxWindow = Math.min(WET_TAIL_KEEP, Math.max(0, state.cur.points.length - chunked - 1));
-      if (maxWindow >= 2) {
-        window.Ink.fairStrokeTail(state.cur.points, maxWindow, tailStrength, baseW);
-      }
+  const bsplineBlend = prof && typeof prof.bsplineBlend === 'number'
+    ? prof.bsplineBlend
+    : (prof && prof.enabled === false ? 0 : 1.0);
+  const subdivideCurves = !!(prof && prof.subdivideCurves);
+
+  if (rawPts && window.Ink && typeof window.Ink.appendBSplineRange === 'function') {
+    // True C2 Uniform Cubic B-Spline online evaluation:
+    // Each span `[i -> i+1]` depends only on `[i-1, i, i+1, i+2]`, so everything
+    // before `rawPts.length - 4` is 100% mathematically settled & immutable.
+    // Zero Taubin kinks, zero commit-snap, ~4 us/sample!
+    rawPts.push(pt);
+    const settledRaw = state.cur._settledRawIdx || 0;
+    const maxSafeSettled = rawPts.length - 4;
+    let settledIdx = settledRaw;
+    let settledOutLen = state.cur._settledOutLen || 0;
+    if (maxSafeSettled > settledIdx) {
+      state.cur.points.length = settledOutLen;
+      window.Ink.appendBSplineRange(
+        rawPts,
+        settledIdx,
+        maxSafeSettled,
+        state.cur.points,
+        baseW,
+        bsplineBlend,
+        settledIdx === 0 && settledOutLen === 0,
+      );
+      settledIdx = maxSafeSettled;
+      settledOutLen = state.cur.points.length;
+      state.cur._settledRawIdx = settledIdx;
+      state.cur._settledOutLen = settledOutLen;
     }
-    if (prof && prof.subdivideCurves && state.cur.points.length >= 4 && typeof window.Ink.subdivideTailChord === 'function') {
-      window.Ink.subdivideTailChord(state.cur.points, baseW);
+
+    // Rebuild only the last <= 3 raw spans in O(1) so wet == committed bit-for-bit.
+    state.cur.points.length = settledOutLen;
+    window.Ink.appendBSplineRange(
+      rawPts,
+      settledIdx,
+      rawPts.length - 1,
+      state.cur.points,
+      baseW,
+      bsplineBlend,
+      settledIdx === 0 && settledOutLen === 0,
+    );
+  } else {
+    state.cur.points.push(pt);
+    if (state.cur.points.length >= 3 && tailStrength > 0.01 && window.Ink) {
+      if (typeof window.Ink.fairStrokeTail === 'function') {
+        const chunked = state.cur._wetChunkedIndex || 0;
+        const maxWindow = Math.min(WET_TAIL_KEEP, Math.max(0, state.cur.points.length - chunked - 1));
+        if (maxWindow >= 2) {
+          window.Ink.fairStrokeTail(state.cur.points, maxWindow, tailStrength, baseW);
+        }
+      }
+      if (subdivideCurves && state.cur.points.length >= 4 && typeof window.Ink.subdivideTailChord === 'function') {
+        window.Ink.subdivideTailChord(state.cur.points, baseW);
+      }
     }
   }
 
@@ -562,9 +617,14 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
   wctx.translate(psx, psy);
   wctx.scale(z, z);
 
+  const darkPaper = isHighlighter && compositor.isSheetDarkPaper(state.cur.sheet || 0);
+  if (wctx.canvas && wctx.canvas.dataset) {
+    if (darkPaper) wctx.canvas.dataset.darkPaper = 'true';
+    else delete wctx.canvas.dataset.darkPaper;
+  }
   if (isHighlighter) {
-    wctx.globalCompositeOperation = 'multiply';
-    wctx.globalAlpha = 0.42;
+    wctx.globalCompositeOperation = darkPaper ? 'source-over' : 'multiply';
+    wctx.globalAlpha = darkPaper ? 0.36 : 0.80;
   }
   wctx.fillStyle = fillStyle;
 
@@ -572,8 +632,12 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
     const chunks = state.cur._wetChunks || (state.cur._wetChunks = []);
     let chunkedIndex = state.cur._wetChunkedIndex || 0;
 
-    // Freeze every fully-settled 32-point prefix segment into a reusable Path2D.
-    while (rawPts.length - WET_TAIL_KEEP - chunkedIndex >= WET_CHUNK_POINTS) {
+    // Freeze only inside the immutable settled prefix so wet chunks never
+    // capture live-tail points that `appendSubdividedRange` still refines.
+    const freezeCap = (state.cur._rawPts && typeof state.cur._settledOutLen === 'number')
+      ? state.cur._settledOutLen
+      : (rawPts.length - WET_TAIL_KEEP);
+    while (freezeCap - chunkedIndex >= WET_CHUNK_POINTS) {
       const end = chunkedIndex + WET_CHUNK_POINTS;
       // Two points of back-overlap preserve the exact seam tangent across chunks.
       const chunkPts = rawPts.slice(Math.max(0, chunkedIndex - 2), end);

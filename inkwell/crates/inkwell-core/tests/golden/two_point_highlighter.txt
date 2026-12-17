@@ -28,7 +28,7 @@ endobj
 endobj
 
 10 0 obj
-<< /Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 202 10.54] /Matrix [1 0 0 1 0 0] /Resources << /ExtGState << /GSn << /Type /ExtGState /BM /Normal /ca 1 >> /GSm << /Type /ExtGState /BM /Multiply /ca 0.42 >> >> >> /Filter /FlateDecode /Length <n> >>
+<< /Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 202 10.54] /Matrix [1 0 0 1 0 0] /Resources << /ExtGState << /GSn << /Type /ExtGState /BM /Normal /ca 1 >> /GSm << /Type /ExtGState /BM /Multiply /ca 0.80 >> >> >> /Filter /FlateDecode /Length <n> >>
 q
 /GSm gs
 0.100 0.200 0.600 rg

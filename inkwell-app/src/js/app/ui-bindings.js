@@ -31,6 +31,7 @@ import {
   openFileTrigger,
   openPdfBytesWithFlow,
   openPdfWithPasswordFlow,
+  renderRecentFiles,
   saveCurrentDocViewState,
   saveActiveProtectedCopy,
   showOpenProgress,
@@ -360,6 +361,7 @@ export function bindAllUIEvents() {
   // File Open triggers
   $('btnHeaderOpen') && $('btnHeaderOpen').addEventListener('click', openFileTrigger);
   $('btnWelcomeOpen') && $('btnWelcomeOpen').addEventListener('click', openFileTrigger);
+  $('btnWelcomeDropCard') && $('btnWelcomeDropCard').addEventListener('click', openFileTrigger);
 
   // File New triggers
   $('btnHeaderNewNote') && $('btnHeaderNewNote').addEventListener('click', () => {
@@ -367,6 +369,11 @@ export function bindAllUIEvents() {
     openNewNoteModal();
   });
   $('btnWelcomeNewNote') && $('btnWelcomeNewNote').addEventListener('click', () => openNewNoteModal());
+  $('btnWelcomeNewCard') && $('btnWelcomeNewCard').addEventListener('click', () => openNewNoteModal());
+  const welcomeFilter = $input('inputWelcomeFilter');
+  if (welcomeFilter) {
+    welcomeFilter.addEventListener('input', () => renderRecentFiles());
+  }
   $('btnMoreNewNote') && $('btnMoreNewNote').addEventListener('click', () => {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
     openNewNoteModal();

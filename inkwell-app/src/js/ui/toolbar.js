@@ -375,31 +375,78 @@ export function updateUndoRedoUI() {
  * Cycle the eraser between whole-stroke and partial (segment-splitting) erase.
  * Bound to a second click on the already-active eraser button.
  */
-export function toggleEraserMode() {
-  state.eraserMode = state.eraserMode === 'partial' ? 'stroke' : 'partial';
-  const partial = state.eraserMode === 'partial';
+export function setEraserMode(mode, { announce = true } = {}) {
+  const next = mode === 'stroke' ? 'stroke' : 'partial';
+  state.eraserMode = next;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem('inkwell.eraserMode', next);
+    }
+  } catch (_) {}
+  const partial = next === 'partial';
   const btn = $('btnDockEraser');
   if (btn) {
     btn.title = partial
       ? 'Eraser — Partial split (click to switch to whole stroke)'
       : 'Eraser — Whole stroke (click to switch to partial split)';
     btn.setAttribute('aria-label', btn.title);
-    btn.setAttribute('data-eraser-mode', state.eraserMode);
+    btn.setAttribute('data-eraser-mode', next);
     btn.classList.toggle('eraser-partial', partial);
   }
   const wet = typeof document !== 'undefined' ? document.getElementById('wet') : null;
   if (wet) wet.classList.toggle('eraser-partial', partial);
-  emit('toast', {
-    message: partial
-      ? 'Eraser: Partial split — erases only where you touch'
-      : 'Eraser: Whole stroke — erases the entire stroke',
-    type: 'info',
-  });
-  emit('toolPropertyChanged', { eraserMode: state.eraserMode });
-  return state.eraserMode;
+  syncColorUI();
+  if (announce) {
+    emit('toast', {
+      message: partial
+        ? 'Eraser: Partial split — erases only where you touch'
+        : 'Eraser: Whole stroke — erases the entire stroke',
+      type: 'info',
+    });
+  }
+  emit('toolPropertyChanged', { eraserMode: next });
+  return next;
+}
+
+export function setEraserRadius(radius) {
+  const r = Math.max(4, Math.min(48, Math.round(Number(radius) || 14)));
+  state.eraserRadius = r;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
+      localStorage.setItem('inkwell.eraserRadius', String(r));
+    }
+  } catch (_) {}
+  syncColorUI();
+  emit('toolPropertyChanged', { eraserRadius: r });
+  return r;
+}
+
+export function toggleEraserMode() {
+  return setEraserMode(state.eraserMode === 'partial' ? 'stroke' : 'partial', { announce: true });
 }
 
 function bindDockButtons() {
+  // Eraser mode & size controls inside Tool Properties popover
+  $('btnEraserModePartial') && $('btnEraserModePartial').addEventListener('click', () => {
+    setEraserMode('partial', { announce: false });
+  });
+  $('btnEraserModeStroke') && $('btnEraserModeStroke').addEventListener('click', () => {
+    setEraserMode('stroke', { announce: false });
+  });
+  document.querySelectorAll('.btn-eraser-size-preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const r = parseFloat(btn.getAttribute('data-eraser-size'));
+      if (!isNaN(r)) setEraserRadius(r);
+    });
+  });
+  const eraserSizeSlider = $input('popoverEraserSizeSlider');
+  if (eraserSizeSlider) {
+    eraserSizeSlider.addEventListener('input', e => {
+      const r = parseFloat(/** @type {HTMLInputElement} */ (e.target).value);
+      if (!isNaN(r)) setEraserRadius(r);
+    });
+  }
+
   // Dock Tool Buttons
   $('btnDockPan') && $('btnDockPan').addEventListener('click', () => {
     toolManager.setTool('pan');
@@ -929,10 +976,16 @@ export function drawStrokePreview() {
 
   ctx.save();
   if (isHighlighter) {
-    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = '#141724';
+    ctx.font = '600 12px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Highlight behind text', w / 2, midY + 0.5);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.80;
     ctx.strokeStyle = colorStr;
     ctx.lineWidth = Math.min(h - 6, baseW);
-    ctx.lineCap = 'square';
+    ctx.lineCap = 'round';
   } else {
     ctx.strokeStyle = colorStr;
     ctx.lineWidth = Math.min(h - 4, baseW);
@@ -941,8 +994,13 @@ export function drawStrokePreview() {
   }
 
   ctx.beginPath();
-  ctx.moveTo(20, midY);
-  ctx.bezierCurveTo(w * 0.35, midY - 7, w * 0.65, midY + 7, w - 20, midY);
+  if (isHighlighter) {
+    ctx.moveTo(26, midY);
+    ctx.lineTo(w - 26, midY);
+  } else {
+    ctx.moveTo(20, midY);
+    ctx.bezierCurveTo(w * 0.35, midY - 7, w * 0.65, midY + 7, w - 20, midY);
+  }
   ctx.stroke();
   ctx.restore();
 }
@@ -1077,7 +1135,35 @@ export function syncColorUI(rgb) {
     }
   }
 
-  // 5. Show the shape-kind selector only for geometry tools, and smoothing only for freehand ink.
+  // 5. Show the shape-kind selector only for geometry tools, smoothing for freehand ink,
+  // and eraser controls only when the eraser tool is active.
+  const isEraserTool = state.activeTool === 'eraser';
+  const eraserSection = $('popoverEraserSection');
+  if (eraserSection) eraserSection.style.display = isEraserTool ? '' : 'none';
+  const previewWrap = $('popoverStrokePreviewWrap');
+  if (previewWrap) previewWrap.style.display = isEraserTool ? 'none' : '';
+  const widthSection = $('popoverWidthSection');
+  if (widthSection) widthSection.style.display = isEraserTool ? 'none' : '';
+  const colorSection = $('popoverColorSection');
+  if (colorSection) colorSection.style.display = isEraserTool ? 'none' : '';
+
+  if (isEraserTool) {
+    const partial = state.eraserMode === 'partial';
+    $('btnEraserModePartial')?.classList.toggle('active', partial);
+    $('btnEraserModeStroke')?.classList.toggle('active', !partial);
+    const sizeWrap = $('popoverEraserSizeWrap');
+    if (sizeWrap) sizeWrap.style.display = partial ? '' : 'none';
+    const r = Math.round(state.eraserRadius || 14);
+    const rVal = $('popoverEraserSizeVal');
+    if (rVal) rVal.textContent = `${r} px`;
+    const rSlider = $input('popoverEraserSizeSlider');
+    if (rSlider) rSlider.value = String(r);
+    document.querySelectorAll('.btn-eraser-size-preset').forEach(b => {
+      const pr = parseFloat(b.getAttribute('data-eraser-size'));
+      b.classList.toggle('active', Math.abs(pr - r) < 0.5);
+    });
+  }
+
   const shapeSection = $('popoverShapeSection');
   if (shapeSection) shapeSection.style.display = isShapeTool ? '' : 'none';
 

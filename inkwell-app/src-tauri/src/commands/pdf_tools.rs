@@ -477,6 +477,98 @@ pub(crate) fn merge_pdf_sources_ordered(
     Ok((pf.finish(), total_pages))
 }
 
+/// Best-effort page-1 cover thumbnails for the Home Page Paper Shelf.
+/// Skips missing, encrypted, oversized, or unreadable files per-item so one
+/// stale history entry never prevents the rest of the shelf from rendering.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecentPdfThumbnail {
+    pub path: String,
+    pub page_count: usize,
+    pub thumbnail_data_url: Option<String>,
+}
+
+#[tauri::command]
+pub async fn get_recent_pdf_thumbnails(
+    paths: Vec<String>,
+    max_px: Option<u32>,
+    app: tauri::AppHandle,
+) -> Result<Vec<RecentPdfThumbnail>, String> {
+    const MAX_BATCH: usize = 12;
+    const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024;
+    let clamped_px = max_px.unwrap_or(280).clamp(120, 420) as i32;
+    let mut cleaned: Vec<(String, PathBuf)> = Vec::new();
+    for raw in paths.into_iter().take(MAX_BATCH) {
+        let pb = PathBuf::from(&raw);
+        if refuse_parent_dir(&pb, "the recent PDF path").is_err() {
+            continue;
+        }
+        if !pb
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            continue;
+        }
+        cleaned.push((raw, pb));
+    }
+    if cleaned.is_empty() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+        let Some(pdfium) = pdfium_guard.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::with_capacity(cleaned.len());
+        for (raw, pb) in cleaned {
+            let meta = match std::fs::metadata(&pb) {
+                Ok(m) if m.is_file() && m.len() > 0 && m.len() <= MAX_FILE_BYTES => m,
+                _ => {
+                    out.push(RecentPdfThumbnail {
+                        path: raw,
+                        page_count: 0,
+                        thumbnail_data_url: None,
+                    });
+                    continue;
+                }
+            };
+            let _ = meta;
+            let bytes = match std::fs::read(&pb) {
+                Ok(b) => b,
+                Err(_) => {
+                    out.push(RecentPdfThumbnail {
+                        path: raw,
+                        page_count: 0,
+                        thumbnail_data_url: None,
+                    });
+                    continue;
+                }
+            };
+            match render_first_page_thumb_data_url(pdfium, &bytes, clamped_px) {
+                Ok((page_count, _w, _h, thumb)) => {
+                    out.push(RecentPdfThumbnail {
+                        path: raw,
+                        page_count,
+                        thumbnail_data_url: thumb,
+                    });
+                }
+                Err(_) => {
+                    out.push(RecentPdfThumbnail {
+                        path: raw,
+                        page_count: 0,
+                        thumbnail_data_url: None,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("Recent thumbnail task failed: {e}"))?
+}
+
 /// Build cover thumbnails + metadata for an explicit list of PDF paths on disk
 /// (used when dropping PDFs directly onto the Merge PDFs Studio).
 #[tauri::command]

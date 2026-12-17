@@ -119,10 +119,12 @@ interface InkModule {
   smoothingProfile: (level?: number, zoomScale?: number) => any;
   fairStrokeTail: (pts: InkPoint[], windowCount?: number, strength?: number, baseWidth?: number) => void;
   subdivideTailChord: (pts: InkPoint[], baseWidth?: number) => number;
+  appendSubdividedRange: (rawPts: InkPoint[], startIdx: number, endIdx: number, dest: InkPoint[], baseWidth?: number, subdivideCurves?: boolean, includeStart?: boolean) => void;
+  appendBSplineRange: (rawPts: InkPoint[], startIdx: number, endIdx: number, dest: InkPoint[], baseWidth?: number, smoothBlend?: number, includeStart?: boolean) => void;
   polishStrokePoints: (pts: InkPoint[], opts?: any) => InkPoint[];
   drawSegment: (ctx: CanvasRenderingContext2D, p0: InkPoint, p1: InkPoint, rgb?: number[]) => void;
   drawDot: (ctx: CanvasRenderingContext2D, p: InkPoint, rgb?: number[]) => void;
-  drawStroke: (ctx: CanvasRenderingContext2D, stroke: StrokeRecord, scale?: number) => void;
+  drawStroke: (ctx: CanvasRenderingContext2D, stroke: StrokeRecord, opts?: number | { darkPaper?: boolean } | null) => void;
   openPolylineToCubics: (pts: InkPoint[]) => any[];
   cubicAt: (c: any, t: number) => InkPoint;
   chaikinSubdivide: (pts: InkPoint[], iters?: number) => InkPoint[];

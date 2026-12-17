@@ -18,7 +18,7 @@ export function setReadingMode(mode) {
 
   const isDark = effectiveMode === 'dark';
   const isSepia = effectiveMode === 'sepia';
-  for (const id of ['tiles', 'dry', 'wet']) {
+  for (const id of ['tiles', 'highlights', 'dry', 'wet']) {
     const el = $(id);
     if (!el) continue;
     el.classList.toggle('reading-mode-dark', isDark);

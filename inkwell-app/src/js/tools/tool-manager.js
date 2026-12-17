@@ -28,9 +28,11 @@ let _lastDomNow = null;
 
 // Self-calibrating browser <-> native evdev bridge state (WebKitGTK 60Hz -> 233Hz recovery)
 let _bridgePrevAnchor = null;
+let _bridgeStrokeOrigin = null;
 let _bridgeScaleX = null;
 let _bridgeScaleY = null;
 let _bridgeScaleSamples = 0;
+let _bridgeLagMs = 0;
 
 let lastPointerTime = 0;
 let lastPointerX = 0;
@@ -177,6 +179,7 @@ function findNearestRingSample(tMs, maxDeltaMs = 35) {
 
 export function resetNativeBridge() {
   _bridgePrevAnchor = null;
+  _bridgeStrokeOrigin = null;
 }
 
 /**
@@ -223,7 +226,7 @@ export function bridgeTimestampMs(e) {
   return ts + _domClockOffsetMs;
 }
 
-function updateBridgeScale(prev, cur) {
+function updateBridgeScale(prev, cur, longBaseline = false) {
   if (!prev || !cur || prev.xNorm == null || cur.xNorm == null || prev.yNorm == null || cur.yNorm == null) {
     return;
   }
@@ -231,18 +234,21 @@ function updateBridgeScale(prev, cur) {
   const dyN = cur.yNorm - prev.yNorm;
   const dxC = cur.clientX - prev.clientX;
   const dyC = cur.clientY - prev.clientY;
+  const minNorm = longBaseline ? 0.008 : 0.002;
+  const minPx = longBaseline ? 24 : 2;
+  const alpha = longBaseline ? 0.35 : 0.25;
   let updated = false;
-  if (Math.abs(dxN) > 0.002) {
+  if (Math.abs(dxN) > minNorm && Math.abs(dxC) >= minPx) {
     const sx = dxC / dxN;
     if (Number.isFinite(sx) && sx >= 200 && sx <= 10000) {
-      _bridgeScaleX = _bridgeScaleX == null ? sx : (_bridgeScaleX * 0.75 + sx * 0.25);
+      _bridgeScaleX = _bridgeScaleX == null ? sx : (_bridgeScaleX * (1 - alpha) + sx * alpha);
       updated = true;
     }
   }
-  if (Math.abs(dyN) > 0.002) {
+  if (Math.abs(dyN) > minNorm && Math.abs(dyC) >= minPx) {
     const sy = dyC / dyN;
     if (Number.isFinite(sy) && sy >= 200 && sy <= 10000) {
-      _bridgeScaleY = _bridgeScaleY == null ? sy : (_bridgeScaleY * 0.75 + sy * 0.25);
+      _bridgeScaleY = _bridgeScaleY == null ? sy : (_bridgeScaleY * (1 - alpha) + sy * alpha);
       updated = true;
     }
   }
@@ -252,7 +258,7 @@ function updateBridgeScale(prev, cur) {
 }
 
 export function recordBridgeAnchor(clientX, clientY, tMs) {
-  const nearest = findNearestRingSample(tMs);
+  const nearest = findNearestRingSample(tMs - _bridgeLagMs);
   const anchor = {
     clientX,
     clientY,
@@ -260,8 +266,14 @@ export function recordBridgeAnchor(clientX, clientY, tMs) {
     xNorm: nearest ? nearest.xNorm : null,
     yNorm: nearest ? nearest.yNorm : null,
   };
+  if (!_bridgeStrokeOrigin && anchor.xNorm != null && anchor.yNorm != null) {
+    _bridgeStrokeOrigin = anchor;
+  }
   if (_bridgePrevAnchor) {
-    updateBridgeScale(_bridgePrevAnchor, anchor);
+    updateBridgeScale(_bridgePrevAnchor, anchor, false);
+  }
+  if (_bridgeStrokeOrigin && _bridgeStrokeOrigin !== anchor) {
+    updateBridgeScale(_bridgeStrokeOrigin, anchor, true);
   }
   _bridgePrevAnchor = anchor;
   return anchor;
@@ -271,56 +283,126 @@ export function recordBridgeAnchor(clientX, clientY, tMs) {
  * Project native evdev ring samples falling strictly between `prev` and `cur`
  * into browser client coordinates with endpoint-anchored residual correction.
  */
-export function buildNativeBridgeSamples(ring, prev, cur, scale) {
+export function buildNativeBridgeSamples(ring, prev, cur, scale, outMeta = null) {
   if (!Array.isArray(ring) || !ring.length || !prev || !cur || !scale) return [];
   if (!(scale.count >= 3) || !(scale.scaleX > 0) || !(scale.scaleY > 0)) return [];
 
   const dt = cur.tMs - prev.tMs;
   if (!Number.isFinite(dt) || dt < 6 || dt > 65) return [];
 
-  const pickEndpointNorm = (anchor) => {
-    if (typeof anchor.xNorm === 'number' && typeof anchor.yNorm === 'number') {
-      return { xNorm: anchor.xNorm, yNorm: anchor.yNorm };
-    }
+  const actDx = cur.clientX - prev.clientX;
+  const actDy = cur.clientY - prev.clientY;
+  const segDist = Math.hypot(actDx, actDy);
+  // Strict geometric residual gate: if the evdev displacement disagrees with the
+  // DOM displacement by more than 25% of the step (or 3.5 px), the clocks/scales
+  // are out of phase — refuse to inject warped sawtooth sub-samples and let the
+  // spline curve subdividers refine the clean DOM trajectory instead.
+  const maxRes = Math.max(3.5, segDist * 0.25);
+
+  const sampleRingAt = (t) => {
+    let before = null;
+    let after = null;
     let best = null;
     let bestDt = 25;
-    for (let i = 0; i < ring.length; i++) {
+    for (let i = ring.length - 1; i >= 0; i--) {
       const s = ring[i];
-      if (typeof s.xNorm !== 'number' || typeof s.yNorm !== 'number') continue;
-      const d = Math.abs(s.tMs - anchor.tMs);
+      if (!s || typeof s.xNorm !== 'number' || typeof s.yNorm !== 'number') continue;
+      const d = Math.abs(s.tMs - t);
       if (d <= bestDt) {
         bestDt = d;
         best = s;
       }
+      if (s.tMs >= t) {
+        if (!after || s.tMs < after.tMs) after = s;
+      } else {
+        before = s;
+        break;
+      }
+    }
+    if (before && after && (after.tMs - before.tMs) > 0.05 && (after.tMs - before.tMs) <= 25) {
+      const u = Math.max(0, Math.min(1, (t - before.tMs) / (after.tMs - before.tMs)));
+      return {
+        xNorm: before.xNorm + (after.xNorm - before.xNorm) * u,
+        yNorm: before.yNorm + (after.yNorm - before.yNorm) * u,
+      };
     }
     return best ? { xNorm: best.xNorm, yNorm: best.yNorm } : null;
   };
 
-  const pNorm = pickEndpointNorm(prev);
-  const cNorm = pickEndpointNorm(cur);
-  if (!pNorm || !cNorm) return [];
+  // Start with the caller's tracked compositor lag (default 0) using explicit hydrated anchors when present.
+  const initialLag = (typeof scale.lagMs === 'number' && Number.isFinite(scale.lagMs))
+    ? Math.max(0, Math.min(32, scale.lagMs))
+    : 0;
+  let bestLag = initialLag;
+  let bestPN = (typeof prev.xNorm === 'number' && typeof prev.yNorm === 'number')
+    ? { xNorm: prev.xNorm, yNorm: prev.yNorm }
+    : sampleRingAt(prev.tMs - initialLag);
+  let bestCN = (typeof cur.xNorm === 'number' && typeof cur.yNorm === 'number')
+    ? { xNorm: cur.xNorm, yNorm: cur.yNorm }
+    : sampleRingAt(cur.tMs - initialLag);
+  let bestResX = 0;
+  let bestResY = 0;
+  let bestRes = Infinity;
 
-  const predDx = (cNorm.xNorm - pNorm.xNorm) * scale.scaleX;
-  const predDy = (cNorm.yNorm - pNorm.yNorm) * scale.scaleY;
-  const actDx = cur.clientX - prev.clientX;
-  const actDy = cur.clientY - prev.clientY;
-  const resX = actDx - predDx;
-  const resY = actDy - predDy;
-  if (Math.hypot(resX, resY) > 40) return [];
+  if (bestPN && bestCN) {
+    bestResX = actDx - (bestCN.xNorm - bestPN.xNorm) * scale.scaleX;
+    bestResY = actDy - (bestCN.yNorm - bestPN.yNorm) * scale.scaleY;
+    bestRes = Math.hypot(bestResX, bestResY);
+  }
 
-  const segDist = Math.hypot(actDx, actDy);
-  const maxDev = Math.max(24, 1.5 * segDist);
+  // On Wayland/WebKitGTK compositors, DOM pointer events can trail evdev kernel
+  // timestamps by 8–24 ms. Search candidate phase lags to align the evdev arc
+  // with the actual DOM vector before computing sub-samples.
+  if (bestRes > 1.0) {
+    for (let lag = 0; lag <= 32; lag += 2) {
+      const pN = sampleRingAt(prev.tMs - lag);
+      const cN = sampleRingAt(cur.tMs - lag);
+      if (!pN || !cN) continue;
+      const rx = actDx - (cN.xNorm - pN.xNorm) * scale.scaleX;
+      const ry = actDy - (cN.yNorm - pN.yNorm) * scale.scaleY;
+      const rl = Math.hypot(rx, ry);
+      if (rl + 0.03 < bestRes) {
+        bestRes = rl;
+        bestLag = lag;
+        bestPN = pN;
+        bestCN = cN;
+        bestResX = rx;
+        bestResY = ry;
+      }
+    }
+  }
+
+  if (!bestPN || !bestCN || bestRes > maxRes) return [];
+  if (outMeta && typeof outMeta === 'object') {
+    outMeta.matched = true;
+    outMeta.lagMs = bestLag;
+    outMeta.residual = bestRes;
+    outMeta.segDist = segDist;
+  }
+
+  const maxDev = Math.max(16, 1.25 * segDist);
   const segLen2 = actDx * actDx + actDy * actDy;
+  const t0 = prev.tMs - bestLag;
+  const t1 = cur.tMs - bestLag;
 
   const out = [];
+  let lastXN = bestPN.xNorm;
+  let lastYN = bestPN.yNorm;
   for (let i = 0; i < ring.length; i++) {
     const s = ring[i];
     if (!s || !s.down || typeof s.xNorm !== 'number' || typeof s.yNorm !== 'number') continue;
-    if (s.tMs <= prev.tMs + 1.5 || s.tMs >= cur.tMs - 1.5) continue;
+    if (s.tMs <= t0 + 1.5 || s.tMs >= t1 - 1.5) continue;
 
-    const u = (s.tMs - prev.tMs) / dt;
-    const x = prev.clientX + (s.xNorm - pNorm.xNorm) * scale.scaleX + u * resX;
-    const y = prev.clientY + (s.yNorm - pNorm.yNorm) * scale.scaleY + u * resY;
+    // Skip stationary pressure-only / heartbeat packets so u * resX never
+    // injects collinear straight-line vertices between 60 Hz DOM anchors.
+    const movedPx = Math.hypot((s.xNorm - lastXN) * scale.scaleX, (s.yNorm - lastYN) * scale.scaleY);
+    if (movedPx < 0.35) continue;
+    lastXN = s.xNorm;
+    lastYN = s.yNorm;
+
+    const u = (s.tMs - t0) / dt;
+    const x = prev.clientX + (s.xNorm - bestPN.xNorm) * scale.scaleX + u * bestResX;
+    const y = prev.clientY + (s.yNorm - bestPN.yNorm) * scale.scaleY + u * bestResY;
 
     let distToSeg;
     if (segLen2 < 1e-6) {
@@ -337,7 +419,7 @@ export function buildNativeBridgeSamples(ring, prev, cur, scale) {
       clientY: y,
       pressure: p,
       _nativeBridgedPressure: true,
-      timeStamp: s.tMs,
+      timeStamp: prev.tMs + (s.tMs - t0),
       pointerType: 'pen',
       buttons: 1,
     });
@@ -350,7 +432,7 @@ export function drainNativeSubSamples(prevAnchor, curClientX, curClientY, curTMs
   if (prevAnchor && _bridgePrevAnchor && Math.abs(prevAnchor.tMs - _bridgePrevAnchor.tMs) > 2) {
     // Caller supplied a newer explicit anchor; hydrate its normalized tablet coords if absent.
     if (prevAnchor.xNorm == null || prevAnchor.yNorm == null) {
-      const pNear = findNearestRingSample(prevAnchor.tMs);
+      const pNear = findNearestRingSample(prevAnchor.tMs - _bridgeLagMs);
       prev = {
         clientX: prevAnchor.clientX,
         clientY: prevAnchor.clientY,
@@ -362,12 +444,12 @@ export function drainNativeSubSamples(prevAnchor, curClientX, curClientY, curTMs
       prev = prevAnchor;
     }
   } else if (prev && (prev.xNorm == null || prev.yNorm == null)) {
-    const pNear = findNearestRingSample(prev.tMs);
+    const pNear = findNearestRingSample(prev.tMs - _bridgeLagMs);
     if (pNear) {
       prev = { ...prev, xNorm: pNear.xNorm, yNorm: pNear.yNorm };
     }
   }
-  const nearest = findNearestRingSample(curTMs);
+  const nearest = findNearestRingSample(curTMs - _bridgeLagMs);
   const cur = {
     clientX: curClientX,
     clientY: curClientY,
@@ -375,16 +457,29 @@ export function drainNativeSubSamples(prevAnchor, curClientX, curClientY, curTMs
     xNorm: nearest ? nearest.xNorm : null,
     yNorm: nearest ? nearest.yNorm : null,
   };
-  if (prev) {
-    updateBridgeScale(prev, cur);
+  if (!_bridgeStrokeOrigin && prev && prev.xNorm != null && prev.yNorm != null) {
+    _bridgeStrokeOrigin = prev;
+  } else if (!_bridgeStrokeOrigin && cur.xNorm != null && cur.yNorm != null) {
+    _bridgeStrokeOrigin = cur;
   }
+  if (prev) {
+    updateBridgeScale(prev, cur, false);
+  }
+  if (_bridgeStrokeOrigin && _bridgeStrokeOrigin !== cur) {
+    updateBridgeScale(_bridgeStrokeOrigin, cur, true);
+  }
+  const bridgeMeta = {};
   const subSamples = prev
     ? buildNativeBridgeSamples(_nativeRing, prev, cur, {
       scaleX: _bridgeScaleX,
       scaleY: _bridgeScaleY,
       count: _bridgeScaleSamples,
-    })
+      lagMs: _bridgeLagMs,
+    }, bridgeMeta)
     : [];
+  if (bridgeMeta.matched && bridgeMeta.segDist >= 4 && typeof bridgeMeta.lagMs === 'number') {
+    _bridgeLagMs = Math.max(0, Math.min(32, _bridgeLagMs * 0.7 + bridgeMeta.lagMs * 0.3));
+  }
   _bridgePrevAnchor = cur;
   return subSamples;
 }

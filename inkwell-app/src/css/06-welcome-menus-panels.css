@@ -1,4 +1,4 @@
-/* Welcome & Drag-and-Drop CTA Overlay */
+/* Welcome & Drag-and-Drop CTA Overlay — Calm Paper Shelf */
 .welcome-dropzone {
   position: absolute;
   top: 0; left: 0; right: 0; bottom: 0;
@@ -7,7 +7,7 @@
   align-items: safe center;
   justify-content: center;
   overflow-y: auto;
-  padding: 40px 24px;
+  padding: 44px 48px 40px;
   background: var(--desk);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -16,24 +16,110 @@
 .welcome-dropzone.hidden { display: none !important; }
 
 .welcome-card {
-  text-align: left; background: transparent; border: none; padding: 0; max-width: 580px; width: 100%; margin: auto;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 0;
+  max-width: 1040px;
+  width: 100%;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
 }
 .welcome-card.drag-over {
-  outline: 2px dashed var(--accent-ink); outline-offset: 24px; border-radius: var(--r-lg);
+  outline: 2px dashed var(--accent-ink);
+  outline-offset: 24px;
+  border-radius: var(--r-lg);
 }
 
+.welcome-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px 28px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.welcome-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 240px;
+}
 
 .welcome-card h2 {
-  font-size: 26px; font-weight: 600; line-height: 1.2; margin-bottom: 8px; color: var(--text-main); letter-spacing: -0.02em;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0;
+  color: var(--text-main);
+  letter-spacing: -0.025em;
 }
-.welcome-card p {
-  font-size: 14px; color: var(--text-secondary); margin-bottom: 22px; line-height: 1.5;
+.welcome-card p.welcome-subtitle {
+  font-size: 13.5px;
+  color: var(--text-dim);
+  margin: 0;
+  line-height: 1.5;
 }
 .welcome-buttons-row {
-  display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
 }
+
+.welcome-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.welcome-search-wrap.hidden {
+  display: none !important;
+}
+.welcome-search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+.welcome-search-input {
+  min-height: 44px;
+  width: 186px;
+  padding: 0 12px 0 34px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.welcome-search-input::placeholder {
+  color: var(--text-dim);
+}
+.welcome-search-input:hover {
+  border-color: var(--line-strong);
+}
+.welcome-search-input:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  border-color: var(--accent-ink);
+}
+
 .btn-hero {
-  min-height: 44px; padding: 0 16px; font-size: 14px; font-weight: 600; border-radius: var(--r-md); display: inline-flex; align-items: center; gap: 9px;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  border-radius: var(--r-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .btn-hero:hover {
   box-shadow: none;
@@ -44,6 +130,22 @@
 
 .welcome-drop-hint {
   font-size: 12px; color: var(--text-dim); padding: 0 0 0 4px;
+}
+
+@media (max-width: 720px) {
+  .welcome-dropzone {
+    padding: 32px 20px;
+  }
+  .welcome-card {
+    gap: 28px;
+  }
+  .welcome-buttons-row {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .welcome-search-input {
+    width: 100%;
+  }
 }
 
 /* Save & Export Progress Indicator */
@@ -697,13 +799,13 @@ body.welcome-mode .rail-badge {
 body.welcome-mode .header-divider { display: none !important; }
 
 /* ============================================================================
- * Welcome Screen — Dedicated PDF Tools Showcase
+ * Welcome Screen — Quiet Bottom PDF Tools Dock
  * ========================================================================== */
 .welcome-tools-section {
   width: 100%;
   text-align: left;
   border-top: 1px solid var(--line);
-  padding: 20px 0 22px;
+  padding: 24px 0 4px;
 }
 
 .welcome-section-header {
@@ -711,7 +813,7 @@ body.welcome-mode .header-divider { display: none !important; }
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .welcome-section-sub {
@@ -721,8 +823,14 @@ body.welcome-mode .header-divider { display: none !important; }
 
 .welcome-tools-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 840px) {
+  .welcome-tools-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 520px) {
@@ -734,9 +842,9 @@ body.welcome-mode .header-divider { display: none !important; }
 .welcome-tool-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 60px;
-  padding: 10px 12px;
+  gap: 11px;
+  min-height: 56px;
+  padding: 10px 13px;
   text-align: left;
   background: var(--raised);
   border: 1px solid var(--line);
@@ -751,15 +859,20 @@ body.welcome-mode .header-divider { display: none !important; }
   border-color: var(--line-strong);
 }
 
+.welcome-tool-card:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
 .welcome-tool-card:active {
   background: var(--pressed);
 }
 
 .welcome-tool-icon {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--r-sm);
-  background: rgba(var(--accent-rgb), 0.14);
+  background: rgba(var(--accent-rgb), 0.12);
   color: var(--accent-ink);
   display: inline-flex;
   align-items: center;
@@ -775,13 +888,16 @@ body.welcome-mode .header-divider { display: none !important; }
 }
 
 .welcome-tool-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .welcome-tool-desc {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
