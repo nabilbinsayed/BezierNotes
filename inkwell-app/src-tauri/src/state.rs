@@ -29,7 +29,13 @@ pub struct CachedPageBitmap {
     pub rgba_bytes: Arc<Vec<u8>>,
     pub bitmap_w: u32,
     pub bitmap_h: u32,
+    /// Lazily-populated fast lossless PNG encoding of the full page, so
+    /// repeated full-page hits (split view, tab switch, re-zoom return) skip
+    /// RGBA->RGB conversion and PNG compression entirely.
+    pub encoded_png: Arc<std::sync::OnceLock<Arc<Vec<u8>>>>,
 }
+
+pub type CachedPageHit = (Arc<Vec<u8>>, u32, u32, Arc<std::sync::OnceLock<Arc<Vec<u8>>>>);
 
 pub struct PageBitmapLruCache {
     pub entries: Vec<CachedPageBitmap>,
@@ -48,10 +54,15 @@ impl PageBitmapLruCache {
         }
     }
 
-    pub fn get(&mut self, page: u32, target_w: i32, target_h: i32) -> Option<(Arc<Vec<u8>>, u32, u32)> {
+    pub fn get(&mut self, page: u32, target_w: i32, target_h: i32) -> Option<CachedPageHit> {
         if let Some(pos) = self.entries.iter().position(|c| c.page == page && c.target_w == target_w && c.target_h == target_h) {
             let item = self.entries.remove(pos);
-            let res = (item.rgba_bytes.clone(), item.bitmap_w, item.bitmap_h);
+            let res = (
+                item.rgba_bytes.clone(),
+                item.bitmap_w,
+                item.bitmap_h,
+                item.encoded_png.clone(),
+            );
             self.entries.push(item);
             Some(res)
         } else {

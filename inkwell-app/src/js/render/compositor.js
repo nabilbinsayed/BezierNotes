@@ -38,10 +38,14 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
 
   on('documentLoaded', () => {
     invalidateDryPageCache();
+    _boundsMemo.clear();
+    _lastLookaheadKey = '';
   });
 
   on('tabsChanged', () => {
     invalidateDryPageCache();
+    _boundsMemo.clear();
+    _lastLookaheadKey = '';
     scheduleRedrawTiles();
     redrawAll();
   });
@@ -52,16 +56,32 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     // instead of blowing away a 2,000-stroke page cache on every pen-up.
     if (type === 'add_stroke' && payload && payload.stroke) {
       const s = payload.stroke;
-      const sheet = s.sheet || 0;
-      const sLayer = s.layer || 0;
-      const hasAboveContent = (state.images || []).some(im =>
-        im && !im.deleted && (im.sheet || 0) === sheet &&
-        ((im.layer || 0) > sLayer || Boolean(im.aboveInk || im.above_ink))
-      ) || (documentOps.getStrokesForSheet(sheet) || []).some(other =>
-        other && !other.deleted && (other.layer || 0) > sLayer
-      );
-      if (!hasAboveContent && s.kind !== 'highlighter' && !s.shape && paintStrokeIntoDryCache(s)) {
-        return;
+      if (s.kind !== 'highlighter' && !s.shape) {
+        const sheet = s.sheet || 0;
+        const sLayer = s.layer || 0;
+        let hasAboveContent = false;
+        const imgs = state.images || [];
+        for (let i = 0; i < imgs.length; i++) {
+          const im = imgs[i];
+          if (im && !im.deleted && (im.sheet || 0) === sheet &&
+              ((im.layer || 0) > sLayer || Boolean(im.aboveInk || im.above_ink))) {
+            hasAboveContent = true;
+            break;
+          }
+        }
+        if (!hasAboveContent && documentOps.getLayersForSheet(sheet).length > 1) {
+          const strokes = documentOps.getStrokesForSheet(sheet) || [];
+          for (let i = 0; i < strokes.length; i++) {
+            const other = strokes[i];
+            if (other && !other.deleted && (other.layer || 0) > sLayer) {
+              hasAboveContent = true;
+              break;
+            }
+          }
+        }
+        if (!hasAboveContent && paintStrokeIntoDryCache(s)) {
+          return;
+        }
       }
     }
     // Every other stroke/image/text/page mutation invalidates the cached #dry
@@ -69,6 +89,7 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     invalidateDryPageCache();
     if (type && type.includes('page')) {
       tiles.clearTileCache();
+      _lastLookaheadKey = '';
     }
   });
 }
@@ -340,6 +361,7 @@ export function redrawTiles() {
 let _lastNativeDark = null;
 let _lastPrefetchPanY = 0;
 let _lastScrollDir = 1; // +1 = down, -1 = up
+let _lastLookaheadKey = '';
 
 function isPageCurrentlyVisible(sheet) {
   if (!_viewport || sheet == null) return false;
@@ -362,7 +384,10 @@ function isPageCurrentlyVisible(sheet) {
  */
 function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
   if (!_viewport || state.presentationMode || state.cur) {
-    tiles.scheduleLookaheadPages([], []);
+    if (_lastLookaheadKey !== '') {
+      _lastLookaheadKey = '';
+      tiles.scheduleLookaheadPages([], []);
+    }
     return;
   }
 
@@ -372,6 +397,22 @@ function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
     _lastPrefetchPanY = curPanY;
   }
   const scrollingUp = _lastScrollDir < 0;
+
+  // Build compact signature of visible sheet range + zoom + scroll dir so
+  // pure intra-page pan/scroll frames skip rebuilding lookahead target arrays.
+  let lookKey = `${scrollingUp ? 'u' : 'd'}:${state.dpr || 1}:${_viewport.splitMode ? 1 : 0}`;
+  for (let p = 0; p < panes.length; p++) {
+    const pane = panes[p];
+    const model = models[pane];
+    const vis = visibleByPane[pane];
+    const z = (pane === 'right' && _viewport.splitMode) ? _viewport.rightZoom : _viewport.zoom;
+    const len = vis ? vis.length : 0;
+    const first = len ? vis[0].sheet : -1;
+    const last = len ? vis[len - 1].sheet : -1;
+    lookKey += `|${model ? model.docId : ''}:${model && model.pageInfos ? model.pageInfos.length : 0}:${first}-${last}:${Math.round(z * 100)}`;
+  }
+  if (lookKey === _lastLookaheadKey) return;
+  _lastLookaheadKey = lookKey;
 
   const fullTargets = [];
   const previewTargets = [];
@@ -703,10 +744,75 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all', opts = n
   };
 
   // Render strictly layer-by-layer (Layer 0 at bottom -> higher layers on top).
-  // Within each layer, unify images, strokes, and shapes by `(effectiveZ, naturalOrder)`
-  // so Front/Back works seamlessly across images, shapes, and freehand ink.
+  // Fast zero-allocation path when no object on this layer carries an explicit
+  // `zOrder`/`z_order`: draws in canonical natural tiers (Below-ink images ->
+  // Highlighters -> Pen/Shape strokes -> Above-ink images) without allocating
+  // wrapper objects or sorting thousands of strokes.
   for (let layerIdx = 0; layerIdx <= maxLayer; layerIdx++) {
     if (!layerVisible(pl.sheet, layerIdx)) continue;
+    let hasExplicitZ = false;
+    let hasLayerImages = false;
+    if (drawMode !== 'highlights') {
+      for (let i = 0; i < imgList.length; i++) {
+        const img = imgList[i];
+        if (img.deleted || img.sheet !== pl.sheet || (img.layer || 0) !== layerIdx) continue;
+        hasLayerImages = true;
+        const zr = img.zOrder ?? img.z_order;
+        if (typeof zr === 'number' && Number.isFinite(zr)) {
+          hasExplicitZ = true;
+          break;
+        }
+      }
+    }
+    if (!hasExplicitZ) {
+      for (let i = 0; i < sheetStrokes.length; i++) {
+        const s = sheetStrokes[i];
+        if (s.deleted || (s.layer || 0) !== layerIdx) continue;
+        const zr = s.zOrder ?? s.z_order;
+        if (typeof zr === 'number' && Number.isFinite(zr)) {
+          hasExplicitZ = true;
+          break;
+        }
+      }
+    }
+
+    if (!hasExplicitZ) {
+      if (hasLayerImages) {
+        for (let i = 0; i < imgList.length; i++) {
+          const img = imgList[i];
+          if (img.deleted || img.sheet !== pl.sheet || (img.layer || 0) !== layerIdx) continue;
+          if (!(img.aboveInk || img.above_ink)) drawSingleImage(img);
+        }
+      }
+      let anyHighlighter = false;
+      for (let i = 0; i < sheetStrokes.length; i++) {
+        const s = sheetStrokes[i];
+        if (s.deleted || (s.layer || 0) !== layerIdx) continue;
+        if (s.kind === 'highlighter') {
+          anyHighlighter = true;
+          const isMultiplyHighlight = !isDarkPage;
+          if (drawMode === 'opaque' && isMultiplyHighlight) continue;
+          drawSingleStroke(s);
+        }
+      }
+      if (drawMode !== 'highlights') {
+        for (let i = 0; i < sheetStrokes.length; i++) {
+          const s = sheetStrokes[i];
+          if (s.deleted || (s.layer || 0) !== layerIdx) continue;
+          if (anyHighlighter && s.kind === 'highlighter') continue;
+          drawSingleStroke(s);
+        }
+        if (hasLayerImages) {
+          for (let i = 0; i < imgList.length; i++) {
+            const img = imgList[i];
+            if (img.deleted || img.sheet !== pl.sheet || (img.layer || 0) !== layerIdx) continue;
+            if (img.aboveInk || img.above_ink) drawSingleImage(img);
+          }
+        }
+      }
+      continue;
+    }
+
     /** @type {Array<{ kind: 'image' | 'stroke', z: number, seq: number, item: any }>} */
     const layerItems = [];
     let seq = 0;
@@ -823,6 +929,7 @@ function pageContentWithinBounds(pl, model = null) {
     }
   }
 
+  if (_boundsMemo.size > 512) _boundsMemo.clear();
   _boundsMemo.set(memoSlot, { key: memoKey, within });
   return within;
 }
@@ -919,10 +1026,15 @@ export function redrawAll() {
   // full-screen clearRect so WebKitGTK/Cairo does not re-composite at 60Hz.
   let anyDryContent = hasGlobalOverlays;
   let anyHighlightContent = false;
+  const modelsByPane = {};
+  const visibleByPane = {};
   if (state.inkVisible) {
     for (let p = 0; p < panes.length; p++) {
-      const model = paneModel(panes[p]);
-      const vis = _viewport.getVisiblePages(panes[p]);
+      const pane = panes[p];
+      const model = paneModel(pane);
+      const vis = _viewport.getVisiblePages(pane);
+      modelsByPane[pane] = model;
+      visibleByPane[pane] = vis;
       if ((model.images && model.images.length) || (model.textObjects && model.textObjects.length)) {
         anyDryContent = true;
       }
@@ -979,8 +1091,8 @@ export function redrawAll() {
   const dryDrawOpts = { drawMode: _hctx ? 'opaque' : 'all' };
 
   for (const pane of panes) {
-    const model = paneModel(pane);
-    const visiblePages = _viewport.getVisiblePages(pane);
+    const model = modelsByPane[pane] || paneModel(pane);
+    const visiblePages = visibleByPane[pane] || _viewport.getVisiblePages(pane);
     const z = pane === 'right' && _viewport.splitMode ? _viewport.rightZoom : _viewport.zoom;
     const renderScale = z * state.dpr;
     // A zoom gesture changes the bitmap scale every frame; allocating a fresh

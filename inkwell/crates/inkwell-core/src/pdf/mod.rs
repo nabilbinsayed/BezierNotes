@@ -228,6 +228,8 @@ pub struct PdfFile {
     pub(crate) author: Option<String>,
     pub(crate) timestamp_unix_s: Option<u64>,
     deflate: Compress,
+    compress_buf: Vec<u8>,
+    pub(super) content_buf: Vec<u8>,
     pub(super) template_ap_cache: std::collections::HashMap<(String, i64, i64, i32), u32>,
     pub(super) image_xobj_cache: std::collections::HashMap<Vec<u8>, u32>,
 }
@@ -263,7 +265,9 @@ impl PdfFile {
             annot_style: AnnotStyle::StrictNative,
             author: None,
             timestamp_unix_s: None,
-            deflate: Compress::new(Compression::new(4), true),
+            deflate: Compress::new(Compression::new(2), true),
+            compress_buf: Vec::with_capacity(8192),
+            content_buf: Vec::with_capacity(8192),
             template_ap_cache: std::collections::HashMap::new(),
             image_xobj_cache: std::collections::HashMap::new(),
         };
@@ -408,44 +412,55 @@ impl PdfFile {
         self.new_objs.insert(num, body);
     }
 
-    fn compress_zlib(&mut self, data: &[u8]) -> Vec<u8> {
+    fn compress_zlib_into(&mut self, data: &[u8]) {
         self.deflate.reset();
-        let mut out = Vec::with_capacity(data.len() / 2 + 64);
+        self.compress_buf.clear();
+        let est = data.len() / 2 + 64;
+        if self.compress_buf.capacity() < est {
+            self.compress_buf.reserve(est - self.compress_buf.capacity());
+        }
         let mut in_pos = 0usize;
         loop {
             let before_in = self.deflate.total_in();
             let before_out = self.deflate.total_out();
-            if out.capacity() - out.len() < 256 {
-                out.reserve(data.len().saturating_sub(in_pos).max(1024));
+            if self.compress_buf.capacity() - self.compress_buf.len() < 256 {
+                self.compress_buf.reserve(data.len().saturating_sub(in_pos).max(1024));
             }
             let status = self
                 .deflate
-                .compress_vec(&data[in_pos..], &mut out, FlushCompress::Finish)
+                .compress_vec(&data[in_pos..], &mut self.compress_buf, FlushCompress::Finish)
                 .expect("in-memory zlib compress");
             in_pos += (self.deflate.total_in() - before_in) as usize;
             match status {
                 Status::StreamEnd => break,
                 Status::Ok | Status::BufError => {
-                    if self.deflate.total_out() == before_out && out.capacity() == out.len() {
-                        out.reserve(1024);
+                    if self.deflate.total_out() == before_out
+                        && self.compress_buf.capacity() == self.compress_buf.len()
+                    {
+                        self.compress_buf.reserve(1024);
                     }
                 }
             }
         }
-        out
+    }
+
+    fn compress_zlib(&mut self, data: &[u8]) -> Vec<u8> {
+        self.compress_zlib_into(data);
+        self.compress_buf.clone()
     }
 
     pub(crate) fn add_stream(&mut self, dict_extra: &str, data: &[u8], compress: bool) -> u32 {
-        let (payload, filter) = if compress {
-            // Reusing a single `Compress` state avoids allocating and zeroing a
-            // ~64 KB deflate window per stroke appearance stream.
-            (self.compress_zlib(data), " /Filter /FlateDecode")
+        let (payload, filter): (&[u8], &str) = if compress {
+            // Reusing both the `Compress` state and output scratch buffer avoids
+            // per-stroke heap allocations across thousands of appearance streams.
+            self.compress_zlib_into(data);
+            (self.compress_buf.as_slice(), " /Filter /FlateDecode")
         } else {
-            (data.to_vec(), "")
+            (data, "")
         };
         let mut body = Vec::with_capacity(dict_extra.len() + filter.len() + payload.len() + 48);
         let _ = write!(body, "<< {dict_extra}{filter} /Length {} >>\nstream\n", payload.len());
-        body.extend_from_slice(&payload);
+        body.extend_from_slice(payload);
         body.extend_from_slice(b"\nendstream");
         self.add(body)
     }
@@ -463,14 +478,33 @@ impl PdfFile {
             &buf[r.0..r.1]
         };
 
-        let s = String::from_utf8_lossy(raw);
-        let nums: Vec<f64> = s
-            .trim_matches(|c| c == '[' || c == ']')
-            .split_whitespace()
-            .filter_map(|t| t.parse::<f64>().ok())
-            .collect();
-        if nums.len() == 4 {
-            Some([nums[0], nums[1], nums[2], nums[3]])
+        let mut nums = [0.0f64; 4];
+        let mut count = 0usize;
+        let mut i = 0usize;
+        let len = raw.len();
+        while i < len {
+            while i < len && (raw[i].is_ascii_whitespace() || raw[i] == b'[' || raw[i] == b']') {
+                i += 1;
+            }
+            if i >= len {
+                break;
+            }
+            let start = i;
+            while i < len && !raw[i].is_ascii_whitespace() && raw[i] != b'[' && raw[i] != b']' {
+                i += 1;
+            }
+            if let Ok(tok) = std::str::from_utf8(&raw[start..i]) {
+                if let Ok(v) = tok.parse::<f64>() {
+                    if count == 4 {
+                        return None;
+                    }
+                    nums[count] = v;
+                    count += 1;
+                }
+            }
+        }
+        if count == 4 {
+            Some(nums)
         } else {
             None
         }
@@ -1036,25 +1070,38 @@ impl PdfFile {
 
         let mut kept: Vec<u32> = Vec::new();
         for n in annot_nums {
-            let is_ours = self
-                .obj_dict(n)
-                .ok()
-                .map(|d| {
-                    po::dict_get(&self.view, d, "/Inkw_Sid").is_some()
-                        || po::dict_get(&self.view, d, "/NM")
-                            .and_then(|nr| reconcile::parse_pdf_string(&self.view[nr.0..nr.1]))
-                            .is_some_and(|nm| is_own_nm(&nm))
-                        || po::dict_get(&self.view, d, "/T")
-                            .and_then(|tr| reconcile::parse_pdf_string(&self.view[tr.0..tr.1]))
-                            .is_some_and(|t| t == "Inkwell" || t == "BezierNotes")
-                })
-                .unwrap_or(false);
-            let is_replaced_foreign = self.replace_imported_ink
-                && self
-                    .obj_dict(n)
-                    .ok()
-                    .and_then(|d| po::dict_get(&self.view, d, "/Subtype"))
-                    .is_some_and(|sub_r| is_imported_editable_subtype(&self.view[sub_r.0..sub_r.1]));
+            let mut is_ours = false;
+            let mut is_replaced_foreign = false;
+            let obj_start = self.index.find(&self.view, n).map(|(bs, _)| bs);
+            if let Some(bs) = obj_start {
+                let mut sub_range = None;
+                let replace_foreign = self.replace_imported_ink;
+                let _ = po::dict_visit_at(&self.view, bs, |k, vr| {
+                    match k {
+                        b"/Inkw_Sid" => is_ours = true,
+                        b"/NM" if !is_ours => {
+                            if reconcile::parse_pdf_string(&self.view[vr.0..vr.1])
+                                .is_some_and(|nm| is_own_nm(&nm))
+                            {
+                                is_ours = true;
+                            }
+                        }
+                        b"/T" if !is_ours => {
+                            if reconcile::parse_pdf_string(&self.view[vr.0..vr.1])
+                                .is_some_and(|t| t == "Inkwell" || t == "BezierNotes")
+                            {
+                                is_ours = true;
+                            }
+                        }
+                        b"/Subtype" if replace_foreign => sub_range = Some(vr),
+                        _ => {}
+                    }
+                    !(is_ours && (!replace_foreign || sub_range.is_some()))
+                });
+                if let Some(sr) = sub_range {
+                    is_replaced_foreign = is_imported_editable_subtype(&self.view[sr.0..sr.1]);
+                }
+            }
             if !is_ours && !is_replaced_foreign {
                 kept.push(n);
             } else if is_ours && self.preserve_orphan_own_annots && !is_replaced_foreign {
@@ -1687,24 +1734,46 @@ pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Collect `N 0 R` object numbers appearing in an array value range.
+/// Collect `N G R` object numbers appearing in an array value range without
+/// allocating intermediate `String` or `Vec<&str>` buffers.
 pub(crate) fn refs_in_array(d: &[u8], range: (usize, usize)) -> Vec<u32> {
-    let s = String::from_utf8_lossy(&d[range.0..range.1]);
-    let toks: Vec<&str> = s
-        .trim_matches(|c| c == '[' || c == ']')
-        .split_whitespace()
-        .collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 2 < toks.len() + 1 {
-        if i + 2 < toks.len() + 1 && toks.get(i + 2) == Some(&"R") {
-            if let Ok(n) = toks[i].parse::<u32>() {
-                out.push(n);
-            }
-            i += 3;
-        } else {
+    let bytes = &d[range.0..range.1];
+    let len = bytes.len();
+    let mut out = Vec::with_capacity(len / 8);
+    let mut prev2: Option<u32> = None;
+    let mut prev1: Option<u32> = None;
+    let mut i = 0usize;
+    while i < len {
+        while i < len && (bytes[i].is_ascii_whitespace() || bytes[i] == b'[' || bytes[i] == b']') {
             i += 1;
         }
+        if i >= len {
+            break;
+        }
+        let start = i;
+        while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'[' && bytes[i] != b']' {
+            i += 1;
+        }
+        let tok = &bytes[start..i];
+        if tok == b"R" {
+            if let (Some(n), Some(_gen)) = (prev2, prev1) {
+                out.push(n);
+                prev2 = None;
+                prev1 = None;
+                continue;
+            }
+        }
+        let mut parsed: Option<u32> = Some(0);
+        for &b in tok {
+            if b.is_ascii_digit() {
+                parsed = parsed.and_then(|acc| acc.checked_mul(10)?.checked_add((b - b'0') as u32));
+            } else {
+                parsed = None;
+                break;
+            }
+        }
+        prev2 = prev1;
+        prev1 = parsed;
     }
     out
 }

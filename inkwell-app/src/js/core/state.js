@@ -192,9 +192,13 @@ export const state = {
   /** @type {any} */
   handStartWorldPt: null,
   /** @type {any} */
+  shapeAnchor: null,
+  /** @type {any} */
   shapeStart: null,
   /** @type {any} */
   shapeEnd: null,
+  /** @type {any} */
+  _lastShapeWorldPt: null,
   /** @type {string | null} */
   shapeKind: null,       // 'rect' | 'ellipse' | 'line'
   /** @type {number[][] | null} */
@@ -212,6 +216,11 @@ export const state = {
   /** @type {any} */
   transformInitialTextObjects: null,
   transformHasMoved: false,
+  transformDuplicate: false,
+  /** @type {any} */
+  _lastLassoWorldPt: null,
+  /** @type {string | null} */
+  _lastLassoPane: null,
   /** @type {any} */
   laserPos: null,
   /** @type {any} */

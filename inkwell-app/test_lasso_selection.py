@@ -340,6 +340,182 @@ def run_tests():
         dy_redone = abs(redone_pts[-1]['y'] - redone_pts[0]['y'])
         check("Redo restores rotated vertical state", dy_redone > dx_redone and dy_redone > 80)
 
+        # ---- Test 7: Design-tool modifiers (Alt+drag duplicate, Alt+Shift center scale, Alt shape from center, Arrow nudge) ----
+        print("\n=== Test 7: Design-Tool Modifiers, Cursors & Layout Icons ===")
+
+        # 7a. Alt+drag duplicates selected stroke leaving original intact, undoable in 1 step
+        dup_res = page.evaluate("""() => {
+            const vp = window.getViewport();
+            const s1 = window.state.strokes.find(s => s.id === 'stroke_1');
+            window.state.selectedStrokes = [s1];
+            const origCount = window.state.strokes.filter(s => !s.deleted).length;
+            const origX0 = s1.points[0].x;
+            const origY0 = s1.points[0].y;
+            const pl = vp.getPageLayout(s1.sheet || 0);
+            const wx = pl.x + origX0;
+            const wy = pl.y + origY0;
+            const sc = vp.worldToScreen(wx, wy, 'left');
+
+            window.lassoTool.onLassoDown({ altKey: true }, [wx, wy], sc, 'left', vp);
+            window.lassoTool.onLassoMove({ altKey: true }, [wx + 40, wy + 25], vp.worldToScreen(wx + 40, wy + 25, 'left'), 'left', vp);
+            window.lassoTool.onLassoUp({ altKey: true }, vp);
+
+            const afterCount = window.state.strokes.filter(s => !s.deleted).length;
+            const origStillAtStart = Math.abs(s1.points[0].x - origX0) < 1e-4 && Math.abs(s1.points[0].y - origY0) < 1e-4;
+            const dup = window.state.selectedStrokes[0];
+            const dupMoved = dup && dup.id !== s1.id && Math.abs(dup.points[0].x - (origX0 + 40)) < 1e-3 && Math.abs(dup.points[0].y - (origY0 + 25)) < 1e-3;
+
+            window.documentOps.performUndo();
+            const afterUndoCount = window.state.strokes.filter(s => !s.deleted).length;
+            return { origCount, afterCount, origStillAtStart, dupMoved, afterUndoCount };
+        }""")
+        check(
+            f"Alt+drag duplicates selected stroke without moving original and undoes cleanly ({dup_res})",
+            dup_res["afterCount"] == dup_res["origCount"] + 1
+            and dup_res["origStillAtStart"]
+            and dup_res["dupMoved"]
+            and dup_res["afterUndoCount"] == dup_res["origCount"],
+        )
+
+        # 7b. Shift+Alt+corner drag resizes proportionally and symmetrically around selection center
+        scale_res = page.evaluate("""() => {
+            const vp = window.getViewport();
+            const rectStroke = {
+                id: 'rect_mod_test',
+                sheet: 0,
+                kind: 'pen',
+                rgb: [0, 0, 0],
+                base_width: 2,
+                points: [
+                    { x: 100, y: 100, p: 0.8, w: 2 },
+                    { x: 200, y: 100, p: 0.8, w: 2 },
+                    { x: 200, y: 150, p: 0.8, w: 2 },
+                    { x: 100, y: 150, p: 0.8, w: 2 },
+                    { x: 100, y: 100, p: 0.8, w: 2 },
+                ],
+                deleted: false,
+            };
+            rectStroke.bbox = window.Ink.computeStrokeBbox(rectStroke.points, 2);
+            window.documentOps.addStroke(rectStroke, { recordHistory: false });
+            window.state.selectedStrokes = [rectStroke];
+
+            const pl = vp.getPageLayout(0);
+            const bounds0 = { cx: (rectStroke.bbox[0] + rectStroke.bbox[2]) / 2, cy: (rectStroke.bbox[1] + rectStroke.bbox[3]) / 2, w: rectStroke.bbox[2] - rectStroke.bbox[0], h: rectStroke.bbox[3] - rectStroke.bbox[1] };
+            const seWx = pl.x + rectStroke.bbox[2] + 6;
+            const seWy = pl.y + rectStroke.bbox[3] + 6;
+            const seSc = vp.worldToScreen(seWx, seWy, 'left');
+
+            window.lassoTool.onLassoDown({ shiftKey: true, altKey: true }, [seWx, seWy], seSc, 'left', vp);
+            // Drag SE corner +25pt in X -> with Alt from center, width grows by +50pt (1.5x); with Shift, height also scales 1.5x
+            const dragWx = seWx + 25;
+            const dragWy = seWy + 5;
+            window.lassoTool.onLassoMove({ shiftKey: true, altKey: true }, [dragWx, dragWy], vp.worldToScreen(dragWx, dragWy, 'left'), 'left', vp);
+            window.lassoTool.onLassoUp({ shiftKey: true, altKey: true }, vp);
+
+            const cx1 = (rectStroke.bbox[0] + rectStroke.bbox[2]) / 2;
+            const cy1 = (rectStroke.bbox[1] + rectStroke.bbox[3]) / 2;
+            const w1 = rectStroke.bbox[2] - rectStroke.bbox[0];
+            const h1 = rectStroke.bbox[3] - rectStroke.bbox[1];
+            const ratio0 = bounds0.w / bounds0.h;
+            const ratio1 = w1 / h1;
+            return {
+                centerFixed: Math.abs(cx1 - bounds0.cx) < 1.5 && Math.abs(cy1 - bounds0.cy) < 1.5,
+                grewSymmetrically: w1 > bounds0.w * 1.35 && h1 > bounds0.h * 1.35,
+                aspectPreserved: Math.abs(ratio1 - ratio0) < 0.08,
+                cx0: bounds0.cx, cx1, cy0: bounds0.cy, cy1, w0: bounds0.w, w1, h0: bounds0.h, h1,
+            };
+        }""")
+        check(
+            f"Shift+Alt+corner drag scales proportionally and symmetrically from center ({scale_res})",
+            scale_res["centerFixed"] and scale_res["grewSymmetrically"] and scale_res["aspectPreserved"],
+        )
+
+        # 7c. Arrow-key nudge (1pt and Shift+Arrow 10pt)
+        nudge_res = page.evaluate("""() => {
+            const rectStroke = window.state.strokes.find(s => s.id === 'rect_mod_test');
+            window.state.selectedStrokes = [rectStroke];
+            const x0 = rectStroke.points[0].x;
+            const y0 = rectStroke.points[0].y;
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+            const x1 = rectStroke.points[0].x;
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
+            const y1 = rectStroke.points[0].y;
+            return { dx: x1 - x0, dy: y1 - y0 };
+        }""")
+        check(
+            f"Arrow keys nudge selection by 1pt and Shift+Arrow by 10pt ({nudge_res})",
+            abs(nudge_res["dx"] - 1.0) < 1e-4 and abs(nudge_res["dy"] - 10.0) < 1e-4,
+        )
+
+        # 7d. Layout mode button renders distinct icons across modes & highlighter/eraser use centered 10 10 precision cursors
+        ui_polish = page.evaluate("""() => {
+            const btn = document.getElementById('btnHeaderLayout');
+            const splitBtn = document.getElementById('btnZoomSplit');
+            const icons = [];
+            for (let i = 0; i < 3; i++) {
+                icons.push(btn.innerHTML.trim());
+                btn.click();
+            }
+            const wet = document.getElementById('wet');
+            wet.className = 'tool-highlighter';
+            const hiCur = getComputedStyle(wet).cursor;
+            wet.className = 'tool-eraser';
+            const erCur = getComputedStyle(wet).cursor;
+            wet.className = 'tool-eraser eraser-partial';
+            const erPartCur = getComputedStyle(wet).cursor;
+            return {
+                distinctLayoutIcons: new Set(icons).size === 3,
+                layoutDiffersFromSplit: !icons.includes(splitBtn.innerHTML.trim()),
+                hiCentered: hiCur.includes('10 10'),
+                erCentered: erCur.includes('10 10'),
+                erPartCentered: erPartCur.includes('10 10') && erPartCur !== erCur,
+            };
+        }""")
+        check(
+            f"Page layout button shows 3 distinct icons and highlighter/eraser use centered precision cursors ({ui_polish})",
+            ui_polish["distinctLayoutIcons"]
+            and ui_polish["layoutDiffersFromSplit"]
+            and ui_polish["hiCentered"]
+            and ui_polish["erCentered"]
+            and ui_polish["erPartCentered"],
+        )
+
+        # 7e. Ctrl+A switches to Select (lasso) tool immediately and visually indicates all selected elements
+        page.evaluate("""() => {
+            window.toolManager.setTool('pen');
+            window.state.selectedStrokes = [];
+            window.state.selectedImages = [];
+            window.state.selectedTextObjects = [];
+            window.compositor.redrawAll();
+        }""")
+        page.keyboard.press("Control+a")
+        ctrl_a_res = page.evaluate("""() => {
+            const wet = document.getElementById('wet');
+            const ctx = wet.getContext('2d');
+            const data = ctx.getImageData(0, 0, wet.width, wet.height).data;
+            let nonZeroAlpha = 0;
+            for (let i = 3; i < data.length; i += 4) {
+                if (data[i] > 0) nonZeroAlpha++;
+            }
+            const pop = document.getElementById('lassoSelectionPopover');
+            const lassoBtn = document.getElementById('btnLasso');
+            return {
+                activeTool: window.state.activeTool,
+                lassoBtnActive: !!(lassoBtn && lassoBtn.classList.contains('active')),
+                selectedCount: (window.state.selectedStrokes || []).length,
+                popoverVisible: !!(pop && !pop.classList.contains('hidden')),
+                overlayPixels: nonZeroAlpha,
+            };
+        }""")
+        check(
+            f"Ctrl+A from pen switches to lasso, selects all page strokes, shows popover and selection overlay ({ctrl_a_res})",
+            ctrl_a_res["activeTool"] == "lasso"
+            and ctrl_a_res["lassoBtnActive"]
+            and ctrl_a_res["selectedCount"] > 0
+            and ctrl_a_res["popoverVisible"]
+            and ctrl_a_res["overlayPixels"] > 100,
+        )
+
         browser.close()
 
     print("\n" + "=" * 60)

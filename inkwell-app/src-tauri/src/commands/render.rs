@@ -79,7 +79,7 @@ struct RenderQueues {
 }
 
 type SharedRenderQueues = Arc<(Mutex<RenderQueues>, Condvar)>;
-type PageBitmapData = (Arc<Vec<u8>>, u32, u32);
+type PageBitmapData = crate::state::CachedPageHit;
 
 struct SubRectRequest {
     page: u32,
@@ -532,9 +532,14 @@ fn encode_rgba_as_fast_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u
     let px_count = (width as usize)
         .checked_mul(height as usize)
         .ok_or_else(|| format!("PNG dimensions overflow: {width}x{height}"))?;
-    let mut rgb = Vec::with_capacity(px_count * 3);
-    for px in rgba.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&px[..3]);
+    let rgb_len = px_count
+        .checked_mul(3)
+        .ok_or_else(|| format!("PNG RGB size overflow: {width}x{height}"))?;
+    let mut rgb = vec![0u8; rgb_len];
+    for (src, dst) in rgba.as_chunks::<4>().0.iter().zip(rgb.as_chunks_mut::<3>().0.iter_mut()) {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
     }
     let mut out = Vec::with_capacity((px_count / 8).max(4096));
     PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub)
@@ -632,6 +637,7 @@ fn page_bitmap_for_scale_opts(
         }
     };
 
+    let encoded_png = Arc::new(std::sync::OnceLock::new());
     let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
     cache_guard.put(CachedPageBitmap {
         page,
@@ -640,6 +646,7 @@ fn page_bitmap_for_scale_opts(
         rgba_bytes: rgba.clone(),
         bitmap_w: bw,
         bitmap_h: bh,
+        encoded_png: encoded_png.clone(),
     });
 
     if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
@@ -653,7 +660,7 @@ fn page_bitmap_for_scale_opts(
         );
     }
 
-    Ok(Some((rgba, bw, bh)))
+    Ok(Some((rgba, bw, bh, encoded_png)))
 }
 
 #[cfg(test)]
@@ -664,6 +671,7 @@ fn page_bitmap_for_scale(
     scale: f64,
 ) -> Result<(Arc<Vec<u8>>, u32, u32), String> {
     page_bitmap_for_scale_opts(state, sess, page, scale, 0, false)?
+        .map(|(rgba, bw, bh, _)| (rgba, bw, bh))
         .ok_or_else(|| "Unexpected skipped render".to_string())
 }
 
@@ -735,22 +743,32 @@ fn render_subrect_at_scale(
 }
 
 enum TileRgbaOutput {
-    FullPageArc(Arc<Vec<u8>>),
+    FullPageArc {
+        rgba: Arc<Vec<u8>>,
+        png_cache: Arc<std::sync::OnceLock<Arc<Vec<u8>>>>,
+    },
     Owned(Vec<u8>),
 }
 
 impl TileRgbaOutput {
-    fn as_slice(&self) -> &[u8] {
+    fn encode_fast_png(&self, width: u32, height: u32) -> Result<Vec<u8>, String> {
         match self {
-            TileRgbaOutput::FullPageArc(a) => a.as_slice(),
-            TileRgbaOutput::Owned(v) => v.as_slice(),
+            TileRgbaOutput::FullPageArc { rgba, png_cache } => {
+                if let Some(cached) = png_cache.get() {
+                    return Ok((**cached).clone());
+                }
+                let encoded = encode_rgba_as_fast_png(rgba.as_slice(), width, height)?;
+                let _ = png_cache.set(Arc::new(encoded.clone()));
+                Ok(encoded)
+            }
+            TileRgbaOutput::Owned(v) => encode_rgba_as_fast_png(v.as_slice(), width, height),
         }
     }
 
     #[cfg(test)]
     fn into_vec(self) -> Vec<u8> {
         match self {
-            TileRgbaOutput::FullPageArc(a) => (*a).clone(),
+            TileRgbaOutput::FullPageArc { rgba, .. } => (*rgba).clone(),
             TileRgbaOutput::Owned(v) => v,
         }
     }
@@ -810,7 +828,7 @@ fn render_tile_rgba_opts(
         .map(|v| (TileRgbaOutput::Owned(v), out_w, out_h)));
     }
 
-    let Some((rgba_bytes, bitmap_w, bitmap_h)) =
+    let Some((rgba_bytes, bitmap_w, bitmap_h, png_cache)) =
         page_bitmap_for_scale_opts(state, sess, page, scale, epoch, is_low_priority)?
     else {
         return Ok(None);
@@ -843,9 +861,16 @@ fn render_tile_rgba_opts(
     let expected_len = (out_w as usize) * (out_h as usize) * 4;
 
     // Zero-copy fast path for full-page atomic tiles: borrow Arc directly into
-    // PNG encoding without cloning 6-18 MB of RGBA.
+    // cached PNG lookup / encoding without cloning 6-18 MB of RGBA.
     if x0 == 0 && y0 == 0 && out_w == bitmap_w && out_h == bitmap_h && rgba_bytes.len() == expected_len {
-        return Ok(Some((TileRgbaOutput::FullPageArc(rgba_bytes), out_w, out_h)));
+        return Ok(Some((
+            TileRgbaOutput::FullPageArc {
+                rgba: rgba_bytes,
+                png_cache,
+            },
+            out_w,
+            out_h,
+        )));
     }
 
     let mut rgba_data = vec![255u8; expected_len];
@@ -933,7 +958,7 @@ pub async fn render_tile(
         if req_epoch > 0 && req_epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        encode_rgba_as_fast_png(rgba_out.as_slice(), out_w, out_h)
+        rgba_out.encode_fast_png(out_w, out_h)
     })
     .await
     .map_err(|e| format!("Tile worker task failed: {e}"))??;
@@ -1117,6 +1142,21 @@ mod tile_pipeline_tests {
             .expect("decode png")
             .to_rgba8();
         assert_eq!(decoded.as_raw().as_slice(), rgba.as_slice());
+    }
+
+    #[test]
+    fn full_page_png_cache_populates_once_and_reuses() {
+        let rgba = Arc::new(vec![240u8; 8 * 8 * 4]);
+        let png_cache = Arc::new(std::sync::OnceLock::new());
+        let out = TileRgbaOutput::FullPageArc {
+            rgba,
+            png_cache: png_cache.clone(),
+        };
+        assert!(png_cache.get().is_none());
+        let first = out.encode_fast_png(8, 8).expect("first encode");
+        assert!(png_cache.get().is_some(), "first call must populate encoded_png cache");
+        let second = out.encode_fast_png(8, 8).expect("second cached encode");
+        assert_eq!(first, second);
     }
 
     #[test]

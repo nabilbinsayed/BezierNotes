@@ -50,21 +50,35 @@ function relativeLuminance(hex) {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
+const DEFAULT_BLANK_SPEC = Object.freeze({
+  pattern: 'blank',
+  paperId: 'white',
+  paperHex: '#ffffff',
+  isDark: false,
+  spacing: 24,
+  isPlainWhite: true,
+});
+const _parsedSpecCache = new Map();
+const PARSED_SPEC_CACHE_MAX = 128;
+
 /**
  * Parse a template spec string (`"ruled"`, `"dark"`, `"grid@cream:24"`,
  * `"dot@#1e293b"`, etc.) into normalized rendering parameters.
+ * Memoized so per-frame compositor checks (`isDarkPaper`, `hasCustomPaperColor`,
+ * `drawPageBackground`, `drawPageTemplateGuidelines`) are O(1) Map lookups.
  */
 export function parseTemplateSpec(raw) {
-  const trimmed = (typeof raw === 'string' ? raw : '').trim();
+  if (!raw || raw === 'blank') return DEFAULT_BLANK_SPEC;
+  const key = typeof raw === 'string' ? raw : '';
+  if (!key) return DEFAULT_BLANK_SPEC;
+  const cached = _parsedSpecCache.get(key);
+  if (cached) return cached;
+
+  const trimmed = key.trim();
   if (!trimmed || trimmed === 'blank') {
-    return {
-      pattern: 'blank',
-      paperId: 'white',
-      paperHex: '#ffffff',
-      isDark: false,
-      spacing: 24,
-      isPlainWhite: true,
-    };
+    if (_parsedSpecCache.size >= PARSED_SPEC_CACHE_MAX) _parsedSpecCache.clear();
+    _parsedSpecCache.set(key, DEFAULT_BLANK_SPEC);
+    return DEFAULT_BLANK_SPEC;
   }
 
   let head = trimmed;
@@ -101,7 +115,10 @@ export function parseTemplateSpec(raw) {
   const isDark = relativeLuminance(paperHex) < 0.35;
   const isPlainWhite = pattern === 'blank' && paperHex.toLowerCase() === '#ffffff';
 
-  return { pattern, paperId, paperHex, isDark, spacing, isPlainWhite };
+  const result = Object.freeze({ pattern, paperId, paperHex, isDark, spacing, isPlainWhite });
+  if (_parsedSpecCache.size >= PARSED_SPEC_CACHE_MAX) _parsedSpecCache.clear();
+  _parsedSpecCache.set(key, result);
+  return result;
 }
 
 /**
@@ -186,9 +203,17 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
 }
 
 const _dotPatternCache = new Map();
+const _ctxDotPatterns = new WeakMap();
+const _guidelinePathCache = new Map();
+const GUIDELINE_PATH_CACHE_MAX = 64;
 
 function getDotPattern(ctx, isDark, spacing) {
   const key = `${isDark ? 'd' : 'l'}_${spacing}`;
+  let ctxMap = _ctxDotPatterns.get(ctx);
+  if (ctxMap) {
+    const existing = ctxMap.get(key);
+    if (existing) return existing;
+  }
   let cell = _dotPatternCache.get(key);
   if (!cell) {
     const s = Math.max(8, Math.min(72, Math.round(spacing)));
@@ -205,7 +230,108 @@ function getDotPattern(ctx, isDark, spacing) {
     if (_dotPatternCache.size > 24) _dotPatternCache.clear();
     _dotPatternCache.set(key, cell);
   }
-  return ctx.createPattern(cell, 'repeat');
+  const pat = ctx.createPattern(cell, 'repeat');
+  if (pat) {
+    if (!ctxMap) {
+      ctxMap = new Map();
+      _ctxDotPatterns.set(ctx, ctxMap);
+    }
+    if (ctxMap.size > 24) ctxMap.clear();
+    ctxMap.set(key, pat);
+  }
+  return pat;
+}
+
+function getCachedGuidelinePaths(pattern, gap, width, height) {
+  if (typeof Path2D === 'undefined') return null;
+  const key = `${pattern}:${gap}:${Math.round(width * 10)}x${Math.round(height * 10)}`;
+  const cached = _guidelinePathCache.get(key);
+  if (cached) return cached;
+
+  let entry = null;
+  if (pattern === 'ruled' || pattern === 'wide_ruled') {
+    const lines = new Path2D();
+    for (let y = 60; y < height - 20; y += gap) {
+      lines.moveTo(20, y);
+      lines.lineTo(width - 20, y);
+    }
+    const marginX = Math.min(72, width * 0.18);
+    const margin = new Path2D();
+    margin.moveTo(marginX, 20);
+    margin.lineTo(marginX, height - 20);
+    entry = { lines, margin };
+  } else if (pattern === 'grid') {
+    const lines = new Path2D();
+    for (let x = gap; x < width; x += gap) {
+      lines.moveTo(x, 0);
+      lines.lineTo(x, height);
+    }
+    for (let y = gap; y < height; y += gap) {
+      lines.moveTo(0, y);
+      lines.lineTo(width, y);
+    }
+    entry = { lines };
+  } else if (pattern === 'graph') {
+    const minorPath = new Path2D();
+    for (let ix = 1; ix * gap < width; ix++) {
+      if (ix % 5 === 0) continue;
+      minorPath.moveTo(ix * gap, 0);
+      minorPath.lineTo(ix * gap, height);
+    }
+    for (let iy = 1; iy * gap < height; iy++) {
+      if (iy % 5 === 0) continue;
+      minorPath.moveTo(0, iy * gap);
+      minorPath.lineTo(width, iy * gap);
+    }
+    const major = gap * 5;
+    const majorPath = new Path2D();
+    for (let x = major; x < width; x += major) {
+      majorPath.moveTo(x, 0);
+      majorPath.lineTo(x, height);
+    }
+    for (let y = major; y < height; y += major) {
+      majorPath.moveTo(0, y);
+      majorPath.lineTo(width, y);
+    }
+    entry = { minorPath, majorPath };
+  } else if (pattern === 'isometric') {
+    const dx = gap * 0.8660254;
+    const dy = gap * 0.5;
+    const slope = dy / dx;
+    const spanY = width * slope;
+    const lines = new Path2D();
+    for (let x = dx; x < width; x += dx) {
+      lines.moveTo(x, 0);
+      lines.lineTo(x, height);
+    }
+    for (let y0 = -spanY; y0 < height + spanY; y0 += gap) {
+      lines.moveTo(0, y0);
+      lines.lineTo(width, y0 + spanY);
+      lines.moveTo(0, y0);
+      lines.lineTo(width, y0 - spanY);
+    }
+    entry = { lines };
+  } else if (pattern === 'music') {
+    const lineGap = Math.max(5, Math.min(12, gap));
+    const staffH = lineGap * 4;
+    const staffStep = staffH + lineGap * 5;
+    const margin = Math.min(40, width * 0.08);
+    const lines = new Path2D();
+    for (let top = 56; top + staffH < height - 36; top += staffStep) {
+      for (let k = 0; k < 5; k++) {
+        const y = top + k * lineGap;
+        lines.moveTo(margin, y);
+        lines.lineTo(width - margin, y);
+      }
+    }
+    entry = { lines };
+  }
+
+  if (entry) {
+    if (_guidelinePathCache.size >= GUIDELINE_PATH_CACHE_MAX) _guidelinePathCache.clear();
+    _guidelinePathCache.set(key, entry);
+  }
+  return entry;
 }
 
 export function drawPageTemplateGuidelines(ctx, template, width, height) {
@@ -224,67 +350,87 @@ export function drawPageTemplateGuidelines(ctx, template, width, height) {
   ctx.rect(0, 0, width, height);
   ctx.clip();
 
+  const cachedPaths = getCachedGuidelinePaths(parsed.pattern, gap, width, height);
+
   if (parsed.pattern === 'ruled' || parsed.pattern === 'wide_ruled') {
-    const marginX = Math.min(72, width * 0.18);
     ctx.strokeStyle = strokeMain;
     ctx.lineWidth = 0.75;
-    ctx.beginPath();
-    for (let y = 60; y < height - 20; y += gap) {
-      ctx.moveTo(20, y);
-      ctx.lineTo(width - 20, y);
+    if (cachedPaths) {
+      ctx.stroke(cachedPaths.lines);
+      ctx.strokeStyle = isDark ? 'rgba(244, 63, 94, 0.45)' : 'rgba(230, 88, 88, 0.58)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke(cachedPaths.margin);
+    } else {
+      const marginX = Math.min(72, width * 0.18);
+      ctx.beginPath();
+      for (let y = 60; y < height - 20; y += gap) {
+        ctx.moveTo(20, y);
+        ctx.lineTo(width - 20, y);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = isDark ? 'rgba(244, 63, 94, 0.45)' : 'rgba(230, 88, 88, 0.58)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(marginX, 20);
+      ctx.lineTo(marginX, height - 20);
+      ctx.stroke();
     }
-    ctx.stroke();
-
-    // Left vertical margin rule
-    ctx.strokeStyle = isDark ? 'rgba(244, 63, 94, 0.45)' : 'rgba(230, 88, 88, 0.58)';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(marginX, 20);
-    ctx.lineTo(marginX, height - 20);
-    ctx.stroke();
   } else if (parsed.pattern === 'grid') {
     ctx.strokeStyle = strokeSoft;
     ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    for (let x = gap; x < width; x += gap) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+    if (cachedPaths) {
+      ctx.stroke(cachedPaths.lines);
+    } else {
+      ctx.beginPath();
+      for (let x = gap; x < width; x += gap) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+      }
+      for (let y = gap; y < height; y += gap) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+      }
+      ctx.stroke();
     }
-    for (let y = gap; y < height; y += gap) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-    }
-    ctx.stroke();
   } else if (parsed.pattern === 'graph') {
-    const minor = gap;
-    ctx.strokeStyle = strokeSoft;
-    ctx.lineWidth = 0.45;
-    ctx.beginPath();
-    for (let ix = 1; ix * minor < width; ix++) {
-      if (ix % 5 === 0) continue;
-      ctx.moveTo(ix * minor, 0);
-      ctx.lineTo(ix * minor, height);
-    }
-    for (let iy = 1; iy * minor < height; iy++) {
-      if (iy % 5 === 0) continue;
-      ctx.moveTo(0, iy * minor);
-      ctx.lineTo(width, iy * minor);
-    }
-    ctx.stroke();
+    if (cachedPaths) {
+      ctx.strokeStyle = strokeSoft;
+      ctx.lineWidth = 0.45;
+      ctx.stroke(cachedPaths.minorPath);
+      ctx.strokeStyle = strokeBold;
+      ctx.lineWidth = 0.85;
+      ctx.stroke(cachedPaths.majorPath);
+    } else {
+      const minor = gap;
+      ctx.strokeStyle = strokeSoft;
+      ctx.lineWidth = 0.45;
+      ctx.beginPath();
+      for (let ix = 1; ix * minor < width; ix++) {
+        if (ix % 5 === 0) continue;
+        ctx.moveTo(ix * minor, 0);
+        ctx.lineTo(ix * minor, height);
+      }
+      for (let iy = 1; iy * minor < height; iy++) {
+        if (iy % 5 === 0) continue;
+        ctx.moveTo(0, iy * minor);
+        ctx.lineTo(width, iy * minor);
+      }
+      ctx.stroke();
 
-    const major = minor * 5;
-    ctx.strokeStyle = strokeBold;
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    for (let x = major; x < width; x += major) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+      const major = minor * 5;
+      ctx.strokeStyle = strokeBold;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      for (let x = major; x < width; x += major) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+      }
+      for (let y = major; y < height; y += major) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+      }
+      ctx.stroke();
     }
-    for (let y = major; y < height; y += major) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-    }
-    ctx.stroke();
   } else if (parsed.pattern === 'dot') {
     const pattern = getDotPattern(ctx, isDark, gap);
     if (pattern) {
@@ -324,40 +470,48 @@ export function drawPageTemplateGuidelines(ctx, template, width, height) {
     ctx.fillText('Notes', cueW + 14, headerH + 18);
     ctx.fillText('Summary', 24, height - footerH + 18);
   } else if (parsed.pattern === 'isometric') {
-    const dx = gap * 0.8660254;
-    const dy = gap * 0.5;
-    const slope = dy / dx;
-    const spanY = width * slope;
     ctx.strokeStyle = strokeSoft;
     ctx.lineWidth = 0.55;
-    ctx.beginPath();
-    for (let x = dx; x < width; x += dx) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+    if (cachedPaths) {
+      ctx.stroke(cachedPaths.lines);
+    } else {
+      const dx = gap * 0.8660254;
+      const dy = gap * 0.5;
+      const slope = dy / dx;
+      const spanY = width * slope;
+      ctx.beginPath();
+      for (let x = dx; x < width; x += dx) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+      }
+      for (let y0 = -spanY; y0 < height + spanY; y0 += gap) {
+        ctx.moveTo(0, y0);
+        ctx.lineTo(width, y0 + spanY);
+        ctx.moveTo(0, y0);
+        ctx.lineTo(width, y0 - spanY);
+      }
+      ctx.stroke();
     }
-    for (let y0 = -spanY; y0 < height + spanY; y0 += gap) {
-      ctx.moveTo(0, y0);
-      ctx.lineTo(width, y0 + spanY);
-      ctx.moveTo(0, y0);
-      ctx.lineTo(width, y0 - spanY);
-    }
-    ctx.stroke();
   } else if (parsed.pattern === 'music') {
-    const lineGap = Math.max(5, Math.min(12, gap));
-    const staffH = lineGap * 4;
-    const staffStep = staffH + lineGap * 5;
-    const margin = Math.min(40, width * 0.08);
     ctx.strokeStyle = strokeBold;
     ctx.lineWidth = 0.65;
-    ctx.beginPath();
-    for (let top = 56; top + staffH < height - 36; top += staffStep) {
-      for (let k = 0; k < 5; k++) {
-        const y = top + k * lineGap;
-        ctx.moveTo(margin, y);
-        ctx.lineTo(width - margin, y);
+    if (cachedPaths) {
+      ctx.stroke(cachedPaths.lines);
+    } else {
+      const lineGap = Math.max(5, Math.min(12, gap));
+      const staffH = lineGap * 4;
+      const staffStep = staffH + lineGap * 5;
+      const margin = Math.min(40, width * 0.08);
+      ctx.beginPath();
+      for (let top = 56; top + staffH < height - 36; top += staffStep) {
+        for (let k = 0; k < 5; k++) {
+          const y = top + k * lineGap;
+          ctx.moveTo(margin, y);
+          ctx.lineTo(width - margin, y);
+        }
       }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 
   ctx.restore();

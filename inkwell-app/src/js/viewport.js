@@ -5,6 +5,55 @@
 const PAGE_GAP = 24.0; // gap in points between consecutive pages in continuous scroll
 const SPREAD_GAP = 20.0; // gap in points between facing pages side-by-side
 
+const NON_STAGE_UI_SELECTOR =
+  '.drawer-body, .left-drawer, .icon-rail, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, ' +
+  '#outlineList, #searchResultList, #bookmarksList, #propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, ' +
+  '#textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
+  '.modal-overlay, .welcome-dropzone, .toast, input, textarea, select, [contenteditable="true"]';
+
+/**
+ * Compute multiplicative zoom factor for a Ctrl/Cmd+wheel event.
+ *
+ * Normalizes discrete notched mouse wheels across engines:
+ * - WebKitGTK (Linux) emits DOM_DELTA_PIXEL with |deltaY| = floor(viewH^(2/3))
+ *   (~93px on 900px, ~105px on 1080p, ~128px on 1440p).
+ * - Chromium / WebView2 emits DOM_DELTA_PIXEL with |deltaY| = 100 or 120.
+ * - Firefox / X11 may emit DOM_DELTA_LINE with |deltaY| = 1..3.
+ * Each mouse-wheel detent yields a controlled ~10.5% zoom step (exp(0.10)),
+ * while continuous small pixel deltas (precision touchpad pinch or smooth
+ * Ctrl+scroll) remain smooth and proportional.
+ */
+function computeWheelZoomFactor(deltaY, deltaMode, deltaX = 0, stageH = 900) {
+  if (typeof deltaY !== 'number' || !Number.isFinite(deltaY) || deltaY === 0) {
+    return 1.0;
+  }
+  if (deltaMode === 1) { // DOM_DELTA_LINE
+    const clamped = Math.max(-6, Math.min(6, deltaY));
+    return Math.exp(-clamped * 0.036);
+  }
+  if (deltaMode === 2) { // DOM_DELTA_PAGE
+    const clamped = Math.max(-2, Math.min(2, deltaY));
+    return Math.exp(-clamped * 0.14);
+  }
+  // DOM_DELTA_PIXEL (deltaMode === 0)
+  const absDy = Math.abs(deltaY);
+  const dx = (typeof deltaX === 'number' && Number.isFinite(deltaX)) ? deltaX : 0;
+  if (dx === 0 && absDy >= 35) {
+    let notchPx;
+    if (absDy % 120 === 0) {
+      notchPx = 120;
+    } else if (absDy % 100 === 0) {
+      notchPx = 100;
+    } else {
+      notchPx = Math.max(40, Math.round(Math.pow(Math.max(256, stageH || 900), 2 / 3)));
+    }
+    const notches = Math.max(1, Math.min(4, Math.round(absDy / notchPx)));
+    return Math.exp(-Math.sign(deltaY) * notches * 0.10);
+  }
+  const clamped = Math.max(-34, Math.min(34, deltaY));
+  return Math.exp(-clamped * 0.009);
+}
+
 function computePageLayouts(pageInfos, layoutMode) {
   if (!pageInfos || !pageInfos.length) {
     return { layouts: [], maxDocWidth: 595.0, totalDocHeight: 842.0 };
@@ -105,6 +154,9 @@ class ViewportManager {
     this.pinchPane = null;
     this.isTouchPanning = false;
     this.touchPanLast = null;
+    this._nativePinch = null;
+    this._nativePinchIgnored = false;
+    this._safariGestureActive = false;
 
     // Document multi-page continuous / single / facing layout state
     this.pageLayouts = []; // array of { sheet, x, y, width, height }
@@ -636,6 +688,156 @@ class ViewportManager {
     }
   }
 
+  _isStageWheelTarget(tgt) {
+    if (!tgt) return true;
+    const isStageCanvas = !!(tgt.id === 'wet' || tgt.id === 'dry' || tgt.id === 'tiles' || tgt === this.stageElement);
+    if (isStageCanvas) return true;
+    if (tgt.closest && tgt.closest(NON_STAGE_UI_SELECTOR)) {
+      return false;
+    }
+    if (
+      this.stageElement &&
+      tgt !== window &&
+      tgt !== document &&
+      tgt !== document.documentElement &&
+      tgt !== document.body &&
+      !this.stageElement.contains(tgt)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Apply a native OS touchpad pinch event emitted from Rust (e.g. Linux GTK3
+   * GDK_TOUCHPAD_PINCH bridged over `inkwell://pinch`) or Safari/WKWebView
+   * `gesturestart`/`gesturechange`/`gestureend`.
+   * @param {{ phase?: string, scale?: number, x?: number, y?: number, dx?: number, dy?: number, fingers?: number, target?: EventTarget | null }} payload
+   * @returns {boolean}
+   */
+  handleNativePinch(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    const phase = payload.phase;
+    const x = typeof payload.x === 'number' && Number.isFinite(payload.x) ? payload.x : 0;
+    const y = typeof payload.y === 'number' && Number.isFinite(payload.y) ? payload.y : 0;
+    const scale = typeof payload.scale === 'number' && Number.isFinite(payload.scale) ? payload.scale : 1.0;
+
+    if (phase === 'end') {
+      const hadPinch = !!this._nativePinch;
+      this._nativePinch = null;
+      this._nativePinchIgnored = false;
+      return hadPinch;
+    }
+
+    if (phase === 'cancel') {
+      const np = this._nativePinch;
+      this._nativePinch = null;
+      this._nativePinchIgnored = false;
+      if (np) {
+        if (np.pane === 'right' && this.splitMode) {
+          this.rightZoom = np.startZoom;
+          this.rightPanX = this.clampPanX(np.startPanX, 'right');
+          this.rightPanY = this.clampPanY(np.startPanY, 'right');
+        } else {
+          this.zoom = np.startZoom;
+          this.panX = this.clampPanX(np.startPanX, 'left');
+          this.panY = this.clampPanY(np.startPanY, 'left');
+        }
+        if (this.onChange) this.onChange();
+        if (typeof window !== 'undefined' && typeof window.emitZoomChanged === 'function') {
+          window.emitZoomChanged(this);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    const beginGesture = (initialScale = 1.0) => {
+      if (typeof document !== 'undefined' && document.querySelector('.modal-overlay:not(.hidden)')) {
+        this._nativePinch = null;
+        this._nativePinchIgnored = true;
+        return false;
+      }
+      if ('target' in payload && payload.target) {
+        if (!this._isStageWheelTarget(payload.target)) {
+          this._nativePinch = null;
+          this._nativePinchIgnored = true;
+          return false;
+        }
+      } else if (typeof document !== 'undefined' && typeof document.elementFromPoint === 'function') {
+        const tgt = document.elementFromPoint(x, y);
+        if (tgt && !this._isStageWheelTarget(tgt)) {
+          this._nativePinch = null;
+          this._nativePinchIgnored = true;
+          return false;
+        }
+      }
+      this.updateStageRect();
+      const stageRect = this.stageRect || {
+        left: 0,
+        top: 0,
+        width: typeof window !== 'undefined' ? window.innerWidth : 800,
+        height: typeof window !== 'undefined' ? window.innerHeight : 600,
+      };
+      const relX = x - stageRect.left;
+      const relY = y - stageRect.top;
+      const pane = this.paneAtScreenX(relX);
+      const isRight = pane === 'right' && this.splitMode;
+      const curZoom = isRight ? this.rightZoom : this.zoom;
+      const curPanX = isRight ? this.rightPanX : this.panX;
+      const curPanY = isRight ? this.rightPanY : this.panY;
+      const baseScale = initialScale > 0 ? initialScale : 1.0;
+      const startZoom = curZoom / baseScale;
+
+      this._cancelWheelGlide();
+      this._nativePinchIgnored = false;
+      this._nativePinch = {
+        pane,
+        startZoom,
+        startPanX: curPanX,
+        startPanY: curPanY,
+        anchorRelX: relX,
+        anchorRelY: relY,
+        worldX: (relX - curPanX) / (curZoom || 1),
+        worldY: (relY - curPanY) / (curZoom || 1),
+      };
+      return true;
+    };
+
+    if (phase === 'begin') {
+      return beginGesture(1.0);
+    }
+
+    if (phase === 'update') {
+      if (scale <= 0) return false;
+      if (!this._nativePinch) {
+        if (this._nativePinchIgnored) return false;
+        if (!beginGesture(scale)) return false;
+      }
+      const np = this._nativePinch;
+      if (!np) return false;
+      const newZoom = Math.max(0.15, Math.min(10.0, np.startZoom * scale));
+      const targetPanX = np.anchorRelX - np.worldX * newZoom;
+      const targetPanY = np.anchorRelY - np.worldY * newZoom;
+      if (np.pane === 'right' && this.splitMode) {
+        this.rightZoom = newZoom;
+        this.rightPanX = this.clampPanX(targetPanX, 'right');
+        this.rightPanY = this.clampPanY(targetPanY, 'right');
+      } else {
+        this.zoom = newZoom;
+        this.panX = this.clampPanX(targetPanX, 'left');
+        this.panY = this.clampPanY(targetPanY, 'left');
+      }
+      if (this.onChange) this.onChange();
+      if (typeof window !== 'undefined' && typeof window.emitZoomChanged === 'function') {
+        window.emitZoomChanged(this);
+      }
+      return true;
+    }
+
+    return false;
+  }
+
   zoomIn(centerPx = null, pane = 'left') {
     const cur = (pane === 'right' && this.splitMode) ? this.rightZoom : this.zoom;
     this.setZoom(Math.min(10.0, cur * 1.25), centerPx, pane);
@@ -788,31 +990,16 @@ class ViewportManager {
     }
 
     const onWheel = e => {
+      const isZoomWheel = !!(e.ctrlKey || e.metaKey);
       if (typeof document !== 'undefined' && document.querySelector('.modal-overlay:not(.hidden)')) {
+        if (isZoomWheel) e.preventDefault();
         return;
       }
-      const tgt = e.target;
-      const isStageCanvas = !!(tgt && (tgt.id === 'wet' || tgt.id === 'dry' || tgt.id === 'tiles' || tgt === this.stageElement));
-      if (!isStageCanvas) {
-        if (tgt && tgt.closest && tgt.closest(
-          '.drawer-body, .left-drawer, .icon-rail, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, ' +
-          '#outlineList, #searchResultList, #bookmarksList, #propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, ' +
-          '#textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
-          '.modal-overlay, .welcome-dropzone, .toast, input, textarea, select, [contenteditable="true"]'
-        )) {
-          return;
-        }
-        if (
-          this.stageElement &&
-          tgt &&
-          tgt !== window &&
-          tgt !== document &&
-          tgt !== document.documentElement &&
-          tgt !== document.body &&
-          !this.stageElement.contains(tgt)
-        ) {
-          return;
-        }
+      if (!this._isStageWheelTarget(e.target)) {
+        // Still suppress default browser/WebView2 chrome zoom on Ctrl/Cmd+wheel
+        // or touchpad pinch over sidebars/toolbars.
+        if (isZoomWheel) e.preventDefault();
+        return;
       }
 
       if (!this.stageRect) this.updateStageRect();
@@ -821,17 +1008,16 @@ class ViewportManager {
       const relY = e.clientY - stageRect.top;
       const pane = this.paneAtScreenX(relX);
 
-      // NOTE [UNSOLVED]: On Windows WebView2, precision touchpad pinch gestures are
-      // handled/intercepted by DirectManipulation at the webview host level and may not
-      // dispatch WheelEvent(ctrlKey) to the DOM. Kept here as fallback when delivered.
-      // Chromium reports a precision-touchpad pinch as a Ctrl+wheel event;
-      // Command covers the equivalent gesture on macOS.
-      if (e.ctrlKey || e.metaKey || (Math.abs(e.deltaY) < 50 && e.deltaMode === 0 && e.ctrlKey)) {
+      // Ctrl/Cmd+wheel zooms the viewport. Precision touchpad pinch gestures on
+      // Windows WebView2/Chromium arrive here as Ctrl+wheel with small deltaY;
+      // on Linux WebKitGTK they arrive natively via `inkwell://pinch`; on macOS
+      // WKWebView they arrive via Safari `gesture*` events.
+      if (isZoomWheel) {
         e.preventDefault();
-        // Continuous smooth exponential zoom for touchpad pinch & Ctrl+wheel.
-        // e.deltaMode: 0 = pixel (precision touchpad pinch), 1 = line (mouse wheel), 2 = page
-        const scaleFactor = e.deltaMode === 1 ? 0.06 : (e.deltaMode === 2 ? 0.6 : 0.015);
-        const zoomFactor = Math.exp(-e.deltaY * scaleFactor);
+        // Modern macOS Safari/WKWebView dispatches synthetic wheel(ctrlKey)
+        // alongside gesturestart/gesturechange; avoid double-zooming.
+        if (this._safariGestureActive) return;
+        const zoomFactor = computeWheelZoomFactor(e.deltaY, e.deltaMode, e.deltaX, stageRect.height);
         const curZoom = pane === 'right' ? this.rightZoom : this.zoom;
         const newZoom = Math.max(0.15, Math.min(10.0, curZoom * zoomFactor));
         this.setZoom(newZoom, [relX, relY], pane);
@@ -874,28 +1060,37 @@ class ViewportManager {
 
     window.addEventListener('wheel', onWheel, { passive: false });
 
-    // Safari / WebKit native trackpad pinch-to-zoom support
-    let gestureStartZoom = 1.0;
+    // Safari / macOS WKWebView native trackpad pinch-to-zoom support.
+    // Routes through the same drift-free handleNativePinch path as Linux GTK3
+    // and suppresses duplicate synthetic Ctrl+wheel events during the gesture.
     const onGestureStart = e => {
       e.preventDefault();
-      if (!this.stageRect) this.updateStageRect();
-      const stageRect = this.stageRect || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-      const relX = e.clientX - stageRect.left;
-      const pane = this.paneAtScreenX(relX);
-      gestureStartZoom = pane === 'right' ? this.rightZoom : this.zoom;
+      this._safariGestureActive = true;
+      this.handleNativePinch({
+        phase: 'begin',
+        scale: 1.0,
+        x: typeof e.clientX === 'number' ? e.clientX : 0,
+        y: typeof e.clientY === 'number' ? e.clientY : 0,
+        fingers: 2,
+        target: e.target || null,
+      });
     };
     const onGestureChange = e => {
       e.preventDefault();
-      if (!this.stageRect) this.updateStageRect();
-      const stageRect = this.stageRect || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
-      const relX = e.clientX - stageRect.left;
-      const relY = e.clientY - stageRect.top;
-      const pane = this.paneAtScreenX(relX);
-      const newZoom = Math.max(0.15, Math.min(10.0, gestureStartZoom * (e.scale || 1.0)));
-      this.setZoom(newZoom, [relX, relY], pane);
+      this._safariGestureActive = true;
+      this.handleNativePinch({
+        phase: 'update',
+        scale: typeof e.scale === 'number' && e.scale > 0 ? e.scale : 1.0,
+        x: typeof e.clientX === 'number' ? e.clientX : 0,
+        y: typeof e.clientY === 'number' ? e.clientY : 0,
+        fingers: 2,
+        target: e.target || null,
+      });
     };
     const onGestureEnd = e => {
       e.preventDefault();
+      this._safariGestureActive = false;
+      this.handleNativePinch({ phase: 'end', scale: 1.0, x: 0, y: 0, fingers: 2 });
     };
 
     window.addEventListener('gesturestart', onGestureStart, { passive: false });
@@ -1085,4 +1280,5 @@ class ViewportManager {
 }
 
 window.ViewportManager = ViewportManager;
+window.computeWheelZoomFactor = computeWheelZoomFactor;
 

@@ -1634,6 +1634,7 @@ dependencies = [
 name = "inkwell-app"
 version = "0.5.0"
 dependencies = [
+ "gtk",
  "image",
  "inkwell-core",
  "inkwell-pdf",
@@ -1646,6 +1647,8 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "trash",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

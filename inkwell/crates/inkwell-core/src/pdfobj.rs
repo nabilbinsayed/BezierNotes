@@ -210,6 +210,73 @@ pub fn dict_inner(d: &[u8], i: usize) -> Result<(usize, usize)> {
     Ok((i + 2, end - 2))
 }
 
+/// Visit top-level `(key_bytes, value_range)` pairs of a dict starting at `<<`
+/// in a single streaming pass without scanning ahead for the closing `>>`.
+/// Returns `Ok(())` on a valid dict, or `Err` if `start` does not begin with `<<`.
+#[inline]
+pub fn dict_visit_at<F>(d: &[u8], start: usize, mut f: F) -> Result<()>
+where
+    F: FnMut(&[u8], (usize, usize)) -> bool,
+{
+    let i = skip_ws(d, start);
+    if d.get(i) != Some(&b'<') || d.get(i + 1) != Some(&b'<') {
+        return Err(Error::Malformed("expected <<"));
+    }
+    let mut cur = i + 2;
+    let len = d.len();
+    while cur < len {
+        cur = skip_ws(d, cur);
+        if cur >= len {
+            break;
+        }
+        if d[cur] == b'>' && d.get(cur + 1) == Some(&b'>') {
+            break;
+        }
+        if d[cur] != b'/' {
+            break;
+        }
+        let ks = cur;
+        let ke = skip_value(d, cur);
+        let vs = skip_ws(d, ke);
+        if vs >= len || (d[vs] == b'>' && d.get(vs + 1) == Some(&b'>')) {
+            break;
+        }
+        let ve = skip_value(d, vs);
+        if !f(&d[ks..ke], (vs, ve)) {
+            break;
+        }
+        cur = ve;
+    }
+    Ok(())
+}
+
+/// Visit top-level `(key_bytes, value_range)` pairs of a dict body without
+/// allocating an intermediate `Vec`. Return `false` from `f` to stop early.
+#[inline]
+pub fn dict_visit<F>(d: &[u8], inner: (usize, usize), mut f: F)
+where
+    F: FnMut(&[u8], (usize, usize)) -> bool,
+{
+    let mut i = inner.0;
+    while i < inner.1 {
+        i = skip_ws(d, i);
+        if i >= inner.1 || d[i] != b'/' {
+            break;
+        }
+        let ks = i;
+        let ke = skip_value(d, i);
+        let vs = skip_ws(d, ke);
+        if vs >= inner.1 {
+            break;
+        }
+        let ve = skip_value(d, vs);
+        if !f(&d[ks..ke], (vs, ve)) {
+            break;
+        }
+        i = ve;
+    }
+}
+
 /// Iterate the top-level `(key_range, value_range)` pairs of a dict body.
 pub fn dict_entries(d: &[u8], inner: (usize, usize)) -> Vec<((usize, usize), (usize, usize))> {
     let mut out = Vec::new();
@@ -233,29 +300,35 @@ pub fn dict_entries(d: &[u8], inner: (usize, usize)) -> Vec<((usize, usize), (us
 }
 
 /// Look up one key in a dict body, returning the value byte range.
+/// Zero-allocation streaming scan that stops immediately on match.
 pub fn dict_get(d: &[u8], inner: (usize, usize), key: &str) -> Option<(usize, usize)> {
     let kb = key.as_bytes();
-    dict_entries(d, inner)
-        .into_iter()
-        .find(|((ks, ke), _)| &d[*ks..*ke] == kb)
-        .map(|(_, v)| v)
+    let mut found = None;
+    dict_visit(d, inner, |k, v| {
+        if k == kb {
+            found = Some(v);
+            false
+        } else {
+            true
+        }
+    });
+    found
 }
 
 /// Re-emit a dict body with the named keys removed. Used to replace our own
 /// private keys instead of duplicating them (duplicate keys make readers pick
 /// the *first*, i.e. stale, definition -- a bug we hit and fixed in the proof).
 pub fn dict_without(d: &[u8], inner: (usize, usize), drop: &[&str]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for ((ks, ke), (vs, ve)) in dict_entries(d, inner) {
-        let k = &d[ks..ke];
-        if drop.iter().any(|x| x.as_bytes() == k) {
-            continue;
+    let mut out = Vec::with_capacity(inner.1.saturating_sub(inner.0));
+    dict_visit(d, inner, |k, (vs, ve)| {
+        if !drop.iter().any(|x| x.as_bytes() == k) {
+            out.extend_from_slice(k);
+            out.push(b' ');
+            out.extend_from_slice(&d[vs..ve]);
+            out.push(b'\n');
         }
-        out.extend_from_slice(k);
-        out.push(b' ');
-        out.extend_from_slice(&d[vs..ve]);
-        out.push(b'\n');
-    }
+        true
+    });
     out
 }
 

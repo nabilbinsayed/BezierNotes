@@ -563,3 +563,64 @@ def run(h: SmokeHarness) -> None:
           pinch_res["zIn"] > pinch_res["z0"] and 1.15 <= pinch_res["inGain"] <= 1.50 and abs(pinch_res["zOut"] - pinch_res["z0"]) < 0.05,
           f"z0={pinch_res['z0']:.3f}, zIn={pinch_res['zIn']:.3f}, zOut={pinch_res['zOut']:.3f}, gain={pinch_res['inGain']:.2f}")
 
+    # Notched mouse wheel Ctrl+wheel zoom (WebKitGTK 105px & Chromium 120px) stays controlled (~10.5% per tick)
+    wheel_res = pg.evaluate("""(() => {
+        const vp = window.getViewport();
+        const z0 = vp.zoom;
+        window.dispatchEvent(new WheelEvent('wheel', {
+            bubbles: true, cancelable: true, clientX: 600, clientY: 400,
+            deltaY: -105, deltaMode: 0, ctrlKey: true
+        }));
+        const zWebkit = vp.zoom;
+        window.dispatchEvent(new WheelEvent('wheel', {
+            bubbles: true, cancelable: true, clientX: 600, clientY: 400,
+            deltaY: 105, deltaMode: 0, ctrlKey: true
+        }));
+        const zBack = vp.zoom;
+        window.dispatchEvent(new WheelEvent('wheel', {
+            bubbles: true, cancelable: true, clientX: 600, clientY: 400,
+            deltaY: -120, deltaMode: 0, ctrlKey: true
+        }));
+        const zChrom = vp.zoom;
+        vp.setZoom(z0, [600, 400], 'left');
+        return {
+            webkitGain: zWebkit / z0,
+            chromGain: zChrom / z0,
+            reversible: Math.abs(zBack - z0) < 0.01,
+        };
+    })()""")
+    check("Ctrl+mouse wheel zooms in controlled ~10% steps on WebKitGTK and Chromium",
+          1.06 <= wheel_res["webkitGain"] <= 1.16 and 1.06 <= wheel_res["chromGain"] <= 1.16 and wheel_res["reversible"],
+          f"res={wheel_res}")
+
+    # Native Linux GTK3 pinch bridge payload handling (begin/update/end & cancel rollback)
+    native_pinch_res = pg.evaluate("""(() => {
+        const vp = window.getViewport();
+        const z0 = vp.zoom;
+        const px0 = vp.panX;
+        const py0 = vp.panY;
+        const box = document.getElementById('stage').getBoundingClientRect();
+        const cx = box.left + box.width / 2;
+        const cy = box.top + box.height / 2;
+        vp.handleNativePinch({ phase: 'begin', scale: 1.0, x: cx, y: cy, fingers: 2 });
+        vp.handleNativePinch({ phase: 'update', scale: 1.4, x: cx, y: cy, fingers: 2 });
+        const zPinched = vp.zoom;
+        vp.handleNativePinch({ phase: 'end', scale: 1.4, x: cx, y: cy, fingers: 2 });
+
+        // Cancelled pinch must roll back to pre-gesture state
+        vp.handleNativePinch({ phase: 'begin', scale: 1.0, x: cx, y: cy, fingers: 2 });
+        vp.handleNativePinch({ phase: 'update', scale: 1.8, x: cx, y: cy, fingers: 2 });
+        vp.handleNativePinch({ phase: 'cancel', scale: 1.0, x: cx, y: cy, fingers: 2 });
+        const zAfterCancel = vp.zoom;
+
+        vp.setZoom(z0, [box.width / 2, box.height / 2], 'left');
+        vp.setPan(px0, py0, 'left');
+        return {
+            gain: zPinched / z0,
+            cancelRestored: Math.abs(zAfterCancel - zPinched) < 0.01,
+        };
+    })()""")
+    check("native pinch bridge scales viewport accurately and rolls back on cancel",
+          abs(native_pinch_res["gain"] - 1.4) < 0.02 and native_pinch_res["cancelRestored"],
+          f"res={native_pinch_res}")
+

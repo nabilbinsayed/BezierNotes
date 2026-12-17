@@ -305,12 +305,21 @@ export function syncLayoutModeUI() {
     single: 'Page Layout: Single Page Focus (Click to cycle)',
     facing: 'Page Layout: Two-Page Spread (Click to cycle)',
   };
+  const icons = {
+    // Vertically stacked pages (continuous vertical flow)
+    continuous: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2.5" width="14" height="11" rx="1.5"/><line x1="8.5" y1="6.5" x2="15.5" y2="6.5"/><line x1="8.5" y1="9.8" x2="13.5" y2="9.8"/><path d="M5 21.5v-3.5a1.5 1.5 0 0 1 1.5-1.5h11a1.5 1.5 0 0 1 1.5 1.5v3.5"/></svg>',
+    // Single centered portrait page with folded corner
+    single: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v4h4"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13.5" y2="16"/></svg>',
+    // Open book two-page spread (distinct from dual-pane workspace split)
+    facing: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 4H10a2 2 0 0 1 2 2v13.5a1.5 1.5 0 0 0-1.5-1.5H4a2 2 0 0 1-2-2V5.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 4H14a2 2 0 0 0-2 2v13.5a1.5 1.5 0 0 1 1.5-1.5H20a2 2 0 0 0 2-2V5.5z"/></svg>',
+  };
   const btn = $('btnHeaderLayout');
   if (btn) {
     btn.setAttribute('data-layout-mode', mode);
     btn.classList.toggle('active', mode !== 'continuous');
     btn.title = labels[mode];
     btn.setAttribute('aria-label', labels[mode]);
+    btn.innerHTML = icons[mode];
   }
   const sel = $select('selectLayoutMode');
   if (sel && sel.value !== mode) {
@@ -800,6 +809,8 @@ function bindZoomControls() {
 
 export function updateZoomMenuActive() {
   if (!_viewport) return;
+  const pop = $('zoomMenuPopover');
+  if (pop && pop.classList.contains('hidden')) return;
   const pane = (_viewport.splitMode && state.activePane === 'right') ? 'right' : 'left';
   const z = pane === 'right' ? _viewport.rightZoom : _viewport.zoom;
   document.querySelectorAll('.zoom-menu-item').forEach(btn => {

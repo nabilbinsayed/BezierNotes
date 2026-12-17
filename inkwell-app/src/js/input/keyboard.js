@@ -9,6 +9,8 @@ import * as clipboard from '../core/clipboard.js';
 import * as compositor from '../render/compositor.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as penTool from '../tools/pen.js';
+import * as lassoTool from '../tools/lasso.js';
+import * as shapesTool from '../tools/shapes.js';
 import * as textSelection from '../workspace/text-selection.js';
 import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
@@ -133,6 +135,39 @@ export function attachKeyboardShortcuts() {
       }
     }
 
+    if (e.key === 'Shift' || e.key === 'Alt') {
+      const vp = getViewport();
+      if (state.transformMode) {
+        if (e.key === 'Alt') e.preventDefault();
+        lassoTool.refreshActiveTransformModifiers(e, vp);
+        return;
+      }
+      if (state.shapeAnchor) {
+        if (e.key === 'Alt') e.preventDefault();
+        shapesTool.refreshActiveShapeModifiers(e, vp);
+        return;
+      }
+    }
+
+    // Arrow-key nudging (1pt, or 10pt with Shift) when lasso objects are selected
+    if (
+      !e.ctrlKey && !e.metaKey && !e.altKey &&
+      !state.presentationMode &&
+      (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+      !document.querySelector('.modal-overlay:not(.hidden)') &&
+      ((state.selectedStrokes && state.selectedStrokes.length > 0) ||
+       (state.selectedImages && state.selectedImages.length > 0) ||
+       (state.selectedTextObjects && state.selectedTextObjects.length > 0))
+    ) {
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : (e.key === 'ArrowRight' ? step : 0);
+      const dy = e.key === 'ArrowUp' ? -step : (e.key === 'ArrowDown' ? step : 0);
+      if (lassoTool.nudgeSelection(dx, dy, getViewport())) {
+        e.preventDefault();
+        return;
+      }
+    }
+
     if (e.key === ' ' || e.code === 'Space') {
       toolManager.handleSpaceKeyDown(e);
       return;
@@ -151,6 +186,17 @@ export function attachKeyboardShortcuts() {
   });
 
   window.addEventListener('keyup', e => {
+    if (e.key === 'Shift' || e.key === 'Alt') {
+      const vp = getViewport();
+      if (state.transformMode) {
+        lassoTool.refreshActiveTransformModifiers(e, vp);
+        return;
+      }
+      if (state.shapeAnchor) {
+        shapesTool.refreshActiveShapeModifiers(e, vp);
+        return;
+      }
+    }
     if (e.key === ' ' || e.code === 'Space') {
       toolManager.handleSpaceKeyUp(e);
       return;

@@ -98,8 +98,14 @@ impl Default for Brush {
 }
 
 impl Brush {
+    #[inline]
     pub fn width_for(&self, pressure: f64) -> f64 {
-        let p = pressure.clamp(0.0, 1.0).powf(self.gamma);
+        let clamped = pressure.clamp(0.0, 1.0);
+        let p = if (self.gamma - 1.0).abs() < 1e-12 {
+            clamped
+        } else {
+            clamped.powf(self.gamma)
+        };
         self.base_width * (self.min_ratio + (1.0 - self.min_ratio) * p)
     }
 }
@@ -566,66 +572,96 @@ pub fn open_polyline_to_cubics(p: &[(f64, f64)]) -> Vec<Cubic> {
         ]];
     }
 
-    // centripetal knots
-    let mut t = vec![0.0f64; n];
-    for i in 1..n {
-        let dx = p[i].0 - p[i - 1].0;
-        let dy = p[i].1 - p[i - 1].1;
-        let d = (dx * dx + dy * dy).sqrt();
-        t[i] = t[i - 1] + d.sqrt().max(1e-6);
-    }
-
-    // Exact second-order non-uniform centripetal Catmull-Rom (Bessel) tangents dp/dt:
-    // matches `ink.js` `traceOpenCubicEdge` / `openPolylineToCubics` so screen and
-    // PDF ribbons stay mathematically identical across uneven sample spacing.
-    let mut m = vec![(0.0f64, 0.0f64); n];
-    for i in 1..n - 1 {
-        let dt_prev = t[i] - t[i - 1];
-        let dt_next = t[i + 1] - t[i];
-        let dt_sum = dt_prev + dt_next;
-        let w_prev = dt_next / (dt_prev * dt_sum);
-        let w_next = dt_prev / (dt_next * dt_sum);
-        m[i] = (
-            (p[i].0 - p[i - 1].0) * w_prev + (p[i + 1].0 - p[i].0) * w_next,
-            (p[i].1 - p[i - 1].1) * w_prev + (p[i + 1].1 - p[i].1) * w_next,
-        );
-    }
-    // three-point one-sided derivatives at the ends
-    m[0] = one_sided(p[0], p[1], p[2], t[0], t[1], t[2]);
-    let (a, b, c) = (p[n - 1], p[n - 2], p[n - 3]);
-    let (ta, tb, tc) = (t[n - 1], t[n - 2], t[n - 3]);
-    m[n - 1] = one_sided(a, b, c, ta, tb, tc);
-
+    // Single-pass streaming centripetal Catmull-Rom (Bessel) with zero
+    // intermediate knot/tangent heap allocations and lazy handle-clamp sqrt.
     let mut out = Vec::with_capacity(n - 1);
     const INV3: f64 = 1.0 / 3.0;
-    for i in 0..n - 1 {
-        let dt3 = (t[i + 1] - t[i]) * INV3;
-        let sdx = p[i + 1].0 - p[i].0;
-        let sdy = p[i + 1].1 - p[i].1;
-        let max_handle = (sdx * sdx + sdy * sdy).sqrt() * 0.45;
-        let max_handle_sq = max_handle * max_handle;
-        let mut h1x = m[i].0 * dt3;
-        let mut h1y = m[i].1 * dt3;
+
+    #[inline(always)]
+    fn push_cubic(
+        out: &mut Vec<Cubic>,
+        p1: (f64, f64),
+        p2: (f64, f64),
+        dt: f64,
+        l2: f64,
+        m1: (f64, f64),
+        m2: (f64, f64),
+    ) {
+        let dt3 = dt * INV3;
+        let max_handle_sq = l2 * 0.2025;
+        let mut h1x = m1.0 * dt3;
+        let mut h1y = m1.1 * dt3;
         let h1_sq = h1x * h1x + h1y * h1y;
         if h1_sq > max_handle_sq && h1_sq > 1e-18 {
-            let scale = max_handle / h1_sq.sqrt();
+            let scale = (max_handle_sq / h1_sq).sqrt();
             h1x *= scale;
             h1y *= scale;
         }
-        let mut h2x = m[i + 1].0 * dt3;
-        let mut h2y = m[i + 1].1 * dt3;
+        let mut h2x = m2.0 * dt3;
+        let mut h2y = m2.1 * dt3;
         let h2_sq = h2x * h2x + h2y * h2y;
         if h2_sq > max_handle_sq && h2_sq > 1e-18 {
-            let scale = max_handle / h2_sq.sqrt();
+            let scale = (max_handle_sq / h2_sq).sqrt();
             h2x *= scale;
             h2y *= scale;
         }
-        out.push([
-            (p[i].0 + h1x, p[i].1 + h1y),
-            (p[i + 1].0 - h2x, p[i + 1].1 - h2y),
-            p[i + 1],
-        ]);
+        out.push([(p1.0 + h1x, p1.1 + h1y), (p2.0 - h2x, p2.1 - h2y), p2]);
     }
+
+    let p0 = p[0];
+    let p1 = p[1];
+    let p2 = p[2];
+    let dx0 = p1.0 - p0.0;
+    let dy0 = p1.1 - p0.1;
+    let l2_0 = dx0 * dx0 + dy0 * dy0;
+    let mut dt_prev = l2_0.sqrt().sqrt().max(1e-6);
+
+    let mut dx_cur = p2.0 - p1.0;
+    let mut dy_cur = p2.1 - p1.1;
+    let mut l2_cur = dx_cur * dx_cur + dy_cur * dy_cur;
+    let mut dt_cur = l2_cur.sqrt().sqrt().max(1e-6);
+
+    // Three-point one-sided derivative at start (t0=0, t1=dt_prev, t2=dt_prev+dt_cur)
+    let m0 = one_sided(p0, p1, p2, 0.0, dt_prev, dt_prev + dt_cur);
+
+    // Interior tangent m[1]
+    let dt_sum0 = dt_prev + dt_cur;
+    let wp0 = dt_cur / (dt_prev * dt_sum0);
+    let wn0 = dt_prev / (dt_cur * dt_sum0);
+    let mut m_cur = (dx0 * wp0 + dx_cur * wn0, dy0 * wp0 + dy_cur * wn0);
+
+    push_cubic(&mut out, p0, p1, dt_prev, l2_0, m0, m_cur);
+
+    let mut a = p1;
+    let mut b = p2;
+    let mut prev_pt = p0;
+    for &next_pt in &p[3..] {
+        let dx_next = next_pt.0 - b.0;
+        let dy_next = next_pt.1 - b.1;
+        let l2_next = dx_next * dx_next + dy_next * dy_next;
+        let dt_next = l2_next.sqrt().sqrt().max(1e-6);
+
+        let dt_sum = dt_cur + dt_next;
+        let w_prev = dt_next / (dt_cur * dt_sum);
+        let w_next = dt_cur / (dt_next * dt_sum);
+        let m_next = (dx_cur * w_prev + dx_next * w_next, dy_cur * w_prev + dy_next * w_next);
+
+        push_cubic(&mut out, a, b, dt_cur, l2_cur, m_cur, m_next);
+
+        prev_pt = a;
+        a = b;
+        b = next_pt;
+        dt_prev = dt_cur;
+        dx_cur = dx_next;
+        dy_cur = dy_next;
+        l2_cur = l2_next;
+        dt_cur = dt_next;
+        m_cur = m_next;
+    }
+
+    // Three-point one-sided derivative at end (ta=dt_prev+dt_cur, tb=dt_prev, tc=0)
+    let m_end = one_sided(b, a, prev_pt, dt_prev + dt_cur, dt_prev, 0.0);
+    push_cubic(&mut out, a, b, dt_cur, l2_cur, m_cur, m_end);
     out
 }
 
@@ -773,22 +809,23 @@ fn ribbon_edges_inner(
         return (vec![(pts[0].x, pts[0].y + h)], vec![(pts[0].x, pts[0].y - h)]);
     }
 
-    // Segment unit normals
-    let mut seg_normals = Vec::with_capacity(n);
+    // Segment unit normals (only materialized for closed loops; open strokes
+    // stream prev/cur normals in registers with zero heap allocation).
+    let mut seg_normals = if is_closed { Vec::with_capacity(n) } else { Vec::new() };
     let mut prev_norm = (0.0, 1.0);
-    for i in 0..n - 1 {
-        let dx = pts[i + 1].x - pts[i].x;
-        let dy = pts[i + 1].y - pts[i].y;
-        let l_sq = dx * dx + dy * dy;
-        if l_sq < 1e-12 {
-            seg_normals.push(prev_norm);
-        } else {
-            let inv_l = 1.0 / l_sq.sqrt();
-            prev_norm = (-dy * inv_l, dx * inv_l);
-            seg_normals.push(prev_norm);
-        }
-    }
     if is_closed {
+        for i in 0..n - 1 {
+            let dx = pts[i + 1].x - pts[i].x;
+            let dy = pts[i + 1].y - pts[i].y;
+            let l_sq = dx * dx + dy * dy;
+            if l_sq < 1e-12 {
+                seg_normals.push(prev_norm);
+            } else {
+                let inv_l = 1.0 / l_sq.sqrt();
+                prev_norm = (-dy * inv_l, dx * inv_l);
+                seg_normals.push(prev_norm);
+            }
+        }
         let dx = pts[0].x - pts[n - 1].x;
         let dy = pts[0].y - pts[n - 1].y;
         let l_sq = dx * dx + dy * dy;
@@ -806,34 +843,59 @@ fn ribbon_edges_inner(
     for i in 0..n {
         let h = (s.brush.width_for(pts[i].p) * 0.5).max(0.05);
 
-        if !is_closed && i == 0 {
-            let ox = seg_normals[0].0 * h;
-            let oy = seg_normals[0].1 * h;
-            left.push((pts[i].x + ox, pts[i].y + oy));
-            right.push((pts[i].x - ox, pts[i].y - oy));
-            continue;
-        }
-        if !is_closed && i == n - 1 {
-            let ox = seg_normals[n - 2].0 * h;
-            let oy = seg_normals[n - 2].1 * h;
-            left.push((pts[i].x + ox, pts[i].y + oy));
-            right.push((pts[i].x - ox, pts[i].y - oy));
-            continue;
-        }
-
-        let i0 = if is_closed {
-            if i == 0 { n - 1 } else { i - 1 }
+        let (n0, n1) = if !is_closed {
+            if i == 0 {
+                let dx = pts[1].x - pts[0].x;
+                let dy = pts[1].y - pts[0].y;
+                let l_sq = dx * dx + dy * dy;
+                if l_sq >= 1e-12 {
+                    let inv_l = 1.0 / l_sq.sqrt();
+                    prev_norm = (-dy * inv_l, dx * inv_l);
+                }
+                let ox = prev_norm.0 * h;
+                let oy = prev_norm.1 * h;
+                left.push((pts[0].x + ox, pts[0].y + oy));
+                right.push((pts[0].x - ox, pts[0].y - oy));
+                continue;
+            }
+            if i == n - 1 {
+                let ox = prev_norm.0 * h;
+                let oy = prev_norm.1 * h;
+                left.push((pts[i].x + ox, pts[i].y + oy));
+                right.push((pts[i].x - ox, pts[i].y - oy));
+                continue;
+            }
+            let prev = prev_norm;
+            let dx = pts[i + 1].x - pts[i].x;
+            let dy = pts[i + 1].y - pts[i].y;
+            let l_sq = dx * dx + dy * dy;
+            if l_sq >= 1e-12 {
+                let inv_l = 1.0 / l_sq.sqrt();
+                prev_norm = (-dy * inv_l, dx * inv_l);
+            }
+            (prev, prev_norm)
         } else {
-            i - 1
+            let i0 = if i == 0 { n - 1 } else { i - 1 };
+            (seg_normals[i0], seg_normals[i])
         };
-        let n0 = seg_normals[i0];
-        let n1 = seg_normals[i];
+
         let dot = n0.0 * n1.0 + n0.1 * n1.1;
         let sx = n0.0 + n1.0;
         let sy = n0.1 + n1.1;
+
+        // Smooth turns (<= ~64 deg): exact bisector miter without sqrt
+        // since |n0| = |n1| = 1 => |n0 + n1|^2 = 2*(1 + dot).
+        if dot >= 0.43637 {
+            let scale = h / (1.0 + dot);
+            let ox = sx * scale;
+            let oy = sy * scale;
+            left.push((pts[i].x + ox, pts[i].y + oy));
+            right.push((pts[i].x - ox, pts[i].y - oy));
+            continue;
+        }
         let l = (sx * sx + sy * sy).sqrt();
 
-        // Smooth turns (<= ~70 deg): fast exact bisector miter
+        // Smooth turns (~64..70 deg): fast exact bisector miter
         if dot >= 0.35 && l >= 1e-4 {
             let miter = (1.0 / (l * 0.5).max(0.65)).min(1.18);
             let inv_l = miter / l;

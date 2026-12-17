@@ -27,18 +27,28 @@ fn main() {
         .to_path_buf();
     let dst_lib = profile_dir.join(lib_filename);
 
-    if src_lib.exists() {
-        if let Err(e) = std::fs::copy(&src_lib, &dst_lib) {
-            // Non-fatal: warn but don't break the build.
-            println!(
-                "cargo:warning=Could not copy {lib_filename} from {:?} to {:?}: {}",
-                src_lib, dst_lib, e
-            );
-        } else {
-            println!(
-                "cargo:warning=Copied {lib_filename} to {:?}",
-                dst_lib
-            );
+    if src_lib.exists() && !files_identical(&src_lib, &dst_lib) {
+        // Never overwrite an active shared library in-place (on Linux,
+        // `fs::copy` opens the destination with O_TRUNC and corrupts mmap'd
+        // GOT/RELRO pages of any running inkwell-app process). Write to a
+        // sibling temp file and atomically rename so running processes keep
+        // their old inode safely mapped.
+        let tmp_lib = profile_dir.join(format!(".{lib_filename}.tmp.{}", std::process::id()));
+        match std::fs::copy(&src_lib, &tmp_lib).and_then(|_| std::fs::rename(&tmp_lib, &dst_lib)) {
+            Ok(()) => {
+                println!(
+                    "cargo:warning=Copied {lib_filename} to {:?}",
+                    dst_lib
+                );
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp_lib);
+                // Non-fatal: warn but don't break the build.
+                println!(
+                    "cargo:warning=Could not copy {lib_filename} from {:?} to {:?}: {}",
+                    src_lib, dst_lib, e
+                );
+            }
         }
     }
 
@@ -48,6 +58,19 @@ fn main() {
     println!("cargo:rerun-if-changed=../../bin/libpdfium.dylib");
     println!("cargo:rerun-if-changed=build.rs");
     emit_rerun_recursive(&manifest_dir.join("..").join("src"));
+}
+
+fn files_identical(src: &std::path::Path, dst: &std::path::Path) -> bool {
+    let (Ok(sm), Ok(dm)) = (std::fs::metadata(src), std::fs::metadata(dst)) else {
+        return false;
+    };
+    if sm.len() != dm.len() {
+        return false;
+    }
+    match (std::fs::read(src), std::fs::read(dst)) {
+        (Ok(sb), Ok(db)) => sb == db,
+        _ => false,
+    }
 }
 
 fn emit_rerun_recursive(dir: &std::path::Path) {

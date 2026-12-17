@@ -640,6 +640,12 @@ export function scheduleLookaheadPages(fullTargets, previewTargets = [], onLooka
         const tilePx = quantizeTilePx(t.zoom, t.dpr);
         const bkey = `${t.docId || 'active'}:${t.sheet}:${tilePx}`;
         if (now - (_backendPrefetchedAt.get(bkey) || 0) >= 8000) {
+          if (_backendPrefetchedAt.size > 256) {
+            for (const [k, ts] of _backendPrefetchedAt) {
+              if (now - ts >= 8000) _backendPrefetchedAt.delete(k);
+            }
+            if (_backendPrefetchedAt.size > 256) _backendPrefetchedAt.clear();
+          }
           _backendPrefetchedAt.set(bkey, now);
           ipc.prefetchPage(t.sheet, tilePx, t.docId).catch(() => {});
         }

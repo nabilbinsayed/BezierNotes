@@ -373,7 +373,13 @@ export function registerCoreCommands() {
     category: 'Edit',
     shortcut: 'Ctrl+A',
     execute: () => {
-      lassoTool.selectAllOnCurrentPage(getViewport());
+      if (state.activeTool !== 'lasso') {
+        toolManager.setTool('lasso');
+        toolbar.updateToolbarUI();
+      }
+      if (state.activeTool === 'lasso') {
+        lassoTool.selectAllOnCurrentPage(getViewport());
+      }
     },
   });
 

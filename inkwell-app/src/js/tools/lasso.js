@@ -6,6 +6,9 @@
 import { selectionColor, selectionFill } from '../render/theme-colors.js';
 import { state, emit } from '../core/state.js';
 import * as documentOps from '../core/document.js';
+import * as history from '../core/history.js';
+import * as ipc from '../core/ipc.js';
+import * as shapesModel from '../core/shapes-model.js';
 import * as overlays from '../render/overlays.js';
 import * as compositor from '../render/compositor.js';
 import { noteFont } from '../core/note-font.js';
@@ -14,72 +17,93 @@ function cloneShapeDesc(s) {
   return s && s.shape ? { shape: JSON.parse(JSON.stringify(s.shape)) } : {};
 }
 
-export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
-  const handle = overlays.getSelectionHandleAt(screenPt[0], screenPt[1], state, viewport, pane);
-  
-  if (handle) {
-    // Begin interactive transform (move, rotate, or resize handle)
-    state.transformMode = handle.name;
-    state.transformVertexIndex = handle.name === 'vertex' ? handle.vertexIndex : null;
-    state.transformStartPt = [ptWorld[0], ptWorld[1]];
-    state.transformInitialBounds = overlays.getSelectionBounds(state, viewport);
-    const ib = state.transformInitialBounds;
-    if (ib) {
-      state.transformCenterPt = [(ib.x0 + ib.x1) / 2, (ib.y0 + ib.y1) / 2];
-      state.transformStartAngle = Math.atan2(ptWorld[1] - state.transformCenterPt[1], ptWorld[0] - state.transformCenterPt[0]);
-    }
-    state.transformCurrentAngle = 0;
-    state.transformLastDx = 0;
-    state.transformLastDy = 0;
-    state.transformLastScaleX = 1.0;
-    state.transformLastScaleY = 1.0;
-    state.transformLastOriginX = ib ? ib.x0 : 0;
-    state.transformLastOriginY = ib ? ib.y0 : 0;
-    state.transformHasMoved = false;
-    state.transformInitialStrokes = (state.selectedStrokes || []).map(s => ({
-      id: s.id,
-      stroke: s,
-      sheet: s.sheet ?? 0,
-      kind: s.kind || s.tool || 'pen',
-      rgb: s.rgb || [0, 0, 0],
-      base_width: s.base_width || s.baseWidth || 1.6,
-      points: (s.points || s._pts || []).map(p => ({ ...p })),
-      bbox: s.bbox ? [...s.bbox] : null,
-      ...cloneShapeDesc(s),
-    }));
-    state.transformInitialImages = (state.selectedImages || []).map(img => ({
-      id: img.id,
-      image: img,
-      sheet: img.sheet || 0,
-      x: img.x,
-      y: img.y,
-      width: img.width,
-      height: img.height,
-      dataUrl: img.dataUrl || img.data_url || '',
-      data_url: img.dataUrl || img.data_url || '',
-      layer: img.layer || 0,
-      aboveInk: !!(img.aboveInk || img.above_ink),
-    }));
-    state.transformInitialTextObjects = (state.selectedTextObjects || []).map(t => ({
-      id: t.id,
-      textObj: t,
-      x: t.x,
-      y: t.y,
-      fontSize: t.fontSize || 16,
-      width: t.width || 140,
-      height: t.height || 32,
-    }));
-    for (const s of (state.selectedStrokes || [])) {
+function setSelectedStrokesHidden(hidden) {
+  for (const s of (state.selectedStrokes || [])) {
+    if (hidden) {
       if (typeof s.getPath2D === 'function') {
         s.getPath2D();
       } else if (!s._cachedPath2D && window.Ink && typeof window.Ink.getPath2D === 'function') {
         s._cachedPath2D = window.Ink.getPath2D(s);
       }
-      s._origBbox = s.bbox;
+      if (s._origBbox === undefined) {
+        s._origBbox = s.bbox;
+      }
       s.bbox = [-999999, -999999, -999998, -999998];
+    } else if (s._origBbox !== undefined) {
+      s.bbox = s._origBbox;
+      delete s._origBbox;
     }
-    compositor.redrawAll();
-    renderWetTransform(pane, viewport);
+  }
+}
+
+function beginInteractiveTransform(mode, vertexIndex, ptWorld, pane, viewport, e) {
+  state.transformMode = mode;
+  state.transformVertexIndex = mode === 'vertex' ? vertexIndex : null;
+  state.transformStartPt = [ptWorld[0], ptWorld[1]];
+  state._lastLassoWorldPt = [ptWorld[0], ptWorld[1]];
+  state._lastLassoPane = pane;
+  state.transformInitialBounds = overlays.getSelectionBounds(state, viewport);
+  const ib = state.transformInitialBounds;
+  if (ib) {
+    state.transformCenterPt = [(ib.x0 + ib.x1) / 2, (ib.y0 + ib.y1) / 2];
+    state.transformStartAngle = Math.atan2(ptWorld[1] - state.transformCenterPt[1], ptWorld[0] - state.transformCenterPt[0]);
+  }
+  state.transformCurrentAngle = 0;
+  state.transformLastDx = 0;
+  state.transformLastDy = 0;
+  state.transformLastScaleX = 1.0;
+  state.transformLastScaleY = 1.0;
+  state.transformLastOriginX = ib ? ib.x0 : 0;
+  state.transformLastOriginY = ib ? ib.y0 : 0;
+  state.transformHasMoved = false;
+  state.transformDuplicate = mode === 'move' && !!(e && e.altKey);
+  state.transformInitialStrokes = (state.selectedStrokes || []).map(s => ({
+    id: s.id,
+    stroke: s,
+    sheet: s.sheet ?? 0,
+    layer: s.layer ?? 0,
+    kind: s.kind || s.tool || 'pen',
+    rgb: s.rgb || [0, 0, 0],
+    base_width: s.base_width || s.baseWidth || 1.6,
+    points: (s.points || s._pts || []).map(p => ({ ...p })),
+    bbox: s.bbox ? [...s.bbox] : null,
+    ...cloneShapeDesc(s),
+  }));
+  state.transformInitialImages = (state.selectedImages || []).map(img => ({
+    id: img.id,
+    image: img,
+    sheet: img.sheet || 0,
+    layer: img.layer || 0,
+    x: img.x,
+    y: img.y,
+    width: img.width,
+    height: img.height,
+    dataUrl: img.dataUrl || img.data_url || '',
+    data_url: img.dataUrl || img.data_url || '',
+    aboveInk: !!(img.aboveInk || img.above_ink),
+  }));
+  state.transformInitialTextObjects = (state.selectedTextObjects || []).map(t => ({
+    id: t.id,
+    textObj: t,
+    sheet: t.sheet || 0,
+    x: t.x,
+    y: t.y,
+    fontSize: t.fontSize || 16,
+    width: t.width || 140,
+    height: t.height || 32,
+  }));
+  // Keep originals visible on #dry when Alt+dragging to duplicate; hide otherwise.
+  setSelectedStrokesHidden(!state.transformDuplicate);
+  compositor.redrawAll();
+  renderWetTransform(pane, viewport);
+}
+
+export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
+  const handle = overlays.getSelectionHandleAt(screenPt[0], screenPt[1], state, viewport, pane);
+  
+  if (handle) {
+    // Begin interactive transform (move, rotate, or resize handle)
+    beginInteractiveTransform(handle.name, handle.vertexIndex, ptWorld, pane, viewport, e);
     return;
   }
 
@@ -90,67 +114,8 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
                               (clickedObj.type === 'image' && (state.selectedImages || []).includes(clickedObj.item)) ||
                               (clickedObj.type === 'text' && (state.selectedTextObjects || []).includes(clickedObj.item));
     if (isAlreadySelected) {
-      // Start moving existing selection
-      state.transformMode = 'move';
-      state.transformStartPt = [ptWorld[0], ptWorld[1]];
-      state.transformInitialBounds = overlays.getSelectionBounds(state, viewport);
-      const ib = state.transformInitialBounds;
-      if (ib) {
-        state.transformCenterPt = [(ib.x0 + ib.x1) / 2, (ib.y0 + ib.y1) / 2];
-      }
-      state.transformCurrentAngle = 0;
-      state.transformLastDx = 0;
-      state.transformLastDy = 0;
-      state.transformLastScaleX = 1.0;
-      state.transformLastScaleY = 1.0;
-      state.transformLastOriginX = ib ? ib.x0 : 0;
-      state.transformLastOriginY = ib ? ib.y0 : 0;
-      state.transformHasMoved = false;
-      state.transformInitialStrokes = (state.selectedStrokes || []).map(s => ({
-        id: s.id,
-        stroke: s,
-        sheet: s.sheet ?? 0,
-        layer: s.layer ?? 0,
-        kind: s.kind || s.tool || 'pen',
-        rgb: s.rgb || [0, 0, 0],
-        base_width: s.base_width || s.baseWidth || 1.6,
-        points: (s.points || s._pts || []).map(p => ({ ...p })),
-        bbox: s.bbox ? [...s.bbox] : null,
-        ...cloneShapeDesc(s),
-      }));
-      state.transformInitialImages = (state.selectedImages || []).map(img => ({
-        id: img.id,
-        image: img,
-        sheet: img.sheet || 0,
-        layer: img.layer || 0,
-        x: img.x,
-        y: img.y,
-        width: img.width,
-        height: img.height,
-        dataUrl: img.dataUrl || img.data_url || '',
-        data_url: img.dataUrl || img.data_url || '',
-      }));
-      state.transformInitialTextObjects = (state.selectedTextObjects || []).map(t => ({
-        id: t.id,
-        textObj: t,
-        sheet: t.sheet || 0,
-        x: t.x,
-        y: t.y,
-        fontSize: t.fontSize || 16,
-        width: t.width || 140,
-        height: t.height || 32,
-      }));
-      for (const s of (state.selectedStrokes || [])) {
-        if (typeof s.getPath2D === 'function') {
-          s.getPath2D();
-        } else if (!s._cachedPath2D && window.Ink && typeof window.Ink.getPath2D === 'function') {
-          s._cachedPath2D = window.Ink.getPath2D(s);
-        }
-        s._origBbox = s.bbox;
-        s.bbox = [-999999, -999999, -999998, -999998];
-      }
-      compositor.redrawAll();
-      renderWetTransform(pane, viewport);
+      // Start moving (or Alt+duplicating) existing selection
+      beginInteractiveTransform('move', null, ptWorld, pane, viewport, e);
       return;
     }
 
@@ -169,6 +134,11 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
     }
     state.lassoPath = null;
     emit('selectionChanged', { strokes: state.selectedStrokes, images: state.selectedImages, textObjects: state.selectedTextObjects });
+    // Alt+click directly on an unselected object selects & immediately begins Alt-duplicate drag
+    if (e && e.altKey) {
+      beginInteractiveTransform('move', null, ptWorld, pane, viewport, e);
+      return;
+    }
     compositor.clearWet();
     compositor.redrawAll();
     return;
@@ -186,6 +156,8 @@ export function onLassoDown(e, ptWorld, screenPt, pane, viewport) {
 
 export function onLassoMove(e, ptWorld, screenPt, pane, viewport) {
   if (state.transformMode && state.transformStartPt && state.transformInitialBounds) {
+    state._lastLassoWorldPt = [ptWorld[0], ptWorld[1]];
+    state._lastLassoPane = pane;
     applyInteractiveTransform(ptWorld, viewport, e);
     renderWetTransform(pane, viewport);
     return;
@@ -233,32 +205,12 @@ export function onLassoUp(e, viewport) {
     const center = state.transformCenterPt;
 
     // Restore temporary bbox culling override
-    for (const s of (state.selectedStrokes || [])) {
-      if (s._origBbox !== undefined) {
-        s.bbox = s._origBbox;
-        delete s._origBbox;
-      }
-    }
+    setSelectedStrokesHidden(false);
+    const isDuplicateMove = mode === 'move' && !!(state.transformDuplicate || (e && e.altKey));
 
     // Stationary click on a resize/rotate/vertex handle without dragging: no-op (never collapse or teleport).
     if (mode !== 'move' && !state.transformHasMoved) {
-      state.transformMode = null;
-      state.transformVertexIndex = null;
-      state.transformStartPt = null;
-      state.transformInitialBounds = null;
-      state.transformCenterPt = null;
-      state.transformStartAngle = null;
-      state.transformCurrentAngle = 0;
-      state.transformLastDx = 0;
-      state.transformLastDy = 0;
-      state.transformLastScaleX = 1.0;
-      state.transformLastScaleY = 1.0;
-      state.transformLastOriginX = undefined;
-      state.transformLastOriginY = undefined;
-      state.transformHasMoved = false;
-      state.transformInitialStrokes = null;
-      state.transformInitialImages = null;
-      state.transformInitialTextObjects = null;
+      clearTransformState();
       compositor.clearWet();
       compositor.redrawAll();
       return;
@@ -266,15 +218,9 @@ export function onLassoUp(e, viewport) {
 
     // Stationary click without drag: preserve selection if inside bounds, or select clicked object, or deselect
     if (mode === 'move' && Math.hypot(dx, dy) < 4) {
-      state.transformMode = null;
-      state.transformVertexIndex = null;
       const startPt = state.transformStartPt;
       const initBounds = state.transformInitialBounds;
-      state.transformStartPt = null;
-      state.transformInitialBounds = null;
-      state.transformInitialStrokes = null;
-      state.transformInitialImages = null;
-      state.transformInitialTextObjects = null;
+      clearTransformState();
 
       const pad = 6;
       const isInsideBounds = startPt && initBounds &&
@@ -309,6 +255,200 @@ export function onLassoUp(e, viewport) {
         }
         emit('selectionChanged', { strokes: state.selectedStrokes, images: state.selectedImages, textObjects: state.selectedTextObjects });
       }
+      compositor.clearWet();
+      compositor.redrawAll();
+      return;
+    }
+
+    const maxSheetIdx = Math.max(0, (state.pageInfos || []).length - 1);
+    const resolveTargetSheet = (wxCenter, wyCenter, fallbackSheet) => {
+      if (!viewport || typeof viewport.worldToPage !== 'function') return fallbackSheet;
+      const mapped = viewport.worldToPage(wxCenter, wyCenter);
+      if (!mapped || !Number.isFinite(mapped.sheet)) return fallbackSheet;
+      return Math.max(0, Math.min(maxSheetIdx, mapped.sheet));
+    };
+
+    // Alt+drag duplicate: leave originals untouched and create fresh cloned objects at (dx, dy)
+    if (isDuplicateMove) {
+      const newStrokes = [];
+      const newImages = [];
+      const newTexts = [];
+
+      for (const s of (state.selectedStrokes || [])) {
+        if (s.deleted) continue;
+        const oldSheet = s.sheet || 0;
+        const pts = (s.points || s._pts || []).map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+        const baseW = s.base_width || s.baseWidth || 1.6;
+        let clonedMarkup;
+        if (s.textMarkup) {
+          clonedMarkup = JSON.parse(JSON.stringify(s.textMarkup));
+          if (Array.isArray(clonedMarkup.rect) && clonedMarkup.rect.length === 4) {
+            const [rx0, ry0, rx1, ry1] = clonedMarkup.rect;
+            clonedMarkup.rect = [rx0 + dx, ry0 + dy, rx1 + dx, ry1 + dy];
+          }
+        }
+        /** @type {any} */
+        const clone = {
+          id: 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          sheet: oldSheet,
+          kind: s.kind || s.tool || 'pen',
+          rgb: s.rgb ? [...s.rgb] : [0.08, 0.09, 0.14],
+          base_width: baseW,
+          points: pts,
+          _pts: pts,
+          deleted: false,
+          ...(s.layer !== undefined ? { layer: s.layer } : {}),
+          ...(s.gamma !== undefined ? { gamma: s.gamma } : {}),
+          ...cloneShapeDesc(s),
+          ...(clonedMarkup ? { textMarkup: clonedMarkup } : {}),
+        };
+        if (clone.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
+          clone.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(clone));
+        } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+          clone.bbox = window.Ink.computeStrokeBbox(clone.points, clone.base_width);
+        }
+        if (viewport && clone.bbox && clone.bbox.length === 4) {
+          const oldPl = viewport.getPageLayout(oldSheet);
+          const wxCenter = oldPl.x + (clone.bbox[0] + clone.bbox[2]) / 2;
+          const wyCenter = oldPl.y + (clone.bbox[1] + clone.bbox[3]) / 2;
+          const targetSheet = resolveTargetSheet(wxCenter, wyCenter, oldSheet);
+          if (targetSheet !== oldSheet) {
+            const newPl = viewport.getPageLayout(targetSheet);
+            const shiftX = oldPl.x - newPl.x;
+            const shiftY = oldPl.y - newPl.y;
+            clone.points = clone.points.map(p => ({ ...p, x: p.x + shiftX, y: p.y + shiftY }));
+            clone._pts = clone.points;
+            if (clone.textMarkup && Array.isArray(clone.textMarkup.rect) && clone.textMarkup.rect.length === 4) {
+              const [rx0, ry0, rx1, ry1] = clone.textMarkup.rect;
+              clone.textMarkup.rect = [rx0 + shiftX, ry0 + shiftY, rx1 + shiftX, ry1 + shiftY];
+            }
+            clone.sheet = targetSheet;
+            const maxLayer = Math.max(0, documentOps.getLayersForSheet(targetSheet).length - 1);
+            if ((clone.layer || 0) > maxLayer) clone.layer = maxLayer;
+            if (clone.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
+              clone.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(clone));
+            } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+              clone.bbox = window.Ink.computeStrokeBbox(clone.points, clone.base_width);
+            }
+          }
+        }
+        if (window.Ink && typeof window.Ink.getPath2D === 'function') {
+          clone._cachedPath2D = window.Ink.getPath2D(clone);
+        }
+        documentOps.addStroke(clone, { recordHistory: false });
+        if (clone.shape) {
+          ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(clone)).catch(err => {
+            console.warn('[inkwell/lasso] alt-duplicate shape journal error:', err);
+          });
+        } else {
+          ipc.commitStroke(
+            clone.sheet || 0,
+            clone.kind || 'pen',
+            clone.rgb || [0.08, 0.09, 0.14],
+            clone.base_width || 1.6,
+            clone.points || [],
+            clone.id,
+            clone.gamma ?? null,
+            clone.layer ?? null,
+          ).catch(err => {
+            console.warn('[inkwell/lasso] alt-duplicate commitStroke error:', err);
+          });
+        }
+        newStrokes.push(clone);
+      }
+
+      for (const img of (state.selectedImages || [])) {
+        if (img.deleted) continue;
+        const oldSheet = img.sheet || 0;
+        let nx = img.x + dx;
+        let ny = img.y + dy;
+        let targetSheet = oldSheet;
+        let layer = typeof img.layer === 'number' ? img.layer : 0;
+        if (viewport) {
+          const oldPl = viewport.getPageLayout(oldSheet);
+          const wxCenter = oldPl.x + nx + (img.width || 0) / 2;
+          const wyCenter = oldPl.y + ny + (img.height || 0) / 2;
+          targetSheet = resolveTargetSheet(wxCenter, wyCenter, oldSheet);
+          if (targetSheet !== oldSheet) {
+            const newPl = viewport.getPageLayout(targetSheet);
+            nx = (oldPl.x + nx) - newPl.x;
+            ny = (oldPl.y + ny) - newPl.y;
+            const maxLayer = Math.max(0, documentOps.getLayersForSheet(targetSheet).length - 1);
+            if (layer > maxLayer) layer = maxLayer;
+          }
+        }
+        const url = img.dataUrl || img.data_url || '';
+        const clone = {
+          id: 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          sheet: targetSheet,
+          x: nx,
+          y: ny,
+          width: img.width,
+          height: img.height,
+          dataUrl: url,
+          data_url: url,
+          layer,
+          aboveInk: !!(img.aboveInk || img.above_ink),
+          above_ink: !!(img.aboveInk || img.above_ink),
+          deleted: false,
+        };
+        if (url) documentOps.ensureImageElement(clone);
+        documentOps.upsertImage(clone, { recordHistory: false, isNew: true });
+        ipc.journalImageMutation('upsert', clone);
+        newImages.push(clone);
+      }
+
+      for (const t of (state.selectedTextObjects || [])) {
+        if (t.deleted) continue;
+        const oldSheet = t.sheet || 0;
+        let nx = t.x + dx;
+        let ny = t.y + dy;
+        let targetSheet = oldSheet;
+        if (viewport) {
+          const oldPl = viewport.getPageLayout(oldSheet);
+          const wxCenter = oldPl.x + nx + (t.width || 120) / 2;
+          const wyCenter = oldPl.y + ny + (t.height || 32) / 2;
+          targetSheet = resolveTargetSheet(wxCenter, wyCenter, oldSheet);
+          if (targetSheet !== oldSheet) {
+            const newPl = viewport.getPageLayout(targetSheet);
+            nx = (oldPl.x + nx) - newPl.x;
+            ny = (oldPl.y + ny) - newPl.y;
+          }
+        }
+        const clone = {
+          id: 'txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+          sheet: targetSheet,
+          x: nx,
+          y: ny,
+          text: t.text || '',
+          fontSize: t.fontSize || 16,
+          color: t.color || '#141724',
+          bold: !!t.bold,
+          italic: !!t.italic,
+          width: t.width || 140,
+          height: t.height || 32,
+          deleted: false,
+        };
+        documentOps.upsertTextObject(clone, { recordHistory: false, isNew: true });
+        ipc.journalTextMutation('upsert', clone);
+        newTexts.push(clone);
+      }
+
+      if (newStrokes.length || newImages.length || newTexts.length) {
+        history.pushTransaction({
+          type: 'add_objects',
+          strokes: newStrokes,
+          images: newImages,
+          textObjects: newTexts,
+        });
+        state.selectedStrokes = newStrokes;
+        state.selectedImages = newImages;
+        state.selectedTextObjects = newTexts;
+        documentOps.rebuildStrokesBySheet();
+        emit('selectionChanged', { strokes: newStrokes, images: newImages, textObjects: newTexts });
+      }
+
+      clearTransformState();
       compositor.clearWet();
       compositor.redrawAll();
       return;
@@ -443,14 +583,6 @@ export function onLassoUp(e, viewport) {
     // 2. Recompute exact bboxes, re-parent objects dragged across page boundaries,
     //    and invalidate cached Path2Ds so saved PDFs always attach every object to
     //    the page it visually sits on (never clipped outside an old page's MediaBox).
-    const maxSheetIdx = Math.max(0, (state.pageInfos || []).length - 1);
-    const resolveTargetSheet = (wxCenter, wyCenter, fallbackSheet) => {
-      if (!viewport || typeof viewport.worldToPage !== 'function') return fallbackSheet;
-      const mapped = viewport.worldToPage(wxCenter, wyCenter);
-      if (!mapped || !Number.isFinite(mapped.sheet)) return fallbackSheet;
-      return Math.max(0, Math.min(maxSheetIdx, mapped.sheet));
-    };
-
     for (const s of (state.selectedStrokes || [])) {
       if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
         s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));
@@ -557,23 +689,7 @@ export function onLassoUp(e, viewport) {
       })),
     }, { recordHistory: true });
 
-    state.transformMode = null;
-    state.transformVertexIndex = null;
-    state.transformStartPt = null;
-    state.transformInitialBounds = null;
-    state.transformCenterPt = null;
-    state.transformStartAngle = null;
-    state.transformCurrentAngle = null;
-    state.transformLastDx = 0;
-    state.transformLastDy = 0;
-    state.transformLastScaleX = 1.0;
-    state.transformLastScaleY = 1.0;
-    state.transformLastOriginX = undefined;
-    state.transformLastOriginY = undefined;
-    state.transformHasMoved = false;
-    state.transformInitialStrokes = null;
-    state.transformInitialImages = null;
-    state.transformInitialTextObjects = null;
+    clearTransformState();
 
     compositor.clearWet();
     compositor.redrawAll();
@@ -594,10 +710,17 @@ export function onLassoUp(e, viewport) {
 
 export function selectAllOnCurrentPage(viewport) {
   if (!viewport) return;
+  if (state.activeTool !== 'lasso') {
+    emit('requestToolSwitch', { tool: 'lasso', isUserSwitch: true });
+    emit('requestToolbarSync', {});
+    if (state.activeTool !== 'lasso') return;
+  }
   const activeSheet = viewport.getActivePageInView(state.drawingPane || 'left');
+  state.lassoPath = null;
+  state.transformMode = null;
   state.selectedStrokes = (state.strokes || []).filter(s => s.sheet === activeSheet && documentOps.isStrokeInteractable(s));
-  state.selectedImages = (state.images || []).filter(img => !img.deleted && img.sheet === activeSheet);
-  state.selectedTextObjects = (state.textObjects || []).filter(t => !t.deleted && t.sheet === activeSheet);
+  state.selectedImages = (state.images || []).filter(img => img && img.sheet === activeSheet && documentOps.isImageInteractable(img));
+  state.selectedTextObjects = (state.textObjects || []).filter(t => t && !t.deleted && t.sheet === activeSheet);
 
   emit('selectionChanged', { strokes: state.selectedStrokes, images: state.selectedImages, textObjects: state.selectedTextObjects });
   compositor.redrawAll();
@@ -842,6 +965,13 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
   } else if (mode === 'move') {
     let moveDx = dx;
     let moveDy = dy;
+    // Hold Alt while moving to duplicate instead of moving the original
+    const wantDup = !!(e && e.altKey);
+    if (wantDup !== !!state.transformDuplicate) {
+      state.transformDuplicate = wantDup;
+      setSelectedStrokesHidden(!wantDup);
+      compositor.redrawAll();
+    }
     // Hold Shift to constrain selection translation to horizontal or vertical axis
     if (e && e.shiftKey) {
       if (Math.abs(moveDx) >= Math.abs(moveDy)) {
@@ -872,25 +1002,34 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
     state.transformLastScaleY = 1.0;
   } else {
     // 8-handle Scaling
+    // - Shift + corner drag: lock aspect ratio proportionally
+    // - Alt + corner/edge drag: scale symmetrically from selection center
+    // - Shift + Alt + corner drag: proportional scale symmetrically from center
+    const fromCenter = !!(e && e.altKey);
+    const safeW = Math.max(1, ib.width);
+    const safeH = Math.max(1, ib.height);
+    const mult = fromCenter ? 2 : 1;
+    const center = state.transformCenterPt || [(ib.x0 + ib.x1) / 2, (ib.y0 + ib.y1) / 2];
+
     let scaleX = 1.0;
     let scaleY = 1.0;
-    let originX = ib.x0;
-    let originY = ib.y0;
+    let originX = fromCenter ? center[0] : ib.x0;
+    let originY = fromCenter ? center[1] : ib.y0;
 
     if (mode.includes('e')) {
-      scaleX = Math.max(0.1, (ib.width + dx) / ib.width);
-      originX = ib.x0;
+      scaleX = Math.max(0.1, (safeW + mult * dx) / safeW);
+      originX = fromCenter ? center[0] : ib.x0;
     } else if (mode.includes('w')) {
-      scaleX = Math.max(0.1, (ib.width - dx) / ib.width);
-      originX = ib.x1;
+      scaleX = Math.max(0.1, (safeW - mult * dx) / safeW);
+      originX = fromCenter ? center[0] : ib.x1;
     }
 
     if (mode.includes('s')) {
-      scaleY = Math.max(0.1, (ib.height + dy) / ib.height);
-      originY = ib.y0;
+      scaleY = Math.max(0.1, (safeH + mult * dy) / safeH);
+      originY = fromCenter ? center[1] : ib.y0;
     } else if (mode.includes('n')) {
-      scaleY = Math.max(0.1, (ib.height - dy) / ib.height);
-      originY = ib.y1;
+      scaleY = Math.max(0.1, (safeH - mult * dy) / safeH);
+      originY = fromCenter ? center[1] : ib.y1;
     }
 
     // Hold Shift while dragging a corner handle to lock aspect ratio
@@ -908,6 +1047,150 @@ function applyInteractiveTransform(ptWorld, viewport, e) {
     state.transformLastOriginX = originX;
     state.transformLastOriginY = originY;
   }
+}
+
+function clearTransformState() {
+  state.transformMode = null;
+  state.transformVertexIndex = null;
+  state.transformStartPt = null;
+  state.transformInitialBounds = null;
+  state.transformCenterPt = null;
+  state.transformStartAngle = null;
+  state.transformCurrentAngle = 0;
+  state.transformLastDx = 0;
+  state.transformLastDy = 0;
+  state.transformLastScaleX = 1.0;
+  state.transformLastScaleY = 1.0;
+  state.transformLastOriginX = undefined;
+  state.transformLastOriginY = undefined;
+  state.transformHasMoved = false;
+  state.transformDuplicate = false;
+  state.transformInitialStrokes = null;
+  state.transformInitialImages = null;
+  state.transformInitialTextObjects = null;
+  state._lastLassoWorldPt = null;
+}
+
+/**
+ * Re-evaluate live transform preview when Shift or Alt is pressed/released mid-drag.
+ */
+export function refreshActiveTransformModifiers(e, viewport) {
+  if (!state.transformMode || !state.transformStartPt || !state.transformInitialBounds || !state._lastLassoWorldPt || !viewport) {
+    return false;
+  }
+  applyInteractiveTransform(state._lastLassoWorldPt, viewport, e);
+  renderWetTransform(state._lastLassoPane || state.drawingPane || 'left', viewport);
+  return true;
+}
+
+/**
+ * Nudge active lasso selection by (dx, dy) in page points with atomic undo/redo.
+ */
+export function nudgeSelection(dx, dy, viewport) {
+  const strokes = (state.selectedStrokes || []).filter(s => s && !s.deleted);
+  const images = (state.selectedImages || []).filter(img => img && !img.deleted);
+  const texts = (state.selectedTextObjects || []).filter(t => t && !t.deleted);
+  if (!strokes.length && !images.length && !texts.length) return false;
+
+  const initialStrokes = strokes.map(s => ({
+    id: s.id,
+    stroke: s,
+    sheet: s.sheet ?? 0,
+    layer: s.layer ?? 0,
+    kind: s.kind || s.tool || 'pen',
+    rgb: s.rgb || [0, 0, 0],
+    base_width: s.base_width || s.baseWidth || 1.6,
+    points: (s.points || s._pts || []).map(p => ({ ...p })),
+    ...cloneShapeDesc(s),
+  }));
+  const initialImages = images.map(img => ({
+    id: img.id,
+    image: img,
+    sheet: img.sheet || 0,
+    layer: img.layer || 0,
+    x: img.x,
+    y: img.y,
+    width: img.width,
+    height: img.height,
+    dataUrl: img.dataUrl || img.data_url || '',
+    data_url: img.dataUrl || img.data_url || '',
+    aboveInk: !!(img.aboveInk || img.above_ink),
+  }));
+  const initialTextObjects = texts.map(t => ({
+    id: t.id,
+    textObj: t,
+    sheet: t.sheet || 0,
+    x: t.x,
+    y: t.y,
+    fontSize: t.fontSize || 16,
+    width: t.width || 140,
+    height: t.height || 32,
+  }));
+
+  for (const s of strokes) {
+    s.points = (s.points || s._pts || []).map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
+    s._pts = s.points;
+    if (s.textMarkup && Array.isArray(s.textMarkup.rect) && s.textMarkup.rect.length === 4) {
+      const [rx0, ry0, rx1, ry1] = s.textMarkup.rect;
+      s.textMarkup.rect = [rx0 + dx, ry0 + dy, rx1 + dx, ry1 + dy];
+    }
+    if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
+      s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));
+    } else if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+      s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
+    }
+    s._cachedPath2D = null;
+  }
+  for (const img of images) {
+    img.x += dx;
+    img.y += dy;
+  }
+  for (const t of texts) {
+    t.x += dx;
+    t.y += dy;
+  }
+
+  documentOps.rebuildStrokesBySheet();
+  documentOps.commitTransform({
+    initialStrokes,
+    initialImages,
+    initialTextObjects,
+    finalStrokes: strokes.map(s => ({
+      id: s.id,
+      sheet: s.sheet ?? 0,
+      layer: s.layer ?? 0,
+      kind: s.kind || s.tool || 'pen',
+      rgb: s.rgb || [0, 0, 0],
+      base_width: s.base_width || s.baseWidth || 1.6,
+      points: s.points.map(p => ({ ...p })),
+      ...cloneShapeDesc(s),
+    })),
+    finalImages: images.map(img => ({
+      id: img.id,
+      sheet: img.sheet || 0,
+      x: img.x,
+      y: img.y,
+      width: img.width,
+      height: img.height,
+      dataUrl: img.dataUrl || img.data_url || '',
+      data_url: img.dataUrl || img.data_url || '',
+      layer: img.layer || 0,
+      aboveInk: !!(img.aboveInk || img.above_ink),
+    })),
+    finalTextObjects: texts.map(t => ({
+      id: t.id,
+      sheet: t.sheet || 0,
+      x: t.x,
+      y: t.y,
+      fontSize: t.fontSize,
+      width: t.width,
+      height: t.height,
+    })),
+  }, { recordHistory: true });
+
+  emit('selectionChanged', { strokes, images, textObjects: texts });
+  compositor.redrawAll();
+  return true;
 }
 
 function renderWetTransform(pane, viewport) {
@@ -1113,6 +1396,29 @@ function drawTransformedSelectionOverlay(ctx, viewport, pane, ib, mode, dx, dy, 
   ctx.rect(minX, minY, maxX - minX, maxY - minY);
   ctx.fill();
   ctx.stroke();
+
+  // Subtle '+' pill badge when Alt+dragging to duplicate
+  if (mode === 'move' && state.transformDuplicate) {
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.fillStyle = selectionColor();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(maxX + 10, minY - 10, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(maxX + 6.5, minY - 10);
+    ctx.lineTo(maxX + 13.5, minY - 10);
+    ctx.moveTo(maxX + 10, minY - 13.5);
+    ctx.lineTo(maxX + 10, minY - 6.5);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Rotation stalk and handle
   const rotStalkLen = 26;

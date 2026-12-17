@@ -11,40 +11,48 @@ import * as overlays from '../render/overlays.js';
 import * as shapesModel from '../core/shapes-model.js';
 
 export function onShapeDown(e, ptWorld, pane, viewport) {
+  state.shapeAnchor = [ptWorld[0], ptWorld[1]];
   state.shapeStart = [ptWorld[0], ptWorld[1]];
   state.shapeEnd = [ptWorld[0], ptWorld[1]];
+  state._lastShapeWorldPt = [ptWorld[0], ptWorld[1]];
   state.drawingPane = pane;
 }
 
 export function onShapeMove(e, ptWorld, pane, viewport) {
-  if (!state.shapeStart) return;
-  let endX = ptWorld[0];
-  let endY = ptWorld[1];
+  const anchor = state.shapeAnchor || state.shapeStart;
+  if (!anchor) return;
+  state._lastShapeWorldPt = [ptWorld[0], ptWorld[1]];
 
+  const ax = anchor[0];
+  const ay = anchor[1];
+  let dx = ptWorld[0] - ax;
+  let dy = ptWorld[1] - ay;
+  const kind = state.shapeKind || 'rect';
+
+  // Hold Shift to constrain proportions (square/circle) or 15° line/arrow angles
   if (e && e.shiftKey) {
-    const startX = state.shapeStart[0];
-    const startY = state.shapeStart[1];
-    const dx = endX - startX;
-    const dy = endY - startY;
-    const kind = state.shapeKind || 'rect';
-
     if (kind === 'line' || kind === 'ruler' || kind === 'arrow') {
       const dist = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx);
-      // Snap to nearest 15° increment (Math.PI / 12)
       const snapped = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
-      endX = startX + dist * Math.cos(snapped);
-      endY = startY + dist * Math.sin(snapped);
+      dx = dist * Math.cos(snapped);
+      dy = dist * Math.sin(snapped);
     } else {
-      // rect, ellipse, triangle: constrain |dx| === |dy|
       const size = Math.max(Math.abs(dx), Math.abs(dy));
-      endX = startX + (dx >= 0 ? size : -size);
-      endY = startY + (dy >= 0 ? size : -size);
+      dx = dx >= 0 ? size : -size;
+      dy = dy >= 0 ? size : -size;
     }
   }
 
-  state.shapeEnd = [endX, endY];
-  
+  // Hold Alt to draw symmetrically from the initial click center
+  if (e && e.altKey) {
+    state.shapeStart = [ax - dx, ay - dy];
+    state.shapeEnd = [ax + dx, ay + dy];
+  } else {
+    state.shapeStart = [ax, ay];
+    state.shapeEnd = [ax + dx, ay + dy];
+  }
+
   compositor.clearWet();
   const { wctx } = compositor.getContexts();
   if (wctx) {
@@ -52,12 +60,20 @@ export function onShapeMove(e, ptWorld, pane, viewport) {
   }
 }
 
+export function refreshActiveShapeModifiers(e, viewport) {
+  if (!state.shapeAnchor || !state._lastShapeWorldPt || !viewport) return false;
+  onShapeMove(e, state._lastShapeWorldPt, state.drawingPane || 'left', viewport);
+  return true;
+}
+
 export function onShapeUp(e, viewport) {
   if (!state.shapeStart || !state.shapeEnd) return;
   const start = state.shapeStart;
   const end = state.shapeEnd;
+  state.shapeAnchor = null;
   state.shapeStart = null;
   state.shapeEnd = null;
+  state._lastShapeWorldPt = null;
 
   const pageCoord = viewport.worldToPage(start[0], start[1]);
   const activeSheet = pageCoord.sheet;

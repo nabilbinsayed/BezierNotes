@@ -16,6 +16,9 @@ let _resizeObserver = null;
 let _rafPending = false;
 let _pendingThumbH = null;
 let _pendingThumbTop = null;
+let _lastAppliedThumbH = -1;
+let _lastAppliedThumbTop = -1;
+let _thumbTopZeroed = false;
 let _thumbEl = null;
 
 function getTrackHeight(track) {
@@ -32,13 +35,24 @@ function applyPendingThumb() {
   _rafPending = false;
   if (!_thumbEl) return;
   if (_pendingThumbH !== null) {
-    _thumbEl.style.height = `${_pendingThumbH}px`;
+    const h = _pendingThumbH;
     _pendingThumbH = null;
+    if (Math.abs(h - _lastAppliedThumbH) >= 0.25) {
+      _lastAppliedThumbH = h;
+      _thumbEl.style.height = `${h}px`;
+    }
   }
   if (_pendingThumbTop !== null) {
-    _thumbEl.style.transform = `translateY(${_pendingThumbTop}px)`;
-    _thumbEl.style.top = '0px';
+    const top = _pendingThumbTop;
     _pendingThumbTop = null;
+    if (Math.abs(top - _lastAppliedThumbTop) >= 0.25) {
+      _lastAppliedThumbTop = top;
+      if (!_thumbTopZeroed) {
+        _thumbTopZeroed = true;
+        _thumbEl.style.top = '0px';
+      }
+      _thumbEl.style.transform = `translate3d(0, ${top}px, 0)`;
+    }
   }
 }
 

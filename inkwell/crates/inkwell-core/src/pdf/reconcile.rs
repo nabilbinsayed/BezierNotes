@@ -1,6 +1,6 @@
 //! Sidecar reading and live Layer 2 `/Annots` <-> Layer 3 `inkwell.doc` reconciliation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
 
@@ -85,16 +85,31 @@ pub(crate) fn read_sidecar_in(d: &[u8], index: &ObjIndex) -> Result<SidecarStatu
 }
 
 #[derive(Default)]
+struct LiveOwnAnnot {
+    rect: Option<[f64; 4]>,
+    contents: Option<String>,
+}
+
+#[derive(Default)]
 struct PageLiveAnnots {
-    live_own_sids: HashSet<String>,
+    live_own: HashMap<String, LiveOwnAnnot>,
     live_own_ink_count: usize,
     has_legacy_batched_ink: bool,
-    live_own_rects: HashMap<String, [f64; 4]>,
-    live_own_contents: HashMap<String, String>,
     foreign_strokes: Vec<(Stroke, Option<doc::TextMarkupMeta>)>,
     foreign_shapes: Vec<ShapeObject>,
     foreign_texts: Vec<doc::TextObject>,
     foreign_meta: HashMap<String, doc::AnnotMeta>,
+}
+
+#[inline]
+fn fmt_id_hex_buf(id: u128, buf: &mut [u8; 32]) -> &str {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for (i, b) in id.to_be_bytes().iter().enumerate() {
+        buf[i * 2] = HEX[(b >> 4) as usize];
+        buf[i * 2 + 1] = HEX[(b & 0x0f) as usize];
+    }
+    // SAFETY: `HEX` contains only ASCII hex digits.
+    unsafe { std::str::from_utf8_unchecked(buf) }
 }
 
 impl PdfFile {
@@ -138,42 +153,55 @@ impl PdfFile {
                 // 1. Reconcile own strokes (skip hidden layers, which intentionally emit no /Annots)
                 let can_prune_individual_ink =
                     !live.has_legacy_batched_ink || live.live_own_ink_count == 0;
+                let has_markups = !sheet.stroke_markups.is_empty();
+                let mut hex_buf = [0u8; 32];
                 for layer in &mut sheet.layers {
                     if !layer.visible {
                         continue;
                     }
                     let before_len = layer.strokes.len();
                     layer.strokes.retain_mut(|s| {
-                        let id_hex = s.id_hex();
-                        let is_mk = sheet.stroke_markups.contains_key(&id_hex);
-                        let sid = if is_mk { format!("mk_{id_hex}") } else { id_hex.clone() };
-                        let present = live.live_own_sids.contains(&sid);
-                        if !present && (is_mk || can_prune_individual_ink) {
-                            sheet.stroke_markups.remove(&id_hex);
-                            sheet.annot_meta.remove(&id_hex);
-                            return false;
+                        let id_hex = fmt_id_hex_buf(s.id, &mut hex_buf);
+                        let is_mk = has_markups && sheet.stroke_markups.contains_key(id_hex);
+                        let live_entry = if is_mk {
+                            let mk_sid = format!("mk_{id_hex}");
+                            live.live_own.get(&mk_sid)
+                        } else {
+                            live.live_own.get(id_hex)
+                        };
+                        if live_entry.is_none() {
+                            if is_mk || can_prune_individual_ink {
+                                if has_markups {
+                                    sheet.stroke_markups.remove(id_hex);
+                                }
+                                if !sheet.annot_meta.is_empty() {
+                                    sheet.annot_meta.remove(id_hex);
+                                }
+                                return false;
+                            }
+                            return true;
                         }
-                        if present {
-                            if let Some(live_rect) = live.live_own_rects.get(&sid) {
-                                let expected = if let Some(mk) = sheet.stroke_markups.get(&id_hex) {
-                                    Some(mk.rect)
-                                } else {
-                                    s.bbox()
-                                };
-                                if let Some(exp) = expected {
-                                    if let Some((dx, dy)) = moved_rect_delta(exp, *live_rect) {
-                                        for sm in &mut s.samples {
-                                            sm.x += dx;
-                                            sm.y += dy;
-                                        }
-                                        if let Some(mk) = sheet.stroke_markups.get_mut(&id_hex) {
+                        if let Some(live_rect) = live_entry.and_then(|e| e.rect) {
+                            let expected = if is_mk {
+                                sheet.stroke_markups.get(id_hex).map(|mk| mk.rect)
+                            } else {
+                                s.bbox()
+                            };
+                            if let Some(exp) = expected {
+                                if let Some((dx, dy)) = moved_rect_delta(exp, live_rect) {
+                                    for sm in &mut s.samples {
+                                        sm.x += dx;
+                                        sm.y += dy;
+                                    }
+                                    if is_mk {
+                                        if let Some(mk) = sheet.stroke_markups.get_mut(id_hex) {
                                             mk.rect[0] += dx;
                                             mk.rect[1] += dy;
                                             mk.rect[2] += dx;
                                             mk.rect[3] += dy;
                                         }
-                                        report.updated_objects += 1;
                                     }
+                                    report.updated_objects += 1;
                                 }
                             }
                         }
@@ -190,12 +218,12 @@ impl PdfFile {
                     } else {
                         format!("shp_{}", sh.id)
                     };
-                    if !live.live_own_sids.contains(&sid) {
+                    let Some(live_entry) = live.live_own.get(&sid) else {
                         sheet.annot_meta.remove(&sid);
                         return false;
-                    }
-                    if let Some(live_rect) = live.live_own_rects.get(&sid) {
-                        if let Some((dx, dy)) = moved_rect_delta(sh.bbox(), *live_rect) {
+                    };
+                    if let Some(live_rect) = live_entry.rect {
+                        if let Some((dx, dy)) = moved_rect_delta(sh.bbox(), live_rect) {
                             for pt in &mut sh.points {
                                 pt[0] += dx;
                                 pt[1] += dy;
@@ -218,18 +246,18 @@ impl PdfFile {
                     } else {
                         format!("txt_{}", txt.id)
                     };
-                    if !live.live_own_sids.contains(&sid) {
+                    let Some(live_entry) = live.live_own.get(&sid) else {
                         sheet.annot_meta.remove(&sid);
                         return false;
-                    }
-                    if let Some(new_text) = live.live_own_contents.get(&sid) {
+                    };
+                    if let Some(ref new_text) = live_entry.contents {
                         if new_text != &txt.text && !new_text.trim().is_empty() {
                             txt.text = new_text.clone();
                             report.updated_objects += 1;
                         }
                     }
-                    if let Some(live_rect) = live.live_own_rects.get(&sid) {
-                        if let Some((dx, dy)) = moved_rect_delta(text_bounds(txt), *live_rect) {
+                    if let Some(live_rect) = live_entry.rect {
+                        if let Some((dx, dy)) = moved_rect_delta(text_bounds(txt), live_rect) {
                             txt.x += dx;
                             txt.y += dy;
                             report.updated_objects += 1;
@@ -249,7 +277,7 @@ impl PdfFile {
                     } else {
                         format!("img_{}", img.id)
                     };
-                    live.live_own_sids.contains(&sid)
+                    live.live_own.contains_key(&sid)
                 });
             }
 
@@ -330,18 +358,47 @@ impl PdfFile {
             let pbox = self.page_box(page_num);
             let prot = self.page_rotate(page_num);
 
-            for (annot_idx, n) in refs_in_array(&self.view, ar).into_iter().enumerate() {
-                let Ok(d) = self.obj_dict(n) else { continue };
-                let Some(sub_r) = po::dict_get(&self.view, d, "/Subtype") else { continue };
+            let annot_refs = refs_in_array(&self.view, ar);
+            page_live.live_own.reserve(annot_refs.len());
+            for (annot_idx, n) in annot_refs.into_iter().enumerate() {
+                let Some((bs, _)) = self.index.find(&self.view, n) else { continue };
+                // Single-pass scan over the annotation dict directly from `<<`
+                // without scanning ahead for `>>` first or re-skipping `/InkList`.
+                let mut sub_r = None;
+                let mut t_r = None;
+                let mut sid_r = None;
+                let mut nm_r = None;
+                let mut inkw_n_r = None;
+                let mut rect_r = None;
+                let mut contents_r = None;
+                if po::dict_visit_at(&self.view, bs, |k, vr| {
+                    match k {
+                        b"/Subtype" => sub_r = Some(vr),
+                        b"/T" => t_r = Some(vr),
+                        b"/Inkw_Sid" => sid_r = Some(vr),
+                        b"/NM" => nm_r = Some(vr),
+                        b"/Inkw_N" => inkw_n_r = Some(vr),
+                        b"/Rect" => rect_r = Some(vr),
+                        b"/Contents" => contents_r = Some(vr),
+                        _ => {}
+                    }
+                    true
+                })
+                .is_err()
+                {
+                    continue;
+                }
+
+                let Some(sub_r) = sub_r else { continue };
                 let sub = self.view[sub_r.0..sub_r.1].trim_ascii();
 
-                let is_own_author = po::dict_get(&self.view, d, "/T")
+                let is_own_author = t_r
                     .and_then(|tr| parse_pdf_string(&self.view[tr.0..tr.1]))
                     .is_some_and(|t| t == "Inkwell" || t == "BezierNotes");
-                let own_sid = po::dict_get(&self.view, d, "/Inkw_Sid")
+                let own_sid = sid_r
                     .and_then(|sr| parse_pdf_string(&self.view[sr.0..sr.1]))
                     .or_else(|| {
-                        let nm = po::dict_get(&self.view, d, "/NM")
+                        let nm = nm_r
                             .and_then(|nr| parse_pdf_string(&self.view[nr.0..nr.1]))?;
                         if nm.is_empty() {
                             return None;
@@ -400,29 +457,26 @@ impl PdfFile {
                         && !sid.starts_with("mk_");
                     if sub == b"/Ink" || is_ink_stamp {
                         page_live.live_own_ink_count += 1;
-                        if let Some(nr) = po::dict_get(&self.view, d, "/Inkw_N") {
+                        if let Some(nr) = inkw_n_r {
                             if po::as_int(&self.view, nr).is_some_and(|v| v > 1) {
                                 page_live.has_legacy_batched_ink = true;
                             }
                         }
                     }
-                    page_live.live_own_sids.insert(sid.clone());
-                    if let Some(rr) = po::dict_get(&self.view, d, "/Rect") {
-                        if let Some(pdf_rect) = self.resolve_rectangle(rr) {
-                            page_live
-                                .live_own_rects
-                                .insert(sid.clone(), pdf_rect_to_canvas(pdf_rect, pbox, prot));
-                        }
-                    }
-                    if sub == b"/FreeText" {
-                        if let Some(cr) = po::dict_get(&self.view, d, "/Contents") {
-                            if let Some(txt) = self.resolve_pdf_string(cr) {
-                                page_live.live_own_contents.insert(sid, txt);
-                            }
-                        }
-                    }
+                    let rect = rect_r
+                        .and_then(|rr| self.resolve_rectangle(rr))
+                        .map(|pdf_rect| pdf_rect_to_canvas(pdf_rect, pbox, prot));
+                    let contents = if sub == b"/FreeText" {
+                        contents_r.and_then(|cr| self.resolve_pdf_string(cr))
+                    } else {
+                        None
+                    };
+                    page_live.live_own.insert(sid, LiveOwnAnnot { rect, contents });
                     continue;
                 }
+
+                // Foreign annotation: need `dict_inner` range for the full foreign parsers.
+                let Ok(d) = po::dict_inner(&self.view, bs) else { continue };
 
                 // Foreign editable annotations
                 match sub {

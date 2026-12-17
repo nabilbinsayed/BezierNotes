@@ -1322,26 +1322,45 @@ function smoothStrokePoints(pts, passes = 1) {
 
 
 function computeStrokeBbox(pts, baseWidth = 2.0) {
-  if (!pts || !pts.length) return [0, 0, 0, 0];
+  const len = pts ? pts.length : 0;
+  if (!len) return [0, 0, 0, 0];
   // Shape control points (tagged `sk`, Plan 095): bound the drawn shape. The
   // arrowhead flags aren't on the points, so lines are bounded as if both
   // ends had heads (a slightly generous box is fine for culling and hits).
-  if (pts[0] && pts[0].sk) {
-    const k = pts[0].sk;
+  const p0 = pts[0];
+  if (p0 && p0.sk) {
+    const k = p0.sk;
     return shapeBbox({ kind: k, points: pts.map(p => [p.x, p.y]), stroke_width: baseWidth || 2.0,
       arrow_start: k === 'line' || k === 'arrow', arrow_end: k === 'line' || k === 'arrow' });
   }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const halfW = (baseWidth || 2.0) / 2;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    const x = p.x !== undefined ? p.x : p[0];
-    const y = p.y !== undefined ? p.y : p[1];
-    const w = (p.w !== undefined ? p.w / 2 : halfW) || halfW;
-    if (x - w < minX) minX = x - w;
-    if (y - w < minY) minY = y - w;
-    if (x + w > maxX) maxX = x + w;
-    if (y + w > maxY) maxY = y + w;
+  const halfW = (baseWidth || 2.0) * 0.5;
+  if (p0 && p0.x !== undefined) {
+    for (let i = 0; i < len; i++) {
+      const p = pts[i];
+      const x = p.x;
+      const y = p.y;
+      const pw = p.w;
+      const w = (pw !== undefined && pw !== 0) ? pw * 0.5 : halfW;
+      const x0 = x - w, x1 = x + w;
+      const y0 = y - w, y1 = y + w;
+      if (x0 < minX) minX = x0;
+      if (y0 < minY) minY = y0;
+      if (x1 > maxX) maxX = x1;
+      if (y1 > maxY) maxY = y1;
+    }
+  } else {
+    for (let i = 0; i < len; i++) {
+      const p = pts[i];
+      const x = p[0];
+      const y = p[1];
+      const x0 = x - halfW, x1 = x + halfW;
+      const y0 = y - halfW, y1 = y + halfW;
+      if (x0 < minX) minX = x0;
+      if (y0 < minY) minY = y0;
+      if (x1 > maxX) maxX = x1;
+      if (y1 > maxY) maxY = y1;
+    }
   }
   return [minX, minY, maxX, maxY];
 }
@@ -1760,6 +1779,7 @@ let _ry = new Float64Array(0);
 let _kt = new Float64Array(0);
 let _mx = new Float64Array(0);
 let _my = new Float64Array(0);
+let _mw = new Float64Array(0);
 
 function ensureRibbonBuf(n) {
   if (n > _snCap) {
@@ -1791,11 +1811,14 @@ function ensureEdgeBuf(n) {
   _kt = new Float64Array(cap);
   _mx = new Float64Array(cap);
   _my = new Float64Array(cap);
+  _mw = new Float64Array(cap);
 }
 
 /**
  * Emit centripetal Catmull-Rom cubics for (xs[0..n], ys[0..n]) directly onto
- * `target` (CanvasRenderingContext2D or Path2D) with zero heap allocations.
+ * `target` (CanvasRenderingContext2D or Path2D) in a single streaming pass
+ * using scalar registers (zero intermediate array writes and zero per-segment
+ * clamp sqrt except on rare overshoot segments).
  */
 function traceOpenCubicEdge(target, xs, ys, n) {
   if (n < 2) return;
@@ -1806,71 +1829,120 @@ function traceOpenCubicEdge(target, xs, ys, n) {
     return;
   }
 
-  _kt[0] = 0;
-  for (let i = 1; i < n; i++) {
-    const dx = xs[i] - xs[i - 1];
-    const dy = ys[i] - ys[i - 1];
-    const dist = Math.sqrt(dx * dx + dy * dy);
-    const step = Math.sqrt(dist);
-    _kt[i] = _kt[i - 1] + (step > 1e-4 ? step : 1e-4);
-  }
-
-  for (let i = 1; i < n - 1; i++) {
-    // Exact second-order non-uniform centripetal Catmull-Rom (Bessel) tangent:
-    // weights the closer neighbor higher on uneven spacing to avoid bulges.
-    const dtPrev = _kt[i] - _kt[i - 1];
-    const dtNext = _kt[i + 1] - _kt[i];
-    const dtSum = dtPrev + dtNext;
-    const wPrev = dtNext / (dtPrev * dtSum);
-    const wNext = dtPrev / (dtNext * dtSum);
-    _mx[i] = (xs[i] - xs[i - 1]) * wPrev + (xs[i + 1] - xs[i]) * wNext;
-    _my[i] = (ys[i] - ys[i - 1]) * wPrev + (ys[i + 1] - ys[i]) * wNext;
-  }
-
-  const dt0 = _kt[1] - _kt[0];
-  const dt1 = _kt[2] - _kt[1];
-  const d01 = (dt0 + dt1) > 1e-4 ? (dt0 + dt1) : 1e-4;
-  const d1s = dt1 > 1e-4 ? dt1 : 1e-4;
-  const w0a = (2 * dt0 + dt1) / dt0;
-  const w0b = dt0 / d1s;
-  _mx[0] = (w0a * (xs[1] - xs[0]) - w0b * (xs[2] - xs[1])) / d01;
-  _my[0] = (w0a * (ys[1] - ys[0]) - w0b * (ys[2] - ys[1])) / d01;
-
-  const dtn2 = _kt[n - 1] - _kt[n - 2];
-  const dtn3 = _kt[n - 2] - _kt[n - 3];
-  const dn23 = (dtn2 + dtn3) > 1e-4 ? (dtn2 + dtn3) : 1e-4;
-  const dn3s = dtn3 > 1e-4 ? dtn3 : 1e-4;
-  const wna = (2 * dtn2 + dtn3) / dtn2;
-  const wnb = dtn2 / dn3s;
-  _mx[n - 1] = (wna * (xs[n - 1] - xs[n - 2]) - wnb * (xs[n - 2] - xs[n - 3])) / dn23;
-  _my[n - 1] = (wna * (ys[n - 1] - ys[n - 2]) - wnb * (ys[n - 2] - ys[n - 3])) / dn23;
-
   const inv3 = 1 / 3;
-  for (let i = 0; i < n - 1; i++) {
-    const dt3 = (_kt[i + 1] - _kt[i]) * inv3;
-    const p1x = xs[i], p1y = ys[i];
-    const p2x = xs[i + 1], p2y = ys[i + 1];
-    const sdx = p2x - p1x, sdy = p2y - p1y;
-    const maxHandle = Math.sqrt(sdx * sdx + sdy * sdy) * 0.45;
-    const maxHandle2 = maxHandle * maxHandle;
-    let h1x = _mx[i] * dt3;
-    let h1y = _my[i] * dt3;
+  let p1x = xs[0], p1y = ys[0];
+  let p2x = xs[1], p2y = ys[1];
+  let dxPrev = p2x - p1x, dyPrev = p2y - p1y;
+  const l2_0 = dxPrev * dxPrev + dyPrev * dyPrev;
+  const s0 = Math.sqrt(Math.sqrt(l2_0));
+  let dtPrev = s0 > 1e-4 ? s0 : 1e-4;
+
+  let p3x = xs[2], p3y = ys[2];
+  let dxCur = p3x - p2x, dyCur = p3y - p2y;
+  let l2Cur = dxCur * dxCur + dyCur * dyCur;
+  const s1 = Math.sqrt(Math.sqrt(l2Cur));
+  let dtCur = s1 > 1e-4 ? s1 : 1e-4;
+
+  // Start tangent m[0] (three-point one-sided derivative)
+  const d01 = (dtPrev + dtCur) > 1e-4 ? (dtPrev + dtCur) : 1e-4;
+  const d1s = dtCur > 1e-4 ? dtCur : 1e-4;
+  const w0a = (2 * dtPrev + dtCur) / dtPrev;
+  const w0b = dtPrev / d1s;
+  const m0x = (w0a * dxPrev - w0b * dxCur) / d01;
+  const m0y = (w0a * dyPrev - w0b * dyCur) / d01;
+
+  // Interior tangent m[1] (second-order non-uniform Bessel)
+  const dtSum0 = dtPrev + dtCur;
+  const wp0 = dtCur / (dtPrev * dtSum0);
+  const wn0 = dtPrev / (dtCur * dtSum0);
+  let mCurX = dxPrev * wp0 + dxCur * wn0;
+  let mCurY = dyPrev * wp0 + dyCur * wn0;
+
+  // Emit segment 0: p0 -> p1
+  {
+    const dt3 = dtPrev * inv3;
+    const maxHandle2 = l2_0 * 0.2025;
+    let h1x = m0x * dt3, h1y = m0y * dt3;
     const h1Len2 = h1x * h1x + h1y * h1y;
     if (h1Len2 > maxHandle2 && h1Len2 > 1e-18) {
-      const s = maxHandle / Math.sqrt(h1Len2);
-      h1x *= s;
-      h1y *= s;
+      const s = Math.sqrt(maxHandle2 / h1Len2);
+      h1x *= s; h1y *= s;
     }
-    let h2x = _mx[i + 1] * dt3;
-    let h2y = _my[i + 1] * dt3;
+    let h2x = mCurX * dt3, h2y = mCurY * dt3;
     const h2Len2 = h2x * h2x + h2y * h2y;
     if (h2Len2 > maxHandle2 && h2Len2 > 1e-18) {
-      const s = maxHandle / Math.sqrt(h2Len2);
-      h2x *= s;
-      h2y *= s;
+      const s = Math.sqrt(maxHandle2 / h2Len2);
+      h2x *= s; h2y *= s;
     }
     target.bezierCurveTo(p1x + h1x, p1y + h1y, p2x - h2x, p2y - h2y, p2x, p2y);
   }
+
+  p1x = p2x; p1y = p2y;
+  p2x = p3x; p2y = p3y;
+
+  // Stream interior segments i = 1 .. n - 3
+  for (let i = 1; i < n - 2; i++) {
+    const nx = xs[i + 2], ny = ys[i + 2];
+    const dxNext = nx - p2x, dyNext = ny - p2y;
+    const l2Next = dxNext * dxNext + dyNext * dyNext;
+    const sn = Math.sqrt(Math.sqrt(l2Next));
+    const dtNext = sn > 1e-4 ? sn : 1e-4;
+
+    const dtSum = dtCur + dtNext;
+    const wPrev = dtNext / (dtCur * dtSum);
+    const wNext = dtCur / (dtNext * dtSum);
+    const mNextX = dxCur * wPrev + dxNext * wNext;
+    const mNextY = dyCur * wPrev + dyNext * wNext;
+
+    const dt3 = dtCur * inv3;
+    const maxHandle2 = l2Cur * 0.2025;
+    let h1x = mCurX * dt3, h1y = mCurY * dt3;
+    const h1Len2 = h1x * h1x + h1y * h1y;
+    if (h1Len2 > maxHandle2 && h1Len2 > 1e-18) {
+      const s = Math.sqrt(maxHandle2 / h1Len2);
+      h1x *= s; h1y *= s;
+    }
+    let h2x = mNextX * dt3, h2y = mNextY * dt3;
+    const h2Len2 = h2x * h2x + h2y * h2y;
+    if (h2Len2 > maxHandle2 && h2Len2 > 1e-18) {
+      const s = Math.sqrt(maxHandle2 / h2Len2);
+      h2x *= s; h2y *= s;
+    }
+    target.bezierCurveTo(p1x + h1x, p1y + h1y, p2x - h2x, p2y - h2y, p2x, p2y);
+
+    p1x = p2x; p1y = p2y;
+    p2x = nx; p2y = ny;
+    dxPrev = dxCur; dyPrev = dyCur;
+    dtPrev = dtCur;
+    dxCur = dxNext; dyCur = dyNext;
+    l2Cur = l2Next;
+    dtCur = dtNext;
+    mCurX = mNextX; mCurY = mNextY;
+  }
+
+  // Final segment n - 2: p[n-2] -> p[n-1] with one-sided end tangent m[n-1]
+  const dn23 = (dtCur + dtPrev) > 1e-4 ? (dtCur + dtPrev) : 1e-4;
+  const dn3s = dtPrev > 1e-4 ? dtPrev : 1e-4;
+  const wna = (2 * dtCur + dtPrev) / dtCur;
+  const wnb = dtCur / dn3s;
+  const mEndX = (wna * dxCur - wnb * dxPrev) / dn23;
+  const mEndY = (wna * dyCur - wnb * dyPrev) / dn23;
+
+  const dt3 = dtCur * inv3;
+  const maxHandle2 = l2Cur * 0.2025;
+  let h1x = mCurX * dt3, h1y = mCurY * dt3;
+  const h1Len2 = h1x * h1x + h1y * h1y;
+  if (h1Len2 > maxHandle2 && h1Len2 > 1e-18) {
+    const s = Math.sqrt(maxHandle2 / h1Len2);
+    h1x *= s; h1y *= s;
+  }
+  let h2x = mEndX * dt3, h2y = mEndY * dt3;
+  const h2Len2 = h2x * h2x + h2y * h2y;
+  if (h2Len2 > maxHandle2 && h2Len2 > 1e-18) {
+    const s = Math.sqrt(maxHandle2 / h2Len2);
+    h2x *= s; h2y *= s;
+  }
+  target.bezierCurveTo(p1x + h1x, p1y + h1y, p2x - h2x, p2y - h2y, p2x, p2y);
 }
 
 function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = false) {
@@ -1931,92 +2003,131 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
   }
 
   const isClosed = isClosedLoop(rawPts, baseWidth);
-  ensureRibbonBuf(n);
+  if (_edgeCap < n + 32) ensureEdgeBuf(n + 32);
 
-  // Segment unit normals into typed scratch arrays
+  let lx = _lx, ly = _ly, rx = _rx, ry = _ry;
+  let edgeCap = _edgeCap;
+  let lCount = 0;
+  let rCount = 0;
+
   let prevNx = 0, prevNy = 1;
-  for (let i = 0; i < n - 1; i++) {
-    const dx = rawPts[i + 1].x - rawPts[i].x;
-    const dy = rawPts[i + 1].y - rawPts[i].y;
-    const l2 = dx * dx + dy * dy;
-    if (l2 < 1e-12) {
-      _snx[i] = prevNx;
-      _sny[i] = prevNy;
-    } else {
-      const invL = 1 / Math.sqrt(l2);
-      prevNx = -dy * invL;
-      prevNy = dx * invL;
-      _snx[i] = prevNx;
-      _sny[i] = prevNy;
-    }
-  }
+  let n0x = 0, n0y = 1, n1x = 0, n1y = 1;
+  let snx = _snx, sny = _sny;
+
   if (isClosed) {
+    ensureRibbonBuf(n);
+    snx = _snx;
+    sny = _sny;
+    let curP = rawPts[0];
+    for (let i = 0; i < n - 1; i++) {
+      const nextP = rawPts[i + 1];
+      const dx = nextP.x - curP.x;
+      const dy = nextP.y - curP.y;
+      curP = nextP;
+      const l2 = dx * dx + dy * dy;
+      if (l2 < 1e-12) {
+        snx[i] = prevNx;
+        sny[i] = prevNy;
+      } else {
+        const invL = 1 / Math.sqrt(l2);
+        prevNx = -dy * invL;
+        prevNy = dx * invL;
+        snx[i] = prevNx;
+        sny[i] = prevNy;
+      }
+    }
     const dx = rawPts[0].x - rawPts[n - 1].x;
     const dy = rawPts[0].y - rawPts[n - 1].y;
     const l2 = dx * dx + dy * dy;
     if (l2 < 1e-12) {
-      _snx[n - 1] = prevNx;
-      _sny[n - 1] = prevNy;
+      snx[n - 1] = prevNx;
+      sny[n - 1] = prevNy;
     } else {
       const invL = 1 / Math.sqrt(l2);
-      _snx[n - 1] = -dy * invL;
-      _sny[n - 1] = dx * invL;
+      snx[n - 1] = -dy * invL;
+      sny[n - 1] = dx * invL;
     }
   }
 
-  let lCount = 0;
-  let rCount = 0;
-  const pushL = (x, y) => {
-    if (lCount >= _edgeCap) ensureEdgeBuf(lCount + 16);
-    _lx[lCount] = x;
-    _ly[lCount] = y;
-    lCount++;
-  };
-  const pushR = (x, y) => {
-    if (rCount >= _edgeCap) ensureEdgeBuf(rCount + 16);
-    _rx[rCount] = x;
-    _ry[rCount] = y;
-    rCount++;
-  };
-
   for (let i = 0; i < n; i++) {
     const pt = rawPts[i];
+    const px = pt.x, py = pt.y;
     const pw = pt.w;
     const w = (pw !== undefined && pw === pw)
       ? pw
       : (isHighlighter ? baseWidth : (pt.p !== undefined ? pt.p * 2.0 : baseWidth));
     const h = w * 0.5 > 0.05 ? w * 0.5 : 0.05;
 
-    if (!isClosed && i === 0) {
-      const ox = _snx[0] * h, oy = _sny[0] * h;
-      pushL(pt.x + ox, pt.y + oy);
-      pushR(pt.x - ox, pt.y - oy);
-      continue;
-    }
-    if (!isClosed && i === n - 1) {
-      const ox = _snx[n - 2] * h, oy = _sny[n - 2] * h;
-      pushL(pt.x + ox, pt.y + oy);
-      pushR(pt.x - ox, pt.y - oy);
-      continue;
+    if (lCount + 8 >= edgeCap || rCount + 8 >= edgeCap) {
+      ensureEdgeBuf(edgeCap + 32);
+      lx = _lx; ly = _ly; rx = _rx; ry = _ry;
+      edgeCap = _edgeCap;
     }
 
-    const i0 = isClosed ? (i === 0 ? n - 1 : i - 1) : (i - 1);
-    const n0x = _snx[i0], n0y = _sny[i0];
-    const n1x = _snx[i], n1y = _sny[i];
+    if (!isClosed) {
+      if (i === 0) {
+        const nextP = rawPts[1];
+        const dx = nextP.x - px, dy = nextP.y - py;
+        const l2 = dx * dx + dy * dy;
+        if (l2 >= 1e-12) {
+          const invL = 1 / Math.sqrt(l2);
+          prevNx = -dy * invL;
+          prevNy = dx * invL;
+        }
+        const ox = prevNx * h, oy = prevNy * h;
+        lx[lCount] = px + ox; ly[lCount++] = py + oy;
+        rx[rCount] = px - ox; ry[rCount++] = py - oy;
+        continue;
+      }
+      if (i === n - 1) {
+        const ox = prevNx * h, oy = prevNy * h;
+        lx[lCount] = px + ox; ly[lCount++] = py + oy;
+        rx[rCount] = px - ox; ry[rCount++] = py - oy;
+        continue;
+      }
+      n0x = prevNx; n0y = prevNy;
+      const nextP = rawPts[i + 1];
+      const dx = nextP.x - px, dy = nextP.y - py;
+      const l2 = dx * dx + dy * dy;
+      if (l2 >= 1e-12) {
+        const invL = 1 / Math.sqrt(l2);
+        prevNx = -dy * invL;
+        prevNy = dx * invL;
+      }
+      n1x = prevNx; n1y = prevNy;
+    } else {
+      const i0 = i === 0 ? n - 1 : i - 1;
+      n0x = snx[i0]; n0y = sny[i0];
+      n1x = snx[i]; n1y = sny[i];
+    }
+
     const dot = n0x * n1x + n0y * n1y;
     const sx = n0x + n1x;
     const sy = n0y + n1y;
-    const l = Math.sqrt(sx * sx + sy * sy);
 
-    // Smooth turns (<= ~70 deg): fast exact bisector miter
+    // Smooth turns (<= ~70 deg): exact bisector miter.
+    // Since |n0| = |n1| = 1, |n0 + n1|^2 = 2*(1 + dot). For dot >= 0.43637
+    // (turn <= ~64 deg), 1/(|n0+n1|/2) <= 1.18 so miter/|n0+n1| = 1/(1+dot)
+    // with zero sqrt!
+    if (dot >= 0.43637) {
+      const scale = h / (1.0 + dot);
+      const ox = sx * scale;
+      const oy = sy * scale;
+      lx[lCount] = px + ox; ly[lCount++] = py + oy;
+      rx[rCount] = px - ox; ry[rCount++] = py - oy;
+      continue;
+    }
+    const l2s = sx * sx + sy * sy;
+    const l = l2s > 1e-8 ? Math.sqrt(l2s) : 0;
     if (dot >= 0.35 && l >= 1e-4) {
       const halfL = l * 0.5;
       let miter = 1.0 / (halfL > 0.65 ? halfL : 0.65);
       if (miter > 1.18) miter = 1.18;
-      const ox = (sx / l) * miter * h;
-      const oy = (sy / l) * miter * h;
-      pushL(pt.x + ox, pt.y + oy);
-      pushR(pt.x - ox, pt.y - oy);
+      const scale = (miter / l) * h;
+      const ox = sx * scale;
+      const oy = sy * scale;
+      lx[lCount] = px + ox; ly[lCount++] = py + oy;
+      rx[rCount] = px - ox; ry[rCount++] = py - oy;
       continue;
     }
 
@@ -2027,12 +2138,13 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
     const innerScale = dot <= -0.55 ? 0 : Math.min(1, (dot + 0.55) / 0.90);
     let inX = 0, inY = 0;
     if (innerScale > 1e-4 && l >= 1e-4) {
-      inX = (sx / l) * innerScale * h;
-      inY = (sy / l) * innerScale * h;
+      const isc = (innerScale / l) * h;
+      inX = sx * isc;
+      inY = sy * isc;
     }
 
     if (rightIsOuter) {
-      pushL(pt.x + inX, pt.y + inY);
+      lx[lCount] = px + inX; ly[lCount++] = py + inY;
       const a0 = Math.atan2(-n0y, -n0x);
       const a1 = Math.atan2(-n1y, -n1x);
       let dA = a1 - a0;
@@ -2041,10 +2153,11 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
       const steps = Math.max(2, Math.min(5, Math.ceil(dA / 0.65)));
       for (let s = 0; s <= steps; s++) {
         const a = a0 + (dA * s) / steps;
-        pushR(pt.x + Math.cos(a) * h, pt.y + Math.sin(a) * h);
+        rx[rCount] = px + Math.cos(a) * h;
+        ry[rCount++] = py + Math.sin(a) * h;
       }
     } else {
-      pushR(pt.x - inX, pt.y - inY);
+      rx[rCount] = px - inX; ry[rCount++] = py - inY;
       const a0 = Math.atan2(n0y, n0x);
       const a1 = Math.atan2(n1y, n1x);
       let dA = a1 - a0;
@@ -2053,49 +2166,50 @@ function traceRibbonContour(target, rawPts, baseWidth = 2.0, isHighlighter = fal
       const steps = Math.max(2, Math.min(5, Math.ceil(-dA / 0.65)));
       for (let s = 0; s <= steps; s++) {
         const a = a0 + (dA * s) / steps;
-        pushL(pt.x + Math.cos(a) * h, pt.y + Math.sin(a) * h);
+        lx[lCount] = px + Math.cos(a) * h;
+        ly[lCount++] = py + Math.sin(a) * h;
       }
     }
   }
 
   // Reverse right edge in-place for tracing back from end cap to start cap
   for (let i = 0, j = rCount - 1; i < j; i++, j--) {
-    const tx = _rx[i], ty = _ry[i];
-    _rx[i] = _rx[j]; _ry[i] = _ry[j];
-    _rx[j] = tx; _ry[j] = ty;
+    const tx = rx[i], ty = ry[i];
+    rx[i] = rx[j]; ry[i] = ry[j];
+    rx[j] = tx; ry[j] = ty;
   }
 
   if (isClosed) {
-    target.moveTo(_lx[0], _ly[0]);
-    traceOpenCubicEdge(target, _lx, _ly, lCount);
+    target.moveTo(lx[0], ly[0]);
+    traceOpenCubicEdge(target, lx, ly, lCount);
     target.closePath();
 
-    target.moveTo(_rx[0], _ry[0]);
-    traceOpenCubicEdge(target, _rx, _ry, rCount);
+    target.moveTo(rx[0], ry[0]);
+    traceOpenCubicEdge(target, rx, ry, rCount);
     target.closePath();
     return;
   }
 
-  target.moveTo(_lx[0], _ly[0]);
-  traceOpenCubicEdge(target, _lx, _ly, lCount);
+  target.moveTo(lx[0], ly[0]);
+  traceOpenCubicEdge(target, lx, ly, lCount);
 
-  // End cap: round cap bulging OUTWARDS from left[lCount-1] to right[end] (= _rx[0], _ry[0])
+  // End cap: round cap bulging OUTWARDS from left[lCount-1] to right[end] (= rx[0], ry[0])
   const lastPt = rawPts[n - 1];
   const lastW = (lastPt.w !== undefined && lastPt.w === lastPt.w) ? lastPt.w : baseWidth;
   const endR = lastW * 0.5 > 0.05 ? lastW * 0.5 : 0.05;
-  const aLeftEnd = Math.atan2(_ly[lCount - 1] - lastPt.y, _lx[lCount - 1] - lastPt.x);
-  const aRightEnd = Math.atan2(_ry[0] - lastPt.y, _rx[0] - lastPt.x);
+  const aLeftEnd = Math.atan2(ly[lCount - 1] - lastPt.y, lx[lCount - 1] - lastPt.x);
+  const aRightEnd = Math.atan2(ry[0] - lastPt.y, rx[0] - lastPt.x);
   target.arc(lastPt.x, lastPt.y, endR, aLeftEnd, aRightEnd, true);
 
-  // Right edge in reverse (_rx, _ry are already reversed)
-  traceOpenCubicEdge(target, _rx, _ry, rCount);
+  // Right edge in reverse (rx, ry are already reversed)
+  traceOpenCubicEdge(target, rx, ry, rCount);
 
-  // Start cap: round cap bulging OUTWARDS from right[0] (= _rx[rCount-1], _ry[rCount-1]) to left[0]
+  // Start cap: round cap bulging OUTWARDS from right[0] (= rx[rCount-1], ry[rCount-1]) to left[0]
   const firstPt = rawPts[0];
   const firstW = (firstPt.w !== undefined && firstPt.w === firstPt.w) ? firstPt.w : baseWidth;
   const startR = firstW * 0.5 > 0.05 ? firstW * 0.5 : 0.05;
-  const aRightStart = Math.atan2(_ry[rCount - 1] - firstPt.y, _rx[rCount - 1] - firstPt.x);
-  const aLeftStart = Math.atan2(_ly[0] - firstPt.y, _lx[0] - firstPt.x);
+  const aRightStart = Math.atan2(ry[rCount - 1] - firstPt.y, rx[rCount - 1] - firstPt.x);
+  const aLeftStart = Math.atan2(ly[0] - firstPt.y, lx[0] - firstPt.x);
   target.arc(firstPt.x, firstPt.y, startR, aRightStart, aLeftStart, true);
 
   target.closePath();
@@ -2180,74 +2294,79 @@ function openPolylineToCubics(p) {
   }
 
   ensureRibbonBuf(n);
-  const mw = new Float64Array(n);
-  _kt[0] = 0;
+  const kt = _kt, mx = _mx, my = _my, mw = _mw;
+  kt[0] = 0;
+  let prevP = p[0];
   for (let i = 1; i < n; i++) {
-    const dx = p[i].x - p[i - 1].x;
-    const dy = p[i].y - p[i - 1].y;
+    const curP = p[i];
+    const dx = curP.x - prevP.x;
+    const dy = curP.y - prevP.y;
+    prevP = curP;
     const step = Math.sqrt(Math.sqrt(dx * dx + dy * dy));
-    _kt[i] = _kt[i - 1] + (step > 1e-4 ? step : 1e-4);
+    kt[i] = kt[i - 1] + (step > 1e-4 ? step : 1e-4);
   }
 
   for (let i = 1; i < n - 1; i++) {
-    const dtPrev = _kt[i] - _kt[i - 1];
-    const dtNext = _kt[i + 1] - _kt[i];
+    const dtPrev = kt[i] - kt[i - 1];
+    const dtNext = kt[i + 1] - kt[i];
     const dtSum = dtPrev + dtNext;
     const wPrev = dtNext / (dtPrev * dtSum);
     const wNext = dtPrev / (dtNext * dtSum);
-    const prevW = p[i - 1].w !== undefined ? p[i - 1].w : 2.0;
-    const curW = p[i].w !== undefined ? p[i].w : 2.0;
-    const nextW = p[i + 1].w !== undefined ? p[i + 1].w : 2.0;
-    _mx[i] = (p[i].x - p[i - 1].x) * wPrev + (p[i + 1].x - p[i].x) * wNext;
-    _my[i] = (p[i].y - p[i - 1].y) * wPrev + (p[i + 1].y - p[i].y) * wNext;
+    const pm = p[i - 1], pc = p[i], pn = p[i + 1];
+    const prevW = pm.w !== undefined ? pm.w : 2.0;
+    const curW = pc.w !== undefined ? pc.w : 2.0;
+    const nextW = pn.w !== undefined ? pn.w : 2.0;
+    mx[i] = (pc.x - pm.x) * wPrev + (pn.x - pc.x) * wNext;
+    my[i] = (pc.y - pm.y) * wPrev + (pn.y - pc.y) * wNext;
     mw[i] = (curW - prevW) * wPrev + (nextW - curW) * wNext;
   }
 
-  const dt0 = _kt[1] - _kt[0], dt1 = _kt[2] - _kt[1];
+  const dt0 = kt[1] - kt[0], dt1 = kt[2] - kt[1];
   const d01 = (dt0 + dt1) > 1e-4 ? (dt0 + dt1) : 1e-4;
   const d1s = dt1 > 1e-4 ? dt1 : 1e-4;
   const w0a = (2 * dt0 + dt1) / dt0;
   const w0b = dt0 / d1s;
-  const p0w = p[0].w !== undefined ? p[0].w : 2.0;
-  const p1w = p[1].w !== undefined ? p[1].w : 2.0;
-  const p2w = p[2].w !== undefined ? p[2].w : p1w;
-  _mx[0] = (w0a * (p[1].x - p[0].x) - w0b * (p[2].x - p[1].x)) / d01;
-  _my[0] = (w0a * (p[1].y - p[0].y) - w0b * (p[2].y - p[1].y)) / d01;
+  const p0 = p[0], p1 = p[1], p2 = p[2];
+  const p0w = p0.w !== undefined ? p0.w : 2.0;
+  const p1w = p1.w !== undefined ? p1.w : 2.0;
+  const p2w = p2.w !== undefined ? p2.w : p1w;
+  mx[0] = (w0a * (p1.x - p0.x) - w0b * (p2.x - p1.x)) / d01;
+  my[0] = (w0a * (p1.y - p0.y) - w0b * (p2.y - p1.y)) / d01;
   mw[0] = (w0a * (p1w - p0w) - w0b * (p2w - p1w)) / d01;
 
-  const dtn2 = _kt[n - 1] - _kt[n - 2], dtn3 = _kt[n - 2] - _kt[n - 3];
+  const dtn2 = kt[n - 1] - kt[n - 2], dtn3 = kt[n - 2] - kt[n - 3];
   const dn23 = (dtn2 + dtn3) > 1e-4 ? (dtn2 + dtn3) : 1e-4;
   const dn3s = dtn3 > 1e-4 ? dtn3 : 1e-4;
   const wna = (2 * dtn2 + dtn3) / dtn2;
   const wnb = dtn2 / dn3s;
-  const pn1w = p[n - 1].w !== undefined ? p[n - 1].w : 2.0;
-  const pn2w = p[n - 2].w !== undefined ? p[n - 2].w : 2.0;
-  const prev2w = p[n - 3].w !== undefined ? p[n - 3].w : pn2w;
-  _mx[n - 1] = (wna * (p[n - 1].x - p[n - 2].x) - wnb * (p[n - 2].x - p[n - 3].x)) / dn23;
-  _my[n - 1] = (wna * (p[n - 1].y - p[n - 2].y) - wnb * (p[n - 2].y - p[n - 3].y)) / dn23;
+  const pn1 = p[n - 1], pn2 = p[n - 2], pn3 = p[n - 3];
+  const pn1w = pn1.w !== undefined ? pn1.w : 2.0;
+  const pn2w = pn2.w !== undefined ? pn2.w : 2.0;
+  const prev2w = pn3.w !== undefined ? pn3.w : pn2w;
+  mx[n - 1] = (wna * (pn1.x - pn2.x) - wnb * (pn2.x - pn3.x)) / dn23;
+  my[n - 1] = (wna * (pn1.y - pn2.y) - wnb * (pn2.y - pn3.y)) / dn23;
   mw[n - 1] = (wna * (pn1w - pn2w) - wnb * (pn2w - prev2w)) / dn23;
 
   const cubics = new Array(n - 1);
   const inv3 = 1 / 3;
   for (let i = 0; i < n - 1; i++) {
-    const dt3 = (_kt[i + 1] - _kt[i]) * inv3;
+    const dt3 = (kt[i + 1] - kt[i]) * inv3;
     const pi = p[i], pn = p[i + 1];
     const sdx = pn.x - pi.x, sdy = pn.y - pi.y;
-    const maxHandle = Math.sqrt(sdx * sdx + sdy * sdy) * 0.45;
-    const maxHandle2 = maxHandle * maxHandle;
-    let h1x = _mx[i] * dt3;
-    let h1y = _my[i] * dt3;
+    const maxHandle2 = (sdx * sdx + sdy * sdy) * 0.2025;
+    let h1x = mx[i] * dt3;
+    let h1y = my[i] * dt3;
     const h1Len2 = h1x * h1x + h1y * h1y;
     if (h1Len2 > maxHandle2 && h1Len2 > 1e-18) {
-      const s = maxHandle / Math.sqrt(h1Len2);
+      const s = Math.sqrt(maxHandle2 / h1Len2);
       h1x *= s;
       h1y *= s;
     }
-    let h2x = _mx[i + 1] * dt3;
-    let h2y = _my[i + 1] * dt3;
+    let h2x = mx[i + 1] * dt3;
+    let h2y = my[i + 1] * dt3;
     const h2Len2 = h2x * h2x + h2y * h2y;
     if (h2Len2 > maxHandle2 && h2Len2 > 1e-18) {
-      const s = maxHandle / Math.sqrt(h2Len2);
+      const s = Math.sqrt(maxHandle2 / h2Len2);
       h2x *= s;
       h2y *= s;
     }

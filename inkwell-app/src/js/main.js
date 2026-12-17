@@ -260,10 +260,15 @@ window.addEventListener('DOMContentLoaded', async () => {
       drawers.renderDocInfo();
     }
   });
+  let _lastZoomPctText = '';
   on('zoomChanged', payload => {
     const el = $('zoomLevelDisplay');
     if (el && payload && typeof payload.zoom === 'number') {
-      el.textContent = Math.round(payload.zoom * 100) + '%';
+      const nextText = Math.round(payload.zoom * 100) + '%';
+      if (nextText !== _lastZoomPctText) {
+        _lastZoomPctText = nextText;
+        el.textContent = nextText;
+      }
     }
     toolbar.updateZoomMenuActive();
     if (_viewport && _viewport.splitMode) updatePaneHighlights();
@@ -425,6 +430,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   // Plan 106 F3: Native Tauri drag-and-drop opens PDFs by real disk path
   // (preserving Save Target, WAL journaling, and Conflict Copy guards).
   if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
+    // Native Linux GTK3 touchpad pinch-to-zoom bridge (pinch_linux.rs).
+    window.__TAURI__.event.listen('inkwell://pinch', evt => {
+      if (_viewport && evt && evt.payload) {
+        _viewport.handleNativePinch(evt.payload);
+      }
+    }).catch(err => console.warn('[inkwell] pinch listener error:', err));
+
     window.__TAURI__.event.listen('inkwell://file-drop', async evt => {
       const paths = evt && evt.payload;
       if (!Array.isArray(paths) || paths.length === 0) return;

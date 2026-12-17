@@ -67,3 +67,57 @@ Recorded before and after the frontend Canvas2D/UI and Rust core/backend perform
 | Per-page `PdfDocument` reload + `as_raw_bytes()` + 4-tile crop | 575.67 ms | 38.38 ms | 1.00× |
 | Persistent `PdfDocument` worker + zero-copy `PdfBitmap::from_bytes` + atomic page | **359.18 ms** | **23.95 ms** | **1.60×** (-14.4 ms/page) |
 | IPC wire transfer per 2× page (`render_tile`: raw RGBA vs. fast lossless RGB PNG) | 5,712,768 B | **518,665 B** (4.09 ms off-lock) | **11.0× smaller** (up to 40–60× smaller on clean vector slides) |
+
+---
+
+## Pass 2 — Full-Stack Engine, Rendering, PDF Core & Stability Optimization
+
+Same-machine, idle before/after comparison on top of the Pass 1 baseline above.
+
+### Key Architectural Optimizations
+
+**Frontend Engine & Frame Pipeline**
+- **Single-pass streaming ribbon cubics (`inkwell-app/src/js/ink.js`)**: Fused `traceOpenCubicEdge` from 3 array passes (`_kt` + `_mx/_my` + emit) into 1 scalar-register streaming pass with lazy handle-clamp `Math.sqrt` (`segLen2 * 0.2025`), eliminated `pushL`/`pushR` closures and intermediate `_snx`/`_sny` passes on open strokes, applied the exact algebraic bisector miter identity (`h / (1 + dot)` for `dot >= 0.43637`, zero `sqrt`), and pooled `_mw` inside `ensureRibbonBuf` for `openPolylineToCubics`. Preserves all `docs/ink-smoothness.md` invariants and passes all 17/17 smoothness tests.
+- **Memoized stationery templates & `Path2D` caching (`inkwell-app/src/js/render/templates.js`)**: Bounded memoization of `parseTemplateSpec` (eliminates 4× per-page regex/luminance recomputation per frame), `WeakMap`-cached `CanvasPattern` for dot grids, and bounded `Path2D` caching for `ruled`, `wide_ruled`, `grid`, `graph`, `isometric`, and `music` templates.
+- **Zero-allocation compositor fast paths & bounded caches (`inkwell-app/src/js/render/compositor.js`, `tiles.js`)**:
+  - Single-layer pen-up O(1) dry-cache update (skips O(N) stroke scans when a sheet has one layer).
+  - Zero-allocation natural-tier render path in `drawPageContent` when no item has explicit `zOrder`/`z_order` (eliminates per-stroke wrapper object allocations and `Array.prototype.sort` on 2,000-stroke pages).
+  - Reuses `paneModel`/`getVisiblePages` within `redrawAll`, coalesces unchanged `scheduleLookaheadPrefetch` signatures, and bounds `_boundsMemo` and `_backendPrefetchedAt` against unbounded growth in marathon sessions.
+- **Zero-DOM-thrash zoom/pinch/scroll chrome (`toolbar.js`, `main.js`, `scrollbar.js`)**: Skips `querySelectorAll('.zoom-menu-item')` when `#zoomMenuPopover` is hidden, dedupes `#zoomLevelDisplay.textContent` writes, and avoids layout-triggering thumb `height`/`top` writes with GPU-composited `translate3d` in `scrollbar.js`.
+
+**Rust Core, Tile Pipeline & Stability**
+- **SIMD pure-Rust zlib (`inkwell/crates/inkwell-core/Cargo.toml`)**: Switched `flate2` from `rust_backend` (`miniz_oxide`) to `zlib-rs` (already in `Cargo.lock`, zero C deps), combined with reusable `compress_buf`/`content_buf` scratch buffers and `Compression::new(2)` in `PdfFile`.
+- **Zero-allocation streaming PDF dictionary & array parsers (`pdfobj.rs`, `pdf/mod.rs`, `pdf/reconcile.rs`)**: Replaced allocating `dict_get` (`dict_entries()` Vec per lookup) with early-exit streaming `dict_visit` / `dict_visit_at` (eliminating 6× full `/InkList` scans per annotation during reconcile and save), zero-alloc `refs_in_array`, zero-alloc stack `[f64; 4]` `resolve_rectangle_in`, and single-map stack-formatted `u128` hex lookup in `reconcile_with_live_annots`.
+- **Fast-path `Brush::width_for` & streaming Rust cubics (`inkwell/crates/inkwell-core/src/ink.rs`)**: Skips libm `f64::powf` when `gamma == 1.0`, streams `open_polyline_to_cubics` without intermediate `t`/`m` `Vec`s, and applies the zero-sqrt miter identity + streaming normals on open strokes.
+- **Cached full-page PNG tiles & SIMD-friendly RGBA→RGB (`state.rs`, `commands/render.rs`)**: Added lazy `OnceLock<Arc<Vec<u8>>>` `encoded_png` on `CachedPageBitmap` so repeated full-page tile hits (split view, tab switches, re-zoom) bypass RGBA→RGB and PNG encoding entirely, and switched RGBA→RGB stripping to bounds-check-free `as_chunks::<4>` / `as_chunks_mut::<3>`.
+- **Mutex stability (`main.rs`)**: Replaced startup `.lock().unwrap()` calls with `commands::lock_or_recover`.
+
+### Pass 2 Before vs. After Results
+
+#### JS Engine Microbenchmarks (`node inkwell-app/bench_engine.mjs`)
+
+| Benchmark | Pass 2 Before | Pass 2 After | Improvement |
+|---|---:|---:|---:|
+| `traceRibbonContour` (32 pts × 5,000) | 130.23 ms | **80.02 ms** | **1.63× faster (-38.6%)** |
+| `traceRibbonContour` (200 pts × 1,000) | 150.78 ms | **98.68 ms** | **1.53× faster (-34.6%)** |
+| `openPolylineToCubics` (64 pts × 5,000) | 97.76 ms | **69.26 ms** | **1.41× faster (-29.2%)** |
+
+#### Rust Core Engine (`cargo run --release -q -p inkwell-core --example bench_core`)
+
+| Benchmark (1,000 strokes) | Pass 2 Before | Pass 2 After | Improvement |
+|---|---:|---:|---:|
+| `simplify_1k` (33,000 pts) | 0.727 ms | **0.661 ms** | **1.10× faster (-9.1%)** |
+| `ribbon_path_1k` (127,000 cmds) | 3.923 ms | **2.822 ms** | **1.39× faster (-28.1%)** |
+| `pdf_save_1k` (incremental PDF save) | 118.807 ms (2,246,904 B) | **63.304 ms** (2,276,983 B) | **1.88× faster (-46.7%, +1.3% bytes)** |
+| `reconcile_1k` (live Layer 2 ↔ Layer 3) | 9.836 ms | **5.299 ms** | **1.86× faster (-46.1%)** |
+
+#### Live UI Smoothness & Ink Latency Gate (`bench_smoothness.py` & `test_latency.py`)
+
+| Benchmark | Metric | Pass 2 Before | Pass 2 After | Improvement |
+|---|---|---:|---:|---:|
+| `zoom_2k` (25 continuous zoom steps) | avg frame | 0.06 ms | **0.04 ms** | **1.50× faster (-33%)** |
+| `commit_then_pan_2k` (10 pen-up + pan cycles) | avg / p95 / max | 0.49 / 3.0 / 3.0 ms | **0.43 / 2.7 / 2.7 ms** | **-12% avg / -10% max** |
+| `test_latency.py` `heavy` (2k strokes) | p99 input→draw / p99 draw / max | 0.50 / 0.40 / 1.0 ms | **0.40 / 0.30 / 0.6 ms** | **-20% input→draw / -40% max** |
+| `test_latency.py` `heavy` (2k strokes) | p99 present | 72.6 ms | **18.8 ms** | **3.86× faster (-74%)** |
+| `test_latency.py` `scribble` | p99 present | 35.6 ms | **27.9 ms** | **-22%** |
+| `test_latency.py` `capture` (11,901 samples) | p99 present | 30.1 ms | **27.9 ms** | **-7%** |

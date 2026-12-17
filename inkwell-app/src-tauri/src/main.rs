@@ -8,6 +8,7 @@ mod diagnostics;
 mod updates;
 mod state;
 mod stylus_linux;
+mod pinch_linux;
 #[cfg(feature = "qa-bridge")]
 mod qa_bridge;
 
@@ -129,7 +130,7 @@ fn main() {
     match inkwell_pdf::init_pdfium() {
         Ok(pdfium) => {
             eprintln!("[inkwell] PDFium initialized successfully at startup.");
-            *app_state.pdfium.lock().unwrap() = Some(pdfium);
+            *commands::lock_or_recover(&app_state.pdfium, "pdfium") = Some(pdfium);
         }
         Err(e) => {
             eprintln!(
@@ -155,6 +156,7 @@ fn main() {
             #[cfg(feature = "qa-bridge")]
             qa_bridge::start(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") {
+                pinch_linux::attach(&window);
                 if let Some(path) = commands::window_state_path(app.handle()) {
                     if let Ok(bytes) = std::fs::read(&path) {
                         if let Ok(geom) = serde_json::from_slice::<state::WindowGeometry>(&bytes) {
@@ -174,12 +176,12 @@ fn main() {
             let state = app.state::<AppState>();
             state.journal_alarm.attach(app.handle().clone());
             match app.path().app_config_dir().map_err(|e| e.to_string()).and_then(|dir| device::load_or_create(&dir)) {
-                Ok(me) => *state.device.lock().unwrap() = me,
+                Ok(me) => *commands::lock_or_recover(&state.device, "device") = me,
                 // Keeps the per-launch identity from AppState::default: files
                 // still save, they just look like they came from a new device.
                 Err(e) => eprintln!("[inkwell] WARNING: could not load or store this device's identity: {e}"),
             }
-            let mut pdfium_guard = state.pdfium.lock().unwrap();
+            let mut pdfium_guard = commands::lock_or_recover(&state.pdfium, "pdfium");
             if pdfium_guard.is_none() {
                 if let Ok(res_dir) = app.path().resource_dir() {
                     match inkwell_pdf::init_pdfium_from_dir(&res_dir) {
@@ -339,8 +341,27 @@ fn main() {
         .expect("failed to start Inkwell")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                use std::io::Write;
                 use tauri::Manager;
-                app_handle.state::<AppState>().cleanup_all_owned_temps();
+                let state = app_handle.state::<AppState>();
+                state.stop_stylus_stream();
+                state.close_wal_and_wait(std::time::Duration::from_millis(500));
+                state.cleanup_all_owned_temps();
+                let _ = std::io::stdout().flush();
+                let _ = std::io::stderr().flush();
+                // Prebuilt Linux `libpdfium.so` (bundled libc++) registers
+                // `std::__Cr::DoIOSInit::~DoIOSInit()` via `__cxa_atexit`,
+                // which dereferences a NULL vtable pointer during glibc
+                // `exit()` teardown (SIGSEGV on every clean close). All app
+                // state (geometry, WAL, temp files, stdio) is already flushed
+                // above, so terminate cleanly via POSIX `_exit(0)`.
+                #[cfg(target_os = "linux")]
+                {
+                    extern "C" {
+                        fn _exit(status: std::os::raw::c_int) -> !;
+                    }
+                    unsafe { _exit(0) }
+                }
             }
         });
 }

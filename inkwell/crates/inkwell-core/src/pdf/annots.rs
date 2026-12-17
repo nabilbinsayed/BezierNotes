@@ -164,7 +164,12 @@ impl PdfFile {
         let bw = (annot_rect[2] - rx0).max(0.01);
         let bh = (annot_rect[3] - ry0).max(0.01);
 
-        let mut content = Vec::with_capacity(est_cmds * 32 + 64);
+        let mut content = std::mem::take(&mut self.content_buf);
+        content.clear();
+        let need_cap = est_cmds * 32 + 64;
+        if content.capacity() < need_cap {
+            content.reserve(need_cap - content.capacity());
+        }
         let mut needs_multiply = false;
         for (s, cmds) in stroke_cmds {
             let [r, g, b] = s.rgb;
@@ -223,13 +228,15 @@ impl PdfFile {
             }
         }
         if content.is_empty() {
+            self.content_buf = content;
             return None;
         }
 
-        let mut gstates = String::from("/GSn << /Type /ExtGState /BM /Normal /ca 1 >>");
-        if needs_multiply {
-            gstates.push_str(" /GSm << /Type /ExtGState /BM /Multiply /ca 0.80 >>");
-        }
+        let gstates = if needs_multiply {
+            "/GSn << /Type /ExtGState /BM /Normal /ca 1 >> /GSm << /Type /ExtGState /BM /Multiply /ca 0.80 >>"
+        } else {
+            "/GSn << /Type /ExtGState /BM /Normal /ca 1 >>"
+        };
         let ap = self.add_stream(
             &format!(
                 "/Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 {} {}] /Matrix [1 0 0 1 0 0] /Resources << /ExtGState << {gstates} >> >>",
@@ -239,6 +246,7 @@ impl PdfFile {
             &content,
             true,
         );
+        self.content_buf = content;
         Some((ap, annot_rect))
     }
 
