@@ -54,27 +54,28 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Adwaita Sans', sans-serif;
   --font-mono: 'JetBrainsMono Nerd Font', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Surfaces — Warm Alabaster + Archival Desk (Royal Black & Gold identity) */
-  --desk: #c9c8c3;          /* stage behind the page */
-  --chrome: #f8f7f4;        /* header, drawers, settings panes */
-  --raised: #ffffff;        /* dock, popovers, menus, dialogs */
-  --sunken: #eeede8;        /* inputs, segmented tracks, page navigator */
-  --hover: #eae8e1;
-  --pressed: #dfddd5;
-  --line: #dcdad3;
-  --line-strong: #c5c2b9;
+  /* Surfaces — Crisp Alabaster Gallery + Warm Linen Desk (Royal Black & Gold) */
+  --shelf-bg: #f6f5f2;      /* calm archival library / paper shelf backdrop */
+  --desk: #e9e7e2;          /* soft warm stone stage behind white PDF pages */
+  --chrome: #fbfaf8;        /* header, rail, drawers, settings frame */
+  --raised: #ffffff;        /* cards, dock, popovers, menus, dialogs */
+  --sunken: #efede7;        /* inputs, segmented tracks, page navigator, settings nav */
+  --hover: #f1efe9;
+  --pressed: #e5e2d9;
+  --line: #e4e1d9;
+  --line-strong: #cdc9be;
   --paper: #ffffff;
 
-  /* Text */
-  --text-main: #161619;
-  --text-secondary: #4e4d52;
-  --text-dim: #5e5c62;
-  --text-faint: #87848b;
+  /* Text (WCAG AA/AAA on #f6f5f2, #e9e7e2, and #ffffff) */
+  --text-main: #17171b;
+  --text-secondary: #4c4b53;
+  --text-dim: #5e5c64;
+  --text-faint: #76747d;
 
   /* Primary controls — Royal Piano Black with warm champagne-ivory ink */
-  --fill: #151518;
-  --fill-hover: #252429;
-  --on-fill: #faf5e8;
+  --fill: #17171b;
+  --fill-hover: #2a2930;
+  --on-fill: #faf6ec;
 
   /* Brand identity — Royal Obsidian & Brushed Gold */
   --brand-obsidian: #121215;
@@ -94,19 +95,22 @@
   --warning-rgb: 183, 121, 31;
 
   /* Channels for rgba() overlays and translucent panels */
-  --fg-rgb: 27, 28, 31;
+  --fg-rgb: 23, 23, 27;
   --panel-rgb: 255, 255, 255;
-  --muted-rgb: 107, 109, 116;
-  --scrim-rgb: 38, 40, 46;
-  --shadow-color: rgba(18, 20, 26, 0.55);
+  --muted-rgb: 94, 92, 100;
+  --scrim-rgb: 24, 24, 30;
+  --shadow-color: rgba(22, 22, 28, 0.24);
 
   /* Shape, depth, motion */
   --r-sm: 4px;
   --r-md: 6px;
   --r-lg: 10px;
   --r-xl: 12px;
-  --shadow-float: 0 1px 2px rgba(18, 20, 26, 0.08), 0 8px 24px -6px rgba(18, 20, 26, 0.18);
-  --shadow-page: 0 1px 2px rgba(18, 20, 26, 0.16), 0 12px 32px -8px rgba(18, 20, 26, 0.22);
+  --shadow-xs: 0 1px 2px rgba(22, 22, 28, 0.04);
+  --shadow-card: 0 1px 2px rgba(22, 22, 28, 0.04), 0 5px 14px -4px rgba(22, 22, 28, 0.08);
+  --shadow-card-hover: 0 2px 6px rgba(22, 22, 28, 0.06), 0 12px 26px -6px rgba(22, 22, 28, 0.13);
+  --shadow-float: 0 1px 2px rgba(22, 22, 28, 0.05), 0 10px 28px -6px rgba(22, 22, 28, 0.13), 0 0 0 1px rgba(22, 22, 28, 0.04);
+  --shadow-page: 0 1px 3px rgba(22, 22, 28, 0.08), 0 10px 30px -8px rgba(22, 22, 28, 0.15);
   --focus-ring: 0 0 0 2px var(--chrome), 0 0 0 4px var(--accent);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 120ms;
@@ -130,12 +134,12 @@
 
   /* Royal Black & Gold interaction tokens (WCAG AA/AAA verified).
    * Cardstock (--stock*) continues to identify individual open documents. */
-  --selected: #f4ebd3;      /* warm champagne wash for active tool / selected item */
-  --accent: #a67c21;        /* burnished royal gold (AA on alabaster & paper) */
-  --accent-rgb: 166, 124, 33;
+  --selected: #f4ecd6;      /* warm champagne wash for active tool / selected item */
+  --accent: #9e7318;        /* burnished royal gold (AA on alabaster & paper) */
+  --accent-rgb: 158, 115, 24;
   --accent-soft: var(--selected);
-  --accent-ink: #7a5710;    /* deep antique gold ink for active icons & labels */
-  --accent-fill: #a67c21;
+  --accent-ink: #73500b;    /* deep antique gold ink for active icons & labels */
+  --accent-fill: #9e7318;
   --rail: var(--chrome);
   /* On-page selection (lasso, text, search hits) sits on white paper in both
    * themes, so it is one fixed colour. */
@@ -177,6 +181,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --shelf-bg: #131316;
   --desk: #101013;
   --chrome: #18181c;
   --raised: #222227;
@@ -211,6 +216,9 @@
   --muted-rgb: 155, 151, 144;
   --scrim-rgb: 0, 0, 0;
   --shadow-color: rgba(0, 0, 0, 1);
+  --shadow-xs: none;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 20px -4px rgba(0, 0, 0, 0.45);
+  --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.42), 0 12px 26px -4px rgba(0, 0, 0, 0.56);
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 30px -6px rgba(0, 0, 0, 0.58);
   --shadow-page: 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 38px -8px rgba(0, 0, 0, 0.65);
   --selected: #332b1a;

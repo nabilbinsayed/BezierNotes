@@ -34,6 +34,13 @@ export function setThemePreference(pref) {
   apply();
 }
 
+/** @returns {'light' | 'dark'} */
+export function toggleTheme() {
+  const next = resolvedTheme() === 'dark' ? 'light' : 'dark';
+  setThemePreference(next);
+  return next;
+}
+
 export function initTheme() {
   apply();
   if (media) media.addEventListener('change', () => { if (getThemePreference() === 'system') apply(); });

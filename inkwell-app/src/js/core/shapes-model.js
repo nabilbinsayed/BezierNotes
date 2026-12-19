@@ -11,6 +11,207 @@
 
 export const SHAPE_KINDS = ['line', 'arrow', 'rect', 'ellipse', 'polygon', 'polyline'];
 
+export const LINEAR_SHAPE_KINDS = new Set(['line', 'ruler', 'dashedLine', 'arrow', 'doubleArrow']);
+
+export const SHAPE_LABELS = {
+  rect: 'Rectangle',
+  roundedRect: 'Rounded Rectangle',
+  ellipse: 'Ellipse',
+  triangle: 'Triangle',
+  rightTriangle: 'Right Triangle',
+  diamond: 'Diamond',
+  parallelogram: 'Parallelogram',
+  trapezoid: 'Trapezoid',
+  pentagon: 'Pentagon',
+  hexagon: 'Hexagon',
+  star: 'Star',
+  line: 'Line',
+  ruler: 'Ruler',
+  dashedLine: 'Dashed Line',
+  arrow: 'Arrow',
+  doubleArrow: 'Double Arrow',
+};
+
+/**
+ * Single source of truth for turning a drag box `(x0, y0) -> (x1, y1)` into
+ * a parametric shape descriptor consumed by both live preview (`overlays.js`)
+ * and committed shapes (`tools/shapes.js`). Every preset maps onto the 6
+ * existing backend `ShapeKind` values for full PDF/CRDT/undo compatibility.
+ * @param {string} preset
+ * @param {number} x0
+ * @param {number} y0
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} [width]
+ * @returns {{ shapeKind: string, points: number[][], cornerRadius: number, dash: number[] | null, arrowStart: boolean, arrowEnd: boolean }}
+ */
+export function buildShapeGeometry(preset, x0, y0, x1, y1, width = 1.6) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  const rx = Math.abs(dx) / 2;
+  const ry = Math.abs(dy) / 2;
+
+  const regularPolygon = (sides, startAngle = -Math.PI / 2) => {
+    const pts = [];
+    for (let i = 0; i < sides; i++) {
+      const a = startAngle + (i * Math.PI * 2) / sides;
+      pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+    }
+    return pts;
+  };
+
+  switch (preset) {
+    case 'rect':
+      return {
+        shapeKind: 'rect',
+        points: [[cx, cy], [cx + rx, cy], [cx, cy + ry]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'roundedRect':
+      return {
+        shapeKind: 'rect',
+        points: [[cx, cy], [cx + rx, cy], [cx, cy + ry]],
+        cornerRadius: Math.min(12, Math.max(2, Math.min(Math.abs(dx), Math.abs(dy)) * 0.2)),
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'ellipse':
+      return {
+        shapeKind: 'ellipse',
+        points: [[cx, cy], [cx + rx, cy], [cx, cy + ry]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'triangle':
+      return {
+        shapeKind: 'polygon',
+        points: [[cx, y0], [x1, y1], [x0, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'rightTriangle':
+      return {
+        shapeKind: 'polygon',
+        points: [[x0, y0], [x1, y1], [x0, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'diamond':
+      return {
+        shapeKind: 'polygon',
+        points: [[cx, y0], [x1, cy], [cx, y1], [x0, cy]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'parallelogram': {
+      const skew = dx * 0.22;
+      return {
+        shapeKind: 'polygon',
+        points: [[x0 + skew, y0], [x1, y0], [x1 - skew, y1], [x0, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    }
+    case 'trapezoid': {
+      const inset = dx * 0.18;
+      return {
+        shapeKind: 'polygon',
+        points: [[x0 + inset, y0], [x1 - inset, y0], [x1, y1], [x0, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    }
+    case 'pentagon':
+      return {
+        shapeKind: 'polygon',
+        points: regularPolygon(5),
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'hexagon':
+      return {
+        shapeKind: 'polygon',
+        points: regularPolygon(6),
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'star': {
+      const pts = [];
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const scale = i % 2 === 0 ? 1 : 0.42;
+        pts.push([cx + Math.cos(a) * rx * scale, cy + Math.sin(a) * ry * scale]);
+      }
+      return {
+        shapeKind: 'polygon',
+        points: pts,
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    }
+    case 'dashedLine':
+      return {
+        shapeKind: 'line',
+        points: [[x0, y0], [x1, y1]],
+        cornerRadius: 0,
+        dash: [Math.max(4, width * 3.2), Math.max(3, width * 2.2)],
+        arrowStart: false,
+        arrowEnd: false,
+      };
+    case 'arrow':
+      return {
+        shapeKind: 'arrow',
+        points: [[x0, y0], [x1, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: true,
+      };
+    case 'doubleArrow':
+      return {
+        shapeKind: 'arrow',
+        points: [[x0, y0], [x1, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: true,
+        arrowEnd: true,
+      };
+    default:
+      return {
+        shapeKind: 'line',
+        points: [[x0, y0], [x1, y1]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      };
+  }
+}
+
 export function isShape(s) {
   return !!(s && s.shape && SHAPE_KINDS.includes(s.shape.kind));
 }

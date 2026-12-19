@@ -11,6 +11,7 @@ import * as commandsModule from '../core/commands.js';
 import * as history from '../core/history.js';
 import * as sessions from '../core/sessions.js';
 import { cancelShortcutRecording } from './shortcuts-editor.js';
+import { SHAPE_LABELS } from '../core/shapes-model.js';
 
 let _tabHandlers = { onSwitch: null, onClose: null, onPinRight: null };
 export function setTabHandlers(handlers = {}) {
@@ -98,37 +99,24 @@ export function updateToolbarUI() {
     if (btn) btn.classList.toggle('active', tool === activeTool);
   });
 
+  const curShape = state.shapeKind || (activeTool === 'ellipse' ? 'ellipse' : (activeTool === 'line' || activeTool === 'ruler') ? 'line' : 'rect');
+  document.querySelectorAll('.btn-shape-select').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-shape') === curShape);
+  });
+
   const shapesBtn = $('btnDockShapes');
   if (shapesBtn) {
     const iconSvg = shapesBtn.querySelector('.dock-icon');
     const shortcutSpan = shapesBtn.querySelector('.dock-shortcut');
-    if (activeTool === 'ellipse' || state.shapeKind === 'ellipse') {
-      if (iconSvg) iconSvg.innerHTML = '<circle cx="12" cy="12" r="8"/>';
-      shapesBtn.title = 'Shape: Ellipse (O)';
-      if (shortcutSpan) shortcutSpan.textContent = 'O';
-    } else if (activeTool === 'line' || activeTool === 'ruler' || state.shapeKind === 'line') {
-      if (iconSvg) iconSvg.innerHTML = '<line x1="4" y1="20" x2="20" y2="4"/><line x1="8" y1="14" x2="10" y2="16"/><line x1="11" y1="11" x2="13" y2="13"/><line x1="14" y1="8" x2="16" y2="10"/>';
-      shapesBtn.title = 'Shape: Line (L)';
-      if (shortcutSpan) shortcutSpan.textContent = 'L';
-    } else if (state.shapeKind === 'arrow') {
-      if (iconSvg) iconSvg.innerHTML = '<line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/>';
-      shapesBtn.title = 'Shape: Arrow';
-      if (shortcutSpan) shortcutSpan.textContent = 'A';
-    } else if (state.shapeKind === 'triangle') {
-      if (iconSvg) iconSvg.innerHTML = '<polygon points="12 3 22 21 2 21"/>';
-      shapesBtn.title = 'Shape: Triangle';
-      if (shortcutSpan) shortcutSpan.textContent = '▲';
-    } else {
-      if (iconSvg) iconSvg.innerHTML = '<rect x="4" y="4" width="16" height="16" rx="2"/>';
-      shapesBtn.title = 'Shape: Rectangle (R)';
-      if (shortcutSpan) shortcutSpan.textContent = 'R';
+    const label = SHAPE_LABELS[curShape] || 'Rectangle';
+    const matchingSvg = document.querySelector(`.btn-shape-select[data-shape="${curShape}"] svg`);
+    if (iconSvg && matchingSvg) {
+      iconSvg.innerHTML = matchingSvg.innerHTML;
     }
+    const sc = curShape === 'rect' ? 'R' : curShape === 'ellipse' ? 'O' : curShape === 'line' ? 'L' : '';
+    shapesBtn.title = sc ? `Shape: ${label} (${sc})` : `Shape: ${label}`;
+    if (shortcutSpan) shortcutSpan.textContent = sc;
   }
-
-  const curShape = state.shapeKind || 'rect';
-  document.querySelectorAll('.btn-shape-select').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-shape') === curShape);
-  });
 
   syncColorUI();
   updateSaveStatusUI(state.isSaving ? 'saving' : (state.isDirty ? 'dirty' : 'saved'));
@@ -500,17 +488,18 @@ function bindDockButtons() {
   });
 
   $('btnDockShapes') && $('btnDockShapes').addEventListener('click', () => {
-    if (state.activeTool === 'rect') {
-      toolManager.setTool('ellipse');
-      emit('toast', { message: 'Shape: Ellipse (O)', type: 'info' });
-    } else if (state.activeTool === 'ellipse') {
-      toolManager.setTool('line');
-      emit('toast', { message: 'Shape: Line (L)', type: 'info' });
+    if (['rect', 'ellipse', 'line', 'ruler', 'shapes'].includes(state.activeTool)) {
+      togglePropPopover();
     } else {
-      toolManager.setTool('rect');
-      emit('toast', { message: 'Shape: Rectangle (R)', type: 'info' });
+      const savedKind = state.shapeKind || 'rect';
+      const routedTool = savedKind === 'ellipse' ? 'ellipse'
+        : (savedKind === 'line' || savedKind === 'ruler') ? 'line'
+          : 'rect';
+      toolManager.setTool(routedTool);
+      toolManager.setShapeKind(savedKind);
+      emit('toast', { message: `Shape: ${SHAPE_LABELS[savedKind] || 'Rectangle'} — click again for all 15 shapes`, type: 'info' });
+      updateToolbarUI();
     }
-    updateToolbarUI();
   });
 
   $('btnDockText') && $('btnDockText').addEventListener('click', () => {
@@ -1139,8 +1128,7 @@ export function syncColorUI(rgb) {
       lasso: 'Lasso Properties',
     };
     if (isShapeTool && state.shapeKind) {
-      const shapeNames = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', ruler: 'Ruler', triangle: 'Triangle', arrow: 'Arrow' };
-      toolTitle.textContent = `${shapeNames[state.shapeKind] || 'Shape'} Properties`;
+      toolTitle.textContent = `${SHAPE_LABELS[state.shapeKind] || 'Shape'} Properties`;
     } else {
       toolTitle.textContent = toolTitles[state.activeTool] || 'Tool Properties';
     }

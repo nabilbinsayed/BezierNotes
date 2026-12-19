@@ -1,4 +1,5 @@
 import { state, emit } from '../core/state.js';
+import { SHAPE_LABELS } from '../core/shapes-model.js';
 import { latency, recordNative } from '../dev/latency.js';
 import * as ipc from '../core/ipc.js';
 import { commitEditing as commitActiveTextEditor } from './text.js';
@@ -826,7 +827,7 @@ export function setSmoothing(level) {
 }
 
 export function setShapeKind(kind) {
-  if (['rect', 'ellipse', 'line', 'ruler', 'arrow', 'triangle'].includes(kind)) {
+  if (Object.prototype.hasOwnProperty.call(SHAPE_LABELS, kind)) {
     state.shapeKind = kind;
     emit('toolPropertyChanged', { property: 'shapeKind', value: kind });
   }

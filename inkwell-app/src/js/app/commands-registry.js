@@ -39,6 +39,7 @@ import { exportOriginalPdfWithDialog, exportPdfWithDialog, prepareAllImagesForSa
 import { openInsertPageModal, openNewNoteModal } from '../ui/insert-page-modal.js';
 import { quickInsertPageWithPrefs } from './ui-bindings.js';
 import { cycleReadingMode } from '../ui/reading-mode.js';
+import { toggleTheme } from '../ui/theme.js';
 import { hideExternalChangeBanner } from '../ui/external-change.js';
 import { noteFlushed } from './autosave.js';
 import { toggleLatencyHud } from '../dev/hud.js';
@@ -851,6 +852,13 @@ export function registerCoreCommands() {
     category: 'View',
     shortcut: 'Ctrl+Shift+A',
     execute: () => drawers.toggleDrawer('annotations'),
+  });
+
+  reg.register({
+    id: 'view.toggleTheme',
+    title: 'Toggle Light / Dark Theme',
+    category: 'View',
+    execute: () => toggleTheme(),
   });
 
   // Modal commands

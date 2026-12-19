@@ -516,7 +516,7 @@ export function attachPointerHandlers(wetCanvas) {
           lassoTool.onLassoMove(subEvt, ptWorld, screenPt, pane, getViewport());
         } else {
           const handle = overlays.getSelectionHandleAt(screenPt[0], screenPt[1], state, getViewport(), pane);
-          wetCanvas.style.cursor = handle ? handle.cursor : 'crosshair';
+          wetCanvas.style.cursor = handle ? handle.cursor : '';
         }
       } else if (tool === 'rect' || tool === 'ellipse' || tool === 'ruler' || tool === 'line') {
         shapesTool.onShapeMove(subEvt, ptWorld, pane, getViewport());

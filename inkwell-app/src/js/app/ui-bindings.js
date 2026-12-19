@@ -349,14 +349,30 @@ export function bindAllUIEvents() {
     });
   }
 
-  // Theme
+  // Theme (Settings dropdown + one-click rail toggle)
   const selectTheme = $select('selectTheme');
+  const btnRailTheme = $('btnRailTheme');
+  const syncThemeControls = () => {
+    const isDark = theme.resolvedTheme() === 'dark';
+    if (selectTheme) selectTheme.value = theme.getThemePreference();
+    if (btnRailTheme) {
+      btnRailTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+      btnRailTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+      btnRailTheme.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+    }
+  };
   if (selectTheme) {
-    selectTheme.value = theme.getThemePreference();
     selectTheme.addEventListener('change', () => {
       theme.setThemePreference(/** @type {'system' | 'light' | 'dark'} */ (selectTheme.value));
     });
   }
+  if (btnRailTheme) {
+    btnRailTheme.addEventListener('click', () => {
+      theme.toggleTheme();
+    });
+  }
+  window.addEventListener('bezier:themechange', syncThemeControls);
+  syncThemeControls();
 
   // File Open triggers
   $('btnHeaderOpen') && $('btnHeaderOpen').addEventListener('click', openFileTrigger);

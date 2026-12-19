@@ -300,8 +300,9 @@
  * ========================================================================== */
 .popover, .tool-inspector-popover {
   position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%); z-index: var(--z-popover, 200); pointer-events: auto;
-  user-select: none; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px; width: 300px;
-  box-shadow: var(--shadow-float); display: flex; flex-direction: column; gap: 14px; animation: inspectorPopIn var(--dur) var(--ease-out);
+  user-select: none; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 14px; width: 312px;
+  max-height: calc(100% - 100px); overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: var(--shadow-float); display: flex; flex-direction: column; gap: 10px; animation: inspectorPopIn var(--dur) var(--ease-out);
 }
 
 @keyframes inspectorPopIn {
@@ -422,18 +423,34 @@
   box-shadow: none;
 }
 
+.shape-kind-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.shape-modifier-hint {
+  margin-top: 6px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--text-dim);
+  text-align: center;
+}
+
 .btn-shape-select {
-  flex: 1;
-  background: rgba(var(--fg-rgb), 0.04);
-  border: 1px solid rgba(var(--fg-rgb), 0.08);
+  width: 100%;
+  background: rgba(var(--fg-rgb), 0.035);
+  border: 1px solid var(--line);
   border-radius: var(--r-md);
-  padding: 8px 4px;
+  padding: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-muted, var(--text-dim));
+  color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
   min-height: 44px;
 }
 

@@ -29,9 +29,9 @@ export function onShapeMove(e, ptWorld, pane, viewport) {
   let dy = ptWorld[1] - ay;
   const kind = state.shapeKind || 'rect';
 
-  // Hold Shift to constrain proportions (square/circle) or 15° line/arrow angles
+  // Hold Shift to constrain proportions (square/circle/regular polygon) or 15° line/arrow angles
   if (e && e.shiftKey) {
-    if (kind === 'line' || kind === 'ruler' || kind === 'arrow') {
+    if (shapesModel.LINEAR_SHAPE_KINDS.has(kind)) {
       const dist = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx);
       const snapped = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
@@ -92,34 +92,22 @@ export function onShapeUp(e, viewport) {
   }
 
   const kind = state.shapeKind || 'rect';
+  const width = state.baseWidth || 1.6;
   // Plan 095: a parametric shape (control points, see ink.js), not a
   // densely sampled stroke, so it stays editable as a shape and is saved as
   // the matching native PDF annotation.
-  let shapeKind;
-  let pts;
-  if (kind === 'rect' || kind === 'ellipse') {
-    const cx = (px0 + px1) / 2;
-    const cy = (py0 + py1) / 2;
-    shapeKind = kind;
-    pts = [[cx, cy], [cx + Math.abs(dx) / 2, cy], [cx, cy + Math.abs(dy) / 2]];
-  } else if (kind === 'triangle') {
-    shapeKind = 'polygon';
-    pts = [[(px0 + px1) / 2, py0], [px1, py1], [px0, py1]];
-  } else if (kind === 'arrow') {
-    shapeKind = 'arrow';
-    pts = [[px0, py0], [px1, py1]];
-  } else {
-    shapeKind = 'line';
-    pts = [[px0, py0], [px1, py1]];
-  }
+  const geom = shapesModel.buildShapeGeometry(kind, px0, py0, px1, py1, width);
   const stroke = shapesModel.makeShapeStroke({
-    kind: shapeKind,
+    kind: geom.shapeKind,
     sheet: activeSheet,
     layer: documentOps.getActiveLayerIndex(activeSheet),
-    points: pts,
+    points: geom.points,
     rgb: state.color || [0.08, 0.09, 0.14],
-    width: state.baseWidth || 1.6,
-    arrowEnd: shapeKind === 'arrow',
+    width,
+    cornerRadius: geom.cornerRadius,
+    dash: geom.dash,
+    arrowStart: geom.arrowStart,
+    arrowEnd: geom.arrowEnd,
   });
 
   documentOps.addStroke(stroke, { recordHistory: true });

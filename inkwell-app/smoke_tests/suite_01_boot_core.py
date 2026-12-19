@@ -74,7 +74,7 @@ def run(h: SmokeHarness) -> None:
     # Tool history tracking verification
     pg.evaluate("window.toolManager.setTool('pen')")
     pen_cursor = pg.evaluate("window.getComputedStyle(document.getElementById('wet')).cursor")
-    check("getComputedStyle(#wet.tool-pen).cursor contains 8 8", "8 8" in pen_cursor or "8px 8px" in pen_cursor, f"cursor={pen_cursor}")
+    check("getComputedStyle(#wet.tool-pen).cursor uses scale-invariant (0, 0) tip hotspot", "0 0" in pen_cursor or "0px 0px" in pen_cursor, f"cursor={pen_cursor}")
 
     pg.evaluate("window.toolManager.setTool('highlighter')")
     last_act_1 = pg.evaluate("window.state.lastActiveTool")

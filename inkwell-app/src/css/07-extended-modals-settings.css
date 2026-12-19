@@ -105,8 +105,257 @@
 .settings-select:focus,
 .form-input:focus {
   border-color: var(--accent) !important;
-  background-color: var(--hover) !important;
-  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.3) !important;
+  background-color: var(--raised) !important;
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18) !important;
+}
+.form-select:focus-visible,
+.settings-select:focus-visible,
+.form-input:focus-visible {
+  outline-style: none !important;
+}
+
+/* ============================================================================
+ * Standardized Custom Select Dropdowns (js/ui/custom-select.js)
+ * Theme-matched portal listbox replacing jarring native OS/GTK select popups.
+ * ========================================================================== */
+.bn-select-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.bn-select-wrap.bn-select-compact {
+  display: inline-block;
+  width: auto;
+}
+
+.bn-select-wrap.popover-layer-select {
+  min-width: 96px;
+  max-width: 140px;
+}
+
+.export-range-row .bn-select-wrap {
+  flex: 1 1 220px;
+  min-height: 44px;
+}
+
+.bn-select-wrap.export-dpi-select {
+  width: 168px;
+  max-width: 100%;
+}
+
+.bn-select-wrap.studio-select {
+  min-width: 180px;
+}
+
+.bn-select-native {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  overflow: hidden !important;
+}
+
+.bn-select-trigger {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background-color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.bn-select-wrap[style*="min-height: 44px"] .bn-select-trigger,
+.export-range-row .bn-select-trigger {
+  min-height: 44px;
+}
+
+.bn-select-compact .bn-select-trigger {
+  min-height: 30px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
+  font-size: 12px;
+  border-radius: var(--r-sm);
+}
+
+.bn-select-trigger:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.bn-select-wrap.is-open .bn-select-trigger,
+.bn-select-trigger:focus-visible {
+  background: var(--raised);
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18) !important;
+  outline-style: none !important;
+}
+
+.bn-select-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bn-select-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bn-select-label.is-empty {
+  color: var(--text-dim);
+}
+
+.bn-select-chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.bn-select-trigger:hover:not(:disabled) .bn-select-chevron,
+.bn-select-wrap.is-open .bn-select-chevron {
+  color: var(--text-main);
+}
+
+.bn-select-wrap.is-open .bn-select-chevron {
+  transform: rotate(180deg);
+}
+
+.bn-select-menu {
+  position: fixed;
+  z-index: 9999;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top center;
+  animation: bnSelectPopIn 120ms var(--ease-out);
+}
+
+.bn-select-menu.open-above {
+  transform-origin: bottom center;
+  animation-name: bnSelectPopInUp;
+}
+
+@keyframes bnSelectPopIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes bnSelectPopInUp {
+  from { opacity: 0; transform: translateY(4px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.bn-select-option {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 90ms var(--ease-out), color 90ms var(--ease-out);
+}
+
+.bn-select-menu-compact .bn-select-option {
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.bn-select-option:hover:not(:disabled),
+.bn-select-option.is-active:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-main);
+}
+
+.bn-select-option.is-selected {
+  background: var(--selected);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.bn-select-option.is-selected:hover:not(:disabled),
+.bn-select-option.is-selected.is-active:not(:disabled) {
+  background: var(--selected);
+  color: var(--accent-ink);
+}
+
+.bn-select-option:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.bn-select-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bn-select-check {
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
+
+.bn-select-group-label {
+  padding: 6px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.01em;
+}
+
+.bn-select-empty {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  text-align: center;
 }
 
 .custom-dim-inputs {
@@ -495,23 +744,26 @@
 }
 
 .shelf-new-cover {
-  border: 1.5px dashed rgba(var(--accent-rgb), 0.38);
-  background: rgba(var(--accent-rgb), 0.045);
+  border: 1.5px dashed var(--line-strong);
+  background: var(--raised);
+  box-shadow: var(--shadow-xs);
   align-items: center;
   justify-content: center;
   gap: 11px;
 }
 
 .shelf-new-card:hover .shelf-new-cover {
-  border-color: rgba(var(--accent-rgb), 0.65);
-  background: rgba(var(--accent-rgb), 0.085);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 4%, var(--raised));
+  box-shadow: var(--shadow-card);
 }
 
 .shelf-new-plus {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 10px;
-  background: rgba(var(--accent-rgb), 0.15);
+  background: rgba(var(--accent-rgb), 0.12);
+  border: 1px solid rgba(var(--accent-rgb), 0.22);
   color: var(--accent-ink);
   display: inline-flex;
   align-items: center;
@@ -566,12 +818,12 @@
 .recent-file-cover {
   background: var(--raised);
   border: 1px solid var(--line);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--shadow-card);
 }
 
 .recent-file-item:hover .recent-file-cover {
   border-color: var(--line-strong);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.30);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .recent-cover-page {
@@ -585,7 +837,7 @@
   gap: 6px;
   overflow: hidden;
   background: #f5efe2;
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(22, 22, 28, 0.08);
 }
 
 .recent-cover-thumb-wrap {
@@ -594,7 +846,7 @@
   border-radius: 5px;
   overflow: hidden;
   background: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18), inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 4px rgba(22, 22, 28, 0.10), inset 0 0 0 1px rgba(22, 22, 28, 0.08);
   opacity: 0;
   transition: opacity 0.22s ease;
   z-index: 1;
@@ -1016,8 +1268,8 @@
 .settings-nav-sidebar {
   width: 220px;
   flex-shrink: 0;
-  border-right: 1px solid rgba(var(--fg-rgb), 0.08);
-  background: rgba(var(--scrim-rgb), 0.2);
+  border-right: 1px solid var(--line);
+  background: var(--sunken);
   padding: 14px 10px;
   display: flex;
   flex-direction: column;

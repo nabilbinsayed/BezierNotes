@@ -172,6 +172,7 @@ function makeControl(f, w) {
   if (f.kind === 'combo' || f.kind === 'list') {
     const s = document.createElement('select');
     s.setAttribute('aria-label', f.name);
+    s.setAttribute('data-native-select', 'true');
     s.className = 'form-choice';
     s.disabled = f.read_only;
     const blank = document.createElement('option');

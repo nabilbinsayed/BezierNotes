@@ -6,7 +6,7 @@
   min-width: 56px;
   height: 100%;
   background: var(--rail);
-  border-right: 1px solid rgba(var(--fg-rgb), 0.06);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -83,10 +83,15 @@
 
 .rail-btn.active {
   background: var(--raised);
-  border-color: rgba(var(--fg-rgb), 0.08);
+  border-color: var(--line);
   color: var(--accent-ink);
-  box-shadow: 0 1px 2px rgba(var(--scrim-rgb), 0.08);
+  box-shadow: var(--shadow-xs);
 }
+
+#btnRailTheme .theme-icon-sun { display: none; }
+#btnRailTheme .theme-icon-moon { display: block; }
+:root[data-theme="dark"] #btnRailTheme .theme-icon-sun { display: block; }
+:root[data-theme="dark"] #btnRailTheme .theme-icon-moon { display: none; }
 
 .rail-icon {
   width: 20px;
@@ -480,8 +485,8 @@
 }
 
 .settings-card:hover {
-  background: rgba(var(--fg-rgb), 0.05);
-  border-color: rgba(var(--fg-rgb), 0.12);
+  background: var(--raised);
+  border-color: var(--line-strong);
 }
 
 .setting-toggle-row {

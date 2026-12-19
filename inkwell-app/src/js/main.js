@@ -20,6 +20,7 @@ import {
   openImagesToPdfStudio,
 } from './ui/pdf-tools-studio.js';
 import { initTheme } from './ui/theme.js';
+import { initCustomSelects } from './ui/custom-select.js';
 import { initUpdates } from './app/updates.js';
 import * as compositor from './render/compositor.js';
 import * as tiles from './render/tiles.js';
@@ -148,6 +149,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   commandPalette.initCommandPalette();
 
   initTheme();
+  initCustomSelects();
   bindAllUIEvents();
   initReadingMode();
   on('settingsModalOpened', () => renderShortcutsEditor());

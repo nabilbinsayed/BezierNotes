@@ -5,6 +5,7 @@
  * ========================================================================== */
 
 import { selectionColor, selectionFill } from './theme-colors.js';
+import { buildShapeGeometry, LINEAR_SHAPE_KINDS } from '../core/shapes-model.js';
 
 export function getSelectionBounds(state, viewport) {
   if (!state || !viewport) return null;
@@ -98,7 +99,7 @@ export function editableShapeVertices(state, viewport, pane = 'left') {
 
 const ROTATE_CURSORS = (() => {
   const make = (deg) => {
-    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20'><g transform='rotate(${deg} 10 10)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M6 13.5A6.5 6.5 0 0 1 13.5 6' stroke='%23ffffff' stroke-width='3.5'/><path d='M6 13.5A6.5 6.5 0 0 1 13.5 6' stroke='%23111827' stroke-width='1.7'/><path d='M4.2 11.2L6 14.2L8.7 12.2M11.2 4.2L14.2 6L12.2 8.7' stroke='%23ffffff' stroke-width='2.8'/><path d='M4.2 11.2L6 14.2L8.7 12.2M11.2 4.2L14.2 6L12.2 8.7' stroke='%23111827' stroke-width='1.4'/></g></svg>`;
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='21' height='21' viewBox='0 0 21 21'><g transform='rotate(${deg} 10.5 10.5)' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M6.5 14A6.5 6.5 0 0 1 14 6.5' stroke='%23ffffff' stroke-width='3.5'/><path d='M6.5 14A6.5 6.5 0 0 1 14 6.5' stroke='%23111827' stroke-width='1.7'/><path d='M4.7 11.7L6.5 14.7L9.2 12.7M11.7 4.7L14.7 6.5L12.7 9.2' stroke='%23ffffff' stroke-width='2.8'/><path d='M4.7 11.7L6.5 14.7L9.2 12.7M11.7 4.7L14.7 6.5L12.7 9.2' stroke='%23111827' stroke-width='1.4'/></g></svg>`;
     return `url("data:image/svg+xml,${svg}") 10 10, grab`;
   };
   return {
@@ -390,48 +391,61 @@ export function drawShapeOverlay(ctx, state, viewport, dpr, pane = 'left', clipP
   ctx.beginPath();
 
   const kind = state.shapeKind || 'rect';
+  const strokeW = (state.baseWidth || 1.6) * z;
+  const geom = buildShapeGeometry(kind, sx0, sy0, sx1, sy1, strokeW);
 
-  if (kind === 'rect') {
-    ctx.rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+  if (geom.dash) {
+    ctx.setLineDash(geom.dash);
+  } else {
+    ctx.setLineDash([]);
+  }
+
+  if (geom.shapeKind === 'rect') {
+    const rx = Math.abs(sx1 - sx0);
+    const ry = Math.abs(sy1 - sy0);
+    const lx = Math.min(sx0, sx1);
+    const ly = Math.min(sy0, sy1);
+    if (geom.cornerRadius > 0 && ctx.roundRect) {
+      ctx.roundRect(lx, ly, rx, ry, geom.cornerRadius);
+    } else {
+      ctx.rect(lx, ly, rx, ry);
+    }
     ctx.stroke();
-  } else if (kind === 'ellipse') {
+  } else if (geom.shapeKind === 'ellipse') {
     ctx.ellipse((sx0 + sx1) / 2, (sy0 + sy1) / 2,
                 Math.abs(sx1 - sx0) / 2, Math.abs(sy1 - sy0) / 2, 0, 0, Math.PI * 2);
     ctx.stroke();
-  } else if (kind === 'triangle') {
-    ctx.moveTo((sx0 + sx1) / 2, sy0);
-    ctx.lineTo(sx1, sy1);
-    ctx.lineTo(sx0, sy1);
-    ctx.closePath();
-    ctx.stroke();
-  } else if (kind === 'line' || kind === 'ruler') {
-    ctx.moveTo(sx0, sy0);
-    ctx.lineTo(sx1, sy1);
-    ctx.stroke();
-  } else if (kind === 'arrow') {
+  } else if (geom.shapeKind === 'polygon') {
+    const pts = geom.points;
+    if (pts.length >= 2) {
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  } else {
     ctx.moveTo(sx0, sy0);
     ctx.lineTo(sx1, sy1);
     ctx.stroke();
 
-    // Arrowhead wings at sx1, sy1
-    const angle = Math.atan2(sy1 - sy0, sx1 - sx0);
-    const arrowLen = Math.max(10, (state.baseWidth || 1.6) * z * 4.5);
-    const wingAngle = 28 * Math.PI / 180;
-    const ax1 = sx1 - arrowLen * Math.cos(angle - wingAngle);
-    const ay1 = sy1 - arrowLen * Math.sin(angle - wingAngle);
-    const ax2 = sx1 - arrowLen * Math.cos(angle + wingAngle);
-    const ay2 = sy1 - arrowLen * Math.sin(angle + wingAngle);
-
-    ctx.beginPath();
-    ctx.moveTo(sx1, sy1);
-    ctx.lineTo(ax1, ay1);
-    ctx.lineTo(ax2, ay2);
-    ctx.closePath();
-    ctx.fill();
+    const drawArrowHead = (tipX, tipY, fromX, fromY) => {
+      const angle = Math.atan2(tipY - fromY, tipX - fromX);
+      const arrowLen = Math.max(10, strokeW * 4.5);
+      const wingAngle = 28 * Math.PI / 180;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tipX - arrowLen * Math.cos(angle - wingAngle), tipY - arrowLen * Math.sin(angle - wingAngle));
+      ctx.lineTo(tipX - arrowLen * Math.cos(angle + wingAngle), tipY - arrowLen * Math.sin(angle + wingAngle));
+      ctx.closePath();
+      ctx.fill();
+    };
+    if (geom.arrowEnd) drawArrowHead(sx1, sy1, sx0, sy0);
+    if (geom.arrowStart) drawArrowHead(sx0, sy0, sx1, sy1);
   }
 
   // Draw crisp angle and length pill HUD for straightedge/ruler/arrow/line
-  if (kind === 'ruler' || kind === 'line' || kind === 'arrow') {
+  if (LINEAR_SHAPE_KINDS.has(kind)) {
     const wdx = state.shapeEnd[0] - state.shapeStart[0];
     const wdy = state.shapeEnd[1] - state.shapeStart[1];
     const lengthPt = Math.hypot(wdx, wdy);
