@@ -104,10 +104,6 @@ function buildShelfCoverEl(motifIdx) {
   cover.className = 'recent-file-cover';
   cover.setAttribute('aria-hidden', 'true');
 
-  const spine = document.createElement('span');
-  spine.className = 'recent-file-stock';
-  cover.appendChild(spine);
-
   const page = document.createElement('div');
   const paperVariants = ['paper-grid', 'paper-plain', 'paper-ruled', 'paper-dark'];
   page.className = `recent-cover-page ${paperVariants[motifIdx % paperVariants.length]}`;
@@ -367,9 +363,19 @@ export function renderRecentFiles() {
     const info = document.createElement('div');
     info.className = 'recent-file-info';
 
+    const nameRow = document.createElement('div');
+    nameRow.className = 'recent-file-name-row';
+
+    const stockDot = document.createElement('span');
+    stockDot.className = 'recent-file-stock-dot';
+    stockDot.setAttribute('aria-hidden', 'true');
+
     const nameEl = document.createElement('span');
     nameEl.className = 'recent-file-name';
     nameEl.textContent = item.title || String(item.path || '').split(/[\\/]/).pop() || 'Document.pdf';
+
+    nameRow.appendChild(stockDot);
+    nameRow.appendChild(nameEl);
 
     const subRow = document.createElement('div');
     subRow.className = 'shelf-card-sub';
@@ -384,7 +390,7 @@ export function renderRecentFiles() {
 
     subRow.appendChild(pathEl);
     subRow.appendChild(timeEl);
-    info.appendChild(nameEl);
+    info.appendChild(nameRow);
     info.appendChild(subRow);
 
     row.appendChild(cover);

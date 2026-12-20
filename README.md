@@ -1,22 +1,45 @@
 <div align="center">
 
-<img src="inkwell-app/src/assets/logo.svg" width="84" height="84" alt="BezierNotes Logo" />
+<br />
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="inkwell-app/src/assets/logo-dark.svg" />
+  <img src="inkwell-app/src/assets/logo-light.svg" width="84" height="84" alt="BezierNotes Logo" />
+</picture>
 
 # BezierNotes
 
-[![Version](https://img.shields.io/badge/Version-0.5.0-C99A32?style=flat-square&labelColor=121215)](CHANGELOG.md)
-[![Rust](https://img.shields.io/badge/Rust-1.75%2B-C99A32?style=flat-square&labelColor=121215&logo=rust&logoColor=ECD07E)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri-v2-C99A32?style=flat-square&labelColor=121215&logo=tauri&logoColor=ECD07E)](https://tauri.app/)
-[![PDFium](https://img.shields.io/badge/PDFium-Native_Vector-C99A32?style=flat-square&labelColor=121215)](https://pdfium.googlesource.com/pdfium/)
-[![Platforms](https://img.shields.io/badge/Releases-Windows%20%7C%20Linux-C99A32?style=flat-square&labelColor=121215)](#downloads--releases)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-C99A32?style=flat-square&labelColor=121215)](LICENSE)
-
 <p align="center">
-  <strong>A PDF-first digital notebook and vector ink annotator built on the "File over App" philosophy.</strong><br/>
-  Engineered for pen tablets, touchscreens, and local-first study workflows — with zero proprietary formats and zero cloud lock-in.
+  <strong>A PDF-first digital notebook and vector ink annotator built on <a href="https://stephango.com/file-over-app">File over App</a>.</strong><br />
+  Engineered for pen tablets, touchscreens, and local-first study workflows — zero proprietary formats, zero cloud lock-in.
 </p>
 
-![BezierNotes Workspace — Light Theme](docs/assets/workspace.png)
+<p align="center">
+  <a href="#downloads--releases"><strong>Download</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#why-beziernotes">Why BezierNotes</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#how-it-works-the-three-layer-pdf-architecture">Architecture</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#capabilities">Capabilities</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#headless-cli-beziernotes">CLI</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#building-from-source">Build from Source</a>
+</p>
+
+<p align="center">
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.5.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.5.0" /></a>
+  <a href="#downloads--releases"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-3A3A42?style=flat&labelColor=18181C" alt="Windows and Linux" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.75%2B-3A3A42?style=flat&labelColor=18181C&logo=rust&logoColor=D4D4D8" alt="Rust 1.75+" /></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-3A3A42?style=flat&labelColor=18181C&logo=tauri&logoColor=D4D4D8" alt="Tauri v2" /></a>
+  <a href="https://pdfium.googlesource.com/pdfium/"><img src="https://img.shields.io/badge/PDFium-vector-3A3A42?style=flat&labelColor=18181C" alt="PDFium Native Vector" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-3A3A42?style=flat&labelColor=18181C" alt="GPLv3 License" /></a>
+</p>
+
+<br />
+
+<img src="docs/assets/workspace.png" alt="BezierNotes Workspace — Light Theme" width="100%" />
 
 </div>
 
@@ -57,7 +80,7 @@ Most note-taking and PDF annotation tools force a bad trade-off:
 BezierNotes is built around three core commitments:
 
 ### 1. File Over App — Standard PDFs Only
-Inspired by Steph Ango's *"File over App"* principle, your files belong to you and must outlive the software that created them.
+Inspired by Steph Ango's [*"File over App"*](https://stephango.com/file-over-app) principle, your files belong to you and must outlive the software that created them.
 - **Single source of truth:** Every notebook and annotated document is a valid, standard ISO 32000 PDF. No proprietary containers, ever.
 - **Never rasterize at import:** Base PDFs stay 100% vector and are rendered on demand per zoom level.
 - **Append-only incremental saves:** Original PDF bytes are preserved untouched (even across native page insertions, deletions, rotations, and reorders). You can also recover the clean unannotated source at any time with **Export Original**.

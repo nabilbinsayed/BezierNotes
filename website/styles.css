@@ -208,8 +208,11 @@ button, input {
 .brand-mark {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
 }
+
+.brand-mark-dark { display: none; }
+:root[data-theme="dark"] .brand-mark-light { display: none; }
+:root[data-theme="dark"] .brand-mark-dark { display: block; }
 
 .brand-name {
   font-size: 1.125rem;

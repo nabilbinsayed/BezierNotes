@@ -40,9 +40,12 @@
 }
 
 .rail-logo-btn img {
-  border-radius: 7px;
-  box-shadow: 0 0 0 1px rgba(var(--fg-rgb), 0.08);
+  display: block;
 }
+
+.rail-logo-btn .brand-logo-dark { display: none; }
+:root[data-theme="dark"] .rail-logo-btn .brand-logo-light { display: none; }
+:root[data-theme="dark"] .rail-logo-btn .brand-logo-dark { display: block; }
 
 .logo-icon {
   font-weight: 800;

@@ -744,9 +744,9 @@
 }
 
 .shelf-new-cover {
-  border: 1.5px dashed var(--line-strong);
-  background: var(--raised);
-  box-shadow: var(--shadow-xs);
+  border: 1px dashed var(--line-strong);
+  background: color-mix(in srgb, var(--raised) 48%, var(--shelf-bg));
+  box-shadow: none;
   align-items: center;
   justify-content: center;
   gap: 11px;
@@ -754,20 +754,26 @@
 
 .shelf-new-card:hover .shelf-new-cover {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 4%, var(--raised));
-  box-shadow: var(--shadow-card);
+  background: color-mix(in srgb, var(--accent) 5%, var(--raised));
+  box-shadow: var(--shadow-xs);
 }
 
 .shelf-new-plus {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  background: rgba(var(--accent-rgb), 0.12);
+  background: rgba(var(--accent-rgb), 0.10);
   border: 1px solid rgba(var(--accent-rgb), 0.22);
   color: var(--accent-ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.shelf-new-card:hover .shelf-new-plus {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.36);
 }
 
 .shelf-new-label {
@@ -795,8 +801,8 @@
 .shelf-paper-dot.dot-dark  { background: #172030; }
 
 .shelf-drop-cover {
-  border: 1.5px dashed var(--line-strong);
-  background: var(--raised);
+  border: 1px dashed var(--line-strong);
+  background: color-mix(in srgb, var(--raised) 48%, var(--shelf-bg));
   align-items: center;
   justify-content: center;
   gap: 10px;
@@ -815,41 +821,75 @@
   color: inherit;
 }
 
+/* Archival matted paper frame — balanced portrait sheet without harsh colored edge caps */
 .recent-file-cover {
-  background: var(--raised);
+  background: #ece9e1;
   border: 1px solid var(--line);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-xs);
+  align-items: center;
+  justify-content: center;
+  padding: 13px 16px;
+}
+
+:root[data-theme="dark"] .recent-file-cover {
+  background: #1b1b20;
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 .recent-file-item:hover .recent-file-cover {
   border-color: var(--line-strong);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-theme="dark"] .recent-file-item:hover .recent-file-cover {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: #202026;
   box-shadow: var(--shadow-card-hover);
 }
 
 .recent-cover-page {
   position: relative;
-  flex: 1;
-  margin: 11px 11px 12px;
-  border-radius: 5px;
-  padding: 11px 10px;
+  width: 100%;
+  height: 100%;
+  max-width: 146px;
+  margin: 0 auto;
+  border-radius: 3.5px;
+  padding: 12px 11px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   overflow: hidden;
-  background: #f5efe2;
-  box-shadow: inset 0 0 0 1px rgba(22, 22, 28, 0.08);
+  background: #faf7f0;
+  box-shadow: 0 1px 2px rgba(22, 22, 28, 0.08), 0 5px 12px -4px rgba(22, 22, 28, 0.14), inset 0 0 0 1px rgba(22, 22, 28, 0.06);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme="dark"] .recent-cover-page {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36), 0 8px 18px -5px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.recent-file-item:hover .recent-cover-page,
+.recent-file-item:hover .recent-cover-thumb-wrap {
+  transform: translateY(-1px) scale(1.015);
 }
 
 .recent-cover-thumb-wrap {
   position: absolute;
-  inset: 16px 11px 12px 11px;
-  border-radius: 5px;
+  inset: 13px 16px;
+  max-width: 146px;
+  margin: 0 auto;
+  border-radius: 3.5px;
   overflow: hidden;
   background: #ffffff;
-  box-shadow: 0 1px 4px rgba(22, 22, 28, 0.10), inset 0 0 0 1px rgba(22, 22, 28, 0.08);
+  box-shadow: 0 1px 2px rgba(22, 22, 28, 0.08), 0 5px 12px -4px rgba(22, 22, 28, 0.14), inset 0 0 0 1px rgba(22, 22, 28, 0.06);
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.22s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 1;
+}
+
+:root[data-theme="dark"] .recent-cover-thumb-wrap {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.38), 0 8px 18px -5px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .recent-cover-thumb-wrap.loaded {
   opacity: 1;
@@ -938,6 +978,26 @@
   color: var(--text-dim);
 }
 
+.recent-file-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.recent-file-stock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--stock);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  flex-shrink: 0;
+}
+
+:root[data-theme="dark"] .recent-file-stock-dot {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
 .recent-file-name {
   font-size: 12.5px;
   font-weight: 560;
@@ -946,6 +1006,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   letter-spacing: -0.005em;
+  min-width: 0;
 }
 
 .recent-file-time {
@@ -965,8 +1026,8 @@
 
 .recent-file-remove-btn {
   position: absolute;
-  top: 9px;
-  right: 9px;
+  top: 7px;
+  right: 7px;
   z-index: 2;
   opacity: 0;
   width: 24px;
@@ -974,14 +1035,21 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(18, 18, 22, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
-  color: #e6e5df;
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-xs);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+:root[data-theme="dark"] .recent-file-remove-btn {
+  background: rgba(24, 24, 28, 0.86);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e6e5df;
 }
 
 .recent-file-item:hover .recent-file-remove-btn,
@@ -1583,12 +1651,4 @@
     min-width: 34px;
     min-height: 34px;
   }
-}
-
-.recent-file-stock {
-  display: block;
-  width: 100%;
-  height: 5px;
-  background: var(--stock);
-  flex-shrink: 0;
 }
