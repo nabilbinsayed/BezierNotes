@@ -339,12 +339,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p inkwell-app --features qa-bridge -- --test-threads=1
 cargo clippy -p inkwell-app --features qa-bridge --all-targets -- -D warnings
 
-# Frontend JS lint/typecheck (incl. strict core/), unit tests (14 tests), and boundary linter
+# Frontend JS lint/typecheck (incl. strict core/), unit tests (33 tests), and boundary linter
 cd inkwell-app && npm run lint:ci && cd ..
 node --test inkwell-app/tests/*.test.mjs
 node tools/lint_boundaries.js
 
-# Desktop smoke suite (249 checks) & ink latency CI gate
+# Desktop smoke suite (251 checks) & ink latency CI gate
 cd inkwell-app
 npm test
 python3 test_latency.py --self-test && python3 test_latency.py
