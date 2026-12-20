@@ -49,6 +49,12 @@
 
 <table>
   <tr>
+    <td colspan="2" align="center">
+      <img src="docs/assets/handwritten-notes.png" alt="Real handwritten calculus notes on grid paper in dark mode" />
+      <br /><sub><strong>Natural Pressure Ink (Dark Theme)</strong> — Real handwritten calculus worked directly on a grid notebook sheet with variable-width Bézier ink, 1-click theme toggle, and zero commit-snap.</sub>
+    </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <img src="docs/assets/split-view.png" alt="Dual-pane split view in dark mode" />
       <br /><sub><strong>Dual-Pane Split View (Dark Theme)</strong> — Read a paper on one side while taking ruled vector notes on the other, with independent zoom and a draggable divider.</sub>
