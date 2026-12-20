@@ -868,8 +868,12 @@ p {
 .ws-viewport img {
   width: 100%;
   aspect-ratio: 16 / 10;
-  object-fit: cover;
+  object-fit: contain;
   transition: opacity 180ms var(--ease-out);
+}
+
+#workspace-shell[data-stock="mint"] .ws-viewport {
+  background-color: #101013;
 }
 
 .ws-caption {

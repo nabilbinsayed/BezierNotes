@@ -32,24 +32,29 @@
   // 3. Course Pack Workspace Preview (Tabs + Light/Dark Split Comparison)
   const wsViews = {
     workspace: {
-      src: '/assets/workspace.webp',
+      src: '/assets/workspace.webp?v=2',
       alt: 'Single-page light workspace displaying an annotated paper with goldenrod cardstock tab and floating ink dock',
       caption: 'Single-page study workspace with deterministic goldenrod cardstock tab, floating ink dock, and live saved status.',
     },
     'split-view': {
-      src: '/assets/split-view.webp',
+      src: '/assets/split-view.webp?v=2',
       alt: 'Dual-pane split view in dark mode with a paper on the left and ruled handwritten notes on the right',
       caption: 'Dual-pane split view in dark mode: read a textbook on the left while taking ruled vector notes on the right, each with independent zoom.',
     },
     'radial-menu': {
-      src: '/assets/radial-menu.webp',
+      src: '/assets/radial-menu.webp?v=2',
       alt: 'Stylus barrel-button 6-slot radial quick menu floating over a research paper in dark theme',
       caption: 'Stylus radial quick menu: six-slot barrel-button tool wheel designed for indirect pen tablets and touchscreens.',
     },
     'outline-drawer': {
-      src: '/assets/outline-drawer.webp',
+      src: '/assets/outline-drawer.webp?v=2',
       alt: 'Hierarchical document outline drawer open beside an annotated paper with multiple cardstock tabs',
       caption: 'Hierarchical document outline and multi-tab cardstock bar for moving quickly across long textbooks and course packs.',
+    },
+    'handwritten-notes': {
+      src: '/assets/handwritten-notes.webp?v=2',
+      alt: 'Real handwritten calculus notes on cream grid paper inside the dark theme workspace',
+      caption: 'Real handwritten calculus worked on a grid notebook sheet with variable-width Bézier ink, 1-click theme toggle, and zero commit-snap.',
     },
   };
 

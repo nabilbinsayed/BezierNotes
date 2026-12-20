@@ -17,7 +17,7 @@
   <meta name="twitter:description" content="Pressure-sensitive vector ink saved incrementally inside ordinary ISO 32000 PDFs.">
   <meta name="twitter:image" content="/img/hero-desk-light.jpg">
 
-  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg?v=2">
   <link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/img/hero-desk-light.webp" as="image" media="(prefers-color-scheme: light)">
   <link rel="preload" href="/img/hero-desk-dark.webp" as="image" media="(prefers-color-scheme: dark)">
@@ -41,8 +41,8 @@
   <header class="site-header" id="site-header">
     <div class="shell header-row">
       <a class="brand" href="#top" aria-label="BezierNotes home">
-        <img class="brand-mark brand-mark-light" src="/assets/logo-light.svg" width="28" height="28" alt="">
-        <img class="brand-mark brand-mark-dark" src="/assets/logo-dark.svg" width="28" height="28" alt="">
+        <img class="brand-mark brand-mark-light" src="/assets/logo-light.svg?v=2" width="28" height="28" alt="">
+        <img class="brand-mark brand-mark-dark" src="/assets/logo-dark.svg?v=2" width="28" height="28" alt="">
         <span class="brand-name">BezierNotes</span>
       </a>
 
@@ -116,14 +116,14 @@
           <div class="app-frame">
             <img
               class="hero-shot hero-shot-light"
-              src="/assets/workspace.webp"
+              src="/assets/workspace.webp?v=2"
               width="1440"
               height="900"
               alt="BezierNotes light workspace displaying an annotated research paper with cardstock document tabs and floating pen dock"
               fetchpriority="high">
             <img
               class="hero-shot hero-shot-dark"
-              src="/assets/split-view.webp"
+              src="/assets/split-view.webp?v=2"
               width="1440"
               height="900"
               alt="BezierNotes dark workspace in dual-pane split view with a textbook on the left and handwritten notes on the right">
@@ -302,12 +302,16 @@
                 <span class="cardstock-swatch" style="--swatch:#6fa4d6" aria-hidden="true"></span>
                 <span>Document outline</span>
               </button>
+              <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="handwritten-notes" data-stock="mint">
+                <span class="cardstock-swatch" style="--swatch:#6dbb8f" aria-hidden="true"></span>
+                <span>Handwritten notes</span>
+              </button>
             </div>
 
             <div class="ws-viewport">
               <img
                 id="ws-active-img"
-                src="/assets/workspace.webp"
+                src="/assets/workspace.webp?v=2"
                 width="1440"
                 height="900"
                 alt="Single-page light workspace showing vector annotations and cardstock tabs">
@@ -319,9 +323,9 @@
           <!-- Mode B: Interactive Light/Dark Split Comparison -->
           <div class="ws-compare-panel" id="ws-compare-panel" hidden>
             <div class="compare-stage" id="compare-stage" style="--split: 50%">
-              <img class="compare-img compare-base" src="/assets/split-view.webp" width="1440" height="900" alt="Dark theme dual-pane split view">
+              <img class="compare-img compare-base" src="/assets/split-view.webp?v=2" width="1440" height="900" alt="Dark theme dual-pane split view">
               <div class="compare-overlay">
-                <img class="compare-img" src="/assets/workspace.webp" width="1440" height="900" alt="Light theme single-pane workspace">
+                <img class="compare-img" src="/assets/workspace.webp?v=2" width="1440" height="900" alt="Light theme single-pane workspace">
               </div>
               <div class="compare-divider" aria-hidden="true">
                 <div class="compare-handle">
@@ -584,8 +588,8 @@
   <footer class="site-footer">
     <div class="shell footer-row">
       <div class="footer-brand">
-        <img class="brand-mark-light" src="/assets/logo-light.svg" width="22" height="22" alt="">
-        <img class="brand-mark-dark" src="/assets/logo-dark.svg" width="22" height="22" alt="">
+        <img class="brand-mark-light" src="/assets/logo-light.svg?v=2" width="22" height="22" alt="">
+        <img class="brand-mark-dark" src="/assets/logo-dark.svg?v=2" width="22" height="22" alt="">
         <span>BezierNotes</span>
         <span class="footer-sep" aria-hidden="true">·</span>
         <span>File over App. Standard ISO 32000 PDFs, GPLv3 License.</span>
