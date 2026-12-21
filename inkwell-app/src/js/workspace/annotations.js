@@ -12,7 +12,7 @@
  * ========================================================================== */
 
 import { icon } from '../ui/icons.js';
-import { state, $, emit, escapeHtml } from '../core/state.js';
+import { state, $, emit, escapeHtml, warnDurability } from '../core/state.js';
 import * as documentOps from '../core/document.js';
 import * as clipboard from '../core/clipboard.js';
 import * as ipc from '../core/ipc.js';
@@ -501,17 +501,26 @@ export function deleteAnnotationById(annotationId) {
   const stroke = (state.strokes || []).find(s => String(s.id) === String(annotationId) && !s.deleted);
   if (stroke) {
     documentOps.deleteStrokes([stroke.id]);
-    ipc.deleteStroke(stroke.id).catch(err => console.warn('[inkwell/annotations] deleteStroke failed:', err));
+    ipc.deleteStroke(stroke.id).catch(err => {
+      console.warn('[inkwell/annotations] deleteStroke failed:', err);
+      warnDurability('Delete may not persist: ' + (err && err.message ? err.message : err));
+    });
   } else {
     const note = (state.textObjects || []).find(t => String(t.id) === String(annotationId) && !t.deleted);
     if (note) {
       documentOps.deleteTextObject(note.id);
-      ipc.journalTextMutation('delete', note);
+      ipc.journalTextMutation('delete', note).catch(err => {
+        console.warn('[inkwell/annotations] journalTextMutation delete failed:', err);
+        warnDurability('Delete may not persist: ' + (err && err.message ? err.message : err));
+      });
     } else {
       const image = (state.images || []).find(im => String(im.id) === String(annotationId) && !im.deleted);
       if (!image) return false;
       documentOps.deleteImage(image.id);
-      ipc.journalImageMutation('delete', image);
+      ipc.journalImageMutation('delete', image).catch(err => {
+        console.warn('[inkwell/annotations] journalImageMutation delete failed:', err);
+        warnDurability('Delete may not persist: ' + (err && err.message ? err.message : err));
+      });
     }
   }
   _renderedSignature = '';

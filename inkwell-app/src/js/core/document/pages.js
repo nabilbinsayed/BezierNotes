@@ -133,6 +133,10 @@ export function insertPageAtIndex(targetIndex, pageInfo, { recordHistory = true 
     state.pageTextSpans = newPageTextSpans;
   }
 
+  state.pageLinks = {};
+  state.pageTextLoading = {};
+  state.pageLayoutEpoch = (state.pageLayoutEpoch || 0) + 1;
+
   rebuildStrokesBySheet();
   if (recordHistory) {
     history.pushTransaction({
@@ -193,17 +197,27 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
   const clonedLayers = getLayersForSheet(sourceIndex).map(l => ({ ...l }));
   shiftSheetLayersOnInsert(targetIndex, clonedLayers);
 
-  // Clone strokes from sourceIndex
+  const idMap = (newPageInfo && newPageInfo.id_map) ? newPageInfo.id_map : null;
+
+  // Clone strokes (and shapes) from sourceIndex using backend-returned IDs when
+  // available so frontend, backend doc, and WAL share exact object IDs immediately.
   const clonedStrokes = [];
   for (const s of state.strokes || []) {
     if (s.sheet === sourceIndex && !s.deleted) {
+      const oldId = String(s.id);
+      const mappedId = s.shape
+        ? (idMap && idMap.shapes && idMap.shapes[oldId])
+        : (idMap && idMap.strokes && idMap.strokes[oldId]);
       const clone = {
         ...s,
-        id: 'stk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        id: mappedId || ('stk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
         sheet: targetIndex,
         points: (s.points || []).map(p => ({ ...p })),
         _cachedPath2D: null,
       };
+      if (s.shape) clone.shape = { ...s.shape };
+      const sAny = /** @type {any} */ (s);
+      if (sAny.textMarkup) /** @type {any} */ (clone).textMarkup = { ...sAny.textMarkup };
       clonedStrokes.push(clone);
     }
   }
@@ -213,9 +227,10 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
   const clonedImages = [];
   for (const img of state.images || []) {
     if (img.sheet === sourceIndex && !img.deleted) {
+      const mappedId = idMap && idMap.images && idMap.images[String(img.id)];
       const clone = {
         ...img,
-        id: 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        id: mappedId || ('img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
         sheet: targetIndex,
       };
       if (clone.dataUrl) ensureImageElement(clone);
@@ -228,15 +243,20 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
   const clonedTexts = [];
   for (const t of state.textObjects || []) {
     if (t.sheet === sourceIndex && !t.deleted) {
+      const mappedId = idMap && idMap.texts && idMap.texts[String(t.id)];
       const clone = {
         ...t,
-        id: 'txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+        id: mappedId || ('txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
         sheet: targetIndex,
       };
       clonedTexts.push(clone);
     }
   }
   state.textObjects.push(...clonedTexts);
+
+  state.pageLinks = {};
+  state.pageTextLoading = {};
+  state.pageLayoutEpoch = (state.pageLayoutEpoch || 0) + 1;
 
   rebuildStrokesBySheet();
   if (recordHistory) {
@@ -301,6 +321,9 @@ export function deletePageAtIndex(pageIndex, { recordHistory = true } = {}) {
 
   state.pageTextData = {};
   state.pageTextSpans = {};
+  state.pageLinks = {};
+  state.pageTextLoading = {};
+  state.pageLayoutEpoch = (state.pageLayoutEpoch || 0) + 1;
 
   rebuildStrokesBySheet();
   if (recordHistory) {
@@ -359,6 +382,9 @@ export function reorderPageAtIndex(fromIndex, toIndex, { recordHistory = true } 
 
   state.pageTextData = {};
   state.pageTextSpans = {};
+  state.pageLinks = {};
+  state.pageTextLoading = {};
+  state.pageLayoutEpoch = (state.pageLayoutEpoch || 0) + 1;
 
   rebuildStrokesBySheet();
   if (recordHistory) {
@@ -451,6 +477,9 @@ export function rotatePageAtIndex(pageIndex, clockwise = true, { recordHistory =
 
   if (state.pageTextData) delete state.pageTextData[pageIndex];
   if (state.pageTextSpans) delete state.pageTextSpans[pageIndex];
+  if (state.pageLinks) delete state.pageLinks[pageIndex];
+  if (state.pageTextLoading) delete state.pageTextLoading[pageIndex];
+  state.pageLayoutEpoch = (state.pageLayoutEpoch || 0) + 1;
 
   rebuildStrokesBySheet();
   if (recordHistory) {

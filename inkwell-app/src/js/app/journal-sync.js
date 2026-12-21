@@ -151,61 +151,108 @@ export const JOURNAL_HANDLERS = {
       textObjects: data.textObjects || data.finalTextObjects || [],
     }, type);
   },
-  undo_insert_page: (data, ctx) => {
+  undo_insert_page: (data, ctx, type) => {
     const pIdx = data.pageIndex !== undefined ? data.pageIndex : data.targetIndex;
     if (pIdx !== undefined) {
-      ctx.ipc.deletePage(pIdx).catch(err => console.warn('[inkwell/main] deletePage ipc error:', err));
+      ctx.journaled(ctx.ipc.deletePage(pIdx), type);
     }
     syncPageStructureViews(ctx);
   },
-  redo_delete_page: (data, ctx) => JOURNAL_HANDLERS.undo_insert_page(data, ctx),
-  undo_duplicate_page: (data, ctx) => {
+  redo_delete_page: (data, ctx, type) => JOURNAL_HANDLERS.undo_insert_page(data, ctx, type),
+  undo_duplicate_page: (data, ctx, type) => {
     const pIdx = data.targetIndex !== undefined ? data.targetIndex : data.pageIndex;
     if (pIdx !== undefined) {
-      ctx.ipc.deletePage(pIdx).catch(err => console.warn('[inkwell/main] deletePage ipc error:', err));
+      ctx.journaled(ctx.ipc.deletePage(pIdx), type);
     }
     syncPageStructureViews(ctx);
   },
   undo_delete_page: (data, ctx, type) => {
     const pi = data.pageInfo || {};
     const pIdx = data.pageIndex !== undefined ? data.pageIndex : 0;
-    if (pi.canvas) {
-      ctx.ipc.addCanvasPage(pIdx).catch(err => console.warn('[inkwell/main] addCanvasPage ipc error:', err));
-    } else {
-      ctx.ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] insertBlankPage ipc error:', err));
-    }
-    journalBatchUpsert(ctx.ipc, ctx.journaled, {
-      strokes: data.strokes || [],
-      images: data.images || [],
-      textObjects: data.textObjects || [],
-    }, type);
+    const pageOp = pi.canvas
+      ? ctx.ipc.addCanvasPage(pIdx)
+      : ctx.ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0, pi.template || null);
+    ctx.journaled(
+      Promise.resolve(pageOp).then(() => {
+        journalBatchUpsert(ctx.ipc, ctx.journaled, {
+          strokes: data.strokes || [],
+          images: data.images || [],
+          textObjects: data.textObjects || [],
+        }, type);
+      }),
+      type,
+    );
     syncPageStructureViews({ ...ctx, includeBookmarks: true });
   },
   redo_insert_page: (data, ctx, type) => JOURNAL_HANDLERS.undo_delete_page(data, ctx, type),
   redo_duplicate_page: (data, ctx, type) => {
-    const pi = data.pageInfo || {};
-    const pIdx = data.targetIndex !== undefined ? data.targetIndex : 0;
-    ctx.ipc.insertBlankPage(pIdx, pi.width_pt || 595.0, pi.height_pt || 842.0).catch(err => console.warn('[inkwell/main] redo duplicate insertBlankPage ipc error:', err));
-    journalBatchUpsert(ctx.ipc, ctx.journaled, {
-      strokes: data.clonedStrokes || [],
-      images: data.clonedImages || [],
-      textObjects: data.clonedTexts || [],
-    }, type);
+    const srcIdx = data.sourceIndex !== undefined ? data.sourceIndex : Math.max(0, (data.targetIndex || 1) - 1);
+    const dupPromise = typeof ctx.ipc.duplicatePage === 'function'
+      ? ctx.ipc.duplicatePage(srcIdx)
+      : ctx.ipc.insertBlankPage(
+          data.targetIndex !== undefined ? data.targetIndex : 0,
+          (data.pageInfo && data.pageInfo.width_pt) || 595.0,
+          (data.pageInfo && data.pageInfo.height_pt) || 842.0,
+        );
+    ctx.journaled(
+      Promise.resolve(dupPromise).then(res => {
+        // If duplicatePage returned a fresh id_map, sync the restored objects'
+        // IDs if the backend didn't already carry them; otherwise journal the batch.
+        if (!res || !res.id_map) {
+          journalBatchUpsert(ctx.ipc, ctx.journaled, {
+            strokes: data.clonedStrokes || [],
+            images: data.clonedImages || [],
+            textObjects: data.clonedTexts || [],
+          }, type);
+        }
+      }),
+      type,
+    );
     syncPageStructureViews(ctx);
   },
-  undo_reorder_page: (data, ctx) => {
-    ctx.ipc.reorderPages(data.fromIndex, data.toIndex).catch(err => console.warn('[inkwell/main] reorderPages ipc error:', err));
+  undo_reorder_page: (data, ctx, type) => {
+    ctx.journaled(ctx.ipc.reorderPages(data.fromIndex, data.toIndex), type);
     syncPageStructureViews(ctx);
   },
-  redo_reorder_page: (data, ctx) => JOURNAL_HANDLERS.undo_reorder_page(data, ctx),
+  redo_reorder_page: (data, ctx, type) => JOURNAL_HANDLERS.undo_reorder_page(data, ctx, type),
   rotate_page: (_data, ctx) => {
     syncPageStructureViews({ ...ctx, includeTiles: true });
   },
-  undo_rotate_page: (data, ctx) => {
-    ctx.ipc.rotatePage(data.pageIndex, data.clockwise).catch(err => console.warn('[inkwell/main] rotatePage ipc error:', err));
+  undo_rotate_page: (data, ctx, type) => {
+    ctx.journaled(ctx.ipc.rotatePage(data.pageIndex, data.clockwise), type);
     syncPageStructureViews({ ...ctx, includeTiles: true });
   },
-  redo_rotate_page: (data, ctx) => JOURNAL_HANDLERS.undo_rotate_page(data, ctx),
+  redo_rotate_page: (data, ctx, type) => JOURNAL_HANDLERS.undo_rotate_page(data, ctx, type),
+  delete_layer: (data, ctx, type) => {
+    journalBatchDelete(ctx.ipc, ctx.journaled, {
+      strokes: data.deletedStrokes || [],
+      images: data.deletedImages || [],
+      textObjects: [],
+    }, type);
+    journalBatchUpsert(ctx.ipc, ctx.journaled, {
+      strokes: data.shiftedStrokes || [],
+      images: data.shiftedImages || [],
+      textObjects: [],
+    }, type);
+    if (typeof ctx.ipc.setSheetLayers === 'function' && ctx.state) {
+      const sheet = data.sheet || 0;
+      const layers = (ctx.state.sheetLayers && ctx.state.sheetLayers[sheet]) || [{ name: 'Ink', visible: true, locked: false }];
+      ctx.journaled(ctx.ipc.setSheetLayers(sheet, layers), type);
+    }
+  },
+  undo_delete_layer: (data, ctx, type) => {
+    const sheet = data.sheet || 0;
+    if (typeof ctx.ipc.setSheetLayers === 'function' && ctx.state) {
+      const layers = (ctx.state.sheetLayers && ctx.state.sheetLayers[sheet]) || [{ name: 'Ink', visible: true, locked: false }];
+      ctx.journaled(ctx.ipc.setSheetLayers(sheet, layers), type);
+    }
+    journalBatchUpsert(ctx.ipc, ctx.journaled, {
+      strokes: [...(data.deletedStrokes || []), ...(data.shiftedStrokes || [])],
+      images: [...(data.deletedImages || []), ...(data.shiftedImages || [])],
+      textObjects: [],
+    }, type);
+  },
+  redo_delete_layer: (data, ctx, type) => JOURNAL_HANDLERS.delete_layer(data, ctx, type),
 };
 
 export function journalDocumentChange(evt, ctx) {

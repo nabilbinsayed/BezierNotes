@@ -6,11 +6,12 @@
  * blank-screen cut, and restores the exact zoom/pan/tool when you exit.
  * ========================================================================== */
 
-import { state, $, emitZoomChanged } from '../core/state.js';
+import { state, $, emitZoomChanged, on } from '../core/state.js';
 import { commands } from '../core/commands.js';
+import * as sessions from '../core/sessions.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { closeDrawer } from './drawers.js';
-import { hidePropPopover } from './toolbar.js';
+import { hidePropPopover, syncDocumentChrome, updateToolbarUI } from './toolbar.js';
 import * as navigation from '../workspace/navigation.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as compositor from '../render/compositor.js';
@@ -18,9 +19,68 @@ import * as compositor from '../render/compositor.js';
 let _active = false;
 let _blank = false;
 let _prevTool = 'pen';
-let _prevZoom = { zoom: 1, panX: 0, panY: 0, splitMode: false, rightZoom: 1, rightPanX: 0, rightPanY: 0, page: 0 };
+let _prevZoom = {
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  splitMode: false,
+  splitRatio: 0.5,
+  rightZoom: 1,
+  rightPanX: 0,
+  rightPanY: 0,
+  page: 0,
+  rightSheet: 0,
+  leftPaneTabId: /** @type {string | null} */ (null),
+  rightPaneTabId: /** @type {string | null} */ (null),
+  drawingPane: 'left',
+};
 let _hudTimer = null;
 let _initialized = false;
+
+const MODAL_CANCEL_MAP = {
+  confirmCloseModal: ['btnConfirmCloseCancel'],
+  passwordModal: ['btnCancelPassword', 'btnClosePasswordModal'],
+  confirmDeletePageModal: ['btnConfirmDeletePageCancel'],
+  mergeModal: ['btnCancelMerge', 'btnCloseMergeModal'],
+  mergePdfStudioModal: ['btnCancelMergeStudio', 'btnCloseMergeStudio'],
+  imagesToPdfStudioModal: ['btnCancelImagesStudio', 'btnCloseImagesStudio'],
+  pageToolsStudioModal: ['btnCancelPageToolsStudio', 'btnClosePageToolsStudio'],
+  signatureModal: ['btnCancelSignature', 'btnCloseSignatureModal'],
+  insertPageModal: ['btnCancelInsertPage', 'btnCloseInsertPageModal'],
+  goToPageModal: ['btnCancelGoToPage', 'btnCloseGoToPageModal'],
+  exportModal: ['btnCloseExportModal'],
+  settingsModal: ['btnCloseSettingsModal'],
+  shortcutsModal: ['btnCloseShortcutsModal'],
+  onboardingTour: ['btnTourSkip'],
+};
+
+function dismissVisibleModals() {
+  const overlays = document.querySelectorAll('.modal-overlay:not(.hidden), .modal-backdrop:not(.hidden), #onboardingTour:not(.hidden)');
+  overlays.forEach(node => {
+    const el = /** @type {HTMLElement} */ (node);
+    const knownBtnIds = MODAL_CANCEL_MAP[el.id] || [];
+    let clicked = false;
+    for (const btnId of knownBtnIds) {
+      const btn = $(btnId);
+      if (btn) {
+        btn.click();
+        clicked = true;
+        break;
+      }
+    }
+    if (!clicked) {
+      const fallbackBtn = /** @type {HTMLElement | null} */ (
+        el.querySelector('button[id*="Cancel"], button[id*="Close"], .drawer-close-btn, .settings-close-btn')
+      );
+      if (fallbackBtn && typeof fallbackBtn.click === 'function') {
+        fallbackBtn.click();
+      }
+    }
+    if (!el.classList.contains('hidden')) {
+      el.classList.add('hidden');
+    }
+  });
+}
 
 export function isPresentationActive() {
   return _active;
@@ -122,22 +182,28 @@ export function enterPresentation() {
   state.presentationMode = true;
   _prevTool = state.activeTool || 'pen';
   if (vp) {
+    const splitTabs = sessions.getSplitPaneTabIds();
     _prevZoom = {
       zoom: vp.zoom,
       panX: vp.panX,
       panY: vp.panY,
       splitMode: !!vp.splitMode,
+      splitRatio: vp.splitRatio || 0.5,
       rightZoom: vp.rightZoom,
       rightPanX: vp.rightPanX,
       rightPanY: vp.rightPanY,
       page: typeof vp.getActivePageInView === 'function' ? vp.getActivePageInView('left') : 0,
+      rightSheet: state.rightSheet || 0,
+      leftPaneTabId: splitTabs.left || null,
+      rightPaneTabId: splitTabs.right || null,
+      drawingPane: state.drawingPane || 'left',
     };
   }
 
   closeDrawer();
-  // Starting a presentation should clear transient dialogs rather than leave a
-  // settings or signature window floating over the stage.
-  document.querySelectorAll('.modal-overlay, .modal-backdrop').forEach(m => m.classList.add('hidden'));
+  // Starting a presentation should cancel transient dialogs cleanly so pending
+  // confirmation/password promises resolve rather than being stranded.
+  dismissVisibleModals();
   hidePropPopover();
 
   // Presentation is single-page by definition; leave split view temporarily.
@@ -185,6 +251,22 @@ export function exitPresentation() {
     compositor.resize();
     if (saved.splitMode && vp && !vp.splitMode) {
       commands.execute('view.toggleSplit');
+      state.rightSheet = saved.rightSheet || 0;
+      if (saved.splitRatio) {
+        vp.splitRatio = saved.splitRatio;
+        const divider = $('splitDivider');
+        if (divider) divider.style.left = `${(saved.splitRatio * 100).toFixed(2)}%`;
+      }
+      const leftTabValid = saved.leftPaneTabId && sessions.getTab(saved.leftPaneTabId) ? saved.leftPaneTabId : null;
+      const rightTabValid = saved.rightPaneTabId && sessions.getTab(saved.rightPaneTabId) ? saved.rightPaneTabId : null;
+      if (leftTabValid || rightTabValid) {
+        sessions.setSplitPaneTab('left', leftTabValid, vp);
+        sessions.setSplitPaneTab('right', rightTabValid, vp);
+        syncDocumentChrome();
+      }
+      state.drawingPane = saved.drawingPane || 'left';
+      const rightEl = $('rightPanePageNum');
+      if (rightEl) rightEl.textContent = `${(state.rightSheet || 0) + 1}`;
     }
     if (vp) {
       vp.zoom = saved.zoom || 1;
@@ -244,7 +326,28 @@ function handlePresentationKey(e) {
   if (key === 'l' || key === 'L' || key === 'k' || key === 'K') {
     e.preventDefault();
     e.stopPropagation();
-    try { toolManager.setTool('laser'); } catch (_) {}
+    try { toolManager.setTool('laser'); updateToolbarUI(); } catch (_) {}
+    showHud();
+    return;
+  }
+  if (key === 'p' || key === 'P') {
+    e.preventDefault();
+    e.stopPropagation();
+    try { toolManager.setTool('pen'); updateToolbarUI(); } catch (_) {}
+    showHud();
+    return;
+  }
+  if (key === 'm' || key === 'M' || key === 'h' || key === 'H') {
+    e.preventDefault();
+    e.stopPropagation();
+    try { toolManager.setTool('highlighter'); updateToolbarUI(); } catch (_) {}
+    showHud();
+    return;
+  }
+  if (key === 'e' || key === 'E') {
+    e.preventDefault();
+    e.stopPropagation();
+    try { toolManager.setTool('eraser'); updateToolbarUI(); } catch (_) {}
     showHud();
     return;
   }
@@ -281,6 +384,8 @@ export function initPresentation() {
     if (_active) requestAnimationFrame(() => { fitCurrentPage(); showHud(); });
   });
 
-  // Keep the HUD page number honest while the user scrolls with a pen/touch.
+  // Keep the HUD page number honest while the user scrolls with a pen/touch/wheel.
   window.addEventListener('inkwell:active-page', updatePresentationHud);
+  on('pageChanged', updatePresentationHud);
+  on('activePagesChanged', updatePresentationHud);
 }

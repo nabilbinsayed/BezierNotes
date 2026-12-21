@@ -20,10 +20,12 @@ export async function ensurePageTextData(sheet) {
   if (!state.pageTextLoading) state.pageTextLoading = {};
 
   const generation = state.docGeneration;
+  const layoutEpoch = state.pageLayoutEpoch || 0;
+  const docId = state.activeSessionId || null;
   const loadPromise = (async () => {
     try {
-      const data = await ipc.invokeTauri('get_page_text_data', { pageIndex: sheet });
-      if (generation !== state.docGeneration) return null;
+      const data = await ipc.invokeTauri('get_page_text_data', { pageIndex: sheet, docId });
+      if (generation !== state.docGeneration || layoutEpoch !== (state.pageLayoutEpoch || 0)) return null;
       if (data) {
         if (!state.pageTextData) state.pageTextData = {};
         if (!state.pageTextSpans) state.pageTextSpans = {};
@@ -34,7 +36,12 @@ export async function ensurePageTextData(sheet) {
     } catch (err) {
       console.warn('[inkwell/text-selection] get_page_text_data failed for page', sheet, err);
     } finally {
-      if (generation === state.docGeneration && state.pageTextLoading && state.pageTextLoading[sheet] === loadPromise) {
+      if (
+        generation === state.docGeneration &&
+        layoutEpoch === (state.pageLayoutEpoch || 0) &&
+        state.pageTextLoading &&
+        state.pageTextLoading[sheet] === loadPromise
+      ) {
         delete state.pageTextLoading[sheet];
       }
     }

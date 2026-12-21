@@ -70,7 +70,7 @@ pub async fn save_pdf(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let target_override = out_path_str.map(|p| validate_save_path(&p)).transpose()?;
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     // Numbered before queueing: a later save always supersedes this one.
     let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
 
@@ -270,40 +270,64 @@ pub(super) fn save_blocking_with_options(
         sess.clear_page_caches();
     }
 
-    if is_save_as {
-        sess.set_owned_temp_path(None);
-        if let Some(old_tx) = lock_or_recover(&sess.wal, "wal").take() {
-            let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
-            let _ = old_tx.send(WalOp::Discard(Some(ack_tx)));
-            let _ = ack_rx.recv_timeout(std::time::Duration::from_millis(500));
-        }
-        let wp = wal_path_for(&target_path);
-        match Wal::open(&wp) {
-            Ok(wal) => {
-                let tx = init_wal_worker(wal, state.journal_alarm.clone());
-                *lock_or_recover(&sess.wal, "wal") = Some(tx);
-                state.journal_alarm.clear();
-            }
-            Err(e) => {
-                state.journal_alarm.raise(&format!(
-                    "The crash journal could not be opened for Save As ({wp:?}): {e}"
-                ));
-            }
-        }
-    }
-
     // Trim only what this snapshot covers: edits journalled while the save
     // ran stay in the journal, and the document stays dirty for them.
     let snapshot_seq = journal_seq.unwrap_or_else(|| sess.journal_seq_hi.load(Ordering::Acquire));
     sess.is_dirty.store(sess.journal_seq_hi.load(Ordering::Acquire) > snapshot_seq, Ordering::Relaxed);
-    if let Some(tx) = lock_or_recover(&sess.wal, "wal").as_ref() {
+
+    if is_save_as {
+        sess.set_owned_temp_path(None);
+        let wp = wal_path_for(&target_path);
+        let existing_tx = lock_or_recover(&sess.wal, "wal").clone();
+        if let Some(tx) = existing_tx {
+            let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
+            let op = WalOp::Migrate {
+                through_seq: journal_seq,
+                dest: wp.clone(),
+                ack: ack_tx,
+            };
+            match tx.send(op) {
+                Ok(()) => match ack_rx.recv_timeout(std::time::Duration::from_secs(3)) {
+                    Ok(Ok(_kept)) => state.journal_alarm.clear(),
+                    Ok(Err(e)) => state.journal_alarm.raise(&e),
+                    Err(e) => state.journal_alarm.raise(&format!(
+                        "The crash journal did not confirm Save As migration ({wp:?}): {e}"
+                    )),
+                },
+                Err(_) => {
+                    // Worker died; open a fresh WAL at target_path and raise alarm.
+                    state.journal_alarm.raise("The crash journal writer stopped during Save As.");
+                    if let Ok(wal) = Wal::open(&wp) {
+                        let new_tx = init_wal_worker(wal, state.journal_alarm.clone());
+                        *lock_or_recover(&sess.wal, "wal") = Some(new_tx);
+                    }
+                }
+            }
+        } else {
+            match Wal::open(&wp) {
+                Ok(wal) => {
+                    let tx = init_wal_worker(wal, state.journal_alarm.clone());
+                    *lock_or_recover(&sess.wal, "wal") = Some(tx);
+                    state.journal_alarm.clear();
+                }
+                Err(e) => {
+                    state.journal_alarm.raise(&format!(
+                        "The crash journal could not be opened for Save As ({wp:?}): {e}"
+                    ));
+                }
+            }
+        }
+    } else if let Some(tx) = lock_or_recover(&sess.wal, "wal").as_ref() {
         let (ack_tx, ack_rx) = std::sync::mpsc::sync_channel(1);
         let op = match journal_seq {
             Some(s) => WalOp::TruncateThrough(s, Some(ack_tx)),
             None => WalOp::Truncate(Some(ack_tx)),
         };
-        let _ = tx.send(op);
-        let _ = ack_rx.recv_timeout(std::time::Duration::from_secs(2));
+        if tx.send(op).is_err() {
+            state.journal_alarm.raise("The crash journal writer stopped before trimming after save.");
+        } else if let Err(e) = ack_rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            state.journal_alarm.raise(&format!("The crash journal trim timed out after save: {e}"));
+        }
     }
 
     Ok(SaveOutcome { path: target_path, repair_backup })
@@ -364,8 +388,44 @@ pub async fn save_pdf_dialog(
     }
 }
 
+/// Locate `qpdf` automatically: checks `BEZIER_QPDF_PATH`, bundled sidecar
+/// paths beside the app executable, and finally `qpdf` on `PATH`.
+pub(crate) fn resolve_qpdf_binary() -> PathBuf {
+    if let Some(p) = std::env::var_os("BEZIER_QPDF_PATH") {
+        let path = PathBuf::from(p);
+        if path.is_file() {
+            return path;
+        }
+    }
+    let bin_name = if cfg!(windows) { "qpdf.exe" } else { "qpdf" };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidates = [
+                dir.join(bin_name),
+                dir.join("bin").join(bin_name),
+                dir.join("resources").join(bin_name),
+                dir.join("..").join("Resources").join(bin_name),
+            ];
+            for cand in candidates {
+                if cand.is_file() {
+                    return cand;
+                }
+            }
+        }
+    }
+    PathBuf::from(bin_name)
+}
+
 fn run_qpdf_encrypt(plain_pdf: &Path, out_tmp: &Path, arg_lines: &mut [u8]) -> Result<(), (bool, String)> {
-    let mut child = match std::process::Command::new("qpdf")
+    let qpdf_bin = resolve_qpdf_binary();
+    let mut cmd = std::process::Command::new(&qpdf_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = match cmd
         .arg("@-")
         .arg(plain_pdf)
         .arg(out_tmp)

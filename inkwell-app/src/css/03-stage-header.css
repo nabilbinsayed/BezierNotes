@@ -83,6 +83,10 @@
   color: var(--accent-ink); background: var(--accent-soft);
 }
 
+.header-icon-btn:disabled {
+  opacity: 0.32; cursor: default; pointer-events: none;
+}
+
 .split-divider {
   position: absolute;
   top: 0;
@@ -320,33 +324,57 @@ body.split-resizing * {
 }
 
 .pane-nav-subcluster {
-  position: absolute; top: 12px; display: flex; align-items: center; gap: 2px; max-width: calc(50% - 24px);
-  height: 36px; padding: 0 4px 0 10px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg);
-  box-shadow: var(--shadow-float); pointer-events: auto; cursor: default; opacity: 0.72; overflow: hidden;
-  transition: opacity var(--dur) var(--ease-out);
+  position: absolute; top: 12px; display: inline-flex; align-items: center; gap: 6px;
+  max-width: calc(50% - 24px); min-height: 36px; padding: 3px 5px 3px 10px;
+  /* Always 100% opaque so white PDF pages scrolling underneath never bleed through. */
+  background: var(--chrome); border: 1px solid var(--line); border-radius: 11px;
+  box-shadow: var(--shadow-card); pointer-events: auto; cursor: default; opacity: 1;
+  color: var(--text-dim);
+  transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
 }
 
-
+.pane-nav-subcluster:hover,
+.pane-nav-subcluster:focus-within {
+  background: var(--raised);
+  color: var(--text-main);
+}
 
 .pane-nav-subcluster.active {
-  opacity: 1;
+  background: var(--raised);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line-strong));
+  box-shadow: var(--shadow-float), 0 0 0 1px rgba(var(--accent-rgb), 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--text-main);
 }
 
-
+.pane-doc-meta {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; padding-right: 2px;
+}
 
 .pane-nav-tag {
-  font-size: 12px; font-weight: 600; color: var(--text-main); margin: 0 4px 0 0; flex: 0 1 auto; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  font-size: 12px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-dim);
+  flex: 0 1 auto; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.pane-nav-subcluster.active .pane-nav-tag,
+.pane-nav-subcluster:hover .pane-nav-tag,
+.pane-nav-subcluster:focus-within .pane-nav-tag {
+  color: var(--text-main);
 }
 
 .pane-page-num {
-  font-size: 12px; font-weight: 600; color: var(--text-main); padding: 0 2px; min-width: 18px; text-align: center; font-variant-numeric: tabular-nums;
+  font-size: 11.5px; font-weight: 600; color: inherit; min-width: 12px; text-align: center; font-variant-numeric: tabular-nums;
 }
 
 .nav-cluster-btn.mini {
-  width: 26px; height: 26px; min-width: 26px; min-height: 26px; font-size: 12px; font-weight: 600; border-radius: var(--r-sm);
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; font-size: 11px; font-weight: 600; border-radius: var(--r-md);
 }
 
 @media (pointer: coarse) {
+  .pane-nav-subcluster {
+    min-height: 44px;
+  }
   .nav-cluster-btn.mini {
     min-width: 44px;
     min-height: 44px;
@@ -564,7 +592,7 @@ body.split-resizing * {
  * under WebKitGTK/GTK3 fractional scaling — no `cursor: none`, no DOM overlay,
  * and zero JS pointer overhead. Pure SVG 1.1 color attributes only. */
 #wet.tool-pen {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0.8 0.8l4.4 1.5 7.9 7.9a1.1 1.1 0 0 1 0 1.5l-1.4 1.4a1.1 1.1 0 0 1-1.5 0L2.3 5.2Z' fill='%23ffffff' stroke='%23ffffff' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M0.8 0.8l4.4 1.5 7.9 7.9a1.1 1.1 0 0 1 0 1.5l-1.4 1.4a1.1 1.1 0 0 1-1.5 0L2.3 5.2Z' fill='%231f2937' stroke='%23111827' stroke-width='0.9' stroke-linejoin='round'/%3E%3Cpath d='M1.2 1.2l3.7 1.3L2.5 4.9Z' fill='%23e5e7eb'/%3E%3Cpath d='M8.3 9.7l1.4-1.4' stroke='%23ffffff' stroke-width='0.9' stroke-linecap='round'/%3E%3Ccircle cx='0.8' cy='0.8' r='0.75' fill='%23111827'/%3E%3C/svg%3E") 0 0, crosshair;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0.6 0.6L4.1 1.9L9.4 7.2a1 1 0 0 1 0 1.4L8.6 9.4a1 1 0 0 1-1.4 0L1.9 4.1Z' fill='%23ffffff' stroke='%23ffffff' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M0.6 0.6L4.1 1.9L9.4 7.2a1 1 0 0 1 0 1.4L8.6 9.4a1 1 0 0 1-1.4 0L1.9 4.1Z' fill='%231f2937' stroke='%23111827' stroke-width='0.85' stroke-linejoin='round'/%3E%3Cpath d='M1.0 1.0L3.7 2.0L2.0 3.7Z' fill='%23e5e7eb'/%3E%3Cpath d='M5.9 7.5L7.5 5.9' stroke='%23ffffff' stroke-width='0.85' stroke-linecap='round'/%3E%3Ccircle cx='0.6' cy='0.6' r='0.65' fill='%23111827'/%3E%3C/svg%3E") 0 0, crosshair;
 }
 #wet.tool-highlighter {
   mix-blend-mode: multiply;
@@ -633,7 +661,86 @@ body.split-resizing * {
 .doc-tab:hover .doc-tab-split, .doc-tab.active .doc-tab-split { opacity: 1; }
 
 .new-doc-wrap { position: relative; flex-shrink: 0; -webkit-app-region: no-drag; app-region: no-drag; }
-.more-options-menu.new-doc-menu { position: fixed; bottom: auto; width: 220px; z-index: var(--z-popover); }
+.more-options-menu.new-doc-menu { position: fixed; bottom: auto; width: 276px; max-width: calc(100vw - 24px); z-index: var(--z-popover); }
+.new-doc-recent-section.hidden { display: none; }
+.new-doc-recent-heading {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  padding: 6px 10px 4px;
+}
+.new-doc-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.new-doc-recent-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.new-doc-recent-item:hover,
+.new-doc-recent-item:focus-visible {
+  background: var(--hover);
+}
+.new-doc-recent-swatch {
+  width: 4px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--stock);
+  flex-shrink: 0;
+}
+.new-doc-recent-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.new-doc-recent-title {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.new-doc-recent-dir {
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.new-doc-recent-open-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  padding: 2px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+#btnHeaderHome.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
 
 /* Lower-priority header controls fold away on narrow windows instead of
  * pushing the window controls off-screen. */
@@ -645,61 +752,131 @@ body.split-resizing * {
  * position (--split-x, set from the viewport's split ratio). */
 .pane-nav-subcluster[data-pane="left"] { left: 12px; max-width: calc(var(--split-x, 50%) - 24px); }
 .pane-nav-subcluster[data-pane="right"] { left: calc(var(--split-x, 50%) + 12px); max-width: calc(100% - var(--split-x, 50%) - 24px); }
-.pane-nav-subcluster:hover, .pane-nav-subcluster:focus-within { opacity: 1; }
-.pane-nav-subcluster.active {
-  border-color: var(--accent);
-  opacity: 1;
+
+/* Recessed capsules visually separate Page controls from Zoom controls. */
+.pane-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--sunken);
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  flex-shrink: 0;
 }
+
+.pane-group-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--line);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.pane-nav-subcluster:not(.active):not(:hover):not(:focus-within) .nav-cluster-btn.mini {
+  color: var(--text-dim);
+}
+
 .pane-page-btn {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 26px;
-  padding: 0 6px;
+  height: 24px;
+  padding: 0 5px;
   border: none;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--text-main);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.pane-nav-subcluster:not(.active):not(:hover):not(:focus-within) .pane-page-btn {
+  color: var(--text-secondary);
 }
 .pane-page-btn:hover {
   background: var(--hover);
 }
 .pane-page-total {
-  font-weight: 400;
-  color: var(--text-dim);
+  font-weight: 450;
+  color: var(--text-faint);
 }
+
+/* Insert Page uses a page-plus glyph with warm brushed-gold ink inside the page capsule. */
 .pane-add-btn {
   color: var(--accent-ink);
+}
+.pane-nav-subcluster:not(.active):not(:hover):not(:focus-within) .pane-add-btn {
+  color: color-mix(in srgb, var(--accent-ink) 70%, var(--text-dim));
 }
 .pane-add-btn:hover {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+
+.pane-util-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.pane-swap-split-btn {
+  color: var(--text-secondary);
+}
+.pane-swap-split-btn:hover {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
 .pane-close-split-btn {
   color: var(--text-dim);
 }
 .pane-close-split-btn:hover {
-  color: var(--text-main);
-  background: var(--hover);
+  color: var(--danger-text);
+  background: rgba(var(--danger-rgb), 0.14);
 }
+
+/* Vertical cardstock book-spine indicator; illuminates softly on the focused pane. */
 .pane-stock {
-  width: 9px;
-  height: 12px;
-  border-radius: 2px;
+  width: 4px;
+  height: 14px;
+  border-radius: 999px;
   background: var(--stock);
-  box-shadow: inset 0 0 0 1px rgba(var(--scrim-rgb), 0.12);
+  opacity: 0.65;
   flex-shrink: 0;
-  margin-right: 6px;
+  transition: opacity var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.pane-nav-subcluster.active .pane-stock {
+  opacity: 1;
+  box-shadow: 0 0 0 2.5px rgba(var(--stock-rgb), 0.24);
+}
+.pane-nav-subcluster:hover .pane-stock {
+  opacity: 1;
 }
 .pane-nav-subcluster:not([data-stock]) .pane-stock { display: none; }
-.pane-sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; flex-shrink: 0; }
-.pane-zoom { font-size: 12px; font-weight: 500; color: var(--text-secondary); min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
-.pane-fit { width: auto !important; padding: 0 6px; color: var(--text-secondary); }
+
+.pane-zoom {
+  font-size: 11.5px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pane-nav-subcluster:not(.active):not(:hover):not(:focus-within) .pane-zoom {
+  color: var(--text-dim);
+}
+.pane-fit {
+  width: auto !important;
+  min-width: 0 !important;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
 
 /* The main page navigator drives a single view; split panes have their own. */
 body.split-mode #pageNavCluster { display: none; }

@@ -349,3 +349,165 @@ test('clipboard: writeTextToClipboard prefers native Tauri backend and falls bac
     else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
   }
 });
+
+test('clipboard: pasteFromSystemClipboard pastes images from native Tauri backend', async () => {
+  const origWindow = globalThis.window;
+  const origImage = globalThis.Image;
+  try {
+    documentOps.setDocument({
+      pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+      strokes: [],
+      images: [],
+      textObjects: [],
+    });
+
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    globalThis.Image = /** @type {any} */ (class FakeImage {
+      constructor() {
+        this.naturalWidth = 200;
+        this.naturalHeight = 100;
+        this.width = 200;
+        this.height = 100;
+        /** @type {(() => void) | null} */
+        this.onload = null;
+        /** @type {((e?: any) => void) | null} */
+        this.onerror = null;
+      }
+      set src(v) {
+        this._src = v;
+        if (typeof this.onload === 'function') queueMicrotask(() => this.onload && this.onload());
+      }
+      get src() { return this._src; }
+    });
+    globalThis.window = /** @type {any} */ ({
+      __TAURI__: {
+        core: {
+          invoke: async (cmd) => {
+            if (cmd === 'read_clipboard_content') {
+              return { kind: 'image', data_url: tinyPng };
+            }
+            return null;
+          },
+        },
+      },
+    });
+
+    const ok = await clipboard.pasteFromSystemClipboard(0, { px: 250, py: 300 });
+    assert.equal(ok, true);
+    assert.equal(state.images.length, 1);
+    assert.equal(state.images[0].dataUrl, tinyPng);
+    assert.equal(state.selectedImages.length, 1);
+  } finally {
+    if (origWindow === undefined) delete globalThis.window;
+    else globalThis.window = origWindow;
+    if (origImage === undefined) delete globalThis.Image;
+    else globalThis.Image = origImage;
+    documentOps.setDocument({ pageInfos: [], strokes: [], images: [], textObjects: [] });
+  }
+});
+
+test('documentOps: deleteLayer is undoable and redoable with strokes & images', () => {
+  documentOps.setDocument({
+    pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+    strokes: [],
+    images: [],
+    textObjects: [],
+    sheetLayers: [[{ name: 'Base', visible: true, locked: false }]],
+  });
+  documentOps.addLayer(0, 'Overlay');
+  const s0 = { id: 's_base', sheet: 0, layer: 0, kind: 'pen', rgb: [0, 0, 0], base_width: 2, points: [] };
+  const s1 = { id: 's_over', sheet: 0, layer: 1, kind: 'pen', rgb: [1, 0, 0], base_width: 2, points: [] };
+  documentOps.addStroke(s0, { recordHistory: false });
+  documentOps.addStroke(s1, { recordHistory: false });
+
+  assert.equal(documentOps.deleteLayer(0, 1), true);
+  assert.equal(documentOps.getLayersForSheet(0).length, 1);
+  assert.equal(s1.deleted, true);
+
+  assert.equal(documentOps.performUndo(), true);
+  assert.equal(documentOps.getLayersForSheet(0).length, 2);
+  assert.equal(documentOps.getLayersForSheet(0)[1].name, 'Overlay');
+  assert.equal(s1.deleted, false);
+  assert.equal(s1.layer, 1);
+
+  assert.equal(documentOps.performRedo(), true);
+  assert.equal(documentOps.getLayersForSheet(0).length, 1);
+  assert.equal(s1.deleted, true);
+});
+
+test('documentOps: duplicatePageAtIndex adopts backend id_map and resets stale page caches', () => {
+  documentOps.setDocument({
+    pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+    strokes: [{ id: 's_orig', sheet: 0, layer: 0, kind: 'pen', rgb: [0, 0, 0], base_width: 2, points: [{ x: 1, y: 2, p: 0.5, t: 0 }] }],
+    images: [{ id: 'img_orig', sheet: 0, x: 10, y: 10, width: 20, height: 20, dataUrl: '' }],
+    textObjects: [{ id: 'txt_orig', sheet: 0, x: 10, y: 10, text: 'Hi', fontSize: 12, color: '#000', width: 60, height: 20 }],
+  });
+  state.pageLinks = { 0: [{ uri: 'https://example.com' }] };
+  state.pageTextLoading = { 0: Promise.resolve(null) };
+  const prevEpoch = state.pageLayoutEpoch || 0;
+
+  const target = documentOps.duplicatePageAtIndex(0, {
+    page_index: 1,
+    width_pt: 595,
+    height_pt: 842,
+    id_map: {
+      strokes: { s_orig: 's_backend_dup' },
+      images: { img_orig: 'img_backend_dup' },
+      texts: { txt_orig: 'txt_backend_dup' },
+      shapes: {},
+    },
+  });
+  assert.equal(target, 1);
+  assert.equal(state.strokes.some(s => s.sheet === 1 && s.id === 's_backend_dup'), true);
+  assert.equal(state.images.some(im => im.sheet === 1 && im.id === 'img_backend_dup'), true);
+  assert.equal(state.textObjects.some(t => t.sheet === 1 && t.id === 'txt_backend_dup'), true);
+  assert.deepEqual(state.pageLinks, {});
+  assert.deepEqual(state.pageTextLoading, {});
+  assert.ok((state.pageLayoutEpoch || 0) > prevEpoch);
+});
+
+test('journal-sync: redo_duplicate_page calls duplicatePage and delete_layer journals tombstones', async () => {
+  const calls = [];
+  const fakeCtx = {
+    state: { sheetLayers: { 0: [{ name: 'Ink', visible: true, locked: false }] } },
+    ipc: {
+      commitStroke: (...a) => { calls.push(['commitStroke', a[5]]); return Promise.resolve(); },
+      deleteStroke: (id) => { calls.push(['deleteStroke', id]); return Promise.resolve(); },
+      journalImageMutation: (op, img) => { calls.push(['journalImage', op, img.id]); return Promise.resolve(); },
+      journalTextMutation: () => Promise.resolve(),
+      duplicatePage: (src) => { calls.push(['duplicatePage', src]); return Promise.resolve({ id_map: { strokes: {} } }); },
+      insertBlankPage: () => { calls.push(['insertBlankPage']); return Promise.resolve(); },
+      setSheetLayers: (sh) => { calls.push(['setSheetLayers', sh]); return Promise.resolve(); },
+    },
+    journaled: (p) => p,
+    drawers: { renderThumbnails: () => {}, renderBookmarks: () => {} },
+    toolbar: { updatePageIndicator: () => {}, syncDocumentChrome: () => {} },
+    compositor: { clearTileCache: () => {}, invalidateDryPageCache: () => {}, scheduleRedrawTiles: () => {}, redrawAll: () => {} },
+    getViewport: () => null,
+  };
+
+  journalDocumentChange({
+    type: 'redo_duplicate_page',
+    payload: { sourceIndex: 0, targetIndex: 1, pageInfo: { width_pt: 595, height_pt: 842 } },
+  }, fakeCtx);
+  await Promise.resolve();
+  assert.deepEqual(calls, [['duplicatePage', 0]]);
+
+  calls.length = 0;
+  journalDocumentChange({
+    type: 'delete_layer',
+    payload: {
+      sheet: 0,
+      index: 1,
+      deletedStrokes: [{ id: 'dead_s' }],
+      deletedImages: [{ id: 'dead_im' }],
+      shiftedStrokes: [],
+      shiftedImages: [],
+    },
+  }, fakeCtx);
+  assert.deepEqual(calls, [
+    ['deleteStroke', 'dead_s'],
+    ['journalImage', 'delete', 'dead_im'],
+    ['setSheetLayers', 0],
+  ]);
+});

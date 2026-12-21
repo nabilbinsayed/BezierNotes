@@ -218,10 +218,16 @@ export function reorderImages(images, direction) {
   return moved;
 }
 
+const SAFE_RASTER_IMAGE_DATA_URL_RE = /^data:image\/(png|jpe?g|webp|gif|bmp);base64,[A-Za-z0-9+/=\s]+$/i;
+
+export function isSafeRasterDataUrl(url, maxLen = 10 * 1024 * 1024) {
+  return typeof url === 'string' && url.length > 0 && url.length <= maxLen && SAFE_RASTER_IMAGE_DATA_URL_RE.test(url);
+}
+
 export function ensureImageElement(img, onLoaded) {
   if (!img) return null;
   const url = img.dataUrl || img.data_url;
-  if (!url) return null;
+  if (!isSafeRasterDataUrl(url)) return null;
   img.dataUrl = url;
   img.data_url = url;
 

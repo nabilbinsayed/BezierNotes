@@ -285,8 +285,8 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 22;
-  background: rgba(var(--danger-rgb), 0.9);
-  color: var(--text-main);
+  background: #b02a22;
+  color: #ffffff;
   padding: 6px 14px;
   border-radius: var(--r-lg);
   font-size: 12px;
@@ -431,7 +431,7 @@
 
 .shape-modifier-hint {
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.25;
   color: var(--text-dim);
   text-align: center;
@@ -526,6 +526,25 @@
   position: relative;
 }
 
+.color-swatches-grid .swatch::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+
+.color-swatches-grid .swatch:hover,
+.color-swatches-grid .swatch:focus-visible {
+  z-index: 2;
+}
+
 .color-swatches-grid .swatch:hover {
   transform: scale(1.12);
   border-color: rgba(var(--fg-rgb), 0.4);
@@ -538,12 +557,17 @@
 }
 
 
-/* When a drawer narrows the stage, lift the zoom cluster above the tool dock
- * so the two never overlap. */
-.stage { container-type: inline-size; container-name: stage; }
-@container stage (max-width: 1120px) {
+/* When a narrow viewport or an open drawer narrows the stage, lift the zoom
+ * cluster above the tool dock so the two never overlap. Avoid container-type
+ * on .stage so it does not create a stacking context that traps popovers
+ * beneath .top-header or .nav-drawer. */
+@media (max-width: 1120px) {
   .zoom-control-dock { bottom: 80px; }
   .floating-scroll-btn { bottom: 132px; }
+}
+@media (max-width: 1420px) {
+  .nav-drawer:not(.hidden) ~ .main-content .zoom-control-dock { bottom: 80px; }
+  .nav-drawer:not(.hidden) ~ .main-content .floating-scroll-btn { bottom: 132px; }
 }
 
 /* Quick ink colours live with the ink tools in the dock. */

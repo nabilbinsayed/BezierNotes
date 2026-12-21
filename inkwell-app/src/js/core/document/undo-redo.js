@@ -8,6 +8,7 @@ import { notifyMutation, rebuildStrokesBySheet } from './mutations.js';
 import { applyTransformSnapshot } from './objects.js';
 import { applyShapeStyle, applyAnnotations } from './strokes.js';
 import { insertPageAtIndex, deletePageAtIndex, reorderPageAtIndex, rotatePageAtIndex } from './pages.js';
+import { deleteLayer, restoreDeletedLayer } from './layers.js';
 
 export function performUndo() {
   const tx = history.popUndo();
@@ -126,6 +127,10 @@ export function performUndo() {
     rotatePageAtIndex(tx.pageIndex, !tx.clockwise, { recordHistory: false });
     history.pushRedo(tx);
     notifyMutation('undo_rotate_page', { pageIndex: tx.pageIndex, clockwise: !tx.clockwise });
+  } else if (tx.type === 'delete_layer') {
+    restoreDeletedLayer(tx);
+    history.pushRedo(tx);
+    notifyMutation('undo_delete_layer', tx);
   }
 
   return true;
@@ -241,6 +246,10 @@ export function performRedo() {
     rotatePageAtIndex(tx.pageIndex, tx.clockwise, { recordHistory: false });
     history.pushUndoRaw(tx);
     notifyMutation('redo_rotate_page', { pageIndex: tx.pageIndex, clockwise: tx.clockwise });
+  } else if (tx.type === 'delete_layer') {
+    deleteLayer(tx.sheet, tx.index, { recordHistory: false });
+    history.pushUndoRaw(tx);
+    notifyMutation('redo_delete_layer', tx);
   }
 
   return true;

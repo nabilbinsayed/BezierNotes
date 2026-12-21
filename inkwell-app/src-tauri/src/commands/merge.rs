@@ -88,6 +88,8 @@ fn session_base(sess: &DocSession) -> Result<[u8; 32], String> {
     Ok(inkwell_core::pdf::base_fingerprint(&bytes))
 }
 
+const MAX_CONFLICT_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Conflict copies of `target` in its folder that annotate the same base PDF,
 /// newest first.
 pub(crate) fn siblings_of(target: &Path, base: &[u8; 32]) -> Vec<ConflictSibling> {
@@ -100,6 +102,12 @@ pub(crate) fn siblings_of(target: &Path, base: &[u8; 32]) -> Vec<ConflictSibling
         let Some(cand) = entry.file_name().to_str().map(str::to_string) else { continue };
         let Some(source) = conflict_source(name, &cand) else { continue };
         let path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.len() > MAX_CONFLICT_FILE_BYTES {
+                eprintln!("[inkwell] Skipping oversized conflict copy {path:?} ({} bytes)", meta.len());
+                continue;
+            }
+        }
         // Same name pattern is not enough: it must be a copy of this PDF.
         match std::fs::read(&path) {
             Ok(bytes) if &inkwell_core::pdf::base_fingerprint(&bytes) == base => {}
@@ -129,7 +137,7 @@ pub async fn find_conflict_siblings(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let Ok(target) = current_path(&sess) else { return Ok(Vec::new()) };
         let base = session_base(&sess)?;
         Ok(siblings_of(&target, &base))
@@ -236,6 +244,10 @@ fn preview_of(name: String, report: &MergeReport, merged: &Document) -> MergePre
 /// PDF (STOP condition: never merge different documents), read the way
 /// `open_pdf` reads a file.
 fn read_other(state: &AppState, sess: &DocSession, other: &Path) -> Result<Document, String> {
+    let meta = std::fs::metadata(other).map_err(|e| format!("Could not inspect {other:?}: {e}"))?;
+    if meta.len() > MAX_CONFLICT_FILE_BYTES {
+        return Err(format!("Conflict copy {other:?} exceeds the 256 MB size limit."));
+    }
     let bytes = std::fs::read(other).map_err(|e| format!("Could not read {other:?}: {e}"))?;
     if inkwell_core::pdf::base_fingerprint(&bytes) != session_base(sess)? {
         return Err(format!(
@@ -265,14 +277,31 @@ type Payload = (
 );
 
 /// Bring the session up to date with the frontend (as a save does), stamp
-/// it, and merge `other` into a copy of it.
-fn merged_with(state: &AppState, sess: &DocSession, other: &Path, payload: Payload) -> Result<(merge::MergeResult, Document), String> {
+/// it, and merge `other` into a copy of it. When `mutate_live` is `false`
+/// (used by `preview_merge`), operates strictly on a cloned copy of `sess.doc`
+/// so opening and cancelling preview never mutates clocks or live state.
+fn merged_with(
+    state: &AppState,
+    sess: &DocSession,
+    other: &Path,
+    payload: Payload,
+    mutate_live: bool,
+) -> Result<(merge::MergeResult, Document, Document), String> {
     let theirs = read_other(state, sess, other)?;
     let (images, strokes, texts, bookmarks, shapes) = payload;
-    apply_frontend_payload(sess, images, strokes, texts, bookmarks, shapes)?;
     let me = lock_or_recover(&state.device, "device").clone();
-    let ours = {
+    let ours = if mutate_live {
+        apply_frontend_payload(sess, images, strokes, texts, bookmarks, shapes)?;
         let mut g = lock_or_recover(&sess.doc, "doc");
+        let d = g.as_mut().ok_or("No document open")?;
+        d.restamp(&me, now_s());
+        d.clone()
+    } else {
+        let orig = lock_or_recover(&sess.doc, "doc").clone().ok_or("No document open")?;
+        let shadow = DocSession::default();
+        *lock_or_recover(&shadow.doc, "doc") = Some(orig);
+        apply_frontend_payload(&shadow, images, strokes, texts, bookmarks, shapes)?;
+        let mut g = lock_or_recover(&shadow.doc, "doc");
         let d = g.as_mut().ok_or("No document open")?;
         d.restamp(&me, now_s());
         d.clone()
@@ -283,7 +312,7 @@ fn merged_with(state: &AppState, sess: &DocSession, other: &Path, payload: Paylo
     if result.doc.sheets.len() != ours.sheets.len() {
         return Err("The two copies have different pages, so they can't be merged automatically. Open them separately instead.".into());
     }
-    Ok((result, theirs))
+    Ok((result, ours, theirs))
 }
 
 fn display_name(p: &Path) -> String {
@@ -319,10 +348,10 @@ pub async fn preview_merge(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let other = resolve_other(&sess, other_path)?;
         let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
-        let (result, _) = merged_with(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes))?;
+        let (result, _, _) = merged_with(&state, &sess, &other, (images, strokes, texts, bookmarks, shapes), false)?;
         Ok(preview_of(display_name(&other), &result.report, &result.doc))
     })
     .await
@@ -346,7 +375,7 @@ pub async fn apply_merge(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let other = resolve_other(&sess, other_path.clone())?;
         let _guard = sess.save_lock.lock().map_err(|e| format!("Lock error: {e}"))?;
         refuse_if_ink_locked(&sess)?;
@@ -370,9 +399,10 @@ pub(crate) fn apply_merge_locked(
     take_ours: Option<Vec<String>>,
     take_theirs: Option<Vec<String>>,
 ) -> Result<MergeApplied, String> {
-    let (result, theirs) = merged_with(state, sess, other, payload)?;
-    // the session as merged: up to date with the frontend and stamped
-    let ours = lock_or_recover(&sess.doc, "doc").clone().ok_or("No document open")?;
+    // Bump save_generation under save_lock so any pre-merge save queued before
+    // this merge skips its write instead of clobbering the merged document.
+    sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let (result, ours, theirs) = merged_with(state, sess, other, payload, true)?;
     let merge::MergeResult { mut doc, report } = result;
     // Conflicts the user resolved the other way. Only notes are switchable;
     // the chosen version gets a fresh clock at the next save.
@@ -401,6 +431,72 @@ pub(crate) fn apply_merge_locked(
         shapes: doc.sheets.iter().flat_map(|s| s.shapes.iter().cloned()).collect(),
         incoming_stroke_ids,
     };
+
+    // Journal every merged addition/change/removal to the session WAL so a
+    // crash before the next save cannot lose merged work.
+    let seq = sess.journal_seq_hi.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    for id in &report.removed {
+        match id {
+            ObjectId::Stroke(sid) => journal(sess, &state.journal_alarm, WalEntry::Removed(*sid), seq),
+            ObjectId::Image(iid) => journal(sess, &state.journal_alarm, WalEntry::ImageRemoved { id: iid.clone() }, seq),
+            ObjectId::Text(tid) => journal(sess, &state.journal_alarm, WalEntry::TextRemoved { id: tid.clone() }, seq),
+            ObjectId::Shape(shid) => journal(sess, &state.journal_alarm, WalEntry::ShapeRemoved { id: shid.clone() }, seq),
+            ObjectId::Page(_) | ObjectId::Bookmark(_) | ObjectId::Field(_) => {}
+        }
+    }
+    let changed_set: std::collections::HashSet<&ObjectId> =
+        report.added.iter().chain(&report.changed).collect();
+    for (si, sh) in doc.sheets.iter().enumerate() {
+        for s in sh.strokes() {
+            if changed_set.contains(&ObjectId::Stroke(s.id)) {
+                journal(sess, &state.journal_alarm, WalEntry::Added { sheet: si, stroke: s.clone() }, seq);
+            }
+        }
+        for img in &sh.images {
+            if changed_set.contains(&ObjectId::Image(img.id.clone())) {
+                journal(sess, &state.journal_alarm, WalEntry::ImageAdded {
+                    sheet: si,
+                    id: img.id.clone(),
+                    x: img.x,
+                    y: img.y,
+                    width: img.width,
+                    height: img.height,
+                    data_url: img.data_url.clone(),
+                    layer: img.layer,
+                    above_ink: img.above_ink,
+                    z_order: img.z_order,
+                }, seq);
+            }
+        }
+        for txt in &sh.text_objects {
+            if changed_set.contains(&ObjectId::Text(txt.id.clone())) {
+                journal(sess, &state.journal_alarm, WalEntry::TextUpsert {
+                    sheet: si,
+                    id: txt.id.clone(),
+                    x: txt.x,
+                    y: txt.y,
+                    text: txt.text.clone(),
+                    font_size: txt.font_size,
+                    color: txt.color.clone(),
+                    bold: txt.bold,
+                    italic: txt.italic,
+                    width: txt.width,
+                    height: txt.height,
+                }, seq);
+            }
+        }
+        for shape in &sh.shapes {
+            if changed_set.contains(&ObjectId::Shape(shape.id.clone())) {
+                journal(sess, &state.journal_alarm, WalEntry::ShapeUpsert { shape: shape.clone() }, seq);
+            }
+        }
+    }
+    for (name, value) in &doc.form_values {
+        if changed_set.contains(&ObjectId::Field(name.clone())) {
+            journal(sess, &state.journal_alarm, WalEntry::FieldValue { name: name.clone(), value: value.clone() }, seq);
+        }
+    }
+
     *lock_or_recover(&sess.doc, "doc") = Some(doc);
     sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
     Ok(applied)
@@ -414,7 +510,7 @@ pub async fn trash_conflict_copy(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let p = resolve_other(&sess, Some(path))?;
     trash::delete(&p).map_err(|e| format!("Could not move {} to the trash: {e}", display_name(&p)))
 }

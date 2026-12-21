@@ -26,8 +26,8 @@ const FONT_MAP = {
 };
 
 const STAMP_DEFS = [
-  { id: 'approved', text: 'APPROVED', sub: 'INKWELL', color: '#15803d', rotate: -5 },
-  { id: 'reviewed', text: 'REVIEWED', sub: 'INKWELL', color: '#6d28d9', rotate: -4 },
+  { id: 'approved', text: 'APPROVED', sub: 'BEZIERNOTES', color: '#15803d', rotate: -5 },
+  { id: 'reviewed', text: 'REVIEWED', sub: 'BEZIERNOTES', color: '#6d28d9', rotate: -4 },
   { id: 'draft', text: 'DRAFT', sub: 'NOT FINAL', color: '#b45309', rotate: -6 },
   { id: 'confidential', text: 'CONFIDENTIAL', sub: 'DO NOT DISTRIBUTE', color: '#b91c1c', rotate: -4 },
   { id: 'paid', text: 'PAID', sub: 'PAYMENT RECEIVED', color: '#0f766e', rotate: -5 },

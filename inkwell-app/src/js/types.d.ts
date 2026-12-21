@@ -167,6 +167,7 @@ interface ViewportManagerInstance {
   updateDocumentLayout(pageInfos: PageInfo[]): void;
   setRightDocumentLayout(pageInfos: PageInfo[]): void;
   clearRightDocumentLayout(): void;
+  syncLayoutForPane(pane: string, pageInfos: PageInfo[]): void;
   getPaneBounds(pane?: string): { x: number; y: number; width: number; height: number };
   captureSplitWorldCenters(): { left: number; right: number };
   setSplitRatio(ratio: number, anchors?: { left: number; right: number } | null): number;

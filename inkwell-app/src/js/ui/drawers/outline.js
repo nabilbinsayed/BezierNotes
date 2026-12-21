@@ -48,6 +48,8 @@ export function renderOutline() {
       const header = document.createElement('div');
       header.className = 'outline-header';
       header.dataset.page = targetPage != null ? String(targetPage) : '';
+      header.setAttribute('tabindex', '0');
+      header.setAttribute('role', 'button');
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
@@ -77,8 +79,7 @@ export function renderOutline() {
         header.appendChild(badge);
       }
 
-      header.addEventListener('click', e => {
-        if (/** @type {HTMLElement | null} */ (e.target)?.closest('.outline-toggle')) return;
+      const activateOutlineHeader = () => {
         const pageStr = header.dataset.page;
         const goToPage = getGoToPageCallback();
         if (pageStr !== '' && typeof goToPage === 'function') {
@@ -89,6 +90,19 @@ export function renderOutline() {
             container.querySelectorAll('.outline-item').forEach(el => el.classList.remove('active'));
             item.classList.add('active');
           }
+        }
+      };
+
+      header.addEventListener('click', e => {
+        if (/** @type {HTMLElement | null} */ (e.target)?.closest('.outline-toggle')) return;
+        activateOutlineHeader();
+      });
+
+      header.addEventListener('keydown', e => {
+        if (/** @type {HTMLElement | null} */ (e.target)?.closest('.outline-toggle')) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activateOutlineHeader();
         }
       });
 

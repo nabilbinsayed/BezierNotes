@@ -29,11 +29,11 @@ Read this before making changes to the InkWell codebase.
 | Scope / Target | Command | Expected Outcome |
 |---|---|---|
 | Desktop App Smoke Test | `cd inkwell-app; npm test` (or `python3 test_app_smoke.py` / `py -3 test_app_smoke.py`) | exit 0, all 251 checks pass |
-| Frontend JS Unit Tests | `node --test inkwell-app/tests/*.test.mjs` | exit 0, all 33 tests pass |
+| Frontend JS Unit Tests | `node --test inkwell-app/tests/*.test.mjs` | exit 0, all 39 tests pass |
 | Frontend Lint & Strict Typecheck | `cd inkwell-app; npm run lint:ci` | exit 0 (syntax, `jsconfig.json`, `jsconfig.core.json` `strictNullChecks`) |
-| Rust Workspace Tests | `cargo test --workspace -- --test-threads=1` | exit 0, all 288 tests (+ 1 doc-test: 203 core/pdf + 85 app) pass |
+| Rust Workspace Tests | `cargo test --workspace -- --test-threads=1` | exit 0, all 320 tests (+ 1 doc-test: 217 core/pdf + 103 app) pass |
 | Rust Clippy | `cargo clippy --workspace --all-targets -- -D warnings` | zero warnings |
-| App QA Bridge Tests & Clippy | `cargo test -p inkwell-app --features qa-bridge -- --test-threads=1; cargo clippy -p inkwell-app --features qa-bridge --all-targets -- -D warnings` | 87 tests pass; zero warnings |
+| App QA Bridge Tests & Clippy | `cargo test -p inkwell-app --features qa-bridge -- --test-threads=1; cargo clippy -p inkwell-app --features qa-bridge --all-targets -- -D warnings` | 105 tests pass; zero warnings |
 | Live App QA Bridge (opt-in) | `cargo build -p inkwell-app --features qa-bridge && python3 tools/test_qa_bridge.py` | drives live Tauri binary + PDFium via `BEZIER_QA_SOCKET` & `tools/qa_mcp.py` |
 | PDF Conformance (strict) | `BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff` | exit 0; needs `qpdf`, `gs`, PDFium. Known defects live in `KNOWN_FAILURES` (empty since Plan 088) |
 | Golden Snapshots | `cargo test -p inkwell-core --test golden` | exit 0; after an intentional format change run with `UPDATE_GOLDEN=1` and review the diff |

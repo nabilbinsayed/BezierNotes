@@ -371,9 +371,11 @@ export function updateThumbnailActiveCards() {
     const idx = parseInt(card.getAttribute('data-page'), 10);
     const isLeft = (idx === state.leftSheet);
     const isRight = (isSplit && idx === state.rightSheet);
-    card.classList.toggle('active', isLeft || isRight);
+    const isActive = isLeft || isRight;
+    card.classList.toggle('active', isActive);
     card.classList.toggle('active-left', isLeft);
     card.classList.toggle('active-right', isRight);
+    card.setAttribute('aria-current', isActive ? 'page' : 'false');
   });
 }
 
@@ -429,6 +431,10 @@ export function renderThumbnails() {
     card.className = cardClasses;
     card.setAttribute('data-page', String(idx));
     card.setAttribute('draggable', 'true');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', `Page ${idx + 1}`);
+    card.setAttribute('aria-current', (isLeft || isRight) ? 'page' : 'false');
 
     // Thumbnail Action Buttons Overlay
     const actions = document.createElement('div');
@@ -493,9 +499,7 @@ export function renderThumbnails() {
     label.textContent = `Page ${idx + 1}`;
     card.appendChild(label);
 
-    // Card click navigation
-    card.addEventListener('click', e => {
-      if (/** @type {HTMLElement | null} */ (e.target)?.closest('.thumb-card-actions')) return;
+    const activateCard = () => {
       const targetPane = getTargetNavPane();
       const goToPage = getGoToPageCallback();
       if (typeof goToPage === 'function') {
@@ -505,19 +509,45 @@ export function renderThumbnails() {
         if (targetPane === 'right') {
           grid.querySelectorAll('.thumb-card.active-right').forEach(c => {
             c.classList.remove('active-right');
-            if (!c.classList.contains('active-left')) c.classList.remove('active');
+            if (!c.classList.contains('active-left')) {
+              c.classList.remove('active');
+              c.setAttribute('aria-current', 'false');
+            }
           });
           card.classList.add('active', 'active-right');
+          card.setAttribute('aria-current', 'page');
         } else {
           grid.querySelectorAll('.thumb-card.active-left').forEach(c => {
             c.classList.remove('active-left');
-            if (!c.classList.contains('active-right')) c.classList.remove('active');
+            if (!c.classList.contains('active-right')) {
+              c.classList.remove('active');
+              c.setAttribute('aria-current', 'false');
+            }
           });
           card.classList.add('active', 'active-left');
+          card.setAttribute('aria-current', 'page');
         }
       } else {
-        grid.querySelectorAll('.thumb-card').forEach(c => c.classList.remove('active', 'active-left', 'active-right'));
+        grid.querySelectorAll('.thumb-card').forEach(c => {
+          c.classList.remove('active', 'active-left', 'active-right');
+          c.setAttribute('aria-current', 'false');
+        });
         card.classList.add('active');
+        card.setAttribute('aria-current', 'page');
+      }
+    };
+
+    // Card click & keyboard navigation
+    card.addEventListener('click', e => {
+      if (/** @type {HTMLElement | null} */ (e.target)?.closest('.thumb-card-actions')) return;
+      activateCard();
+    });
+
+    card.addEventListener('keydown', e => {
+      if (/** @type {HTMLElement | null} */ (e.target)?.closest('.thumb-card-actions')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        activateCard();
       }
     });
 

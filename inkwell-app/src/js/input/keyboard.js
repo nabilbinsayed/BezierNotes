@@ -17,26 +17,43 @@ import * as toolbar from '../ui/toolbar.js';
 import * as drawers from '../ui/drawers.js';
 import * as radialMenu from '../ui/radial-menu.js';
 import * as contextMenu from '../ui/context-menu.js';
+import { hideHomeView } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
 
 export function attachKeyboardShortcuts() {
   window.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      const openModals = [
-        'exportModal',
-        'settingsModal',
-        'shortcutsModal',
-        'goToPageModal',
-        'insertPageModal',
-        'signatureModal',
-        'confirmCloseModal',
-        'passwordModal',
-        'confirmDeletePageModal',
+      const modalDismissButtons = [
+        ['mergeModal', 'btnCancelMerge', 'btnCloseMergeModal'],
+        ['mergePdfStudioModal', 'btnCancelMergeStudio', 'btnCloseMergeStudio'],
+        ['imagesToPdfStudioModal', 'btnCancelImagesStudio', 'btnCloseImagesStudio'],
+        ['pageToolsStudioModal', 'btnCancelPageToolsStudio', 'btnClosePageToolsStudio'],
+        ['confirmDeletePageModal', 'btnConfirmDeletePageCancel'],
+        ['confirmCloseModal', 'btnConfirmCloseCancel'],
+        ['passwordModal', 'btnCancelPassword', 'btnClosePasswordModal'],
+        ['exportModal', 'btnCloseExportModal'],
+        ['settingsModal', 'btnCloseSettingsModal'],
+        ['shortcutsModal', 'btnCloseShortcutsModal'],
+        ['goToPageModal', 'btnCancelGoToPage', 'btnCloseGoToPageModal'],
+        ['insertPageModal', 'btnCancelInsertPage', 'btnCloseInsertPageModal'],
+        ['signatureModal', 'btnCancelSignature', 'btnCloseSignatureModal'],
+        ['cmdPaletteModal'],
       ];
-      for (const id of openModals) {
+      for (const [id, ...btnIds] of modalDismissButtons) {
         const el = $(id);
         if (el && !el.classList.contains('hidden')) {
-          el.classList.add('hidden');
+          let clicked = false;
+          for (const btnId of btnIds) {
+            const btn = $(btnId);
+            if (btn) {
+              btn.click();
+              clicked = true;
+              break;
+            }
+          }
+          if (!clicked || !el.classList.contains('hidden')) {
+            el.classList.add('hidden');
+          }
           e.preventDefault();
           return;
         }
@@ -71,6 +88,19 @@ export function attachKeyboardShortcuts() {
         const menu = $(menuId);
         if (menu && !menu.classList.contains('hidden')) {
           menu.classList.add('hidden');
+          e.preventDefault();
+          return;
+        }
+      }
+
+      if (state.isWelcomeMode) {
+        const activeEl = /** @type {HTMLElement | null} */ (document.activeElement);
+        if (activeEl && activeEl.id === 'inputWelcomeFilter') {
+          activeEl.blur();
+          e.preventDefault();
+          return;
+        }
+        if (hideHomeView()) {
           e.preventDefault();
           return;
         }
@@ -113,6 +143,11 @@ export function attachKeyboardShortcuts() {
       activeEl.isContentEditable
     );
     if (isTyping) return;
+
+    // Never fire global single-key or canvas shortcuts behind an open modal or onboarding tour.
+    if (document.querySelector('.modal-overlay:not(.hidden), #onboardingTour:not(.hidden)')) {
+      return;
+    }
 
     if ((e.ctrlKey || e.metaKey) && e.key === ',') {
       e.preventDefault();
@@ -216,6 +251,11 @@ export function attachKeyboardShortcuts() {
       activeEl.isContentEditable
     );
     if (isTyping) return;
+
+    // Do not paste onto the canvas behind an open modal or onboarding tour.
+    if (document.querySelector('.modal-overlay:not(.hidden), #onboardingTour:not(.hidden)')) {
+      return;
+    }
 
     const activeSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
     let targetPagePt = null;

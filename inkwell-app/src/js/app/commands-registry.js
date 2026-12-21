@@ -33,6 +33,7 @@ import {
   friendlyError,
   openFileTrigger,
   recordRecentFile,
+  toggleHomeView,
 } from '../app/document-loading.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { exportOriginalPdfWithDialog, exportPdfWithDialog, prepareAllImagesForSave } from '../ui/export-modal.js';
@@ -84,22 +85,32 @@ export function registerCoreCommands() {
   });
 
   async function saveDocumentTarget({ targetPath = null, defaultName = null, silent = false, reason = 'manual', clearExternalBanner = false } = {}) {
-    if (clearExternalBanner && state.externalChangePending) {
-      state.externalChangePending = false;
-      hideExternalChangeBanner();
-    }
     const editSeqAtSnapshot = state.editSeq;
     const docGenerationAtSnapshot = state.docGeneration;
+    const sessionIdAtSnapshot = state.activeSessionId;
     _savesInFlight += 1;
     try {
       state.isSaving = true;
       toolbar.updateSaveStatusUI('saving');
       const imagesToSave = prepareAllImagesForSave();
-      const savedPath = await ipc.savePdf(targetPath, state.strokes, imagesToSave, state.textObjects, { defaultName });
+      const savedPath = await ipc.savePdf(targetPath, state.strokes, imagesToSave, state.textObjects, { defaultName, docId: sessionIdAtSnapshot });
       if (state.docGeneration !== docGenerationAtSnapshot) {
+        if (savedPath && sessionIdAtSnapshot) {
+          const savedTab = sessions.getTab(sessionIdAtSnapshot);
+          if (savedTab) {
+            savedTab.path = savedPath;
+            savedTab.title = savedPath.split(/[\\/]/).pop() || savedTab.title;
+            savedTab.isDirty = false;
+            toolbar.syncDocumentChrome();
+          }
+        }
         return false;
       }
       if (savedPath) {
+        if (clearExternalBanner && state.externalChangePending) {
+          state.externalChangePending = false;
+          hideExternalChangeBanner();
+        }
         state.currentDocPath = savedPath;
         state.currentDocTitle = savedPath.split(/[\\/]/).pop();
         state.isDirty = state.editSeq !== editSeqAtSnapshot;
@@ -114,12 +125,13 @@ export function registerCoreCommands() {
         if (!silent) toast.showToast('Document saved successfully', 'success');
         return true;
       }
+      toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
       return false;
     } catch (e) {
       if (state.docGeneration !== docGenerationAtSnapshot) {
         return false;
       }
-      toolbar.updateSaveStatusUI('dirty');
+      toolbar.updateSaveStatusUI(state.isDirty ? 'dirty' : 'saved');
       const msg = friendlyError(e);
       if (msg && msg !== 'CANCELLED') {
         toast.showToast((silent ? 'Autosave failed: ' : 'Save failed: ') + msg, 'error');
@@ -212,12 +224,39 @@ export function registerCoreCommands() {
   });
 
   reg.register({
-    id: 'file.insertBlankPage',
-    title: 'Insert Blank Page...',
+    id: 'file.compactPdf',
+    title: 'Compact / Optimize PDF…',
     category: 'File',
-    shortcut: 'Ctrl+Shift+N',
-    execute: () => {
-      openInsertPageModal();
+    execute: async () => {
+      if (!state.pageInfos || !state.pageInfos.length) {
+        toast.showToast('Open a document first before compacting.', 'info');
+        return;
+      }
+      try {
+        const imagesToSave = prepareAllImagesForSave();
+        const res = await ipc.compactPdfDialog({
+          strokes: state.strokes,
+          images: imagesToSave,
+          texts: state.textObjects,
+        });
+        if (res && res.path) {
+          const beforeKb = Math.round((res.before_bytes || 0) / 1024);
+          const afterKb = Math.round((res.after_bytes || 0) / 1024);
+          const savedPct = res.before_bytes > 0
+            ? Math.max(0, Math.round(((res.before_bytes - res.after_bytes) * 100) / res.before_bytes))
+            : 0;
+          const name = res.path.split(/[\\/]/).pop();
+          toast.showToast(
+            `Saved compacted PDF "${name}" (${beforeKb} KB → ${afterKb} KB, ${savedPct}% smaller)`,
+            'success',
+          );
+        }
+      } catch (e) {
+        const msg = friendlyError(e);
+        if (msg && msg !== 'CANCELLED') {
+          toast.showToast('Compact PDF failed: ' + msg, 'error');
+        }
+      }
     },
   });
 
@@ -311,14 +350,17 @@ export function registerCoreCommands() {
     category: 'Edit',
     shortcut: 'Ctrl+V',
     execute: async () => {
+      if (!state.pageInfos || !state.pageInfos.length) return;
+      const vp = getViewport();
+      const pane = state.drawingPane || 'left';
       const ctxTarget = contextMenu.getLastContextMenuTarget();
       const activeSheet = (ctxTarget && typeof ctxTarget.sheet === 'number')
         ? ctxTarget.sheet
-        : (getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0);
+        : (vp ? vp.getActivePageInView(pane) : 0);
 
       let targetPagePt = null;
-      if (ctxTarget && ctxTarget.worldPt && getViewport()) {
-        const pl = getViewport().getPageLayout(activeSheet);
+      if (ctxTarget && ctxTarget.worldPt && vp) {
+        const pl = vp.getPageLayout(activeSheet, pane);
         if (pl) {
           targetPagePt = {
             px: ctxTarget.worldPt[0] - pl.x,
@@ -441,6 +483,22 @@ export function registerCoreCommands() {
   });
 
   reg.register({
+    id: 'nav.back',
+    title: 'Navigate Back',
+    category: 'Navigation',
+    shortcut: 'Alt+ArrowLeft',
+    execute: () => navigation.navBack(getViewport()),
+  });
+
+  reg.register({
+    id: 'nav.forward',
+    title: 'Navigate Forward',
+    category: 'Navigation',
+    shortcut: 'Alt+ArrowRight',
+    execute: () => navigation.navForward(getViewport()),
+  });
+
+  reg.register({
     id: 'nav.search',
     title: 'Find in Document',
     category: 'Navigation',
@@ -481,50 +539,66 @@ export function registerCoreCommands() {
     shortcut: ['Ctrl+\\', 'Alt+S'],
     execute: () => {
       if (getViewport()) {
-        const entering = !getViewport().splitMode;
+        const vp = getViewport();
+        const entering = !vp.splitMode;
+        const n = (state.pageInfos && state.pageInfos.length) || 1;
         let targetRightSheet = state.rightSheet || 0;
         if (entering) {
-          const n = (state.pageInfos && state.pageInfos.length) || 1;
+          sessions.setSplitPaneTab('left', null, vp);
+          sessions.setSplitPaneTab('right', null, vp);
+          vp.clearRightDocumentLayout();
+          vp.updateDocumentLayout(state.pageInfos || []);
           targetRightSheet = Math.min(n - 1, (state.leftSheet || 0) + 1);
           state.rightSheet = targetRightSheet;
         } else {
+          // If the user was focused on the right pane (e.g., separate-PDF split),
+          // keep them on the page they were viewing in the active tab.
+          if (state.drawingPane === 'right' || state.activePane === 'right') {
+            state.leftSheet = Math.max(0, Math.min(n - 1, state.rightSheet || 0));
+          } else {
+            state.leftSheet = Math.max(0, Math.min(n - 1, state.leftSheet || 0));
+          }
           state.drawingPane = 'left';
-          sessions.setSplitPaneTab('left', null, getViewport());
-          sessions.setSplitPaneTab('right', null, getViewport());
-          getViewport().clearRightDocumentLayout();
+          state.activePane = 'left';
+          vp.activePane = 'left';
+          sessions.setSplitPaneTab('left', null, vp);
+          sessions.setSplitPaneTab('right', null, vp);
+          vp.clearRightDocumentLayout();
+          vp.updateDocumentLayout(state.pageInfos || []);
         }
-        getViewport().toggleSplitMode();
-        state.splitMode = getViewport().splitMode;
+        vp.toggleSplitMode();
+        state.splitMode = vp.splitMode;
         if (entering) {
           state.rightSheet = targetRightSheet;
         }
         compositor.updateStageRect();
         const stageR = compositor.getStageRect();
         if (typeof navigation !== 'undefined' && navigation.fitPageInPanes) {
-          if (getViewport().splitMode) {
+          if (vp.splitMode) {
             const leftTab = sessions.getTabForPane('left');
             const rightTab = sessions.getTabForPane('right');
             const leftInfos = (leftTab && leftTab.pageInfos) || state.pageInfos;
             const rightInfos = (rightTab && rightTab.pageInfos) || state.pageInfos;
             const rightIdx = (rightTab && leftTab && rightTab.id !== leftTab.id) ? 0 : targetRightSheet;
             navigation.fitPageInPanes(
-              getViewport(),
+              vp,
               stageR,
               leftInfos ? leftInfos[state.leftSheet || 0] : null,
               rightInfos ? rightInfos[rightIdx] : null
             );
           } else {
             navigation.fitPageInPanes(
-              getViewport(),
+              vp,
               stageR,
               state.pageInfos ? state.pageInfos[state.leftSheet || 0] : null,
               null
             );
           }
         }
+        compositor.invalidateDryPageCache();
         toolbar.syncDocumentChrome();
         if (typeof navigation !== 'undefined' && navigation.syncActivePagesFromViewport) {
-          navigation.syncActivePagesFromViewport(getViewport());
+          navigation.syncActivePagesFromViewport(vp);
         }
         $('btnRailSplit') && $('btnRailSplit').classList.toggle('active', getViewport().splitMode);
         $('btnZoomSplit') && $('btnZoomSplit').classList.toggle('active', getViewport().splitMode);
@@ -551,6 +625,63 @@ export function registerCoreCommands() {
         compositor.redrawAll();
       }
     },
+  });
+
+  reg.register({
+    id: 'view.swapSplitPanes',
+    title: 'Swap Split Panes',
+    category: 'View',
+    shortcut: 'Alt+Shift+S',
+    execute: () => {
+      const vp = getViewport();
+      if (!vp || !vp.splitMode) return;
+      compositor.updateStageRect();
+      const leftB = vp.getPaneBounds('left');
+      const rightB = vp.getPaneBounds('right');
+      const midY = (vp.stageH || 600) / 2;
+      const [leftCenterWx] = vp.screenToWorld(leftB.x + leftB.width / 2, midY, 'left');
+      const [rightCenterWx] = vp.screenToWorld(rightB.x + rightB.width / 2, midY, 'right');
+
+      const prevLeftZoom = vp.zoom;
+      const prevRightZoom = vp.rightZoom;
+      const prevLeftPanY = vp.panY;
+      const prevRightPanY = vp.rightPanY;
+      const prevLeftSheet = state.leftSheet || 0;
+      const prevRightSheet = state.rightSheet || 0;
+
+      sessions.swapSplitPanes(vp);
+
+      state.leftSheet = prevRightSheet;
+      state.rightSheet = prevLeftSheet;
+      vp.zoom = prevRightZoom;
+      vp.rightZoom = prevLeftZoom;
+      vp.panX = vp.clampPanX(leftB.x + leftB.width / 2 - rightCenterWx * vp.zoom, 'left');
+      vp.panY = vp.clampPanY(prevRightPanY, 'left');
+      vp.rightPanX = vp.clampPanX(rightB.x + rightB.width / 2 - leftCenterWx * vp.rightZoom, 'right');
+      vp.rightPanY = vp.clampPanY(prevLeftPanY, 'right');
+
+      const nextPane = (state.drawingPane === 'right' || state.activePane === 'right') ? 'left' : 'right';
+      state.drawingPane = nextPane;
+      state.activePane = nextPane;
+      vp.activePane = nextPane;
+
+      compositor.invalidateDryPageCache();
+      toolbar.syncDocumentChrome();
+      updatePaneHighlights();
+      emit('activePagesChanged', { left: state.leftSheet, right: state.rightSheet });
+      emit('activePaneChanged', { pane: nextPane });
+      emitZoomChanged(vp);
+      compositor.scheduleRedrawTiles();
+      compositor.redrawAll();
+    },
+  });
+
+  reg.register({
+    id: 'view.home',
+    title: 'Home / Library & PDF Tools',
+    category: 'View',
+    shortcut: 'Alt+H',
+    execute: () => toggleHomeView(),
   });
 
   reg.register({

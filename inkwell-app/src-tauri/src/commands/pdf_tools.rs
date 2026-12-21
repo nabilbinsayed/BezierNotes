@@ -118,6 +118,14 @@ pub async fn images_to_pdf_from_paths_dialog(
     tauri::async_runtime::spawn_blocking(move || {
         let mut owned: Vec<Vec<u8>> = Vec::with_capacity(img_paths.len());
         for p in &img_paths {
+            let meta = std::fs::metadata(p)
+                .map_err(|e| format!("Could not inspect image {}: {e}", p.display()))?;
+            if meta.len() > MAX_DROPPED_IMAGE_BYTES {
+                return Err(format!(
+                    "Image {} exceeds the 25 MB limit.",
+                    p.file_name().and_then(|n| n.to_str()).unwrap_or("file")
+                ));
+            }
             let data = std::fs::read(p)
                 .map_err(|e| format!("Could not read image {}: {e}", p.display()))?;
             owned.push(data);
@@ -699,7 +707,7 @@ pub async fn inspect_current_pdf_preview(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
             .clone()
             .or_else(|| lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone())
@@ -762,7 +770,7 @@ pub async fn merge_ordered_pdfs_dialog(
         .first()
         .and_then(|it| {
             if it.kind == "current" {
-                let sess = state.session(doc_id.as_deref());
+                let sess = state.existing_session(doc_id.as_deref()).ok()?;
                 sess.pdf_path
                     .lock()
                     .ok()
@@ -812,7 +820,7 @@ pub async fn merge_ordered_pdfs_dialog(
                 let cur = if let Some(ref existing) = cached_current {
                     existing.clone()
                 } else {
-                    let sess = state.session(doc_id.as_deref());
+                    let sess = state.existing_session(doc_id.as_deref())?;
                     let payload: ExportPayload = (
                         images.clone(),
                         strokes.clone(),
@@ -1174,7 +1182,7 @@ pub async fn merge_pdfs_dialog(
 ) -> Result<MergePdfResult, String> {
     let with_current = include_current.unwrap_or(false);
     let current_stem = if with_current {
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         sess.pdf_path
             .lock()
             .ok()
@@ -1261,7 +1269,7 @@ pub async fn merge_pdfs_dialog(
         let mut owned_buffers: Vec<Vec<u8>> = Vec::with_capacity(input_paths.len() + usize::from(with_current));
 
         if with_current {
-            let sess = state.session(doc_id.as_deref());
+            let sess = state.existing_session(doc_id.as_deref())?;
             let cur_bytes = build_export_pdf_bytes(
                 &state,
                 &sess,
@@ -1362,6 +1370,14 @@ pub async fn images_to_pdf_dialog(window: tauri::Window) -> Result<ImagesToPdfRe
     tauri::async_runtime::spawn_blocking(move || {
         let mut owned: Vec<Vec<u8>> = Vec::with_capacity(img_paths.len());
         for p in &img_paths {
+            let meta = std::fs::metadata(p)
+                .map_err(|e| format!("Could not inspect image {}: {e}", p.display()))?;
+            if meta.len() > MAX_DROPPED_IMAGE_BYTES {
+                return Err(format!(
+                    "Image {} exceeds the 25 MB limit.",
+                    p.file_name().and_then(|n| n.to_str()).unwrap_or("file")
+                ));
+            }
             let data = std::fs::read(p)
                 .map_err(|e| format!("Could not read image {}: {e}", p.display()))?;
             owned.push(data);
@@ -1404,7 +1420,7 @@ pub async fn export_pages_png_dialog(
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<PngExportResult, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let (stem, total_pages) = {
         let current = sess.pdf_path.lock().ok().and_then(|p| p.clone());
         let base = current
@@ -1488,7 +1504,7 @@ pub async fn export_pages_png_dialog(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         // Flatten annotations into the temporary in-memory PDF so PDFium renders
         // every stroke, template, shape, and text note identically to print/viewers.
         let pdf_bytes = build_export_pdf_bytes(
@@ -1562,7 +1578,7 @@ pub async fn split_pdf_into_files_dialog(
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<SplitPdfResult, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let (stem, total_pages) = {
         let current = sess.pdf_path.lock().ok().and_then(|p| p.clone());
         let base = current
@@ -1618,7 +1634,7 @@ pub async fn split_pdf_into_files_dialog(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let digits = total_pages.to_string().len().max(2);
 
         for &page_idx in &resolved_pages {

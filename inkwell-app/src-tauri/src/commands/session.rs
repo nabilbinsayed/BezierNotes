@@ -43,6 +43,11 @@ pub fn set_active_session(doc_id: String, state: State<'_, AppState>) -> Result<
 /// Close a specific document session and free its WAL + bitmap/text caches.
 #[tauri::command]
 pub fn close_session(doc_id: String, state: State<'_, AppState>) -> Result<String, String> {
+    if let Ok(sess) = state.existing_session(Some(&doc_id)) {
+        if let Some(bytes) = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").as_ref() {
+            super::render::evict_cached_doc(bytes.as_ptr() as usize);
+        }
+    }
     state.close_session(&doc_id, std::time::Duration::from_millis(500));
     Ok(state.active_session_id())
 }

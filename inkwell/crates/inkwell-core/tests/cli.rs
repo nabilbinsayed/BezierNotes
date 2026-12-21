@@ -93,4 +93,20 @@ fn cli_info_validate_export_and_merge() {
         panic!("merged file must carry valid sidecar");
     };
     assert_eq!(merged_doc.stroke_count(), 2);
+
+    // compact (Plan 113)
+    let compacted = dir.path().join("compact.pdf");
+    let out_c = Command::new(bin())
+        .args(["compact"])
+        .arg(&doc_a)
+        .args(["-o"])
+        .arg(&compacted)
+        .output()
+        .unwrap();
+    assert!(out_c.status.success(), "compact failed: {}", String::from_utf8_lossy(&out_c.stderr));
+    let compact_bytes = std::fs::read(&compacted).unwrap();
+    let SidecarStatus::Ok(compact_doc) = pdf::read_sidecar(&compact_bytes).unwrap() else {
+        panic!("compacted file must carry valid sidecar");
+    };
+    assert_eq!(compact_doc.stroke_count(), 1);
 }

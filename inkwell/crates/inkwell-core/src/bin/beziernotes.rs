@@ -12,6 +12,7 @@ usage:
   beziernotes info <file.pdf>
   beziernotes validate <file.pdf>
   beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]
+  beziernotes compact <file.pdf> [-o <out.pdf>] [--strict-native]
   beziernotes merge <a.pdf> <b.pdf> -o <out.pdf>";
 
 fn read_bytes(p: &PathBuf) -> Result<Vec<u8>, String> {
@@ -252,6 +253,91 @@ fn cmd_merge(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn repack_base_with_qpdf(base: &[u8]) -> Option<Vec<u8>> {
+    let dir = std::env::temp_dir();
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let in_tmp = dir.join(format!("bn-compact-in-{pid}-{nanos}.pdf"));
+    let out_tmp = dir.join(format!("bn-compact-out-{pid}-{nanos}.pdf"));
+    if inkwell_core::wal::atomic_write(&in_tmp, base).is_err() {
+        return None;
+    }
+    let status = std::process::Command::new("qpdf")
+        .args(["--object-streams=generate", "--recompress-flate", "--compress-streams=y"])
+        .arg(&in_tmp)
+        .arg(&out_tmp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let result = match status {
+        Ok(st) if st.success() || st.code() == Some(3) => std::fs::read(&out_tmp).ok(),
+        _ => None,
+    };
+    let _ = std::fs::remove_file(&in_tmp);
+    let _ = std::fs::remove_file(&out_tmp);
+    result.filter(|b| !b.is_empty() && PdfFile::open(b.clone()).is_ok())
+}
+
+fn cmd_compact(args: &[String]) -> Result<(), String> {
+    let mut input: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut strict_native = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--output" => {
+                let val = it.next().ok_or("usage: beziernotes compact <file.pdf> [-o <out.pdf>] [--strict-native]")?;
+                out = Some(PathBuf::from(val));
+            }
+            "--strict-native" => strict_native = true,
+            _ if input.is_none() => input = Some(PathBuf::from(a)),
+            other => return Err(format!("unexpected argument: {other}")),
+        }
+    }
+    let Some(in_path) = input else {
+        return Err("usage: beziernotes compact <file.pdf> [-o <out.pdf>] [--strict-native]".into());
+    };
+    let out_path = out.unwrap_or_else(|| in_path.clone());
+    let bytes = read_bytes(&in_path)?;
+    let before = bytes.len();
+    let opened = PdfFile::open(bytes.clone()).map_err(|e| format!("{}: {e}", in_path.display()))?;
+    let doc = match pdf::read_sidecar(&bytes).map_err(|e| format!("sidecar error: {e}"))? {
+        SidecarStatus::Ok(d) | SidecarStatus::Stale(d) => d,
+        SidecarStatus::Absent => opened.recover_ink_from_annots().0,
+        SidecarStatus::Corrupt(reason) => return Err(format!("cannot compact: corrupt sidecar ({reason})")),
+        SidecarStatus::TooNew(v) => return Err(format!("cannot compact: unsupported newer format v{v}")),
+    };
+
+    let base = pdf::writable_base(&bytes);
+    let repacked = repack_base_with_qpdf(base);
+    let base_bytes = repacked.as_deref().unwrap_or(base);
+    let mut writer = PdfFile::open(base_bytes.to_vec()).map_err(|e| format!("base PDF error: {e}"))?;
+    writer.set_annot_style(if strict_native {
+        pdf::AnnotStyle::StrictNative
+    } else {
+        pdf::AnnotStyle::Universal
+    });
+    writer
+        .write_document(&doc, DEFAULT_GROUP)
+        .map_err(|e| format!("compact write error: {e}"))?;
+    let out_bytes = writer.finish();
+    let after = out_bytes.len();
+    inkwell_core::wal::atomic_write(&out_path, &out_bytes)
+        .map_err(|e| format!("{}: {e}", out_path.display()))?;
+    let saved = before.saturating_sub(after);
+    let pct = if before > 0 { (saved as f64 * 100.0) / before as f64 } else { 0.0 };
+    println!(
+        "compacted {} -> {} ({before} -> {after} bytes, saved {saved} bytes / {pct:.1}%, qpdf={})",
+        in_path.display(),
+        out_path.display(),
+        repacked.is_some()
+    );
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let Some((cmd, rest)) = args.split_first() else {
         return Err(USAGE.into());
@@ -260,6 +346,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "info" => cmd_info(rest),
         "validate" => cmd_validate(rest),
         "export" => cmd_export(rest),
+        "compact" => cmd_compact(rest),
         "merge" => cmd_merge(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

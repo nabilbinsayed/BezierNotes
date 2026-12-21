@@ -369,7 +369,7 @@ pub async fn add_canvas_page(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PageInfo, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let seq = journal_seq(&sess, seq);
     add_canvas_page_inner(index, seq, state.inner(), &sess)
 }
@@ -383,12 +383,12 @@ fn insert_blank_page_blocking(
     template: Option<String>,
     seq: u64,
 ) -> Result<PageInfo, String> {
-    if index > pdf_sheet_count(sess) {
-        return Err("New pages go before the canvas pages; canvas pages always come last.".to_string());
-    }
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
+    if index > pdf_sheet_count(sess) {
+        return Err("New pages go before the canvas pages; canvas pages always come last.".to_string());
+    }
     refuse_if_ink_locked(sess)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
@@ -457,7 +457,7 @@ pub async fn insert_blank_page(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let seq = journal_seq(&sess, seq);
         insert_blank_page_blocking(state.inner(), &sess, index, width_pt, height_pt, template, seq)
     })
@@ -536,7 +536,7 @@ pub async fn delete_page(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let seq = journal_seq(&sess, seq);
         delete_page_blocking(state.inner(), &sess, index, seq)
     })
@@ -544,16 +544,23 @@ pub async fn delete_page(
     .map_err(|e| format!("Delete page task failed: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DuplicatePageResult {
+    #[serde(flatten)]
+    pub page: PageInfo,
+    pub id_map: inkwell_core::doc::DuplicateIdMap,
+}
+
 fn duplicate_page_blocking(
     state: &AppState,
     sess: &DocSession,
     index: usize,
     seq: u64,
-) -> Result<PageInfo, String> {
-    refuse_canvas(sess, index, "duplicated")?;
+) -> Result<DuplicatePageResult, String> {
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
+    refuse_canvas(sess, index, "duplicated")?;
     refuse_if_ink_locked(sess)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
@@ -585,7 +592,9 @@ fn duplicate_page_blocking(
 
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
-    doc.duplicate_sheet(index).ok_or_else(|| format!("Page index {index} out of bounds"))?;
+    let (_inserted_idx, id_map) = doc
+        .duplicate_sheet_with_map(index)
+        .ok_or_else(|| format!("Page index {index} out of bounds"))?;
 
     let cloned_strokes: Vec<_> = doc.sheets.get(target_idx).map(|s| s.strokes().cloned().collect()).unwrap_or_default();
     let cloned_images: Vec<_> = doc.sheets.get(target_idx).map(|s| s.images.clone()).unwrap_or_default();
@@ -644,12 +653,15 @@ fn duplicate_page_blocking(
     }
 
     sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(PageInfo {
-        page_index: target_idx,
-        width_pt: out_w,
-        height_pt: out_h,
-        template: cloned_template,
-        canvas: false,
+    Ok(DuplicatePageResult {
+        page: PageInfo {
+            page_index: target_idx,
+            width_pt: out_w,
+            height_pt: out_h,
+            template: cloned_template,
+            canvas: false,
+        },
+        id_map,
     })
 }
 
@@ -659,11 +671,11 @@ pub async fn duplicate_page(
     seq: Option<u64>,
     doc_id: Option<String>,
     app: tauri::AppHandle,
-) -> Result<PageInfo, String> {
+) -> Result<DuplicatePageResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let seq = journal_seq(&sess, seq);
         duplicate_page_blocking(state.inner(), &sess, index, seq)
     })
@@ -678,10 +690,10 @@ fn rotate_page_blocking(
     clockwise: bool,
     seq: u64,
 ) -> Result<PageInfo, String> {
-    refuse_canvas(sess, index, "rotated")?;
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
+    refuse_canvas(sess, index, "rotated")?;
     refuse_if_ink_locked(sess)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
@@ -754,7 +766,7 @@ pub async fn rotate_page(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let seq = journal_seq(&sess, seq);
         rotate_page_blocking(state.inner(), &sess, index, clockwise, seq)
     })
@@ -769,10 +781,10 @@ fn reorder_page_blocking(
     to_index: usize,
     seq: u64,
 ) -> Result<bool, String> {
-    refuse_canvas(sess, from_index.max(to_index), "moved")?;
     // Page edits rewrite the base bytes; never interleave with a save's
     // snapshot -> write -> publish (Plan 090).
     let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
+    refuse_canvas(sess, from_index.max(to_index), "moved")?;
     refuse_if_ink_locked(sess)?;
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
@@ -831,7 +843,7 @@ pub async fn reorder_page(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         let seq = journal_seq(&sess, seq);
         reorder_page_blocking(state.inner(), &sess, from_index, to_index, seq)
     })

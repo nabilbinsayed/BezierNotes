@@ -3,20 +3,87 @@
  * Handles page jumps, fit-to-width/panes, and breadcrumb navigation history.
  * ========================================================================== */
 
-import { state, emit, emitZoomChanged } from '../core/state.js';
+import { state, $, emit, emitZoomChanged } from '../core/state.js';
+import * as sessions from '../core/sessions.js';
 import * as compositor from '../render/compositor.js';
 import * as forms from './forms.js';
 
-const _navHistory = [];
-let _navIndex = -1;
+const MAX_NAV_HISTORY = 64;
 
-export function resetNavHistory() {
-  _navHistory.length = 0;
-  _navIndex = -1;
-  if (state) {
+function pageInfosForPane(pane, viewport) {
+  const isRight = pane === 'right' && viewport && viewport.splitMode;
+  const tab = sessions.getTabForPane(isRight ? 'right' : 'left');
+  if (tab && tab.id !== sessions.getActiveTabId() && Array.isArray(tab.pageInfos)) {
+    return tab.pageInfos;
+  }
+  return state.pageInfos || [];
+}
+
+function navList() {
+  if (!Array.isArray(state.navHistory)) state.navHistory = [];
+  return state.navHistory;
+}
+
+function navIdx() {
+  const list = navList();
+  if (typeof state.navIndex !== 'number' || !Number.isFinite(state.navIndex)) {
+    state.navIndex = list.length - 1;
+  }
+  if (state.navIndex >= list.length) state.navIndex = list.length - 1;
+  if (state.navIndex < -1) state.navIndex = -1;
+  return state.navIndex;
+}
+
+export function canNavBack() {
+  return navIdx() > 0;
+}
+
+export function canNavForward() {
+  const list = navList();
+  const idx = navIdx();
+  return idx >= 0 && idx < list.length - 1;
+}
+
+export function updateNavButtonsUI() {
+  const list = navList();
+  const idx = navIdx();
+  const backBtn = /** @type {HTMLButtonElement | null} */ ($('btnNavBack'));
+  const fwdBtn = /** @type {HTMLButtonElement | null} */ ($('btnNavForward'));
+  if (backBtn) {
+    const canBack = idx > 0;
+    backBtn.disabled = !canBack;
+    backBtn.setAttribute('aria-disabled', canBack ? 'false' : 'true');
+    if (canBack) {
+      const prev = list[idx - 1];
+      const pageNum = (typeof prev === 'number' ? prev : prev.sheet) + 1;
+      backBtn.title = `Back to page ${pageNum} (Alt+←)`;
+    } else {
+      backBtn.title = 'Back in navigation history (Alt+←)';
+    }
+  }
+  if (fwdBtn) {
+    const canFwd = idx >= 0 && idx < list.length - 1;
+    fwdBtn.disabled = !canFwd;
+    fwdBtn.setAttribute('aria-disabled', canFwd ? 'false' : 'true');
+    if (canFwd) {
+      const next = list[idx + 1];
+      const pageNum = (typeof next === 'number' ? next : next.sheet) + 1;
+      fwdBtn.title = `Forward to page ${pageNum} (Alt+→)`;
+    } else {
+      fwdBtn.title = 'Forward in navigation history (Alt+→)';
+    }
+  }
+}
+
+export function resetNavHistory(initialSheet = null) {
+  if (typeof initialSheet === 'number' && Number.isInteger(initialSheet) && initialSheet >= 0) {
+    state.navHistory = [{ sheet: initialSheet, pane: 'left' }];
+    state.navIndex = 0;
+  } else {
     state.navHistory = [];
     state.navIndex = -1;
   }
+  updateNavButtonsUI();
 }
 
 export function getTargetPane(viewport = null) {
@@ -25,41 +92,75 @@ export function getTargetPane(viewport = null) {
 }
 
 export function pushNav(sheet, pane = 'left') {
+  if (typeof sheet !== 'number' || !Number.isInteger(sheet) || sheet < 0) return;
   const targetPane = pane === 'right' ? 'right' : 'left';
-  const cur = _navHistory[_navIndex];
-  if (_navIndex >= 0 && cur && cur.sheet === sheet && cur.pane === targetPane) return;
-  if (_navIndex < _navHistory.length - 1) {
-    _navHistory.splice(_navIndex + 1);
+  const list = navList();
+  let idx = navIdx();
+  const cur = idx >= 0 ? list[idx] : null;
+  if (cur && cur.sheet === sheet && cur.pane === targetPane) {
+    updateNavButtonsUI();
+    return;
   }
-  _navHistory.push({ sheet, pane: targetPane });
-  _navIndex = _navHistory.length - 1;
+  if (idx < list.length - 1) {
+    list.splice(idx + 1);
+  }
+  list.push({ sheet, pane: targetPane });
+  if (list.length > MAX_NAV_HISTORY) {
+    list.splice(0, list.length - MAX_NAV_HISTORY);
+  }
+  state.navIndex = list.length - 1;
+  updateNavButtonsUI();
 }
 
 export function navBack(viewport) {
-  if (_navIndex > 0 && viewport) {
-    _navIndex--;
-    const entry = _navHistory[_navIndex];
-    const sheet = typeof entry === 'number' ? entry : entry.sheet;
+  const list = navList();
+  const idx = navIdx();
+  if (idx > 0 && viewport) {
+    state.navIndex = idx - 1;
+    const entry = list[state.navIndex];
     const pane = (typeof entry === 'object' && entry.pane === 'right' && viewport.splitMode) ? 'right' : 'left';
+    const infos = pageInfosForPane(pane, viewport);
+    const maxSheet = Math.max(0, (infos ? infos.length : 1) - 1);
+    const rawSheet = typeof entry === 'number' ? entry : entry.sheet;
+    const sheet = Math.max(0, Math.min(maxSheet, rawSheet));
     goToPage(sheet, pane, viewport, false);
+    updateNavButtonsUI();
   }
 }
 
 export function navForward(viewport) {
-  if (_navIndex < _navHistory.length - 1 && viewport) {
-    _navIndex++;
-    const entry = _navHistory[_navIndex];
-    const sheet = typeof entry === 'number' ? entry : entry.sheet;
+  const list = navList();
+  const idx = navIdx();
+  if (idx >= 0 && idx < list.length - 1 && viewport) {
+    state.navIndex = idx + 1;
+    const entry = list[state.navIndex];
     const pane = (typeof entry === 'object' && entry.pane === 'right' && viewport.splitMode) ? 'right' : 'left';
+    const infos = pageInfosForPane(pane, viewport);
+    const maxSheet = Math.max(0, (infos ? infos.length : 1) - 1);
+    const rawSheet = typeof entry === 'number' ? entry : entry.sheet;
+    const sheet = Math.max(0, Math.min(maxSheet, rawSheet));
     goToPage(sheet, pane, viewport, false);
+    updateNavButtonsUI();
   }
 }
 
 export function goToPage(pageIdx, pane = 'left', viewport = null, recordNav = true) {
-  if (!state.pageInfos || pageIdx < 0 || pageIdx >= state.pageInfos.length) return;
   const isRight = pane === 'right' && viewport && viewport.splitMode;
   const resolvedPane = isRight ? 'right' : 'left';
+  const panePageInfos = pageInfosForPane(resolvedPane, viewport);
+  if (!panePageInfos || pageIdx < 0 || pageIdx >= panePageInfos.length) return;
+  if (viewport && typeof viewport.syncLayoutForPane === 'function') {
+    viewport.syncLayoutForPane(resolvedPane, panePageInfos);
+  }
   if (recordNav) {
+    // Always record the page the user is jumping *from* (including after manual
+    // scrolling) so Back immediately returns to where they came from on the very first jump.
+    const prevSheet = (viewport && typeof viewport.getActivePageInView === 'function')
+      ? viewport.getActivePageInView(resolvedPane)
+      : (isRight ? (state.rightSheet || 0) : (state.leftSheet || 0));
+    if (prevSheet !== pageIdx) {
+      pushNav(prevSheet, resolvedPane);
+    }
     pushNav(pageIdx, resolvedPane);
   }
   if (isRight) {
@@ -72,7 +173,7 @@ export function goToPage(pageIdx, pane = 'left', viewport = null, recordNav = tr
     viewport.scrollToPage(pageIdx, pane);
   }
 
-  emit('pageChanged', { pageIndex: pageIdx, pane: isRight ? 'right' : 'left', totalPages: state.pageInfos.length });
+  emit('pageChanged', { pageIndex: pageIdx, pane: resolvedPane, totalPages: panePageInfos.length });
   if (viewport && viewport.splitMode) {
     emit('activePagesChanged', { left: state.leftSheet, right: state.rightSheet });
   }

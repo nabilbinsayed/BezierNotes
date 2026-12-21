@@ -114,7 +114,7 @@ pub(super) fn open_pdf_bytes_inner(
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "document.pdf".to_string());
     let scratch_dir = ensure_private_scratch_dir()?;
-    let path = if unique_wal {
+    let (path, wal_anchor) = if unique_wal {
         // Every new blank whiteboard must get a fresh WAL path rather than
         // sharing one keyed by its identical blank-PDF bytes.
         let nonce = BLANK_WAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -122,19 +122,27 @@ pub(super) fn open_pdf_bytes_inner(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        scratch_dir.join(format!(
+        let p = scratch_dir.join(format!(
             "inkwell-blank-{}-{}-{}-{}",
             std::process::id(),
             nanos,
             nonce,
             clean_name
-        ))
+        ));
+        (p.clone(), p)
     } else {
-        // Derive a stable temp-file name from the content so different PDFs that
-        // happen to share a file name get distinct WAL journals (and re-opening the
-        // same dropped file still recovers its crash journal).
-        let h = hash_bytes_fnv1a(&arc_bytes[..arc_bytes.len().min(8192)]);
-        scratch_dir.join(format!("inkwell-{:016x}-{}", h, clean_name))
+        // Derive a stable WAL anchor from the full-buffer 128-bit SHA-256 digest
+        // so distinct PDFs sharing a filename and 8 KB header never collide,
+        // while giving each live session its own scratch file so closing Tab 1
+        // never deletes Tab 2's temp PDF.
+        let digest = inkwell_core::clock::derive_u128(&[arc_bytes.as_slice()]);
+        let anchor = scratch_dir.join(format!("inkwell-{digest:032x}-{clean_name}"));
+        let nonce = BLANK_WAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let scratch = scratch_dir.join(format!(
+            "inkwell-{digest:032x}-{}-{nonce}-{clean_name}",
+            std::process::id(),
+        ));
+        (scratch, anchor)
     };
     {
         use std::fs::OpenOptions;
@@ -201,7 +209,7 @@ pub(super) fn open_pdf_bytes_inner(
     }
 
     let replayed = if locked_reason.is_none() {
-        replay_wal_journal(state, &path, &arc_bytes, &mut doc, &mut page_infos)
+        replay_wal_journal(state, &wal_anchor, &arc_bytes, &mut doc, &mut page_infos)
     } else {
         Replayed::default()
     };
@@ -274,7 +282,7 @@ pub(super) fn open_pdf_bytes_inner(
         }
     }
 
-    let wp = wal_path_for(&path);
+    let wp = wal_path_for(&wal_anchor);
     sess.close_wal_and_wait(std::time::Duration::from_millis(500));
     if locked_reason.is_none() {
         match Wal::open(&wp) {

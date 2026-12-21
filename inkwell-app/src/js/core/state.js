@@ -120,6 +120,8 @@ export const state = {
   pageTextData: {},      // { [sheet: number]: { page_index, text, lines[], chars[], spans[] } }
   /** @type {Record<number, Promise<any>>} */
   pageTextLoading: {},   // { [sheet: number]: Promise<any> }
+  pageLayoutEpoch: 0,    // bumped on page insert/delete/reorder/rotate to discard stale async fetches
+  useCoalescedEvents: true,
   /** @type {PageInfo[]} */
   pageInfos: [],         // [{page_index, width_pt, height_pt, template?}, ...]
   /** @type {Record<number, any[]>} */

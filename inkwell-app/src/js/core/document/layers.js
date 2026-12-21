@@ -3,7 +3,8 @@
  * ========================================================================== */
 
 import { state, emit } from '../state.js';
-import { rebuildStrokesBySheet } from './mutations.js';
+import * as history from '../history.js';
+import { notifyMutation, rebuildStrokesBySheet } from './mutations.js';
 
 export function normalizeLayerList(list) {
   if (!Array.isArray(list) || list.length === 0) {
@@ -132,27 +133,36 @@ export function reorderLayer(sheet, fromIdx, toIdx) {
   return true;
 }
 
-export function deleteLayer(sheet, idx) {
+export function deleteLayer(sheet, idx, { recordHistory = true } = {}) {
   const layers = getLayersForSheet(sheet);
   if (layers.length <= 1 || idx < 0 || idx >= layers.length) return false;
-  layers.splice(idx, 1);
+  const prevActive = state.activeLayerIndex || 0;
+  const [removedLayer] = layers.splice(idx, 1);
+  const deletedStrokes = [];
+  const shiftedStrokes = [];
   for (const s of state.strokes || []) {
     if (!s.deleted && (s.sheet || 0) === sheet) {
       const cur = s.layer || 0;
       if (cur === idx) {
         s.deleted = true;
+        deletedStrokes.push(s);
       } else if (cur > idx) {
         s.layer = cur - 1;
+        shiftedStrokes.push(s);
       }
     }
   }
+  const deletedImages = [];
+  const shiftedImages = [];
   for (const img of state.images || []) {
     if (!img.deleted && (img.sheet || 0) === sheet) {
       const cur = img.layer || 0;
       if (cur === idx) {
         img.deleted = true;
+        deletedImages.push(img);
       } else if (cur > idx) {
         img.layer = cur - 1;
+        shiftedImages.push(img);
       }
     }
   }
@@ -162,9 +172,49 @@ export function deleteLayer(sheet, idx) {
     state.activeLayerIndex -= 1;
   }
   rebuildStrokesBySheet();
-  state.isDirty = true;
+  const payload = {
+    sheet,
+    index: idx,
+    removedLayer: { ...removedLayer },
+    prevActive,
+    deletedStrokes,
+    deletedImages,
+    shiftedStrokes,
+    shiftedImages,
+  };
+  if (recordHistory) {
+    history.pushTransaction({ type: 'delete_layer', ...payload });
+  }
+  notifyMutation('delete_layer', payload);
   emit('layersChanged', { sheet, layers, activeLayerIndex: state.activeLayerIndex });
   return true;
+}
+
+export function restoreDeletedLayer(tx) {
+  const layers = getLayersForSheet(tx.sheet);
+  const insertAt = Math.max(0, Math.min(tx.index, layers.length));
+  layers.splice(insertAt, 0, { ...(tx.removedLayer || { name: `Layer ${insertAt + 1}`, visible: true, locked: false }) });
+  for (const s of state.strokes || []) {
+    if (!s.deleted && (s.sheet || 0) === tx.sheet && (s.layer || 0) >= insertAt) {
+      s.layer = (s.layer || 0) + 1;
+    }
+  }
+  for (const img of state.images || []) {
+    if (!img.deleted && (img.sheet || 0) === tx.sheet && (img.layer || 0) >= insertAt) {
+      img.layer = (img.layer || 0) + 1;
+    }
+  }
+  for (const s of (tx.deletedStrokes || [])) {
+    s.deleted = false;
+    s.layer = insertAt;
+  }
+  for (const img of (tx.deletedImages || [])) {
+    img.deleted = false;
+    img.layer = insertAt;
+  }
+  state.activeLayerIndex = Math.max(0, Math.min(tx.prevActive ?? insertAt, layers.length - 1));
+  rebuildStrokesBySheet();
+  emit('layersChanged', { sheet: tx.sheet, layers, activeLayerIndex: state.activeLayerIndex });
 }
 
 /** @param {number} insertIdx @param {any[] | null} [seedLayers] */

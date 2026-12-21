@@ -18,8 +18,12 @@ use crate::pdfobj::{self as po, Error, Result};
 
 /// Largest decoded xref or object stream accepted (real ones are far smaller).
 pub const MAX_INDEX_STREAM_BYTES: usize = 64 << 20;
+/// Largest total decoded bytes across all object streams in a single PDF.
+pub const MAX_TOTAL_INDEX_DECODED_BYTES: usize = 128 << 20;
+/// Maximum number of `/Type /ObjStm` streams decoded while building an index.
+pub const MAX_OBJ_STREAMS: usize = 4096;
 /// Largest decoded sidecar accepted (it carries embedded images).
-pub const MAX_SIDECAR_BYTES: usize = 1 << 30;
+pub const MAX_SIDECAR_BYTES: usize = 128 << 20;
 
 /// A file-declared length or offset as `usize`; `None` when negative or too
 /// large to be meaningful for a buffer of `limit` bytes.
@@ -144,16 +148,26 @@ impl ObjIndex {
             }
         }
 
-        // Materialise object streams after the real file, capping total expansion.
-        const MAX_INDEX_STREAM_BYTES: usize = 64 * 1024 * 1024;
+        // Materialise object streams after the real file, capping both total
+        // decoded stream bytes (even for unmatched members) and materialized bytes.
+        let mut total_decoded_bytes: usize = 0;
         let mut materialized_bytes: usize = 0;
         let mut stms: Vec<_> = packed.into_iter().collect();
+        if stms.len() > MAX_OBJ_STREAMS {
+            return Err(Error::Malformed("too many object streams"));
+        }
         stms.sort_by_key(|(s, _)| *s);
         for (stm, members) in stms {
             let Some(&stm_body) = bodies.get(&stm) else {
                 return Err(Error::MissingObject(stm));
             };
             let data = decode_stream_at(buf, stm_body, &bodies)?;
+            total_decoded_bytes = total_decoded_bytes
+                .checked_add(data.len())
+                .ok_or(Error::Malformed("object stream decoded size overflow"))?;
+            if total_decoded_bytes > MAX_TOTAL_INDEX_DECODED_BYTES {
+                return Err(Error::Malformed("object stream decoded size limit exceeded"));
+            }
             let dict = po::dict_inner(buf, stm_body)?;
             let n = match po::dict_get(buf, dict, "/N").and_then(|r| po::as_int(buf, r)) {
                 Some(v) => file_usize(v, data.len())

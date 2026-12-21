@@ -323,7 +323,7 @@ function positionPaneOverlays(list, pane, vp, clipSplit) {
       el.style.height = `${h}px`;
       const size = field.font_size > 0 ? field.font_size : Math.min(12, (widget.h - 4) / 1.35);
       el.style.fontSize = `${Math.max(4, size) * z}px`;
-      el.style.color = `rgb(${field.color.map(c => Math.round(c * 255)).join(',')})`;
+      el.style.setProperty('--field-color', `rgb(${field.color.map(c => Math.round(c * 255)).join(',')})`);
       if (field.comb && field.max_len) el.style.letterSpacing = `${Math.max(0, (w / field.max_len) - size * z * 0.6)}px`;
     }
   }

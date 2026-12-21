@@ -140,34 +140,65 @@ fn search_pdf_blocking(
         return Ok(results);
     }
 
-    let pdfium_guard = state.pdfium.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
-    let doc = load_pdfium_doc(pdfium, &bytes, sess)
-        .map_err(|e| format!("PDFium load error: {e:?}"))?;
+    let n_pages = {
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+        let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
+        let doc = load_pdfium_doc(pdfium, &bytes, sess)
+            .map_err(|e| format!("PDFium load error: {e:?}"))?;
+        doc.pages().len() as usize
+    };
 
     let mut results = Vec::new();
-    let n_pages = doc.pages().len() as usize;
-
-    for i in 0..n_pages {
-        let page_index = i as u32;
-        // Reuse the memoized page text model: a full-document search must not
-        // re-parse every page through PDFium on each keystroke.
-        let data = match cached_page_text(sess, page_index) {
-            Some(cached) => cached,
-            None => {
-                let (page_box, rotate) = cached_page_box_and_rotate(sess, &bytes, i);
-                let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index, page_box, rotate);
-                store_page_text(sess, page_index, extracted)
+    const SEARCH_LOCK_CHUNK: usize = 8;
+    let mut i = 0usize;
+    while i < n_pages {
+        // First consume any cached pages without touching the global PDFium lock.
+        while i < n_pages {
+            if let Some(cached) = cached_page_text(sess, i as u32) {
+                if let Some((snippet, match_count)) =
+                    search_page_text(&cached.text, query_trimmed, case_sensitive, whole_word)
+                {
+                    results.push(SearchResultItem {
+                        page_index: i,
+                        snippet,
+                        match_count,
+                    });
+                }
+                i += 1;
+            } else {
+                break;
             }
-        };
-        if let Some((snippet, match_count)) =
-            search_page_text(&data.text, query_trimmed, case_sensitive, whole_word)
-        {
-            results.push(SearchResultItem {
-                page_index: i,
-                snippet,
-                match_count,
-            });
+        }
+        if i >= n_pages {
+            break;
+        }
+        // Extract a small chunk under the PDFium lock, then release so visible
+        // tile renders in active/split tabs are never starved during long searches.
+        let chunk_end = (i + SEARCH_LOCK_CHUNK).min(n_pages);
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+        let pdfium = pdfium_guard.as_ref().ok_or("PDFium not available")?;
+        let doc = load_pdfium_doc(pdfium, &bytes, sess)
+            .map_err(|e| format!("PDFium load error: {e:?}"))?;
+        while i < chunk_end {
+            let page_index = i as u32;
+            let data = match cached_page_text(sess, page_index) {
+                Some(cached) => cached,
+                None => {
+                    let (page_box, rotate) = cached_page_box_and_rotate(sess, &bytes, i);
+                    let extracted = inkwell_pdf::extract_page_text_data(&doc, page_index, page_box, rotate);
+                    store_page_text(sess, page_index, extracted)
+                }
+            };
+            if let Some((snippet, match_count)) =
+                search_page_text(&data.text, query_trimmed, case_sensitive, whole_word)
+            {
+                results.push(SearchResultItem {
+                    page_index: i,
+                    snippet,
+                    match_count,
+                });
+            }
+            i += 1;
         }
     }
 

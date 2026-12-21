@@ -32,7 +32,7 @@ pub async fn commit_stroke(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     check_sheet(sheet)?;
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
@@ -133,7 +133,7 @@ pub async fn delete_stroke(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
@@ -167,7 +167,7 @@ pub async fn journal_shape_mutation(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
@@ -208,9 +208,33 @@ pub async fn journal_image_mutation(
             check_sheet(img.sheet)?;
         }
     }
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
+    {
+        let mut doc_guard = lock_or_recover(&sess.doc, "doc");
+        let doc = doc_guard.as_mut().ok_or_else(|| "No document open".to_string())?;
+        if op == "add" || op == "upsert" {
+            if let Some(ref img) = image {
+                doc.push_image(img.sheet, inkwell_core::doc::ImageObject {
+                    id: img.id.clone(),
+                    sheet: img.sheet,
+                    x: img.x,
+                    y: img.y,
+                    width: img.width,
+                    height: img.height,
+                    data_url: img.data_url.clone(),
+                    layer: img.layer,
+                    above_ink: img.above_ink,
+                    z_order: img.z_order,
+                });
+            }
+        } else if op == "remove" || op == "delete" {
+            if let Some(ref id) = image_id {
+                doc.remove_image(id);
+            }
+        }
+    }
     if op == "add" || op == "upsert" {
         if let Some(ref img) = image {
             journal(&sess, &state.journal_alarm, WalEntry::ImageAdded {
@@ -231,30 +255,6 @@ pub async fn journal_image_mutation(
             journal(&sess, &state.journal_alarm, WalEntry::ImageRemoved { id: id.clone() }, seq);
         }
     }
-    if let Ok(mut doc_guard) = sess.doc.lock() {
-        if let Some(doc) = doc_guard.as_mut() {
-            if op == "add" || op == "upsert" {
-                if let Some(ref img) = image {
-                    doc.push_image(img.sheet, inkwell_core::doc::ImageObject {
-                        id: img.id.clone(),
-                        sheet: img.sheet,
-                        x: img.x,
-                        y: img.y,
-                        width: img.width,
-                        height: img.height,
-                        data_url: img.data_url.clone(),
-                        layer: img.layer,
-                        above_ink: img.above_ink,
-                        z_order: img.z_order,
-                    });
-                }
-            } else if op == "remove" || op == "delete" {
-                if let Some(ref id) = image_id {
-                    doc.remove_image(id);
-                }
-            }
-        }
-    }
     sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(true)
 }
@@ -273,9 +273,34 @@ pub async fn journal_text_mutation(
             check_sheet(t.sheet)?;
         }
     }
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     refuse_if_ink_locked(&sess)?;
     let seq = journal_seq(&sess, seq);
+    {
+        let mut doc_guard = lock_or_recover(&sess.doc, "doc");
+        let doc = doc_guard.as_mut().ok_or_else(|| "No document open".to_string())?;
+        if op == "add" || op == "upsert" {
+            if let Some(ref t) = text {
+                doc.upsert_text(t.sheet, inkwell_core::doc::TextObject {
+                    id: t.id.clone(),
+                    sheet: t.sheet,
+                    x: t.x,
+                    y: t.y,
+                    text: t.text.clone(),
+                    font_size: t.font_size,
+                    color: t.color.clone(),
+                    bold: t.bold,
+                    italic: t.italic,
+                    width: t.width,
+                    height: t.height,
+                });
+            }
+        } else if op == "remove" || op == "delete" {
+            if let Some(ref id) = text_id {
+                doc.remove_text(id);
+            }
+        }
+    }
     if op == "add" || op == "upsert" {
         if let Some(ref t) = text {
             journal(&sess, &state.journal_alarm, WalEntry::TextUpsert {
@@ -295,31 +320,6 @@ pub async fn journal_text_mutation(
     } else if op == "remove" || op == "delete" {
         if let Some(ref id) = text_id {
             journal(&sess, &state.journal_alarm, WalEntry::TextRemoved { id: id.clone() }, seq);
-        }
-    }
-    if let Ok(mut doc_guard) = sess.doc.lock() {
-        if let Some(doc) = doc_guard.as_mut() {
-            if op == "add" || op == "upsert" {
-                if let Some(ref t) = text {
-                    doc.upsert_text(t.sheet, inkwell_core::doc::TextObject {
-                        id: t.id.clone(),
-                        sheet: t.sheet,
-                        x: t.x,
-                        y: t.y,
-                        text: t.text.clone(),
-                        font_size: t.font_size,
-                        color: t.color.clone(),
-                        bold: t.bold,
-                        italic: t.italic,
-                        width: t.width,
-                        height: t.height,
-                    });
-                }
-            } else if op == "remove" || op == "delete" {
-                if let Some(ref id) = text_id {
-                    doc.remove_text(id);
-                }
-            }
         }
     }
     sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -582,7 +582,7 @@ pub async fn set_sheet_layers(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     check_sheet(sheet)?;
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     refuse_if_ink_locked(&sess)?;
     let mut doc_guard = lock_or_recover(&sess.doc, "doc");
     let doc = doc_guard.as_mut().ok_or("No document open")?;
@@ -710,7 +710,7 @@ pub async fn get_document_info(
     doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     compute_document_info(&sess)
 }
 

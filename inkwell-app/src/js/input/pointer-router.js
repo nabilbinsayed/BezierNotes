@@ -454,7 +454,9 @@ export function attachPointerHandlers(wetCanvas) {
     // ignore high-frequency raw samples and let the pointermove listener below
     // drive it once per displayed frame.
     if (e.type === 'pointerrawupdate' && (tool === 'textSelect' || tool === 'textselect')) return;
-    const coalesced = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
+    const coalesced = (state.useCoalescedEvents !== false && typeof e.getCoalescedEvents === 'function')
+      ? e.getCoalescedEvents()
+      : null;
     const events = (coalesced && coalesced.length) ? coalesced : [e];
 
     for (let i = 0; i < events.length; i++) {

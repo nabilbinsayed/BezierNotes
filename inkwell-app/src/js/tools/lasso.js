@@ -4,7 +4,7 @@
  * ========================================================================== */
 
 import { selectionColor, selectionFill } from '../render/theme-colors.js';
-import { state, emit } from '../core/state.js';
+import { state, emit, warnDurability } from '../core/state.js';
 import * as documentOps from '../core/document.js';
 import * as history from '../core/history.js';
 import * as ipc from '../core/ipc.js';
@@ -339,6 +339,7 @@ export function onLassoUp(e, viewport) {
         if (clone.shape) {
           ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(clone)).catch(err => {
             console.warn('[inkwell/lasso] alt-duplicate shape journal error:', err);
+            warnDurability('Change journal unavailable — duplicated shape may not survive a crash');
           });
         } else {
           ipc.commitStroke(
@@ -352,6 +353,7 @@ export function onLassoUp(e, viewport) {
             clone.layer ?? null,
           ).catch(err => {
             console.warn('[inkwell/lasso] alt-duplicate commitStroke error:', err);
+            warnDurability('Change journal unavailable — duplicated stroke may not survive a crash');
           });
         }
         newStrokes.push(clone);

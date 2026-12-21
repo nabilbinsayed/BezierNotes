@@ -201,8 +201,13 @@ pub async fn close_document(
     sess.cleanup_owned_temp();
     *lock_or_recover(&sess.doc, "doc") = None;
     *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
-    *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = None;
+    let prev_ptr = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
+        .take()
+        .map(|b| b.as_ptr() as usize);
     *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = None;
+    if let Some(ptr) = prev_ptr {
+        super::render::evict_cached_doc(ptr);
+    }
     sess.clear_page_caches();
     sess.clear_disk_stamp();
     if let Ok(mut dim_guard) = sess.page_dimensions.lock() {

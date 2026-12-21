@@ -123,15 +123,30 @@ fi
 # 6. Hyprland configuration check
 echo -e "\n${BOLD}[6/6] Checking Hyprland window rules...${RESET}"
 HYPR_CONF="$HOME/.config/hypr/hyprland.lua"
+HYPR_RULE_SNIPPET='-- BezierNotes PDF-Native Ink Annotator
+o.window("^(BezierNotes|beziernotes|Inkwell|inkwell-app|dev\\.inkwell\\.app)$", { tag = "-default-opacity", opacity = "1.0 1.0" })'
 if [ -f "$HYPR_CONF" ]; then
     if grep -q "dev\.inkwell\.app" "$HYPR_CONF" || grep -q "inkwell-app" "$HYPR_CONF" || grep -q "BezierNotes" "$HYPR_CONF" || grep -q "beziernotes" "$HYPR_CONF"; then
         echo -e "${GREEN}✓ Hyprland opacity rule is already present in $HYPR_CONF.${RESET}"
     else
-        echo -e "\n-- BezierNotes PDF-Native Ink Annotator\no.window(\"^(BezierNotes|beziernotes|Inkwell|inkwell-app|dev\\\\.inkwell\\\\.app)$\", { tag = \"-default-opacity\", opacity = \"1.0 1.0\" })" >> "$HYPR_CONF"
-        echo -e "${GREEN}✓ Added full-opacity window rule to $HYPR_CONF.${RESET}"
+        echo -e "${YELLOW}Recommended full-opacity Hyprland rule (not yet present in $HYPR_CONF):${RESET}"
+        echo ""
+        echo "$HYPR_RULE_SNIPPET"
+        echo ""
+        if [ -t 0 ]; then
+            read -r -p "Append this rule to $HYPR_CONF? [y/N]: " REPLY
+            if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+                printf '\n%s\n' "$HYPR_RULE_SNIPPET" >> "$HYPR_CONF"
+                echo -e "${GREEN}✓ Added full-opacity window rule to $HYPR_CONF.${RESET}"
+            else
+                echo -e "${CYAN}Skipped modifying $HYPR_CONF (you can add the snippet above manually anytime).${RESET}"
+            fi
+        else
+            echo -e "${CYAN}Non-interactive session detected; leaving $HYPR_CONF unmodified.${RESET}"
+        fi
     fi
 else
-    echo -e "${CYAN}Hyprland Lua config not detected; skipping rule injection.${RESET}"
+    echo -e "${CYAN}Hyprland Lua config not detected; skipping rule check.${RESET}"
 fi
 
 echo -e "\n${BOLD}${GREEN}======================================================${RESET}"

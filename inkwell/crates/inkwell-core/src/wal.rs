@@ -325,8 +325,12 @@ impl Wal {
             let kind = buf[i];
             let len = u32::from_le_bytes([buf[i + 1], buf[i + 2], buf[i + 3], buf[i + 4]]) as usize;
             let ps = i + 5;
-            let pe = ps + len;
-            let ce = pe + 4;
+            let Some(pe) = ps.checked_add(len) else {
+                break;
+            };
+            let Some(ce) = pe.checked_add(4) else {
+                break;
+            };
             if ce > buf.len() {
                 break; // torn tail
             }
@@ -441,19 +445,93 @@ impl Wal {
             out.extend_from_slice(&buf[spans[i].0..spans[i].1]);
         }
         let name_cow = self.path.file_name().map(|n| n.to_string_lossy());
-        let name = name_cow.as_deref().unwrap_or("");
-        let tmp = self.path.with_file_name(format!("{name}.rewrite"));
-        {
-            let mut f = File::create(&tmp)?;
+        let name = name_cow.as_deref().unwrap_or("wal");
+        let dir = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let (tmp, mut f) = create_private_sibling(dir, &format!(".{name}.rewrite"))?;
+        let write_res = (|| -> std::io::Result<()> {
             f.write_all(&out)?;
             f.sync_all()?;
+            Ok(())
+        })();
+        drop(f);
+        if let Err(e) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        std::fs::rename(&tmp, &self.path)?;
+        if let Err(e) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Ok(d) = File::open(dir) {
+            let _ = d.sync_all();
+        }
         self.file = OpenOptions::new().create(true).read(true).append(true).open(&self.path)?;
         self.seqs = keep.iter().map(|&i| self.seqs[i]).collect();
         self.records = self.seqs.len() as u64;
         self.good_len = out.len() as u64;
         Ok(keep.len())
+    }
+
+    /// Migrate this WAL to `dest` during Save As: drop records already covered
+    /// by the saved snapshot (`seq <= through_seq`), atomically write any newer
+    /// in-flight records (`seq > through_seq`) into `dest`, switch this handle
+    /// to `dest`, and only then truncate the old WAL file. Returns how many
+    /// newer records were preserved in `dest`.
+    pub fn migrate_to(&mut self, through_seq: Option<u64>, dest: &Path) -> std::io::Result<usize> {
+        if self.path == dest {
+            return match through_seq {
+                Some(s) => self.truncate_through(s),
+                None => {
+                    self.truncate()?;
+                    Ok(0)
+                }
+            };
+        }
+        let buf = match std::fs::read(&self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let spans = record_spans(&buf);
+        let (keep, kept_seqs): (Vec<usize>, Vec<u64>) = match through_seq {
+            None => (Vec::new(), Vec::new()),
+            Some(seq) if spans.len() == self.seqs.len() => {
+                let mut idx = Vec::new();
+                let mut seqs = Vec::new();
+                for (i, &s) in self.seqs.iter().enumerate() {
+                    if s > seq {
+                        idx.push(i);
+                        seqs.push(s);
+                    }
+                }
+                (idx, seqs)
+            }
+            Some(_) => ((0..spans.len()).collect(), vec![0; spans.len()]),
+        };
+        let mut out = Vec::new();
+        for &i in &keep {
+            out.extend_from_slice(&buf[spans[i].0..spans[i].1]);
+        }
+        if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        atomic_write(dest, &out)?;
+        let new_file = OpenOptions::new().create(true).read(true).append(true).open(dest)?;
+        // Only clear the old WAL after `dest` is durably synced on disk.
+        let old_path = self.path.clone();
+        self.path = dest.to_path_buf();
+        self.file = new_file;
+        self.seqs = kept_seqs;
+        self.records = self.seqs.len() as u64;
+        self.good_len = out.len() as u64;
+        if let Ok(old_f) = OpenOptions::new().write(true).truncate(true).open(&old_path) {
+            let _ = old_f.sync_all();
+        }
+        Ok(self.seqs.len())
     }
 }
 
@@ -564,6 +642,30 @@ pub fn sweep_orphan_temps(target: &Path, min_age: std::time::Duration) -> usize 
     removed
 }
 
+fn create_private_sibling(dir: &Path, prefix: &str) -> std::io::Result<(PathBuf, File)> {
+    let pid = std::process::id();
+    for _ in 0..32 {
+        let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!("{prefix}-{pid}-{nonce}"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate unique temp file",
+    ))
+}
+
 /// Atomic replace: write to a sibling temp file, fsync, then rename over the
 /// target. Never write in place -- a half-written PDF in a synced folder is how
 /// people lose a semester of notes.
@@ -580,25 +682,22 @@ pub fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = target
         .file_name()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "target has no file name"))?;
-    let dir = target.parent().unwrap_or_else(|| Path::new("."));
-    let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let tmp = dir.join(format!(
-        ".{}.inkwell-tmp-{}-{}",
-        name.to_string_lossy(),
-        pid,
-        nonce
-    ));
+    let dir = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let prefix = format!(".{}.inkwell-tmp", name.to_string_lossy());
+    let (tmp, mut f) = create_private_sibling(dir, &prefix)?;
     let write_res = (|| -> std::io::Result<()> {
-        let mut f = File::create(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         #[cfg(unix)]
         if let Ok(meta) = std::fs::metadata(target) {
-            std::fs::set_permissions(&tmp, meta.permissions())?;
+            f.set_permissions(meta.permissions())?;
         }
         Ok(())
     })();
+    drop(f);
     if let Err(e) = write_res {
         // Preserve the original write/sync/permission error if cleanup also fails.
         let _ = std::fs::remove_file(&tmp);
@@ -638,5 +737,48 @@ mod tests {
                 WalEntry::CanvasInserted { index: 1 },
             ]
         );
+    }
+
+    #[test]
+    fn migrate_to_preserves_inflight_edits_after_snapshot_seq() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.wal");
+        let dst = dir.path().join("dst.wal");
+        let mut wal = Wal::open(&src).unwrap();
+        wal.append_seq(&WalEntry::Removed(101), 1).unwrap();
+        wal.append_seq(&WalEntry::Removed(102), 2).unwrap();
+        wal.append_seq(&WalEntry::Removed(103), 3).unwrap();
+
+        // Save As snapshot covered seq <= 1; seq 2 & 3 arrived in flight.
+        let kept = wal.migrate_to(Some(1), &dst).unwrap();
+        assert_eq!(kept, 2);
+        assert_eq!(wal.path(), dst.as_path());
+        // Old WAL cleared; new WAL carries seq 2 & 3 durably.
+        assert!(Wal::replay(&src).unwrap().is_empty());
+        assert_eq!(
+            Wal::replay(&dst).unwrap(),
+            vec![WalEntry::Removed(102), WalEntry::Removed(103)]
+        );
+        // Subsequent appends go to dst.
+        wal.append_seq(&WalEntry::Removed(104), 4).unwrap();
+        drop(wal);
+        assert_eq!(
+            Wal::replay(&dst).unwrap(),
+            vec![WalEntry::Removed(102), WalEntry::Removed(103), WalEntry::Removed(104)]
+        );
+    }
+
+    #[test]
+    fn duplicate_sheet_twice_produces_distinct_object_ids() {
+        let mut doc = crate::doc::Document::for_pdf(1);
+        let mut s = crate::ink::Stroke::new(42, crate::ink::ToolKind::Pen, [0.0, 0.0, 0.0], crate::ink::Brush::default());
+        s.samples.push(crate::ink::Sample::new(10.0, 20.0, 0.5, 0.0));
+        doc.push_stroke(0, s);
+        let (_, map1) = doc.duplicate_sheet_with_map(0).unwrap();
+        let (_, map2) = doc.duplicate_sheet_with_map(0).unwrap();
+        assert_eq!(doc.sheets.len(), 3);
+        let id1 = map1.strokes.values().next().unwrap();
+        let id2 = map2.strokes.values().next().unwrap();
+        assert_ne!(id1, id2, "duplicating page 0 twice must produce distinct stroke IDs");
     }
 }

@@ -127,8 +127,8 @@ To deliver universal PDF compatibility without giving up lossless re-editing, ev
 │ Layer 3: Private Sidecar (Lossless Re-editing & Merge)                  │
 │   • Raw (x, y, pressure, t) samples, user layers, infinite-canvas       │
 │     coordinates, and Sidecar v2 CRDT clocks/tombstones.                 │
-│   • Quantised delta + zstd-compressed CBOR stored in /EmbeddedFiles     │
-│     with a /Inkw_Doc catalog fast-path pointer.                         │
+│   • Flate-compressed JSON + compact binary IWSC stroke stream stored    │
+│     in /EmbeddedFiles with a /Inkw_Doc catalog fast-path pointer.       │
 │   • Version-gated: older builds open newer sidecars read-only rather    │
 │     than silently overwriting unknown data.                             │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -171,7 +171,7 @@ For the full format specification, degradation contract, and save mechanics, see
 
 ## Downloads & Releases
 
-Pre-compiled installers and portable packages for **Windows** and **Linux** are published on **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases)**. All releases bundle PDFium and ship with `SHA256SUMS.txt` checksums — no separate runtime (such as .NET) is required.
+Pre-compiled installers and portable packages for **Linux (x64)** and **Windows (x64)** are shipping now on **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases)** (signed macOS releases are planned; macOS users can build from source today). All releases bundle PDFium and ship with `SHA256SUMS.txt` checksums — no separate runtime (such as .NET) is required.
 
 | Platform | Package | Notes |
 |---|---|---|
@@ -182,7 +182,7 @@ Pre-compiled installers and portable packages for **Windows** and **Linux** are 
 | **Linux (Fedora / RHEL)** | **RPM Package (`.rpm`)** | `sudo dnf install ./BezierNotes-*.rpm` |
 | **Linux (Arch / Omarchy)** | **AUR / Local Build** | See `packaging/aur/` or `./build_omarchy.sh`. |
 | **Linux (Portable)** | **Tarball (`.tar.gz`)** | Extract and run `./Launch BezierNotes.sh`. |
-| **macOS** | **Build from source** | Signed macOS bundles are planned; see [Building from Source](#building-from-source). |
+| **macOS** | **Planned / Build from source** | Notarized `.dmg` / `.app` releases are planned; build from source today via [Building from Source](#building-from-source). |
 
 ### Updating
 - **From v0.3.0 onward:** BezierNotes checks for updates daily and prompts to restart when an update is ready. It never restarts unattended and saves open work first. You can also check manually via **Help → Check for Updates**.
@@ -278,7 +278,7 @@ InkWell/
 ├── inkwell/                      # Core Rust Crates
 │   ├── crates/inkwell-core/      # Document model, ink geometry (One-Euro, RDP, Bézier ribbons),
 │   │                             # byte-level PDF reader & xref-stream incremental writer,
-│   │                             # Sidecar v2 CBOR codec, CRDT merge, AcroForms, parametric shapes,
+│   │                             # Sidecar v2 codec (Flate JSON + IWSC), CRDT merge, AcroForms, shapes,
 │   │                             # Unicode glyph shaping, WAL engine, spatial index, `beziernotes` CLI
 │   └── crates/inkwell-pdf/       # PDFium integration: damaged-PDF repair normalisation, outline tree,
 │                                 # text/link extraction & search
@@ -331,15 +331,15 @@ cargo run -p inkwell-app
 BezierNotes gates changes across core Rust tests, strict PDF conformance, crash torture, latency regression, and desktop smoke checks:
 
 ```bash
-# Rust workspace tests (288 tests + 1 doc-test: 203 core/pdf + 85 app) & clippy
+# Rust workspace tests (320 tests + 1 doc-test: 217 core/pdf + 103 app) & clippy
 cargo test --workspace -- --test-threads=1
 cargo clippy --workspace --all-targets -- -D warnings
 
-# QA-bridge feature tests (87 app tests) & clippy
+# QA-bridge feature tests (105 app tests) & clippy
 cargo test -p inkwell-app --features qa-bridge -- --test-threads=1
 cargo clippy -p inkwell-app --features qa-bridge --all-targets -- -D warnings
 
-# Frontend JS lint/typecheck (incl. strict core/), unit tests (33 tests), and boundary linter
+# Frontend JS lint/typecheck (incl. strict core/), unit tests (39 tests), and boundary linter
 cd inkwell-app && npm run lint:ci && cd ..
 node --test inkwell-app/tests/*.test.mjs
 node tools/lint_boundaries.js

@@ -221,17 +221,16 @@ impl Drop for ActiveTileRenderGuard<'_> {
     }
 }
 
-/// Look up a memoized page text model.
+/// Look up a memoized page text model (refreshes LRU recency).
 fn cached_page_text(sess: &DocSession, page_index: u32) -> Option<Arc<inkwell_pdf::PageTextData>> {
     sess
         .page_text_cache
         .lock()
         .ok()
-        .and_then(|cache| cache.get(&page_index).cloned())
+        .and_then(|mut cache| cache.get(page_index))
 }
 
-/// Memoize a freshly extracted page text model, with a hard cap so a very long
-/// document cannot grow the cache without bound.
+/// Memoize a freshly extracted page text model in the bounded LRU cache.
 fn store_page_text(
     sess: &DocSession,
     page_index: u32,
@@ -239,10 +238,7 @@ fn store_page_text(
 ) -> Arc<inkwell_pdf::PageTextData> {
     let arc = Arc::new(data);
     if let Ok(mut cache) = sess.page_text_cache.lock() {
-        if cache.len() > 2048 {
-            cache.clear();
-        }
-        cache.insert(page_index, arc.clone());
+        cache.put(page_index, arc.clone());
     }
     arc
 }
@@ -300,15 +296,6 @@ fn init_wal_worker(
                         let _ = sender.send(());
                     }
                 }
-                WalOp::Discard(ack) => {
-                    if let Err(e) = wal.truncate() {
-                        alarm.raise(&format!("Background WAL discard truncate error: {e}"));
-                    }
-                    if let Some(sender) = ack {
-                        let _ = sender.send(());
-                    }
-                    break;
-                }
                 WalOp::TruncateThrough(seq, ack) => {
                     if let Err(e) = wal.truncate_through(seq) {
                         alarm.raise(&format!("Background WAL trim error: {e}"));
@@ -316,6 +303,14 @@ fn init_wal_worker(
                     if let Some(sender) = ack {
                         let _ = sender.send(());
                     }
+                }
+                WalOp::Migrate { through_seq, dest, ack } => {
+                    let res = wal.migrate_to(through_seq, &dest).map_err(|e| {
+                        let msg = format!("Background WAL migration to {dest:?} failed: {e}");
+                        alarm.raise(&msg);
+                        msg
+                    });
+                    let _ = ack.send(res);
                 }
                 WalOp::Shelve(ack) => {
                     shelve_ack = Some(ack);
@@ -437,8 +432,13 @@ fn parse_stroke_id(s: &str) -> u128 {
 /// On Windows: uses %TEMP% directly.
 /// On Unix/Linux: uses $XDG_STATE_HOME/inkwell/wal (or ~/.local/state/inkwell/wal) to persist across reboots.
 fn wal_path_for(doc_path: &Path) -> PathBuf {
-    let s = doc_path.to_string_lossy();
-    let h = hash_bytes_fnv1a(s.as_bytes());
+    let canonical = std::fs::canonicalize(doc_path).unwrap_or_else(|_| doc_path.to_path_buf());
+    let key_str = if cfg!(windows) {
+        canonical.to_string_lossy().to_lowercase()
+    } else {
+        canonical.to_string_lossy().into_owned()
+    };
+    let h = hash_bytes_fnv1a(key_str.as_bytes());
     let filename = format!("inkwell-wal-{:016x}.bin", h);
 
     #[cfg(windows)]
@@ -447,6 +447,7 @@ fn wal_path_for(doc_path: &Path) -> PathBuf {
         // %TEMP%, which is exactly where a crash journal must survive.
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
             .unwrap_or_else(std::env::temp_dir)
             .join("BezierNotes")
             .join("wal");
@@ -466,6 +467,7 @@ fn wal_path_for(doc_path: &Path) -> PathBuf {
     {
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
             .unwrap_or_else(|| {
                 let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
                 home.join(".local").join("state")

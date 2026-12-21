@@ -197,4 +197,97 @@ describe('core/sessions multi-PDF tabs & split view', () => {
     resetTransientDocumentState();
     assert.deepEqual(state.pageTextData, {});
   });
+
+  it('restores active tab pageLayouts when exiting separate-PDF split view and preserves navHistory per tab', () => {
+    const vp = makeFakeViewport();
+    sessions.registerAndActivateTab({
+      id: 'tab-left',
+      title: 'vector-test.pdf',
+      path: '/tmp/vector-test.pdf',
+      pageInfos: [{ page_index: 0, width_pt: 842, height_pt: 595 }],
+    }, vp);
+    state.pageInfos = sessions.getActiveTab().pageInfos;
+    state.navHistory = [{ sheet: 0, pane: 'left' }];
+    state.navIndex = 0;
+
+    sessions.registerAndActivateTab({
+      id: 'tab-right',
+      title: 'BN-mergetest.pdf',
+      path: '/tmp/BN-mergetest.pdf',
+      pageInfos: [
+        { page_index: 0, width_pt: 400, height_pt: 700 },
+        { page_index: 1, width_pt: 450, height_pt: 650 },
+        { page_index: 2, width_pt: 400, height_pt: 700 },
+      ],
+    }, vp);
+    sessions.applyTabToState(sessions.getTab('tab-right'), vp);
+    state.navHistory = [{ sheet: 0, pane: 'left' }, { sheet: 2, pane: 'left' }];
+    state.navIndex = 1;
+
+    // Pin tab-left on left and active tab-right on right
+    vp.splitMode = true;
+    sessions.setSplitPaneTab('left', 'tab-left', vp);
+    sessions.setSplitPaneTab('right', 'tab-right', vp);
+    assert.equal(vp.pageLayouts.length, 1);
+    assert.equal(vp.pageLayouts[0].width, 842);
+    assert.equal(vp.rightPageLayouts.length, 3);
+    assert.equal(vp.rightPageLayouts[0].width, 400);
+
+    // Exiting split view must restore vp.pageLayouts to the active tab (tab-right), NOT leave tab-left!
+    sessions.setSplitPaneTab('left', null, vp);
+    sessions.setSplitPaneTab('right', null, vp);
+    vp.splitMode = false;
+    assert.equal(vp.rightPageLayouts, null);
+    assert.equal(vp.pageLayouts.length, 3);
+    assert.equal(vp.pageLayouts[0].width, 400);
+    assert.equal(vp.pageLayouts[0].height, 700);
+
+    // Switching tabs preserves each tab's navHistory & navIndex independently
+    sessions.activateTab('tab-left', vp);
+    assert.equal(state.navHistory.length, 1);
+    assert.equal(state.navIndex, 0);
+    sessions.activateTab('tab-right', vp);
+    assert.equal(state.navHistory.length, 2);
+    assert.equal(state.navIndex, 1);
+  });
+
+  it('swaps left and right split-pane tabs and viewport layouts cleanly', () => {
+    const vp = makeFakeViewport();
+    sessions.registerAndActivateTab({
+      id: 'tab-a',
+      title: 'A.pdf',
+      path: '/tmp/A.pdf',
+      pageInfos: [{ page_index: 0, width_pt: 800, height_pt: 600 }],
+    }, vp);
+    state.pageInfos = sessions.getActiveTab().pageInfos;
+    sessions.registerAndActivateTab({
+      id: 'tab-b',
+      title: 'B.pdf',
+      path: '/tmp/B.pdf',
+      pageInfos: [
+        { page_index: 0, width_pt: 500, height_pt: 700 },
+        { page_index: 1, width_pt: 500, height_pt: 700 },
+      ],
+    }, vp);
+    state.pageInfos = sessions.getActiveTab().pageInfos;
+    sessions.applyTabToState(sessions.getTab('tab-a'), vp);
+
+    vp.splitMode = true;
+    sessions.setSplitPaneTab('left', 'tab-a', vp);
+    sessions.setSplitPaneTab('right', 'tab-b', vp);
+    assert.equal(sessions.getTabForPane('left').id, 'tab-a');
+    assert.equal(sessions.getTabForPane('right').id, 'tab-b');
+    assert.equal(vp.pageLayouts.length, 1);
+    assert.equal(vp.rightPageLayouts.length, 2);
+
+    const res = sessions.swapSplitPanes(vp);
+    assert.equal(res.swapped, true);
+    assert.equal(res.separate, true);
+    assert.equal(sessions.getTabForPane('left').id, 'tab-b');
+    assert.equal(sessions.getTabForPane('right').id, 'tab-a');
+    assert.equal(vp.pageLayouts.length, 2);
+    assert.equal(vp.pageLayouts[0].width, 500);
+    assert.equal(vp.rightPageLayouts.length, 1);
+    assert.equal(vp.rightPageLayouts[0].width, 800);
+  });
 });

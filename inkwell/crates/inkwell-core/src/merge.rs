@@ -277,6 +277,7 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
         s.text_objects.clear();
         s.shapes.clear();
         s.stroke_markups.clear();
+        s.stroke_z_orders.clear();
         s.annot_meta.clear();
         doc.sheets.push(s);
         page_index.insert(*p, i);
@@ -315,6 +316,9 @@ pub fn merge(ours: &Document, theirs: &Document) -> Result<MergeResult, MergeErr
                 sh.layers[li].strokes.push(s.clone());
                 if let Some(mk) = src_sheet.and_then(|src| src.stroke_markups.get(&s.id_hex())) {
                     sh.stroke_markups.insert(s.id_hex(), mk.clone());
+                }
+                if let Some(&z) = src_sheet.and_then(|src| src.stroke_z_orders.get(&s.id_hex())) {
+                    sh.stroke_z_orders.insert(s.id_hex(), z);
                 }
                 if let Some(meta) = src_sheet.and_then(|src| src.annot_meta.get(&s.id_hex())) {
                     sh.annot_meta.insert(s.id_hex(), meta.clone());

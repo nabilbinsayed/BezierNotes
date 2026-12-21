@@ -68,8 +68,13 @@ export function updateToolbarUI() {
     }
   });
 
-  const activeBtn = toolButtonMap[activeTool];
-  if (activeBtn) activeBtn.classList.add('active');
+  const dockToolButtons = new Set(Object.values(toolButtonMap).filter(Boolean));
+  const activeBtn = toolButtonMap[activeTool] || null;
+  dockToolButtons.forEach(btn => {
+    const isActive = btn === activeBtn;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
 
   const eraserBtn = $('btnDockEraser');
   if (eraserBtn) {
@@ -114,7 +119,9 @@ export function updateToolbarUI() {
       iconSvg.innerHTML = matchingSvg.innerHTML;
     }
     const sc = curShape === 'rect' ? 'R' : curShape === 'ellipse' ? 'O' : curShape === 'line' ? 'L' : '';
-    shapesBtn.title = sc ? `Shape: ${label} (${sc})` : `Shape: ${label}`;
+    const shapeTitle = sc ? `Shape: ${label} (${sc})` : `Shape: ${label}`;
+    shapesBtn.title = shapeTitle;
+    shapesBtn.setAttribute('aria-label', shapeTitle);
     if (shortcutSpan) shortcutSpan.textContent = sc;
   }
 
@@ -150,7 +157,21 @@ export function syncQuickColorPresets() {
 
 export function syncDocumentChrome() {
   const hasDoc = !state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length);
+  const hasAnyOpenDoc = sessions.listTabs().length > 0 || !!(state.pageInfos && state.pageInfos.length);
   document.body.classList.toggle('welcome-mode', !hasDoc);
+  const homeBtn = $('btnHeaderHome');
+  if (homeBtn) {
+    const onHome = !hasDoc;
+    homeBtn.classList.toggle('active', onHome);
+    homeBtn.setAttribute('aria-pressed', onHome ? 'true' : 'false');
+    homeBtn.title = (onHome && hasAnyOpenDoc)
+      ? 'Return to open document (Alt+H / Esc)'
+      : 'Home / Library & PDF Tools (Alt+H)';
+  }
+  const backBtn = $('btnWelcomeBackToDoc');
+  if (backBtn) {
+    backBtn.classList.toggle('hidden', !(!hasDoc && hasAnyOpenDoc));
+  }
   const rawName = state.currentDocTitle
     || (state.currentDocPath ? state.currentDocPath.split(/[\\/]/).pop() : null)
     || 'Untitled.pdf';
@@ -160,6 +181,8 @@ export function syncDocumentChrome() {
 
   const tabList = $('tabList');
   if (tabList) {
+    if (!tabList.getAttribute('role')) tabList.setAttribute('role', 'tablist');
+    if (!tabList.getAttribute('aria-label')) tabList.setAttribute('aria-label', 'Open documents');
     const tabs = sessions.listTabs();
     const activeTabId = sessions.getActiveTabId();
     const splitTabs = sessions.getSplitPaneTabIds();
@@ -174,6 +197,9 @@ export function syncDocumentChrome() {
       tabList.textContent = '';
       const pill = document.createElement('div');
       pill.className = 'active-doc-pill doc-tab active';
+      pill.setAttribute('role', 'tab');
+      pill.setAttribute('tabindex', '0');
+      pill.setAttribute('aria-selected', 'true');
       pill.title = fullTitle;
       pill.dataset.stock = stock;
 
@@ -217,6 +243,9 @@ export function syncDocumentChrome() {
 
         const tabEl = document.createElement('div');
         tabEl.className = isActive ? 'active-doc-pill doc-tab active' : 'doc-tab';
+        tabEl.setAttribute('role', 'tab');
+        tabEl.setAttribute('tabindex', '0');
+        tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
         tabEl.dataset.tabId = String(t.id);
         tabEl.title = tFull;
         tabEl.dataset.stock = stock;
@@ -257,12 +286,39 @@ export function syncDocumentChrome() {
       }
       tabList.appendChild(frag);
 
-      tabList.querySelectorAll('.doc-tab[data-tab-id]').forEach(el => {
+      const tabEls = Array.from(tabList.querySelectorAll('.doc-tab[data-tab-id]'));
+      tabEls.forEach((el, idx) => {
         const tid = el.getAttribute('data-tab-id');
         el.addEventListener('click', e => {
           const target = /** @type {HTMLElement | null} */ (e.target);
           if (target?.closest('[data-close-tab]') || target?.closest('[data-split-tab]')) return;
           if (_tabHandlers.onSwitch) _tabHandlers.onSwitch(tid);
+        });
+        el.addEventListener('keydown', e => {
+          const ke = /** @type {KeyboardEvent} */ (e);
+          const target = /** @type {HTMLElement | null} */ (ke.target);
+          if (target?.closest('[data-close-tab]') || target?.closest('[data-split-tab]')) return;
+          if (ke.key === 'Enter' || ke.key === ' ') {
+            ke.preventDefault();
+            if (_tabHandlers.onSwitch) _tabHandlers.onSwitch(tid);
+          } else if (ke.key === 'ArrowRight' || ke.key === 'ArrowLeft' || ke.key === 'Home' || ke.key === 'End') {
+            if (!tabEls.length) return;
+            ke.preventDefault();
+            let nextIdx = idx;
+            if (ke.key === 'ArrowRight') nextIdx = (idx + 1) % tabEls.length;
+            else if (ke.key === 'ArrowLeft') nextIdx = (idx - 1 + tabEls.length) % tabEls.length;
+            else if (ke.key === 'Home') nextIdx = 0;
+            else if (ke.key === 'End') nextIdx = tabEls.length - 1;
+            const nextTid = tabEls[nextIdx]?.getAttribute('data-tab-id');
+            if (nextTid && _tabHandlers.onSwitch) {
+              Promise.resolve(_tabHandlers.onSwitch(nextTid)).then(() => {
+                const fresh = /** @type {HTMLElement | null} */ (
+                  tabList.querySelector(`.doc-tab[data-tab-id="${CSS.escape(nextTid)}"]`)
+                );
+                if (fresh && typeof fresh.focus === 'function') fresh.focus();
+              }).catch(() => {});
+            }
+          }
         });
       });
       tabList.querySelectorAll('[data-split-tab]').forEach(btn => {
@@ -504,7 +560,7 @@ function bindDockButtons() {
 
   $('btnDockText') && $('btnDockText').addEventListener('click', () => {
     toolManager.setTool('text');
-    emit('toast', { message: 'Sticky Note: Click canvas to annotate', type: 'info' });
+    emit('toast', { message: 'Text tool: Click canvas to add text', type: 'info' });
     updateToolbarUI();
   });
 

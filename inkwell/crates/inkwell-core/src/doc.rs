@@ -370,6 +370,30 @@ impl Default for Document {
     }
 }
 
+/// Old-ID -> new-ID mapping produced when duplicating a sheet.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DuplicateIdMap {
+    pub strokes: BTreeMap<String, String>,
+    pub images: BTreeMap<String, String>,
+    pub texts: BTreeMap<String, String>,
+    pub shapes: BTreeMap<String, String>,
+}
+
+fn next_duplicate_salt() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    // SplitMix64 avalanche so back-to-back calls within the same tick never collide.
+    let mut z = nanos.wrapping_add(seq.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (z ^ (z >> 31)) ^ seq
+}
+
 impl Document {
     /// Create a document shadowing an imported PDF of `n` pages.
     pub fn for_pdf(n_pages: usize) -> Self {
@@ -383,46 +407,93 @@ impl Document {
     }
 
     pub fn duplicate_sheet(&mut self, index: usize) -> Option<usize> {
+        self.duplicate_sheet_with_map(index).map(|(idx, _)| idx)
+    }
+
+    /// Duplicate `index` right after itself, assigning globally unique IDs to
+    /// every cloned stroke, image, text note, and shape, and returning the
+    /// `(inserted_index, DuplicateIdMap)` so callers (e.g. frontend & WAL) stay
+    /// ID-synchronized.
+    pub fn duplicate_sheet_with_map(&mut self, index: usize) -> Option<(usize, DuplicateIdMap)> {
         if index >= self.sheets.len() {
             return None;
         }
         let mut cloned = self.sheets[index].clone();
         let target_idx = index + 1;
-        let seed = ((index as u128) << 64) | (target_idx as u128);
+        let salt = next_duplicate_salt();
+        let seed = ((salt as u128) << 64) | ((index as u128) << 32) | (target_idx as u128);
+        let mut id_map = DuplicateIdMap::default();
         let mut new_markups = BTreeMap::new();
         let mut new_z_orders = BTreeMap::new();
+        let mut new_annot_meta = BTreeMap::new();
+
+        // Collect all existing stroke IDs so we never collide even under pathological seeds.
+        let mut used_stroke_ids: std::collections::HashSet<u128> = self
+            .sheets
+            .iter()
+            .flat_map(|s| s.strokes().map(|st| st.id))
+            .collect();
+
         for (i, layer) in cloned.layers.iter_mut().enumerate() {
             for (j, stroke) in layer.strokes.iter_mut().enumerate() {
                 let old_hex = stroke.id_hex();
-                stroke.id = stroke.id.wrapping_add(seed).wrapping_add(((i * 1000 + j + 1) as u128).wrapping_mul(0x9e3779b97f4a7c15));
+                let mut candidate = stroke
+                    .id
+                    .wrapping_add(seed)
+                    .wrapping_add(((i * 1000 + j + 1) as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                while candidate == 0 || !used_stroke_ids.insert(candidate) {
+                    candidate = candidate.wrapping_add(0x9e37_79b9_7f4a_7c15_u128 | 1);
+                }
+                stroke.id = candidate;
+                let new_hex = stroke.id_hex();
+                id_map.strokes.insert(old_hex.clone(), new_hex.clone());
                 if let Some(meta) = self.sheets[index].stroke_markups.get(&old_hex) {
-                    new_markups.insert(stroke.id_hex(), meta.clone());
+                    new_markups.insert(new_hex.clone(), meta.clone());
                 }
                 if let Some(&z) = self.sheets[index].stroke_z_orders.get(&old_hex) {
-                    new_z_orders.insert(stroke.id_hex(), z);
+                    new_z_orders.insert(new_hex.clone(), z);
+                }
+                if let Some(am) = self.sheets[index].annot_meta.get(&old_hex) {
+                    new_annot_meta.insert(new_hex, am.clone());
                 }
             }
         }
         cloned.stroke_markups = new_markups;
         cloned.stroke_z_orders = new_z_orders;
         for (i, img) in cloned.images.iter_mut().enumerate() {
+            let old_id = img.id.clone();
             img.sheet = target_idx;
-            img.id = format!("{}_dup_{}_{}", img.id, target_idx, i);
+            img.id = format!("{old_id}_dup_{salt:x}_{i}");
+            if let Some(am) = self.sheets[index].annot_meta.get(&old_id) {
+                new_annot_meta.insert(img.id.clone(), am.clone());
+            }
+            id_map.images.insert(old_id, img.id.clone());
         }
         for (i, txt) in cloned.text_objects.iter_mut().enumerate() {
+            let old_id = txt.id.clone();
             txt.sheet = target_idx;
-            txt.id = format!("{}_dup_{}_{}", txt.id, target_idx, i);
+            txt.id = format!("{old_id}_dup_{salt:x}_{i}");
+            if let Some(am) = self.sheets[index].annot_meta.get(&old_id) {
+                new_annot_meta.insert(txt.id.clone(), am.clone());
+            }
+            id_map.texts.insert(old_id, txt.id.clone());
         }
         for (i, sh) in cloned.shapes.iter_mut().enumerate() {
+            let old_id = sh.id.clone();
             sh.sheet = target_idx;
-            sh.id = format!("{}_dup_{}_{}", sh.id, target_idx, i);
+            sh.id = format!("{old_id}_dup_{salt:x}_{i}");
+            if let Some(am) = self.sheets[index].annot_meta.get(&old_id) {
+                new_annot_meta.insert(sh.id.clone(), am.clone());
+            }
+            id_map.shapes.insert(old_id, sh.id.clone());
         }
+        cloned.annot_meta = new_annot_meta;
         // A copy is a new page, not a second instance of this one.
         cloned.page_id = 0;
         cloned.order_key.clear();
         self.sheets.insert(target_idx, cloned);
         self.reindex_bounded_sheets();
-        Some(target_idx)
+        Some((target_idx, id_map))
     }
 
     pub fn delete_sheet(&mut self, index: usize) -> bool {
@@ -1136,14 +1207,31 @@ pub fn encode_sidecar(doc: &Document) -> Vec<u8> {
     out
 }
 
-fn json_field<T: serde::de::DeserializeOwned + Default>(
-    sk: &serde_json::Value,
-    key: &str,
-) -> std::result::Result<T, SidecarError> {
-    match sk.get(key) {
-        None | Some(serde_json::Value::Null) => Ok(T::default()),
-        Some(v) => serde_json::from_value(v.clone()).map_err(|e| SidecarError::Json(format!("{key}: {e}"))),
-    }
+#[derive(Deserialize)]
+struct SidecarHeader {
+    #[serde(default)]
+    generation: Option<u64>,
+    #[serde(default)]
+    device: Option<DeviceInfo>,
+    sheets: Vec<Sheet>,
+    #[serde(default)]
+    viewports: Option<Vec<Viewport>>,
+    #[serde(default)]
+    bookmarks: Option<Vec<Bookmark>>,
+    #[serde(default)]
+    layer_stroke_counts: Option<Vec<Vec<usize>>>,
+    #[serde(default)]
+    clock: Option<u64>,
+    #[serde(default)]
+    peers: Option<BTreeMap<DeviceId, Peer>>,
+    #[serde(default)]
+    clocks: Option<BTreeMap<ObjectId, ObjClock>>,
+    #[serde(default)]
+    tombstones: Option<BTreeMap<ObjectId, Tombstone>>,
+    #[serde(default)]
+    form_values: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    stroke_clock_devices: Option<Vec<DeviceId>>,
 }
 
 /// Decodes schema 1 and 2. The result is sealed (`Document::seal`): what was
@@ -1156,37 +1244,34 @@ pub fn decode_sidecar(buf: &[u8]) -> std::result::Result<Document, SidecarError>
         return Err(SidecarError::UnsupportedVersion(buf[4]));
     }
     let jlen = u32::from_le_bytes([buf[5], buf[6], buf[7], buf[8]]) as usize;
-    let jend = 9 + jlen;
+    let jend = 9usize.checked_add(jlen).ok_or(SidecarError::Truncated)?;
     if buf.len() < jend {
         return Err(SidecarError::Truncated);
     }
-    let sk: serde_json::Value =
+    let header: SidecarHeader =
         serde_json::from_slice(&buf[9..jend]).map_err(|e| SidecarError::Json(e.to_string()))?;
     let (strokes, used) = codec::decode_prefix(&buf[jend..]).map_err(SidecarError::Codec)?;
 
-    let mut clocks: BTreeMap<ObjectId, ObjClock> = json_field(&sk, "clocks")?;
+    let mut clocks = header.clocks.unwrap_or_default();
     clocks.retain(|_, c| *c != ObjClock::default());
-    let devices: Vec<DeviceId> = json_field(&sk, "stroke_clock_devices")?;
+    let devices = header.stroke_clock_devices.unwrap_or_default();
     decode_stroke_clocks(&buf[jend + used..], &strokes, &devices, &mut clocks)?;
 
     let mut doc = Document {
-        generation: sk["generation"].as_u64().unwrap_or(0),
-        device: serde_json::from_value(sk["device"].clone()).unwrap_or_default(),
-        sheets: serde_json::from_value(sk["sheets"].clone())
-            .map_err(|e| SidecarError::Json(e.to_string()))?,
-        viewports: serde_json::from_value(sk["viewports"].clone())
-            .unwrap_or_else(|_| vec![Viewport::default()]),
-        bookmarks: serde_json::from_value(sk["bookmarks"].clone()).unwrap_or_default(),
-        clock: sk["clock"].as_u64().unwrap_or(0),
-        peers: json_field(&sk, "peers")?,
+        generation: header.generation.unwrap_or(0),
+        device: header.device.unwrap_or_default(),
+        sheets: header.sheets,
+        viewports: header.viewports.unwrap_or_else(|| vec![Viewport::default()]),
+        bookmarks: header.bookmarks.unwrap_or_default(),
+        clock: header.clock.unwrap_or(0),
+        peers: header.peers.unwrap_or_default(),
         clocks,
-        tombstones: json_field(&sk, "tombstones")?,
-        form_values: json_field(&sk, "form_values")?,
+        tombstones: header.tombstones.unwrap_or_default(),
+        form_values: header.form_values.unwrap_or_default(),
         known: Known::default(),
     };
 
-    let counts: Vec<Vec<usize>> =
-        serde_json::from_value(sk["layer_stroke_counts"].clone()).unwrap_or_default();
+    let counts = header.layer_stroke_counts.unwrap_or_default();
     let total = counts
         .iter()
         .flatten()

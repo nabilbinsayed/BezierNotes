@@ -234,30 +234,35 @@ export async function saveReencryptedPdf({
 
 /** Conflict copies of the open file left by sync clients (Plan 092), newest first. */
 export async function findConflictSiblings() {
-  return await invokeTauri('find_conflict_siblings', {});
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('find_conflict_siblings', { docId });
 }
 
 /** What merging `otherPath` (null = the open file as it is on disk) would do. */
 export async function previewMerge(otherPath) {
+  const docId = state.activeSessionId || null;
   const payload = buildSavePayload(state.strokes, state.images, state.textObjects);
-  return await invokeTauri('preview_merge', { otherPath: otherPath || null, ...payload });
+  return await invokeTauri('preview_merge', { otherPath: otherPath || null, docId, ...payload });
 }
 
 /** Merge it into the session; `takeOurs`/`takeTheirs` flip notes edited on both sides. */
 export async function applyMerge(otherPath, { takeOurs = [], takeTheirs = [] } = {}) {
+  const docId = state.activeSessionId || null;
   const payload = buildSavePayload(state.strokes, state.images, state.textObjects);
-  return await invokeTauri('apply_merge', { otherPath: otherPath || null, takeOurs, takeTheirs, ...payload });
+  return await invokeTauri('apply_merge', { otherPath: otherPath || null, takeOurs, takeTheirs, docId, ...payload });
 }
 
 /** Move a merged conflict copy to the OS trash. */
 export async function trashConflictCopy(path) {
-  return await invokeTauri('trash_conflict_copy', { path });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('trash_conflict_copy', { path, docId });
 }
 
 /** Journal a shape created/edited ('upsert', with its ShapeObject) or deleted ('remove'). */
 export async function journalShapeMutation(op, shape, shapeId = null) {
+  const docId = state.activeSessionId || null;
   return await invokeTauri('journal_shape_mutation', {
-    op, shape: shape || null, shapeId: shapeId || (shape ? shape.id : null), seq: nextJournalSeq(),
+    op, shape: shape || null, shapeId: shapeId || (shape ? shape.id : null), seq: nextJournalSeq(), docId,
   });
 }
 
@@ -288,19 +293,60 @@ export async function diagnosticInfo() {
 
 /** Append or insert an infinite canvas page (Plan 097 / Wave 0); returns its page info. */
 export async function addCanvasPage(index = null) {
-  const args = { seq: nextJournalSeq() };
+  const docId = state.activeSessionId || null;
+  const args = { seq: nextJournalSeq(), docId };
   if (index !== null && index !== undefined) args.index = index;
   return await invokeTauri('add_canvas_page', args);
 }
 
 /** The open PDF's form fields (Plan 096). */
 export async function getFormFields() {
-  return await invokeTauri('get_form_fields', {});
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('get_form_fields', { docId });
 }
 
 /** Set a form field's value (journalled; written into the PDF at the next save). */
 export async function setFormValue(name, value) {
-  return await invokeTauri('set_form_value', { name, value, seq: nextJournalSeq() });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('set_form_value', { name, value, seq: nextJournalSeq(), docId });
+}
+
+/**
+ * Plan 113: Repack & compact the active PDF to a new file via dialog.
+ * @param {{strokes?: any[], images?: any[], texts?: any[]}} [options]
+ */
+export async function compactPdfDialog({ strokes, images, texts } = {}) {
+  const docId = state.activeSessionId || null;
+  const payload = buildSavePayload(
+    strokes || state.strokes,
+    images || state.images,
+    texts || state.textObjects,
+  );
+  return await invokeTauri('compact_pdf_dialog', { ...payload, docId });
+}
+
+/**
+ * Export a crisp vector flattened PDF to a private scratch file and open it for system printing.
+ * @param {{strokes?: any[], images?: any[], texts?: any[]}} [options]
+ */
+export async function printPdfSystem({ strokes, images, texts } = {}) {
+  const docId = state.activeSessionId || null;
+  const payload = buildSavePayload(
+    strokes || state.strokes,
+    images || state.images,
+    texts || state.textObjects,
+  );
+  return await invokeTauri('print_pdf_system', {
+    images: payload.images,
+    strokes: payload.strokes,
+    texts: payload.texts,
+    bookmarks: payload.bookmarks,
+    shapes: payload.shapes,
+    layers: payload.layers,
+    pageTemplates: payload.pageTemplates,
+    authorName: payload.authorName,
+    docId,
+  });
 }
 
 /** Ask the backend's FlushPolicy whether to autosave now; returns a reason or null. */
@@ -503,8 +549,9 @@ export async function saveKeymap(keymapObj) {
 export async function checkExternalFileChange() {
   const invoke = getInvoke();
   if (!invoke) return false;
+  const docId = state.activeSessionId || null;
   try {
-    return !!(await invokeTauri('check_external_file_change', {}));
+    return !!(await invokeTauri('check_external_file_change', { docId }));
   } catch (err) {
     console.warn('[inkwell/ipc] check_external_file_change failed:', err);
     return false;
@@ -580,6 +627,7 @@ export async function prefetchPage(pageIndex, px, docId = null, scale = null) {
  * @param {number | null} [layer]
  */
 export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId = null, gamma = null, layer = null, zOrder = null) {
+  const docId = state.activeSessionId || null;
   // Shapes ride in the stroke list (Plan 095). Every path that commits a
   // stroke (create, transform, erase, undo, paste) commits a shape through
   // here too; journal it as the shape it is.
@@ -604,7 +652,13 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
       base_width: baseWidth || cachedStroke.base_width,
       points: points || cachedStroke.points,
     });
-    await journalShapeMutation('upsert', shape);
+    await invokeTauri('journal_shape_mutation', {
+      op: 'upsert',
+      shape,
+      shapeId: shape ? shape.id : null,
+      seq: nextJournalSeq(),
+      docId,
+    });
     return idKey;
   }
   const liveStroke = cachedStroke;
@@ -634,10 +688,12 @@ export async function commitStroke(sheet, tool, rgb, baseWidth, points, clientId
     gamma: resolvedGamma,
     layer: resolvedLayer,
     zOrder: resolvedZ,
+    docId,
   });
 }
 
 export async function setSheetLayers(sheet, layers) {
+  const docId = state.activeSessionId || null;
   const payload = (Array.isArray(layers) && layers.length > 0 ? layers : [{ name: 'Ink', visible: true, locked: false }])
     .map(l => ({
       name: String(l?.name || 'Ink'),
@@ -647,22 +703,26 @@ export async function setSheetLayers(sheet, layers) {
   return await invokeTauri('set_sheet_layers', {
     sheet: sheet || 0,
     layers: payload,
+    docId,
   });
 }
 
 export async function deleteStroke(strokeIdStr) {
-  return await invokeTauri('delete_stroke', { strokeIdStr: String(strokeIdStr), seq: nextJournalSeq() });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('delete_stroke', { strokeIdStr: String(strokeIdStr), seq: nextJournalSeq(), docId });
 }
 
 // ---- WAL Mutation Journaling (Images & Text) ----
 
 export function journalImageMutation(op, imgObj) {
   if (!imgObj) return Promise.resolve(false);
+  const docId = state.activeSessionId || null;
   if (op === 'add' || op === 'upsert') {
     const url = imgObj.dataUrl || imgObj.data_url || '';
     return invokeTauri('journal_image_mutation', {
       seq: nextJournalSeq(),
       op: 'upsert',
+      docId,
       image: {
         id: String(imgObj.id),
         sheet: imgObj.sheet || 0,
@@ -687,6 +747,7 @@ export function journalImageMutation(op, imgObj) {
     return invokeTauri('journal_image_mutation', {
       seq: nextJournalSeq(),
       op: 'delete',
+      docId,
       image: null,
       imageId: String(imgObj.id),
     }).catch(e => {
@@ -700,10 +761,12 @@ export function journalImageMutation(op, imgObj) {
 
 export function journalTextMutation(op, textObj) {
   if (!textObj) return Promise.resolve(false);
+  const docId = state.activeSessionId || null;
   if (op === 'add' || op === 'upsert') {
     return invokeTauri('journal_text_mutation', {
       seq: nextJournalSeq(),
       op: 'upsert',
+      docId,
       text: {
         id: String(textObj.id),
         sheet: textObj.sheet || 0,
@@ -727,6 +790,7 @@ export function journalTextMutation(op, textObj) {
     return invokeTauri('journal_text_mutation', {
       seq: nextJournalSeq(),
       op: 'delete',
+      docId,
       text: null,
       textId: String(textObj.id),
     }).catch(e => {
@@ -741,19 +805,23 @@ export function journalTextMutation(op, textObj) {
 // ---- Page Operations ----
 
 export async function deletePage(pageIndex) {
-  return await invokeTauri('delete_page', { index: pageIndex, seq: nextJournalSeq() });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('delete_page', { index: pageIndex, seq: nextJournalSeq(), docId });
 }
 
 export async function reorderPages(fromIndex, toIndex) {
-  return await invokeTauri('reorder_page', { fromIndex, toIndex, seq: nextJournalSeq() });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('reorder_page', { fromIndex, toIndex, seq: nextJournalSeq(), docId });
 }
 
 export async function duplicatePage(pageIndex) {
-  return await invokeTauri('duplicate_page', { index: pageIndex, seq: nextJournalSeq() });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('duplicate_page', { index: pageIndex, seq: nextJournalSeq(), docId });
 }
 
 export async function rotatePage(pageIndex, clockwise = true) {
-  return await invokeTauri('rotate_page', { index: pageIndex, clockwise, seq: nextJournalSeq() });
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('rotate_page', { index: pageIndex, clockwise, seq: nextJournalSeq(), docId });
 }
 
 // ---- Native Stylus evdev Hardware Stream ----
@@ -825,6 +893,38 @@ export async function writeClipboardText(text) {
     return res === true;
   } catch (err) {
     console.warn('[inkwell/ipc] write_clipboard_text failed:', err);
+    return false;
+  }
+}
+
+/**
+ * Read an image or plain UTF-8 text from the OS clipboard natively.
+ * Returns `{ kind: 'image', data_url: string }`, `{ kind: 'text', text: string }`, or `null`.
+ * @returns {Promise<{ kind: string, data_url?: string, text?: string } | null>}
+ */
+export async function readClipboardContent() {
+  if (!getInvoke()) return null;
+  try {
+    const res = await invokeTauri('read_clipboard_content', {});
+    return (res && typeof res === 'object') ? res : null;
+  } catch (err) {
+    console.warn('[inkwell/ipc] read_clipboard_content failed:', err);
+    return null;
+  }
+}
+
+/**
+ * Write a raster image data URL to the OS clipboard natively.
+ * @param {string} dataUrl
+ * @returns {Promise<boolean>}
+ */
+export async function writeClipboardImage(dataUrl) {
+  if (typeof dataUrl !== 'string' || !dataUrl.length || !getInvoke()) return false;
+  try {
+    const res = await invokeTauri('write_clipboard_image', { dataUrl });
+    return res === true;
+  } catch (err) {
+    console.warn('[inkwell/ipc] write_clipboard_image failed:', err);
     return false;
   }
 }

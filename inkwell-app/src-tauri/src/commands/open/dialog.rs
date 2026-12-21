@@ -74,6 +74,13 @@ fn open_pdf_blocking(
     // Temps from saves that were killed mid-write sit in the (synced) folder.
     inkwell_core::wal::sweep_orphan_temps(&path, std::time::Duration::from_secs(60));
 
+    // Resolve and lock the target session *before* touching its WAL files so
+    // reloading an already-open document closes the old WAL handle first and
+    // never races with an in-flight save or Windows file lock.
+    let (session_id, sess) = resolve_target_session(state, doc_id.as_deref(), new_session);
+    let _switch_guard = begin_document_switch(&sess)?;
+    sess.close_wal_and_wait(std::time::Duration::from_millis(500));
+
     // A journal set aside by "Don't Save" is offered back, never replayed
     // silently; on "Restore" the frontend reopens with restore_shelved.
     let shelved = shelved_wal_path(&wal_path_for(&path));
@@ -168,8 +175,6 @@ fn open_pdf_blocking(
     let doc_bookmarks = doc.bookmarks.clone();
     let loaded_layers = extract_frontend_layers(&doc);
 
-    let (session_id, sess) = resolve_target_session(state, doc_id.as_deref(), new_session);
-    let _switch_guard = begin_document_switch(&sess)?;
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
     sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
     sess.set_ink_lock(locked_reason.as_ref().map(|r| (lock_kind.unwrap_or(InkLockKind::CorruptSidecar), r.clone())));

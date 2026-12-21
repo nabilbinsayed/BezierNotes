@@ -220,24 +220,11 @@
   padding: 0 2px;
   resize: none;
   outline: none;
+  color: transparent;
 }
 
 textarea.form-text {
   padding-top: 1px;
-}
-
-/* edited but not yet saved, or being edited: cover the stale rendering */
-.form-field.pending,
-.form-text:focus {
-  background: #fff;
-  color: inherit;
-}
-
-.form-text:focus,
-.form-choice:focus-visible,
-.form-toggle:focus-visible {
-  outline-style: solid; outline-width: 2px; outline-color: var(--text-main);
-  outline-offset: 1px;
 }
 
 .form-choice {
@@ -246,10 +233,24 @@ textarea.form-text {
   cursor: pointer;
 }
 
-.form-choice.pending,
-.form-choice:focus {
+.form-choice option {
   color: #0f172a;
   background: #fff;
+}
+
+/* edited but not yet saved, or being edited: cover the stale rendering */
+.form-field.pending,
+.form-text:focus,
+.form-choice:focus {
+  background: #fff;
+  color: var(--field-color, #0f172a);
+}
+
+.form-text:focus,
+.form-choice:focus-visible,
+.form-toggle:focus-visible {
+  outline-style: solid; outline-width: 2px; outline-color: var(--text-main);
+  outline-offset: 1px;
 }
 
 /* checkboxes and radios: a 44 px hit area around the widget's own box */

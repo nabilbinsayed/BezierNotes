@@ -127,7 +127,8 @@ impl PdfFile {
         };
 
         for &s in strokes {
-            let cmds = ribbon_path(s, 16);
+            let cap_steps = ((s.brush.base_width * 0.5).ceil() as usize).clamp(5, 12);
+            let cmds = ribbon_path(s, cap_steps);
             if cmds.len() < 3 {
                 continue;
             }
@@ -170,6 +171,7 @@ impl PdfFile {
         if content.capacity() < need_cap {
             content.reserve(need_cap - content.capacity());
         }
+        let mut needs_normal = false;
         let mut needs_multiply = false;
         for (s, cmds) in stroke_cmds {
             let [r, g, b] = s.rgb;
@@ -178,13 +180,17 @@ impl PdfFile {
                     needs_multiply = true;
                     "/GSm"
                 }
-                ToolKind::Pen => "/GSn",
+                ToolKind::Pen => {
+                    needs_normal = true;
+                    "/GSn"
+                }
             };
             let _ = write!(content, "q\n{gs} gs\n{r:.3} {g:.3} {b:.3} rg\n");
             let pt_local = |x: f64, y: f64| -> (f64, f64) {
                 let (xp, yp) = canvas_to_pdf_pt(x, y, page_box, rotate);
                 (xp - rx0, yp - ry0)
             };
+            let mut cur_pt: Option<(f64, f64)> = None;
             for cmd in cmds {
                 match cmd {
                     PathCmd::MoveTo(p) => {
@@ -193,18 +199,36 @@ impl PdfFile {
                         content.push(b' ');
                         write_coord(&mut content, yp);
                         content.extend_from_slice(b" m\n");
+                        cur_pt = Some((xp, yp));
                     }
                     PathCmd::LineTo(p) => {
                         let (xp, yp) = pt_local(p.0, p.1);
+                        if let Some((px, py)) = cur_pt {
+                            if (xp - px).abs() < 0.015 && (yp - py).abs() < 0.015 {
+                                continue;
+                            }
+                        }
                         write_coord(&mut content, xp);
                         content.push(b' ');
                         write_coord(&mut content, yp);
                         content.extend_from_slice(b" l\n");
+                        cur_pt = Some((xp, yp));
                     }
                     PathCmd::CurveTo([c1, c2, end]) => {
                         let (x1, y1) = pt_local(c1.0, c1.1);
                         let (x2, y2) = pt_local(c2.0, c2.1);
                         let (x3, y3) = pt_local(end.0, end.1);
+                        if let Some((px, py)) = cur_pt {
+                            if (x1 - px).abs() < 0.015
+                                && (y1 - py).abs() < 0.015
+                                && (x2 - px).abs() < 0.015
+                                && (y2 - py).abs() < 0.015
+                                && (x3 - px).abs() < 0.015
+                                && (y3 - py).abs() < 0.015
+                            {
+                                continue;
+                            }
+                        }
                         write_coord(&mut content, x1);
                         content.push(b' ');
                         write_coord(&mut content, y1);
@@ -217,12 +241,15 @@ impl PdfFile {
                         content.push(b' ');
                         write_coord(&mut content, y3);
                         content.extend_from_slice(b" c\n");
+                        cur_pt = Some((x3, y3));
                     }
                     PathCmd::CloseSubpath => {
                         content.extend_from_slice(b"h\n");
+                        cur_pt = None;
                     }
                     PathCmd::Close => {
                         content.extend_from_slice(b"h f Q\n");
+                        cur_pt = None;
                     }
                 }
             }
@@ -232,11 +259,18 @@ impl PdfFile {
             return None;
         }
 
-        let gstates = if needs_multiply {
-            "/GSn << /Type /ExtGState /BM /Normal /ca 1 >> /GSm << /Type /ExtGState /BM /Multiply /ca 0.80 >>"
-        } else {
-            "/GSn << /Type /ExtGState /BM /Normal /ca 1 >>"
-        };
+        let mut gstates = String::new();
+        if needs_normal {
+            let gsn = self.shared_gs_normal();
+            let _ = std::fmt::Write::write_fmt(&mut gstates, format_args!("/GSn {gsn} 0 R"));
+        }
+        if needs_multiply {
+            let gsm = self.shared_gs_multiply();
+            if !gstates.is_empty() {
+                gstates.push(' ');
+            }
+            let _ = std::fmt::Write::write_fmt(&mut gstates, format_args!("/GSm {gsm} 0 R"));
+        }
         let ap = self.add_stream(
             &format!(
                 "/Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 {} {}] /Matrix [1 0 0 1 0 0] /Resources << /ExtGState << {gstates} >> >>",
@@ -344,9 +378,14 @@ impl PdfFile {
         let img_xobject = if let Some(&cached) = self.image_xobj_cache.get(&img_hash) {
             cached
         } else {
-            let reader = image::ImageReader::new(std::io::Cursor::new(&raw_bytes))
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(&raw_bytes))
                 .with_guessed_format()
                 .ok()?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(16_384);
+            limits.max_image_height = Some(16_384);
+            limits.max_alloc = Some(128 * 1024 * 1024);
+            reader.limits(limits);
             let fmt = reader.format();
             let dynamic_img = reader.decode().ok()?;
             let rgb = dynamic_img.to_rgb8();
@@ -648,7 +687,8 @@ impl PdfFile {
         }
         let _ = writeln!(c, "Q");
         let resources = if opacity < 1.0 {
-            format!("/Resources << /ExtGState << /GS0 << /Type /ExtGState /CA {opacity:.3} /ca {opacity:.3} >> >> >>")
+            let gs = self.shared_gs_opacity(opacity);
+            format!("/Resources << /ExtGState << /GS0 {gs} 0 R >> >>")
         } else {
             "/Resources << >>".to_string()
         };
@@ -796,7 +836,7 @@ impl PdfFile {
                 // Vivid Okular/Poppler-style highlight: `/BM /Multiply` lets
                 // black PDF text stay 100% crisp on top while gently bowed
                 // left/right cubic endcaps hug the glyph line cleanly.
-                let gs = self.add(b"<< /Type /ExtGState /ca 0.80 /CA 0.80 /BM /Multiply >>".to_vec());
+                let gs = self.shared_gs_highlight();
                 let rc1 = canvas_to_pdf_pt(x1 + bow, y0 + h_canvas * 0.25, page_box, rotate);
                 let rc2 = canvas_to_pdf_pt(x1 + bow, y1 - h_canvas * 0.25, page_box, rotate);
                 let lc1 = canvas_to_pdf_pt(x0 - bow, y1 - h_canvas * 0.25, page_box, rotate);

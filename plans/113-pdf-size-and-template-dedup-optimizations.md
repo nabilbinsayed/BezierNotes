@@ -1,6 +1,6 @@
-# Plan 113 — PDF Size & Template Deduplication Optimizations (Backlog)
+# Plan 113 — PDF Size & Template Deduplication Optimizations
 
-**Status:** BACKLOG (recorded from real-file profiling of a 6-page, 1,015-stroke math notebook `nice_stuff.pdf` = 1.60 MB)
+**Status:** DONE (all 4 items implemented; recorded from real-file profiling of a 6-page, 1,015-stroke math notebook `nice_stuff.pdf` = 1.60 MB)
 
 ## Baseline Measurements (6 pages, 1,015 strokes, 5 paper templates)
 
@@ -18,13 +18,11 @@
    - Emits plain/tinted, ruled, wide-ruled, grid, graph, dot, dark, Cornell, isometric, and music templates as shared vector Form XObjects (`inkwell-core/src/pdf/templates.rs`, one shared XObject per `(template, page_size, rotate)` across the document) instead of raster RGB + SMask PNGs per page.
    - `prepareAllImagesForSave()` no longer rasterizes 2× PNGs or embeds `img_template_bg_*` base64 PNGs into Layer 3 `inkwell.doc`, while keeping full backward compatibility for legacy files that carry `img_template_bg_*`.
 
-2. **Share Document-Level `/ExtGState` Objects (~85 KB saved per 1,000 strokes)**
-   - Allocate one shared `/GSn` (`Normal, ca=1`) and one shared `/GSm` (`Multiply, ca=0.42`) indirect object per `PdfFile` generation and reference them from every stroke `/AP` `/Resources` instead of inlining full `/ExtGState << /GSn << /Type /ExtGState /BM /Normal /ca 1 >> >>` dictionaries on every single stroke.
+2. **[DONE] Share Document-Level `/ExtGState` Objects (~85 KB saved per 1,000 strokes)**
+   - `PdfFile` allocates shared document-level `/ExtGState` objects (`shared_gs_normal`, `shared_gs_multiply`, `shared_gs_highlight`, `shared_gs_opacity`) once per generation and references them by indirect object ID across stroke `/AP`, text-markup highlight, and semi-transparent shape `/Resources`.
 
-3. **Tighten Ribbon Path Quantization & Curve Fitting (~35–45% smaller `/AP` streams)**
-   - Real handwriting strokes currently average ~40.3 cubic segments + 30.3 line segments (~1,747 B inflated / 735 B compressed per stroke).
-   - Reduce redundant sub-pixel ribbon collinear segments and round cap tessellation while preserving `docs/ink-smoothness.md` invariants and `render_diff` IoU >= 0.99.
+3. **[DONE] Tighten Ribbon Path Quantization & Cap Tessellation**
+   - `emit_group_ap` now uses adaptive width-proportional round-cap tessellation (`clamp(5, 12)` instead of fixed `16`) and skips sub-`0.015 pt` degenerate duplicate chords while passing all `geometry`, `conformance`, and PDFium/Ghostscript `render_diff` checks.
 
-4. **Optional "Compact / Repack PDF" Action (Reclaim Dead Generations After 3rd-Party Ping-Pong)**
-   - Pure BezierNotes saves already rebase cleanly to `0..Inkw_Base` (zero growth over 500+ saves).
-   - When a user ping-pongs repeatedly with Acrobat/Drawboard, previous generations remain frozen for append-only safety. Offer an explicit user-triggered **File → Compact PDF…** (or `beziernotes compact`) that re-packs via `qpdf` / clean base rebuild to drop unreachable old objects.
+4. **[DONE] Explicit "Compact / Optimize PDF…" Action & `beziernotes compact` CLI**
+   - Added `beziernotes compact <file.pdf> [-o <out.pdf>]` CLI subcommand and `compact_pdf_dialog` Tauri command + More menu item (`Compact PDF…`) & Command Palette entry (`file.compactPdf`) that repacks the base PDF via `qpdf` (when available) or PDFium clean repack fallback and rewrites a single clean BezierNotes generation.

@@ -36,10 +36,20 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
   _dctx = makeCtx(_dryCanvas);
   _wctx = makeCtx(_wetCanvas);
 
-  on('documentLoaded', () => {
+  on('documentLoaded', (/** @type {{ pageInfos?: any[] }} */ { pageInfos } = {}) => {
     invalidateDryPageCache();
     _boundsMemo.clear();
     _lastLookaheadKey = '';
+    if (_viewport && Array.isArray(pageInfos)) {
+      const rightTab = _viewport.splitMode ? sessions.getTabForPane('right') : null;
+      const activeId = sessions.getActiveTabId();
+      const activeInSeparateRight = !!(rightTab && rightTab.id === activeId && Array.isArray(_viewport.rightPageLayouts));
+      if (typeof _viewport.syncLayoutForPane === 'function') {
+        _viewport.syncLayoutForPane(activeInSeparateRight ? 'right' : 'left', pageInfos);
+      } else if (!activeInSeparateRight) {
+        _viewport.updateDocumentLayout(pageInfos);
+      }
+    }
   });
 
   on('tabsChanged', () => {
@@ -303,6 +313,9 @@ export function redrawTiles() {
   for (const pane of panes) {
     const model = paneModel(pane);
     models[pane] = model;
+    if (typeof _viewport.syncLayoutForPane === 'function') {
+      _viewport.syncLayoutForPane(pane, model.pageInfos);
+    }
     const visiblePages = _viewport.getVisiblePages(pane);
     visibleByPane[pane] = visiblePages;
     _tctx.save();
@@ -700,7 +713,7 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all', opts = n
     }
     let el = img._el;
     const url = img.dataUrl || img.data_url;
-    if (!el && url && typeof Image !== 'undefined') {
+    if (!el && url && typeof Image !== 'undefined' && /^data:image\/(png|jpe?g|webp|gif|bmp);base64,/i.test(url)) {
       el = new Image();
       el.onload = () => {
         invalidateDryPageCache(img.sheet);
@@ -1032,6 +1045,9 @@ export function redrawAll() {
     for (let p = 0; p < panes.length; p++) {
       const pane = panes[p];
       const model = paneModel(pane);
+      if (typeof _viewport.syncLayoutForPane === 'function') {
+        _viewport.syncLayoutForPane(pane, model.pageInfos);
+      }
       const vis = _viewport.getVisiblePages(pane);
       modelsByPane[pane] = model;
       visibleByPane[pane] = vis;

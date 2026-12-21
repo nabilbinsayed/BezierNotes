@@ -76,6 +76,7 @@ pub(super) fn unlock_encrypted_session_inner(
         *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
         sess.clear_disk_stamp();
         sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
+        open_unlocked_wal(state, &sess)?;
         return Ok(UnlockPdfResult {
             unlocked: true,
             session_id,
@@ -95,12 +96,22 @@ pub(super) fn unlock_encrypted_session_inner(
     sess.clear_disk_stamp();
     sess.is_dirty.store(true, std::sync::atomic::Ordering::Release);
 
+    open_unlocked_wal(state, &sess)?;
+
+    Ok(UnlockPdfResult {
+        unlocked: true,
+        session_id,
+        suggested_name,
+    })
+}
+
+fn open_unlocked_wal(state: &AppState, sess: &DocSession) -> Result<(), String> {
     let nonce = BLANK_WAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let wal_dir = ensure_private_scratch_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let wal_dir = ensure_private_scratch_dir()?;
     let wal_anchor = wal_dir.join(format!(
         "inkwell-unlocked-{}-{}-{}.pdf",
         std::process::id(),
@@ -121,12 +132,7 @@ pub(super) fn unlock_encrypted_session_inner(
             ));
         }
     }
-
-    Ok(UnlockPdfResult {
-        unlocked: true,
-        session_id,
-        suggested_name,
-    })
+    Ok(())
 }
 
 #[tauri::command]

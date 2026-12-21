@@ -232,6 +232,10 @@ pub struct PdfFile {
     pub(super) content_buf: Vec<u8>,
     pub(super) template_ap_cache: std::collections::HashMap<(String, i64, i64, i32), u32>,
     pub(super) image_xobj_cache: std::collections::HashMap<Vec<u8>, u32>,
+    pub(super) gs_normal_obj: Option<u32>,
+    pub(super) gs_multiply_obj: Option<u32>,
+    pub(super) gs_highlight_obj: Option<u32>,
+    pub(super) gs_opacity_cache: std::collections::HashMap<u16, u32>,
 }
 
 impl PdfFile {
@@ -270,6 +274,10 @@ impl PdfFile {
             content_buf: Vec::with_capacity(8192),
             template_ap_cache: std::collections::HashMap::new(),
             image_xobj_cache: std::collections::HashMap::new(),
+            gs_normal_obj: None,
+            gs_multiply_obj: None,
+            gs_highlight_obj: None,
+            gs_opacity_cache: std::collections::HashMap::new(),
         };
         f.pages = f.collect_pages()?;
         Ok(f)
@@ -309,6 +317,48 @@ impl PdfFile {
     /// BezierNotes annotations (`None` omits timestamps for deterministic output).
     pub fn set_timestamp(&mut self, unix_s: Option<u64>) {
         self.timestamp_unix_s = unix_s;
+    }
+
+    /// Shared document-level `/ExtGState` for opaque normal ink strokes.
+    pub(super) fn shared_gs_normal(&mut self) -> u32 {
+        if let Some(id) = self.gs_normal_obj {
+            return id;
+        }
+        let id = self.add(b"<< /Type /ExtGState /BM /Normal /ca 1 >>".to_vec());
+        self.gs_normal_obj = Some(id);
+        id
+    }
+
+    /// Shared document-level `/ExtGState` for multiply highlighter strokes.
+    pub(super) fn shared_gs_multiply(&mut self) -> u32 {
+        if let Some(id) = self.gs_multiply_obj {
+            return id;
+        }
+        let id = self.add(b"<< /Type /ExtGState /BM /Multiply /ca 0.80 >>".to_vec());
+        self.gs_multiply_obj = Some(id);
+        id
+    }
+
+    /// Shared document-level `/ExtGState` for text-markup highlights.
+    pub(super) fn shared_gs_highlight(&mut self) -> u32 {
+        if let Some(id) = self.gs_highlight_obj {
+            return id;
+        }
+        let id = self.add(b"<< /Type /ExtGState /ca 0.80 /CA 0.80 /BM /Multiply >>".to_vec());
+        self.gs_highlight_obj = Some(id);
+        id
+    }
+
+    /// Shared document-level `/ExtGState` for semi-transparent shapes.
+    pub(super) fn shared_gs_opacity(&mut self, opacity: f64) -> u32 {
+        let key = (opacity.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        if let Some(&id) = self.gs_opacity_cache.get(&key) {
+            return id;
+        }
+        let op = key as f64 / 1000.0;
+        let id = self.add(format!("<< /Type /ExtGState /CA {op:.3} /ca {op:.3} >>").into_bytes());
+        self.gs_opacity_cache.insert(key, id);
+        id
     }
 
     pub fn page_count(&self) -> usize {
@@ -1291,7 +1341,7 @@ impl PdfFile {
                 let mut existing_pairs: Vec<Vec<u8>> = Vec::new();
                 if let Some(ef_range) = po::dict_get(&self.view, inner, "/EmbeddedFiles") {
                     let mut visited = std::collections::HashSet::new();
-                    extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs);
+                    extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs, 0);
                 }
                 let mut nb = po::dict_without(&self.view, inner, &["/EmbeddedFiles"]);
                 if !existing_pairs.is_empty() {
@@ -1392,7 +1442,7 @@ impl PdfFile {
                 let mut existing_pairs: Vec<Vec<u8>> = Vec::new();
                 if let Some(ef_range) = po::dict_get(&self.view, inner, "/EmbeddedFiles") {
                     let mut visited = std::collections::HashSet::new();
-                    extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs);
+                    extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs, 0);
                 }
                 existing_pairs.push(format!("(inkwell.doc) {fs} 0 R").into_bytes());
                 let mut nb = po::dict_without(&self.view, inner, &["/EmbeddedFiles"]);
@@ -1784,7 +1834,11 @@ fn extract_embedded_files_names(
     ef_range: (usize, usize),
     visited: &mut std::collections::HashSet<u32>,
     pairs: &mut Vec<Vec<u8>>,
+    depth: u32,
 ) {
+    if depth > 32 {
+        return;
+    }
     let ef_inner = if let Some(ind) = po::as_ref_num(d, ef_range) {
         if !visited.insert(ind) {
             return;
@@ -1862,7 +1916,7 @@ fn extract_embedded_files_names(
                 continue;
             }
             if let Some(kid_obj) = index.find(d, kid_num) {
-                extract_embedded_files_names(d, index, kid_obj, visited, pairs);
+                extract_embedded_files_names(d, index, kid_obj, visited, pairs, depth + 1);
             }
         }
     }

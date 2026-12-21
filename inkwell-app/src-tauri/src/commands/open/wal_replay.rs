@@ -310,17 +310,39 @@ pub(super) fn replay_wal_journal(
 
 /// Move a set-aside journal's records into the live journal for `doc_path`,
 /// so the normal crash replay that follows brings them back, then delete it.
+/// Built atomically via a sibling temp file + rename so a mid-restore failure
+/// can never leave duplicate partial records in the live journal.
 pub(super) fn restore_shelved_journal(doc_path: &Path, shelved: &Path) -> Result<(), String> {
     let entries = Wal::replay(shelved).map_err(|e| format!("Could not read the set-aside changes: {e}"))?;
     if entries.is_empty() {
         let _ = std::fs::remove_file(shelved);
         return Ok(());
     }
-    let mut live = Wal::open(wal_path_for(doc_path)).map_err(|e| format!("Could not open the journal: {e}"))?;
+    let live_path = wal_path_for(doc_path);
+    let existing = match std::fs::read(&live_path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("Could not read live journal {live_path:?}: {e}")),
+    };
+    let tmp_dir = live_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let tmp_guard = create_private_temp_file(tmp_dir, "wal-restore", ".bin", &existing)
+        .map_err(|e| format!("Could not stage set-aside journal restore: {e}"))?;
+    let mut staged = Wal::open(&tmp_guard.0)
+        .map_err(|e| format!("Could not open staged restore journal: {e}"))?;
     for e in &entries {
-        live.append(e).map_err(|e| format!("Could not restore the set-aside changes: {e}"))?;
+        staged.append(e).map_err(|e| format!("Could not restore the set-aside changes: {e}"))?;
     }
-    drop(live);
+    drop(staged);
+    std::fs::rename(&tmp_guard.0, &live_path)
+        .map_err(|e| format!("Could not atomically publish restored journal {live_path:?}: {e}"))?;
+    // Prevent ScopedTempFile drop from trying to delete the renamed path.
+    std::mem::forget(tmp_guard);
+    if let Ok(d) = std::fs::File::open(tmp_dir) {
+        let _ = d.sync_all();
+    }
     std::fs::remove_file(shelved).map_err(|e| format!("Restored, but could not remove {shelved:?}: {e}"))?;
     eprintln!("[inkwell] Restored {} set-aside journal records for {doc_path:?}", entries.len());
     Ok(())

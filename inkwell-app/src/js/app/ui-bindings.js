@@ -5,7 +5,7 @@
 
 import { stockForTab } from '../ui/cardstock.js';
 import * as theme from '../ui/theme.js';
-import { state, $, $input, $select, $canvas, on, emit, emitZoomChanged } from '../core/state.js';
+import { state, $, $input, $select, $canvas, on, emit, emitZoomChanged, warnDurability } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as documentOps from '../core/document.js';
 import * as sessions from '../core/sessions.js';
@@ -27,10 +27,12 @@ import {
   createNewWhiteboard,
   friendlyError,
   handlePdfLoadResult,
+  hideHomeView,
   hideOpenProgress,
   openFileTrigger,
   openPdfBytesWithFlow,
   openPdfWithPasswordFlow,
+  renderNewDocMenuRecents,
   renderRecentFiles,
   saveCurrentDocViewState,
   saveActiveProtectedCopy,
@@ -155,12 +157,15 @@ export function updatePaneHighlights() {
   }
 }
 
+let _paneFocusSeq = 0;
+
 async function focusPaneAndSyncTab(pane) {
   const vp = getViewport();
   const targetPane = pane === 'right' ? 'right' : 'left';
   if (vp && vp.splitMode) {
     const paneTab = sessions.getTabForPane(targetPane);
     if (paneTab && paneTab.id !== sessions.getActiveTabId()) {
+      const token = ++_paneFocusSeq;
       sessions.activateTab(paneTab.id, vp);
       ipc.seedJournalSeq(paneTab.journalSeqBase || 0);
       toolbar.syncDocumentChrome();
@@ -169,6 +174,13 @@ async function focusPaneAndSyncTab(pane) {
         await ipc.setActiveSession(paneTab.id);
       } catch (err) {
         console.warn('[inkwell/ui] setActiveSession failed:', err);
+      }
+      if (token !== _paneFocusSeq) {
+        const latestId = sessions.getActiveTabId();
+        if (latestId && latestId !== paneTab.id) {
+          ipc.setActiveSession(latestId).catch(() => {});
+        }
+        return;
       }
       emit('tabFocusedFromPane', { tab: paneTab });
     }
@@ -328,10 +340,13 @@ export function bindAllUIEvents() {
   if (newDocBtn && newDocMenu) {
     const setOpen = (open) => {
       if (open) {
+        renderNewDocMenuRecents();
         // The tab strip scrolls horizontally, so anchor the menu to the
         // viewport rather than letting the strip clip it.
         const r = newDocBtn.getBoundingClientRect();
-        newDocMenu.style.left = `${Math.round(r.left)}px`;
+        const menuW = 276;
+        const clampedLeft = Math.max(12, Math.min(r.left, window.innerWidth - menuW - 12));
+        newDocMenu.style.left = `${Math.round(clampedLeft)}px`;
         newDocMenu.style.top = `${Math.round(r.bottom + 6)}px`;
       }
       newDocMenu.classList.toggle('hidden', !open);
@@ -348,6 +363,13 @@ export function bindAllUIEvents() {
       if (!newDocMenu.classList.contains('hidden') && !target?.closest('.new-doc-wrap')) setOpen(false);
     });
   }
+
+  $('btnHeaderHome') && $('btnHeaderHome').addEventListener('click', () => {
+    commandsModule.commands.execute('view.home');
+  });
+  $('btnWelcomeBackToDoc') && $('btnWelcomeBackToDoc').addEventListener('click', () => {
+    hideHomeView();
+  });
 
   // Theme (Settings dropdown + one-click rail toggle)
   const selectTheme = $select('selectTheme');
@@ -623,6 +645,9 @@ export function bindAllUIEvents() {
     await focusPaneAndSyncTab('right');
     if (e.shiftKey) await quickInsertPageWithPrefs('right');
     else openInsertPageModal({ pane: 'right' });
+  });
+  $('btnRightPaneSwapSplit') && $('btnRightPaneSwapSplit').addEventListener('click', () => {
+    commandsModule.commands.execute('view.swapSplitPanes');
   });
   $('btnRightPaneCloseSplit') && $('btnRightPaneCloseSplit').addEventListener('click', () => {
     commandsModule.commands.execute('view.toggleSplit');
@@ -1039,18 +1064,64 @@ export function bindAllUIEvents() {
   const clearInk = () => {
     const activeSheet = getViewport() ? getViewport().getActivePageInView(state.drawingPane || 'left') : 0;
     const removed = documentOps.clearPageInk(activeSheet);
-    for (const s of (removed || [])) {
+    if (!removed || removed.length === 0) {
+      toast.showToast(`Page ${activeSheet + 1} has no ink to clear`, 'info');
+      return;
+    }
+    for (const s of removed) {
       if (s && s.id) {
-        ipc.deleteStroke(s.id).catch(err => console.warn('[inkwell/ui] clearPageInk deleteStroke failed:', err));
+        ipc.deleteStroke(s.id).catch(err => {
+          console.warn('[inkwell/ui] clearPageInk deleteStroke failed:', err);
+          warnDurability('Change journal unavailable — cleared ink may return after a crash');
+        });
       }
     }
     compositor.redrawAll();
-    toast.showToast(`Cleared ink on page ${activeSheet + 1}`, 'info');
+    toast.showToast(`Cleared ink on page ${activeSheet + 1}`, 'info', {
+      actions: [
+        {
+          label: 'Undo',
+          onClick: () => commandsModule.commands.execute('edit.undo'),
+        },
+      ],
+    });
   };
   $('btnMoreClearInk') && $('btnMoreClearInk').addEventListener('click', () => {
     $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
     clearInk();
   });
+  $('btnMoreCompactPdf') && $('btnMoreCompactPdf').addEventListener('click', () => {
+    $('moreOptionsMenu') && $('moreOptionsMenu').classList.add('hidden');
+    commandsModule.commands.execute('file.compactPdf');
+  });
+
+  // Wire Pointer Coalescing preference (#cCoalesced)
+  const coalescedToggle = $input('cCoalesced');
+  if (coalescedToggle) {
+    try {
+      const saved = localStorage.getItem('inkwell.useCoalescedEvents');
+      state.useCoalescedEvents = saved === null ? true : saved !== 'false';
+    } catch (_) {
+      state.useCoalescedEvents = true;
+    }
+    coalescedToggle.checked = state.useCoalescedEvents !== false;
+    coalescedToggle.addEventListener('change', () => {
+      state.useCoalescedEvents = !!coalescedToggle.checked;
+      try { localStorage.setItem('inkwell.useCoalescedEvents', String(state.useCoalescedEvents)); } catch (_) {}
+    });
+  }
+
+  // Wire Default Template for New Pages preference (#selectDefaultTemplate)
+  const defaultTplSel = $select('selectDefaultTemplate');
+  if (defaultTplSel) {
+    const savedPrefs = getSavedPageSetupPrefs();
+    if (savedPrefs && savedPrefs.pattern) {
+      defaultTplSel.value = savedPrefs.pattern;
+    }
+    defaultTplSel.addEventListener('change', () => {
+      savePageSetupPrefs({ pattern: defaultTplSel.value || 'blank' });
+    });
+  }
   $('btnDocInfoClearInk') && $('btnDocInfoClearInk').addEventListener('click', clearInk);
   $('btnDocInfoExport') && $('btnDocInfoExport').addEventListener('click', () => commandsModule.commands.execute('file.save'));
   $('btnDocInfoSaveAs') && $('btnDocInfoSaveAs').addEventListener('click', () => commandsModule.commands.execute('file.saveAs'));

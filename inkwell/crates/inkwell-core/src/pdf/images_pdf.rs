@@ -115,10 +115,19 @@ struct EncodedPageImage {
     smask_flate: Option<Vec<u8>>,
 }
 
+fn bounded_image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits
+}
+
 fn encode_image_for_pdf(input: &ImagePdfInput<'_>, mode: ImagePdfPageMode) -> Result<EncodedPageImage, String> {
-    let reader = image::ImageReader::new(Cursor::new(input.bytes))
+    let mut reader = image::ImageReader::new(Cursor::new(input.bytes))
         .with_guessed_format()
         .map_err(|e| format!("Could not read image header: {e}"))?;
+    reader.limits(bounded_image_limits());
     let format = reader.format();
     let decoded = reader
         .decode()
@@ -338,9 +347,10 @@ pub fn build_pdf_from_images_with_options(
 /// Decode a PNG or JPEG image, returning its original `(width, height)` and a
 /// downscaled PNG thumbnail (long edge <= `max_edge`) for fast UI previews.
 pub fn make_image_preview_png(raw: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u8>), String> {
-    let reader = image::ImageReader::new(Cursor::new(raw))
+    let mut reader = image::ImageReader::new(Cursor::new(raw))
         .with_guessed_format()
         .map_err(|e| format!("Could not read image header: {e}"))?;
+    reader.limits(bounded_image_limits());
     let dyn_img = reader
         .decode()
         .map_err(|e| format!("Could not decode image: {e}"))?;

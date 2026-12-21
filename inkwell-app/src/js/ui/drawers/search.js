@@ -388,6 +388,8 @@ export function renderSearchResults(searchItems) {
     card.className = 'search-result-card';
     card.dataset.page = String(item.page_index);
     card.dataset.idx = String(idx);
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('role', 'button');
 
     const header = document.createElement('div');
     header.className = 'search-result-header';
@@ -411,7 +413,7 @@ export function renderSearchResults(searchItems) {
     card.appendChild(header);
     card.appendChild(snippetEl);
 
-    card.addEventListener('click', () => {
+    const activateSearchCard = () => {
       const pageStr = card.dataset.page;
       if (pageStr !== '') {
         const pageIdx = parseInt(pageStr, 10);
@@ -426,6 +428,14 @@ export function renderSearchResults(searchItems) {
             card.classList.add('active');
           }
         }
+      }
+    };
+
+    card.addEventListener('click', activateSearchCard);
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        activateSearchCard();
       }
     });
 

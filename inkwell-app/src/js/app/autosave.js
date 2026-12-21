@@ -117,7 +117,11 @@ export function initAutosave() {
   on('tabsChanged', () => {
     const now = Date.now();
     lastInputAt = now;
-    lastFlushAt = now;
+    // Preserve lastFlushAt when switching to an already-dirty tab so frequent
+    // tab switches cannot starve maxInterval autosave indefinitely.
+    if (!state.isDirty) {
+      lastFlushAt = now;
+    }
     wasDirty = !!state.isDirty;
     backoffUntil = 0;
   });

@@ -155,5 +155,11 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         )
         .await
         .map_err(|e| e.to_string())?;
+    {
+        let state = app.state::<crate::state::AppState>();
+        if state.any_session_dirty() {
+            return Err("Update downloaded, but you have unsaved edits made during the download. Save your work and restart to finish updating.".into());
+        }
+    }
     app.restart();
 }

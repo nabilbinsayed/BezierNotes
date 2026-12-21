@@ -9,9 +9,15 @@ pub enum WalOp {
     /// An entry plus the frontend journal sequence number it was sent with.
     Append(WalEntry, u64),
     Truncate(Option<std::sync::mpsc::SyncSender<()>>),
-    Discard(Option<std::sync::mpsc::SyncSender<()>>),
     /// After a save: drop the records its snapshot covered (seq <= n).
     TruncateThrough(u64, Option<std::sync::mpsc::SyncSender<()>>),
+    /// Save As: preserve any records newer than `through_seq`, atomically move
+    /// them to `dest`, switch this worker to `dest`, and clear the old WAL.
+    Migrate {
+        through_seq: Option<u64>,
+        dest: PathBuf,
+        ack: std::sync::mpsc::SyncSender<Result<usize, String>>,
+    },
     /// "Don't Save" on quit: close the journal and set it aside (renamed, not
     /// deleted) so the next open of the document can offer to restore it.
     Shelve(Option<std::sync::mpsc::SyncSender<()>>),
@@ -90,6 +96,65 @@ impl PageBitmapLruCache {
     }
 }
 
+/// Bounded LRU cache for extracted per-page text models (evicts least-recently-used
+/// pages instead of clearing all entries at once on large PDFs).
+pub struct PageTextLruCache {
+    entries: Vec<(u32, Arc<inkwell_pdf::text::PageTextData>, usize)>,
+    max_entries: usize,
+    current_bytes: usize,
+    max_bytes: usize,
+}
+
+impl PageTextLruCache {
+    pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(max_entries.min(64)),
+            max_entries,
+            current_bytes: 0,
+            max_bytes,
+        }
+    }
+
+    fn estimate_bytes(data: &inkwell_pdf::text::PageTextData) -> usize {
+        // Text string + per-char bounding boxes + spans overhead.
+        data.text.len()
+            + data.chars.len() * std::mem::size_of::<inkwell_pdf::text::CharSpan>()
+            + 256
+    }
+
+    pub fn get(&mut self, page: u32) -> Option<Arc<inkwell_pdf::text::PageTextData>> {
+        if let Some(pos) = self.entries.iter().position(|(p, _, _)| *p == page) {
+            let item = self.entries.remove(pos);
+            let res = item.1.clone();
+            self.entries.push(item);
+            Some(res)
+        } else {
+            None
+        }
+    }
+
+    pub fn put(&mut self, page: u32, data: Arc<inkwell_pdf::text::PageTextData>) {
+        if let Some(pos) = self.entries.iter().position(|(p, _, _)| *p == page) {
+            let (_, _, old_bytes) = self.entries.remove(pos);
+            self.current_bytes = self.current_bytes.saturating_sub(old_bytes);
+        }
+        let est = Self::estimate_bytes(&data);
+        while !self.entries.is_empty()
+            && (self.current_bytes + est > self.max_bytes || self.entries.len() >= self.max_entries)
+        {
+            let (_, _, evicted_bytes) = self.entries.remove(0);
+            self.current_bytes = self.current_bytes.saturating_sub(evicted_bytes);
+        }
+        self.current_bytes += est;
+        self.entries.push((page, data, est));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.current_bytes = 0;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InkLockKind {
     Encrypted,
@@ -114,7 +179,7 @@ pub struct DocSession {
     pub page_bitmap_cache: Mutex<PageBitmapLruCache>,
     /// Memoized per-page text model (chars, lines, spans) so text selection,
     /// span lookups and full-document search never re-parse the PDF.
-    pub page_text_cache: Mutex<HashMap<u32, Arc<inkwell_pdf::text::PageTextData>>>,
+    pub page_text_cache: Mutex<PageTextLruCache>,
     /// Cached `(page_box, rotate)` per 0-based page index extracted once from
     /// `PdfFile`, avoiding cloning/parsing the full PDF on every text/link query.
     pub page_box_rotate_cache: Mutex<HashMap<usize, PageBoxRotate>>,
@@ -168,7 +233,7 @@ impl Default for DocSession {
             original_pdf_bytes: Mutex::new(None),
             wal: Mutex::new(None),
             page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(64)),
-            page_text_cache: Mutex::new(HashMap::new()),
+            page_text_cache: Mutex::new(PageTextLruCache::new(512, 32 * 1024 * 1024)),
             page_box_rotate_cache: Mutex::new(HashMap::new()),
             active_tile_renders: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             render_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),

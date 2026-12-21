@@ -49,6 +49,8 @@ macro_rules! app_invoke_handler {
             commands::save::save_pdf_dialog,
             commands::export::export_pdf_custom_dialog,
             commands::export::export_original_pdf_dialog,
+            commands::export::compact_pdf_dialog,
+            commands::export::print_pdf_system,
             commands::pdf_tools::merge_pdfs_dialog,
             commands::pdf_tools::merge_ordered_pdfs_dialog,
             commands::pdf_tools::pick_pdf_files_with_previews,
@@ -89,6 +91,8 @@ macro_rules! app_invoke_handler {
             commands::window::load_keymap,
             commands::window::save_keymap,
             commands::window::write_clipboard_text,
+            commands::window::read_clipboard_content,
+            commands::window::write_clipboard_image,
             $($extra),*
         ]
     };

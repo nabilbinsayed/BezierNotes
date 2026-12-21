@@ -47,6 +47,7 @@ pub enum CodecError {
     BadMagic,
     UnsupportedVersion(u8),
     Truncated,
+    Overflow,
 }
 
 impl std::fmt::Display for CodecError {
@@ -55,6 +56,7 @@ impl std::fmt::Display for CodecError {
             CodecError::BadMagic => write!(f, "not an Inkwell stroke payload"),
             CodecError::UnsupportedVersion(v) => write!(f, "unsupported codec version {v}"),
             CodecError::Truncated => write!(f, "payload truncated"),
+            CodecError::Overflow => write!(f, "stroke delta integer overflow"),
         }
     }
 }
@@ -188,10 +190,10 @@ pub fn decode_prefix(buf: &[u8]) -> Result<(Vec<Stroke>, usize), CodecError> {
         let mut samples = Vec::with_capacity(n.min(1024));
         let (mut px, mut py, mut pp, mut pt) = (0i64, 0i64, 0i64, 0i64);
         for _ in 0..n {
-            px += get_varint(buf, &mut pos)?;
-            py += get_varint(buf, &mut pos)?;
-            pp += get_varint(buf, &mut pos)?;
-            pt += get_varint(buf, &mut pos)?;
+            px = px.checked_add(get_varint(buf, &mut pos)?).ok_or(CodecError::Overflow)?;
+            py = py.checked_add(get_varint(buf, &mut pos)?).ok_or(CodecError::Overflow)?;
+            pp = pp.checked_add(get_varint(buf, &mut pos)?).ok_or(CodecError::Overflow)?;
+            pt = pt.checked_add(get_varint(buf, &mut pos)?).ok_or(CodecError::Overflow)?;
             samples.push(Sample {
                 x: px as f64 / QUANT,
                 y: py as f64 / QUANT,

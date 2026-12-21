@@ -63,6 +63,8 @@ export function createTab(init = {}) {
     sheetLayers: normalizeSheetLayers(pageInfos, init.sheetLayers),
     activeLayerIndex: Number(init.activeLayerIndex || 0),
     pageLinks: init.pageLinks && typeof init.pageLinks === 'object' ? { ...init.pageLinks } : {},
+    navHistory: Array.isArray(init.navHistory) ? init.navHistory.slice() : [],
+    navIndex: typeof init.navIndex === 'number' ? init.navIndex : -1,
     historySnap: init.historySnap || { undo: [], redo: [] },
     leftSheet: Number(init.leftSheet || 0),
     rightSheet: Number(init.rightSheet || 0),
@@ -132,6 +134,8 @@ export function syncActiveTabFromState(viewport = null) {
   tab.sheetLayers = state.sheetLayers || {};
   tab.activeLayerIndex = state.activeLayerIndex || 0;
   tab.pageLinks = state.pageLinks || {};
+  tab.navHistory = Array.isArray(state.navHistory) ? state.navHistory.slice() : [];
+  tab.navIndex = typeof state.navIndex === 'number' ? state.navIndex : -1;
   tab.historySnap = history.snapshotHistory();
   if (viewport) {
     const separateRight = !!(viewport.splitMode && _rightPaneTabId && _rightPaneTabId !== (_leftPaneTabId || _activeTabId));
@@ -186,8 +190,8 @@ export function applyTabToState(tab, viewport = null) {
   state._strokesBySheet = null;
   state._strokesById = null;
   resetTransientDocumentState();
-  state.navHistory = [];
-  state.navIndex = -1;
+  state.navHistory = Array.isArray(tab.navHistory) ? tab.navHistory.slice() : [];
+  state.navIndex = typeof tab.navIndex === 'number' ? tab.navIndex : (state.navHistory.length ? state.navHistory.length - 1 : -1);
   state.leftSheet = tab.leftSheet || 0;
   state.rightSheet = tab.rightSheet || 0;
   history.restoreHistory(tab.historySnap);
@@ -259,8 +263,11 @@ export function setSplitPaneTab(pane, tabId, viewport = null) {
       if (typeof viewport.setRightDocumentLayout === 'function') {
         viewport.setRightDocumentLayout(rightTab.pageInfos || []);
       }
-    } else if (typeof viewport.clearRightDocumentLayout === 'function') {
-      viewport.clearRightDocumentLayout();
+    } else {
+      if (typeof viewport.clearRightDocumentLayout === 'function') {
+        viewport.clearRightDocumentLayout();
+      }
+      viewport.updateDocumentLayout(state.pageInfos || []);
     }
   }
   emit('tabsChanged', { activeTabId: _activeTabId, leftPaneTabId: _leftPaneTabId, rightPaneTabId: _rightPaneTabId, tabs: listTabs() });
@@ -276,6 +283,36 @@ export function getTabForPane(pane = 'left') {
     if (t) return t;
   }
   return getActiveTab();
+}
+
+/**
+ * Swap the left and right split-pane assignments (both separate-PDF tabs and
+ * same-document views) while keeping viewport layouts synchronized.
+ * @param {any} [viewport]
+ */
+export function swapSplitPanes(viewport = null) {
+  const leftTab = getTabForPane('left');
+  const rightTab = getTabForPane('right');
+  const isSeparate = !!(leftTab && rightTab && leftTab.id !== rightTab.id);
+
+  if (isSeparate) {
+    _leftPaneTabId = rightTab.id;
+    _rightPaneTabId = leftTab.id;
+    if (viewport) {
+      viewport.updateDocumentLayout(rightTab.pageInfos || []);
+      if (typeof viewport.setRightDocumentLayout === 'function') {
+        viewport.setRightDocumentLayout(leftTab.pageInfos || []);
+      }
+    }
+  }
+
+  emit('tabsChanged', {
+    activeTabId: _activeTabId,
+    leftPaneTabId: _leftPaneTabId,
+    rightPaneTabId: _rightPaneTabId,
+    tabs: listTabs(),
+  });
+  return { swapped: true, separate: isSeparate };
 }
 
 /** @param {string} id @param {any} [viewport] */
@@ -305,6 +342,7 @@ export function closeTab(id, viewport = null) {
       const rightTab = getTabForPane('right');
       if (!viewport.splitMode || !rightTab || rightTab.id === _activeTabId) {
         viewport.clearRightDocumentLayout();
+        viewport.updateDocumentLayout(state.pageInfos || []);
       }
     }
     emit('tabsChanged', { activeTabId: _activeTabId, tabs: listTabs() });

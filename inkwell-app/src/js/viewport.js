@@ -272,6 +272,24 @@ class ViewportManager {
     this.rightTotalDocHeight = null;
   }
 
+  /**
+   * Ensure `pane`'s cached pageLayouts correspond to `pageInfos` (O(1) ref check).
+   * Prevents white page backgrounds and rendered tiles from ever disagreeing after
+   * tab switches, split-pane unpinning, or exiting split view.
+   */
+  syncLayoutForPane(pane, pageInfos) {
+    if (!Array.isArray(pageInfos)) return;
+    if (pane === 'right' && this.splitMode && Array.isArray(this.rightPageLayouts)) {
+      if (this._rightPageInfos !== pageInfos) {
+        this.setRightDocumentLayout(pageInfos);
+      }
+      return;
+    }
+    if (this._pageInfos !== pageInfos) {
+      this.updateDocumentLayout(pageInfos);
+    }
+  }
+
   setLayoutMode(mode, pageInfos = null) {
     const normalized = ['continuous', 'single', 'facing'].includes(mode) ? mode : 'continuous';
     const prevPane = this.activePane || 'left';

@@ -289,7 +289,7 @@ pub(crate) async fn export_pdf_custom(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         export_blocking(
             &state,
             &sess,
@@ -325,7 +325,7 @@ pub async fn export_pdf_custom_dialog(
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let default_name = {
         let current = sess.pdf_path.lock().ok().and_then(|p| p.clone());
         let base = current
@@ -405,7 +405,7 @@ pub(crate) async fn export_original_pdf(
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        let sess = state.session(doc_id.as_deref());
+        let sess = state.existing_session(doc_id.as_deref())?;
         export_original_blocking(&sess, path)
     })
     .await
@@ -418,7 +418,7 @@ pub async fn export_original_pdf_dialog(
     window: tauri::Window,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let sess = state.session(doc_id.as_deref());
+    let sess = state.existing_session(doc_id.as_deref())?;
     let default_name = {
         let current = lock_or_recover(&sess.pdf_path, "pdf_path").clone();
         let base = current
@@ -450,6 +450,293 @@ pub async fn export_original_pdf_dialog(
     } else {
         Err("CANCELLED".to_string())
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompactPdfResult {
+    pub path: String,
+    pub before_bytes: usize,
+    pub after_bytes: usize,
+    pub used_qpdf: bool,
+}
+
+fn repack_base_with_qpdf(base: &[u8]) -> Option<Vec<u8>> {
+    let scratch_dir = ensure_private_scratch_dir().ok()?;
+    let in_tmp = create_private_temp_file(&scratch_dir, "compact-in", ".pdf", base).ok()?;
+    let out_tmp = create_private_temp_path(&scratch_dir, "compact-out", ".pdf").ok()?;
+    let qpdf_bin = super::save::resolve_qpdf_binary();
+    let mut cmd = std::process::Command::new(&qpdf_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let status = cmd
+        .args(["--object-streams=generate", "--recompress-flate", "--compress-streams=y"])
+        .arg(&in_tmp.0)
+        .arg(&out_tmp.0)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let result = match status {
+        Ok(st) if st.success() || st.code() == Some(3) => std::fs::read(&out_tmp.0).ok(),
+        _ => None,
+    };
+    drop(in_tmp);
+    drop(out_tmp);
+    result.filter(|b| !b.is_empty() && PdfFile::open(b.clone()).is_ok())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compact_pdf_blocking(
+    state: &AppState,
+    sess: &DocSession,
+    out_path: PathBuf,
+    images: Option<Vec<FrontendImage>>,
+    strokes: Option<Vec<FrontendStroke>>,
+    texts: Option<Vec<FrontendText>>,
+    bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
+    shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
+    annot_style: Option<&str>,
+    author_name: Option<&str>,
+) -> Result<CompactPdfResult, String> {
+    let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
+    refuse_if_ink_locked(sess)?;
+    let (doc_snapshot, base_bytes, before_bytes) = {
+        let mut doc = lock_or_recover(&sess.doc, "doc")
+            .clone()
+            .ok_or("No document open")?;
+        apply_frontend_layers_to_doc(&mut doc, layers)?;
+        apply_frontend_payload_to_doc(&mut doc, images, strokes, texts, bookmarks, shapes)?;
+        apply_frontend_templates_to_doc(&mut doc, page_templates);
+        let pdf_bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
+            .clone()
+            .or_else(|| lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone())
+            .ok_or("No PDF loaded")?;
+        let before = pdf_bytes.len();
+        let base = inkwell_core::pdf::writable_base(pdf_bytes.as_slice()).to_vec();
+        (doc, base, before)
+    };
+
+    let repacked_qpdf = repack_base_with_qpdf(&base_bytes);
+    let used_qpdf = repacked_qpdf.is_some();
+    let (clean_base, final_doc) = if let Some(b) = repacked_qpdf {
+        (b, doc_snapshot)
+    } else {
+        // Fallback without qpdf: repack pages cleanly through PDFium if available,
+        // or use the clean writable base directly.
+        let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
+        if let Some(pdfium) = pdfium_guard.as_ref() {
+            let n_pdf = PdfFile::open(base_bytes.clone()).map(|f| f.page_count()).unwrap_or(0);
+            let all_pages: Vec<u32> = (0..n_pdf as u32).collect();
+            if !all_pages.is_empty() {
+                match build_subset_export_base(pdfium, &base_bytes, &doc_snapshot, &all_pages) {
+                    Ok((b, remapped)) => (b, remapped),
+                    Err(_) => (base_bytes, doc_snapshot),
+                }
+            } else {
+                (base_bytes, doc_snapshot)
+            }
+        } else {
+            (base_bytes, doc_snapshot)
+        }
+    };
+
+    let mut writer = PdfFile::open(clean_base)
+        .map_err(|e| format!("Failed preparing compacted PDF base: {e}"))?;
+    configure_pdf_writer(&mut writer, annot_style, author_name);
+    writer
+        .write_document(&final_doc, inkwell_core::pdf::DEFAULT_GROUP)
+        .map_err(|e| format!("Failed writing compacted PDF: {e}"))?;
+    let final_bytes = writer.finish();
+    let after_bytes = final_bytes.len();
+    atomic_write(&out_path, &final_bytes)
+        .map_err(|e| format!("Failed saving compacted PDF to {:?}: {e}", out_path))?;
+
+    Ok(CompactPdfResult {
+        path: out_path.to_string_lossy().to_string(),
+        before_bytes,
+        after_bytes,
+        used_qpdf,
+    })
+}
+
+/// Plan 113 Item 4: Export a freshly repacked / compacted copy of the active
+/// document (dropping unreachable dead generations after 3rd-party ping-pong
+/// and rewriting with shared `/ExtGState` & compact ribbons).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn compact_pdf_dialog(
+    images: Option<Vec<FrontendImage>>,
+    strokes: Option<Vec<FrontendStroke>>,
+    texts: Option<Vec<FrontendText>>,
+    bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
+    shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
+    doc_id: Option<String>,
+    annot_style: Option<String>,
+    author_name: Option<String>,
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Result<CompactPdfResult, String> {
+    let sess = state.existing_session(doc_id.as_deref())?;
+    let default_name = {
+        let current = lock_or_recover(&sess.pdf_path, "pdf_path").clone();
+        let base = current
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "BezierNotes".to_string());
+        format!("{base} (compact).pdf")
+    };
+    let app = {
+        use tauri::Manager;
+        window.app_handle().clone()
+    };
+    let file_option = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .add_filter("PDF Document", &["pdf"])
+            .set_file_name(&default_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(path) = file_option else {
+        return Err("CANCELLED".to_string());
+    };
+    let path_buf = path.into_path().map_err(|e| e.to_string())?;
+    let validated = validate_export_path(&path_buf.to_string_lossy())?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.existing_session(doc_id.as_deref())?;
+        compact_pdf_blocking(
+            &state,
+            &sess,
+            validated,
+            images,
+            strokes,
+            texts,
+            bookmarks,
+            shapes,
+            layers,
+            page_templates,
+            annot_style.as_deref(),
+            author_name.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Compact PDF task failed: {e}"))?
+}
+
+fn sweep_old_print_temps(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let cutoff = std::time::Duration::from_secs(3600);
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("bn-print-") || !name.ends_with(".pdf") {
+            continue;
+        }
+        let stale = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= cutoff);
+        if stale {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Export a crisp vector flattened PDF (supporting any page count without
+/// browser canvas OOM) into a private scratch file and open it in the OS print
+/// / PDF viewer so the user gets native duplex, page-range, and vector print.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn print_pdf_system(
+    images: Option<Vec<FrontendImage>>,
+    strokes: Option<Vec<FrontendStroke>>,
+    texts: Option<Vec<FrontendText>>,
+    bookmarks: Option<Vec<inkwell_core::doc::Bookmark>>,
+    shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
+    layers: Option<Vec<Vec<FrontendLayer>>>,
+    page_templates: Option<Vec<Option<String>>>,
+    doc_id: Option<String>,
+    author_name: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.existing_session(doc_id.as_deref())?;
+        let scratch = ensure_private_scratch_dir()?;
+        sweep_old_print_temps(&scratch);
+        let temp_guard = create_private_temp_path(&scratch, "bn-print", ".pdf")?;
+        let print_path = temp_guard.0.clone();
+
+        let total_pages = {
+            let d = lock_or_recover(&sess.doc, "doc");
+            d.as_ref().map(|doc| doc.sheets.len()).unwrap_or(0)
+        };
+        if total_pages == 0 {
+            return Err("No pages to print.".to_string());
+        }
+        export_blocking(
+            &state,
+            &sess,
+            print_path.clone(),
+            (images, strokes, texts, bookmarks, shapes),
+            layers,
+            page_templates,
+            None,
+            true,
+            None,
+            author_name.as_deref(),
+        )?;
+
+        // Keep the temp PDF alive on disk so the external OS viewer/spooler can read it.
+        std::mem::forget(temp_guard);
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(&print_path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Failed opening PDF for system printing: {e}"))?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&print_path)
+                .spawn()
+                .map_err(|e| format!("Failed opening PDF for system printing: {e}"))?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&print_path)
+                .spawn()
+                .map_err(|e| format!("Failed opening PDF for system printing: {e}"))?;
+        }
+
+        Ok(print_path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("System print task failed: {e}"))?
 }
 
 #[cfg(test)]

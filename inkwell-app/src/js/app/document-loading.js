@@ -23,7 +23,10 @@ import { showExternalChangeBanner } from '../ui/external-change.js';
 import * as shapesModel from '../core/shapes-model.js';
 import * as forms from '../workspace/forms.js';
 import * as toolManager from '../tools/tool-manager.js';
+import { isSafeRasterDataUrl } from '../core/document/objects.js';
 import { finishFirstRun } from '../ui/first-run.js';
+
+let _tabSwitchSeq = 0;
 
 export const RECENT_FILES_KEY = 'inkwell.recentFiles';
 export const DOC_VIEW_STATE_KEY = 'inkwell.docViewState';
@@ -237,7 +240,7 @@ function hydrateRecentThumbnails(visibleItems, epoch) {
       for (const rec of results) {
         if (!rec || typeof rec.path !== 'string') continue;
         _recentThumbCache.set(rec.path, {
-          dataUrl: typeof rec.thumbnail_data_url === 'string' && rec.thumbnail_data_url.startsWith('data:image/')
+          dataUrl: isSafeRasterDataUrl(rec.thumbnail_data_url)
             ? rec.thumbnail_data_url
             : null,
           pageCount: Number(rec.page_count) || 0,
@@ -587,11 +590,111 @@ function isPasswordError(err) {
 }
 
 function hasOpenDocument() {
-  return !state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length);
+  return sessions.listTabs().length > 0 || (!state.isWelcomeMode && !!(state.pageInfos && state.pageInfos.length));
+}
+
+export function showHomeView() {
+  if (state.isWelcomeMode) return;
+  if (hasOpenDocument()) {
+    saveCurrentDocViewState();
+    sessions.syncActiveTabFromState(getViewport());
+  }
+  state.isWelcomeMode = true;
+  drawers.closeDrawer();
+  renderRecentFiles();
+  $('welcomeDropzone') && $('welcomeDropzone').classList.remove('hidden');
+  toolbar.syncDocumentChrome();
+}
+
+export function hideHomeView() {
+  if (!state.isWelcomeMode) return false;
+  const hasAnyDoc = sessions.listTabs().length > 0 || !!(state.pageInfos && state.pageInfos.length);
+  if (!hasAnyDoc) return false;
+  state.isWelcomeMode = false;
+  $('welcomeDropzone') && $('welcomeDropzone').classList.add('hidden');
+  toolbar.syncDocumentChrome();
+  const vp = getViewport();
+  if (vp && vp.splitMode && typeof window.updatePaneHighlights === 'function') {
+    window.updatePaneHighlights();
+  }
+  compositor.scheduleRedrawTiles();
+  compositor.redrawAll();
+  return true;
+}
+
+export function toggleHomeView() {
+  if (state.isWelcomeMode) {
+    hideHomeView();
+  } else {
+    showHomeView();
+  }
+}
+
+export function renderNewDocMenuRecents() {
+  const section = $('newDocRecentSection');
+  const listEl = $('newDocRecentList');
+  if (!section || !listEl) return;
+  const items = loadRecentFiles().slice(0, 6);
+  if (!items.length) {
+    section.classList.add('hidden');
+    listEl.textContent = '';
+    return;
+  }
+  section.classList.remove('hidden');
+  listEl.textContent = '';
+  const frag = document.createDocumentFragment();
+  for (const item of items) {
+    const pathStr = String(item.path || '');
+    if (!pathStr) continue;
+    const titleStr = String(item.title || pathStr.split(/[\\/]/).pop() || 'Document.pdf');
+    const parts = pathStr.replace(/\\/g, '/').split('/').filter(Boolean);
+    const parentDir = parts.length > 1 ? parts.slice(-3, -1).join('/') : '';
+    const isOpen = !!sessions.findTabByPath(pathStr);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'new-doc-recent-item';
+    btn.setAttribute('role', 'menuitem');
+    btn.title = pathStr;
+    btn.dataset.stock = stockForKey(pathStr);
+
+    const swatch = document.createElement('span');
+    swatch.className = 'new-doc-recent-swatch';
+    swatch.setAttribute('aria-hidden', 'true');
+
+    const copy = document.createElement('span');
+    copy.className = 'new-doc-recent-copy';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'new-doc-recent-title';
+    titleEl.textContent = titleStr;
+    copy.appendChild(titleEl);
+    if (parentDir) {
+      const dirEl = document.createElement('span');
+      dirEl.className = 'new-doc-recent-dir';
+      dirEl.textContent = parentDir;
+      copy.appendChild(dirEl);
+    }
+
+    btn.appendChild(swatch);
+    btn.appendChild(copy);
+    if (isOpen) {
+      const badge = document.createElement('span');
+      badge.className = 'new-doc-recent-open-badge';
+      badge.textContent = 'Open';
+      btn.appendChild(badge);
+    }
+
+    btn.addEventListener('click', () => {
+      openPdfWithPasswordFlow(pathStr, titleStr);
+    });
+    frag.appendChild(btn);
+  }
+  listEl.appendChild(frag);
 }
 
 function refreshUiAfterTabActivation(tab) {
   const vp = getViewport();
+  state.isWelcomeMode = false;
   $('welcomeDropzone') && $('welcomeDropzone').classList.add('hidden');
   const encBanner = $('encryptedPdfBanner');
   if (encBanner) encBanner.classList.toggle('hidden', !tab || tab.sidecarState !== 'locked_encrypted');
@@ -604,7 +707,7 @@ function refreshUiAfterTabActivation(tab) {
     }
   }
   hideConflictBanner();
-  navigation.resetNavHistory();
+  navigation.updateNavButtonsUI();
   if (state.inkLocked) {
     toolManager.setTool('pan', { isUserSwitch: false });
   }
@@ -639,15 +742,26 @@ export async function switchToTab(tabId) {
   const target = sessions.getTab(tabId);
   if (!target) return false;
   if (tabId === sessions.getActiveTabId()) {
+    state.isWelcomeMode = false;
     refreshUiAfterTabActivation(target);
     return true;
   }
+  const switchToken = ++_tabSwitchSeq;
   saveCurrentDocViewState();
   const vp = getViewport();
   sessions.activateTab(tabId, vp);
-  await ipc.setActiveSession(tabId);
   ipc.seedJournalSeq(target.journalSeqBase || 0);
   refreshUiAfterTabActivation(target);
+  await ipc.setActiveSession(tabId);
+  // If another tab switch landed while setActiveSession was in flight, re-assert
+  // the currently active tab on the backend so backend/frontend never desync.
+  if (switchToken !== _tabSwitchSeq) {
+    const latestId = sessions.getActiveTabId();
+    if (latestId && latestId !== tabId) {
+      ipc.setActiveSession(latestId).catch(() => {});
+    }
+    return false;
+  }
   return true;
 }
 
@@ -903,20 +1017,24 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     const zVal = typeof zRaw === 'number' && Number.isFinite(zRaw) ? zRaw : null;
     return zVal !== null ? { ...s, zOrder: zVal, z_order: zVal } : s;
   }).concat((res.loaded_shapes || []).map(shapesModel.fromBackendShape));
-  const loadedImages = (res.loaded_images || []).map(im => {
-    const zRaw = im.zOrder ?? im.z_order;
-    const zVal = typeof zRaw === 'number' && Number.isFinite(zRaw) ? zRaw : null;
-    return {
-      ...im,
-      dataUrl: im.dataUrl || im.data_url || '',
-      data_url: im.dataUrl || im.data_url || '',
-      layer: typeof im.layer === 'number' ? im.layer : 0,
-      aboveInk: Boolean(im.aboveInk ?? im.above_ink),
-      above_ink: Boolean(im.aboveInk ?? im.above_ink),
-      zOrder: zVal,
-      z_order: zVal,
-    };
-  });
+  const loadedImages = (res.loaded_images || [])
+    .map(im => {
+      const zRaw = im.zOrder ?? im.z_order;
+      const zVal = typeof zRaw === 'number' && Number.isFinite(zRaw) ? zRaw : null;
+      const rawUrl = im.dataUrl || im.data_url || '';
+      const safeUrl = isSafeRasterDataUrl(rawUrl) ? rawUrl : '';
+      return {
+        ...im,
+        dataUrl: safeUrl,
+        data_url: safeUrl,
+        layer: typeof im.layer === 'number' ? im.layer : 0,
+        aboveInk: Boolean(im.aboveInk ?? im.above_ink),
+        above_ink: Boolean(im.aboveInk ?? im.above_ink),
+        zOrder: zVal,
+        z_order: zVal,
+      };
+    })
+    .filter(im => !!im.dataUrl);
   const loadedTexts = res.loaded_texts || [];
   const outline = res.outline || [];
   const bookmarks = (res.bookmarks || []).map(b => ({
@@ -1004,6 +1122,11 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     startPage = savedView.page;
   }
   navigation.goToPage(startPage, 'left', getViewport(), false);
+  if (!preserveAnnotations) {
+    navigation.resetNavHistory(startPage);
+  } else {
+    navigation.updateNavButtonsUI();
+  }
   if (savedView && typeof savedView.zoom === 'number' && savedView.zoom >= 0.15 && savedView.zoom <= 10.0 && getViewport()) {
     const vp = getViewport();
     const layout = vp.getPageLayout(startPage);
@@ -1164,15 +1287,18 @@ export async function createNewWhiteboard({ skipDirtyCheck = false, widthPt = 84
   } catch (e) {
     const msg = friendlyError(e);
     if (msg) toast.showToast('Failed to create note: ' + msg, 'error');
+    if (ipc.getInvoke()) return;
   }
-  // Immediate client fallback so document layout is active on first render
-  handlePdfLoadResult('Untitled Note', null, {
-    page_infos: [{ page_index: 0, width_pt: w, height_pt: h, template: tpl }],
-    loaded_strokes: [],
-    loaded_images: [],
-    loaded_texts: [],
-    outline: [],
-  });
+  // Client-only fallback strictly for non-Tauri browser preview / smoke tests.
+  if (!ipc.getInvoke()) {
+    handlePdfLoadResult('Untitled Note', null, {
+      page_infos: [{ page_index: 0, width_pt: w, height_pt: h, template: tpl }],
+      loaded_strokes: [],
+      loaded_images: [],
+      loaded_texts: [],
+      outline: [],
+    });
+  }
 }
 
 /** Reopen `pathStr` with the changes "Don't Save" set aside folded back in. */

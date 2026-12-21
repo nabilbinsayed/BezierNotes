@@ -793,7 +793,10 @@ body.welcome-mode #btnHeaderExport,
 body.welcome-mode #btnHeaderLayout,
 body.welcome-mode #btnHeaderFind,
 body.welcome-mode #docStatusBadge,
-body.welcome-mode .rail-badge {
+body.welcome-mode .rail-badge,
+body.welcome-mode #splitPageNavCluster,
+body.welcome-mode #splitDivider,
+body.welcome-mode .pane-highlight {
   display: none !important;
 }
 

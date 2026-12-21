@@ -3,7 +3,7 @@
  * (Split out of main.js by Plan 093; behaviour unchanged.)
  */
 
-import { state, $, on } from '../core/state.js';
+import { state, $, on, warnDurability } from '../core/state.js';
 import * as commandsModule from '../core/commands.js';
 import * as overlays from '../render/overlays.js';
 import { getViewport } from '../app/viewport-ref.js';
@@ -274,7 +274,10 @@ export function toggleSelectedImagesAboveInk() {
   const nextAbove = !imgs.every(im => Boolean(im.aboveInk || im.above_ink));
   const changed = documentOps.setImageLayerProps(imgs, { aboveInk: nextAbove });
   for (const img of changed) {
-    ipc.journalImageMutation('upsert', img);
+    ipc.journalImageMutation('upsert', img).catch(err => {
+      console.warn('[inkwell/popovers] journalImageMutation failed:', err);
+      warnDurability('Image layer change may not persist: ' + (err && err.message ? err.message : err));
+    });
   }
   compositor.invalidateDryPageCache();
   compositor.scheduleRedrawAll();
@@ -290,7 +293,10 @@ export function moveSelectedObjectsOrder(direction) {
     direction,
   );
   for (const img of changedImgs) {
-    ipc.journalImageMutation('upsert', img);
+    ipc.journalImageMutation('upsert', img).catch(err => {
+      console.warn('[inkwell/popovers] journalImageMutation reorder failed:', err);
+      warnDurability('Layer order change may not persist: ' + (err && err.message ? err.message : err));
+    });
   }
   for (const s of changedStrokes) {
     ipc.commitStroke(
@@ -303,7 +309,10 @@ export function moveSelectedObjectsOrder(direction) {
       s.gamma ?? null,
       s.layer ?? 0,
       s.zOrder ?? s.z_order ?? null,
-    );
+    ).catch(err => {
+      console.warn('[inkwell/popovers] commitStroke reorder failed:', err);
+      warnDurability('Layer order change may not persist: ' + (err && err.message ? err.message : err));
+    });
   }
   if (changedImgs.length || changedStrokes.length) {
     compositor.invalidateDryPageCache();
@@ -331,7 +340,10 @@ export function initLassoSelectionPopover() {
       if (imgs.length) {
         const changedImgs = documentOps.setImageLayerProps(imgs, { layer: idx });
         for (const img of changedImgs) {
-          ipc.journalImageMutation('upsert', img);
+          ipc.journalImageMutation('upsert', img).catch(err => {
+            console.warn('[inkwell/popovers] journalImageMutation layer assign failed:', err);
+            warnDurability('Layer assignment may not persist: ' + (err && err.message ? err.message : err));
+          });
           anyChanged = true;
         }
       }
@@ -347,7 +359,10 @@ export function initLassoSelectionPopover() {
             s.id,
             s.gamma ?? null,
             s.layer ?? 0,
-          );
+          ).catch(err => {
+            console.warn('[inkwell/popovers] commitStroke layer assign failed:', err);
+            warnDurability('Layer assignment may not persist: ' + (err && err.message ? err.message : err));
+          });
           anyChanged = true;
         }
       }

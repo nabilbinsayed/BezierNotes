@@ -30,9 +30,10 @@
 | F6 | File-backed keymap JSON persistence + Export/Import | DONE |
 | F7 | Per-user pressure sensitivity gamma curve | DONE |
 | F8 | Normalized tablet area-to-pane mapping (`F8`) | DONE |
-| F9 | Finish window tabs | SUPERSEDED by B1 (single-document window) |
+| F9 | Multi-document tabs & dual-pane split view | DONE (shipped in v0.5.0 via `core/sessions.js` & `commands/session.rs`) |
 | F10 | Export Original unannotated base PDF | DONE |
-| B1 | Dead tab UI & session code cleanup | DONE |
+| F11 | Cover & Type — Whiteout + Opaque Text Box | DEFERRED / LATER |
+| B1 | Dead tab UI & session code cleanup | DONE (dead stubs removed; replaced by full isolated multi-tab & dual-pane split view in v0.5.0 via `core/sessions.js` & `commands/session.rs`) |
 | B2 | New whiteboard dirty-check modal guard | DONE |
 | B3 | Unified `journal-sync.js` + `0` dynamic imports in `core/` | DONE |
 | B4 | Poison-safe `lock_or_recover` + `spawn_blocking` PDFium calls | DONE |
@@ -247,6 +248,11 @@ Strategy is the maintainer's call; these are options with their trade-offs.
 
 ### F9. Real multi-document tabs (alternative to B1)
 
+- **Shipped status (v0.5.0)**: **DONE.** Multi-PDF cardstock tabs and dual-pane
+  split view shipped in `v0.5.0` with isolated per-document frontend state
+  (`inkwell-app/src/js/core/sessions.js`) and per-document backend sessions
+  (`inkwell-app/src-tauri/src/commands/session.rs`, `AppState::sessions`).
+  The original audit notes below are retained for historical context.
 - **Evidence (read)**: see B1 — the tab bar, a "+" button, "Close Tab" and
   "Switch Tabs" shortcuts and a "Restore Previous Tabs" setting are all in the
   UI; a per-document `DocumentSession` map and two session commands exist in
@@ -273,12 +279,47 @@ Strategy is the maintainer's call; these are options with their trade-offs.
   in place). **Effort**: S. **Risk**: LOW. Not available after a page edit
   until F2 lands (page edits replace the base).
 
+### F11. Cover & Type — Whiteout + Opaque Text Box (**DEFERRED / LATER**)
+
+- **Status**: **DEFERRED / LATER** per maintainer decision. Recorded here so
+  the design is ready when promoted to an executor plan.
+- **Who benefits**: students and researchers correcting typos, replacing labels
+  on diagrams/worksheets, or filling non-AcroForm printable forms directly on
+  top of an existing PDF page without leaving BezierNotes.
+- **Design sketch**:
+  1. **Drag box**: user drags a rectangular region over the target area on a
+     PDF page.
+  2. **Background fill (whiteout)**: automatically sample the surrounding
+     rendered page background color (with a 1-click override to pure white or a
+     custom color) and emit an opaque filled vector rectangle in the annotation
+     appearance stream.
+  3. **Opaque text overlay**: let the user type Unicode text (Latin, Cyrillic,
+     Bangla, etc.) directly inside the box, rendered and persisted via the
+     existing `rustybuzz` glyph-shaping pipeline
+     (`inkwell/crates/inkwell-core/src/text_shape.rs`) so external PDF viewers
+     render it identically with zero missing-font risk.
+  4. **Append-only save preserved**: written strictly as an incremental visual
+     annotation + Sidecar v2 object; original PDF content streams and base
+     bytes remain untouched (`Non-Negotiable Rule #2`).
+- **Critical security / UX disclaimer**: Must be explicitly labeled in the UI,
+  tooltips, and documentation as **visual cover-up (whiteout) — NOT security
+  redaction**. Because append-only incremental saves preserve original base PDF
+  bytes and underlying text streams, sensitive data underneath remains
+  extractable in raw PDF bytes and via text search. True destructive redaction
+  is out of scope for this tool.
+- **Effort**: M. **Risk**: LOW–MED (background color sampling accuracy across
+  dark/sepia reading modes vs. true page color; crisp alignment between wet
+  canvas preview and `rustybuzz` PDF appearance stream).
+
 ---
 
 ## Part B — Engineering backlog (vetted, not planned in 099–105)
 
 ### B1. The UI advertises multi-document tabs that do not exist — remove or build (see F9)
 
+- **Shipped status (v0.5.0)**: **DONE.** The original dead stubs were cleaned
+  up and subsequently superseded by full isolated multi-PDF tab support and
+  dual-pane split view in `v0.5.0` (`core/sessions.js`, `commands/session.rs`).
 - **Evidence (read)**: `inkwell-app/src/index.html:341-343` has `#tabBar`,
   `#tabList` and a visible `#btnNewTab` ("Open new document / tab (Ctrl+N)");
   no JavaScript references `tabList`, `btnNewTab` or `state.tabs` beyond their

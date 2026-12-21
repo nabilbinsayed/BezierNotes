@@ -7,6 +7,8 @@ import { state, $, escapeHtml, on, warnDurability } from '../../core/state.js';
 import * as ipc from '../../core/ipc.js';
 import * as compositor from '../../render/compositor.js';
 import * as documentOps from '../../core/document.js';
+import * as commandsModule from '../../core/commands.js';
+import * as toast from '../toast.js';
 
 function currentLayersSheet() {
   return (state.splitMode && state.drawingPane === 'right') ? (state.rightSheet || 0) : (state.leftSheet || 0);
@@ -62,7 +64,9 @@ function journalSheetLayerObjects(sheet) {
         s.gamma ?? null,
         s.layer ?? 0,
         s.zOrder ?? s.z_order ?? null,
-      );
+      ).catch(err => {
+        warnDurability('Layer stroke sync error: ' + err);
+      });
     }
   }
 }
@@ -237,17 +241,39 @@ export function renderLayers() {
           }
         };
         input.addEventListener('keydown', ev => {
-          if (ev.key === 'Enter') finish(true);
-          else if (ev.key === 'Escape') finish(false);
+          if (ev.key === 'Enter') {
+            ev.stopPropagation();
+            ev.preventDefault();
+            finish(true);
+          } else if (ev.key === 'Escape') {
+            ev.stopPropagation();
+            ev.preventDefault();
+            finish(false);
+          }
         });
         input.addEventListener('blur', () => finish(true));
         selectBtn.replaceWith(input);
         input.focus();
         input.select();
       } else if (action === 'delete') {
+        const deletedName = layers[idx]?.name || `Layer ${idx + 1}`;
         if (documentOps.deleteLayer(sheet, idx)) {
-          journalSheetLayerObjects(sheet);
-          syncLayersToBackendAndCanvas(sheet);
+          compositor.invalidateDryPageCache(sheet);
+          compositor.scheduleRedrawAll();
+          renderLayers();
+          toast.showToast(`Deleted "${deletedName}"`, 'info', {
+            actions: [
+              {
+                label: 'Undo',
+                onClick: () => {
+                  commandsModule.commands.execute('edit.undo');
+                  compositor.invalidateDryPageCache(sheet);
+                  compositor.scheduleRedrawAll();
+                  renderLayers();
+                },
+              },
+            ],
+          });
         }
       }
     });

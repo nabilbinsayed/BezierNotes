@@ -111,7 +111,8 @@
 .form-select:focus-visible,
 .settings-select:focus-visible,
 .form-input:focus-visible {
-  outline-style: none !important;
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
 }
 
 /* ============================================================================
@@ -212,7 +213,11 @@
   background: var(--raised);
   border-color: var(--accent) !important;
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18) !important;
-  outline-style: none !important;
+}
+
+.bn-select-trigger:focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
 }
 
 .bn-select-trigger:disabled {
@@ -1470,6 +1475,25 @@
   position: relative;
 }
 
+.swatch.swatch-custom::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 44px;
+  min-height: 44px;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+
+.swatch.swatch-custom:hover,
+.swatch.swatch-custom:focus-visible {
+  z-index: 2;
+}
+
 .swatch.swatch-custom.empty {
   background: rgba(var(--fg-rgb), 0.06);
   border: 1.5px dashed rgba(var(--fg-rgb), 0.3);
@@ -1593,11 +1617,27 @@
     min-height: 36px;
     border-radius: var(--r-lg);
   }
+  .dock-btn::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: 44px;
+    min-height: 44px;
+    width: 100%;
+    height: 100%;
+    pointer-events: auto;
+  }
+  .dock-btn:hover,
+  .dock-btn:focus-visible {
+    z-index: 2;
+  }
   .dock-shortcut {
     display: none;
   }
   .zoom-control-dock {
-    bottom: 64px;
+    bottom: 80px;
     right: 14px;
     padding: 3px 4px;
     gap: 2px;
@@ -1606,6 +1646,43 @@
   #btnZoomSplit,
   #btnFullscreen {
     display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .settings-window {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    height: min(640px, calc(100vh - 32px));
+    max-height: calc(100vh - 32px);
+  }
+  .settings-window-body {
+    flex-direction: column;
+  }
+  .settings-nav-sidebar {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .settings-nav-sidebar::-webkit-scrollbar {
+    display: none;
+  }
+  .settings-nav-item {
+    width: auto;
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+  .settings-content-area {
+    padding: 16px;
+    min-height: 0;
   }
 }
 
@@ -1636,14 +1713,15 @@
     width: 24px;
     height: 24px;
   }
-  #btnDockHighlighter,
-  #btnDockLaser,
-  #btnDockShapes {
-    display: none;
-  }
   .floating-dock {
     gap: 3px;
-    padding: 3px 4px;
+    padding: 5px 4px;
+    max-width: min(calc(100% - 16px), calc(100vw - 16px));
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .floating-dock::-webkit-scrollbar {
+    display: none;
   }
   .dock-btn {
     width: 34px;

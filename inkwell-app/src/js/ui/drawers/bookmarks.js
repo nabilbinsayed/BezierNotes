@@ -53,6 +53,8 @@ export function renderBookmarks() {
     const card = document.createElement('div');
     card.className = 'bookmark-card' + (bm.page === state.leftSheet ? ' active' : '');
     card.dataset.page = String(bm.page);
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('role', 'button');
 
     const info = document.createElement('div');
     info.className = 'bookmark-info';
@@ -86,8 +88,7 @@ export function renderBookmarks() {
     svg.appendChild(path);
     delBtn.appendChild(svg);
 
-    card.addEventListener('click', e => {
-      if (/** @type {HTMLElement | null} */ (e.target)?.closest('.bookmark-delete-btn')) return;
+    const activateBookmarkCard = () => {
       const pageIdx = parseInt(card.dataset.page, 10);
       const goToPage = getGoToPageCallback();
       if (!isNaN(pageIdx) && typeof goToPage === 'function') {
@@ -95,6 +96,19 @@ export function renderBookmarks() {
         goToPage(pageIdx, targetPane);
         list.querySelectorAll('.bookmark-card').forEach(c => c.classList.remove('active'));
         card.classList.add('active');
+      }
+    };
+
+    card.addEventListener('click', e => {
+      if (/** @type {HTMLElement | null} */ (e.target)?.closest('.bookmark-delete-btn')) return;
+      activateBookmarkCard();
+    });
+
+    card.addEventListener('keydown', e => {
+      if (/** @type {HTMLElement | null} */ (e.target)?.closest('.bookmark-delete-btn')) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        activateBookmarkCard();
       }
     });
 

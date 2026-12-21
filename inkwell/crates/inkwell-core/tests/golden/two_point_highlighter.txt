@@ -10,16 +10,16 @@
 
 >>
 /Type /Page
-/Annots [11 0 R ] >>
+/Annots [12 0 R ] >>
 endobj
 
 6 0 obj
 << /PageMode /UseNone
 /Pages 8 0 R
 /Type /Catalog
-/Names << /EmbeddedFiles << /Names [(inkwell.doc) 13 0 R] >> >>
-/AF [13 0 R]
-/Inkw_Doc 12 0 R
+/Names << /EmbeddedFiles << /Names [(inkwell.doc) 14 0 R] >> >>
+/AF [14 0 R]
+/Inkw_Doc 13 0 R
 /Inkw_Ver 1
 /Inkw_Hash <4eccc1d8e312c0f1de5fced8a08f0ae5f4e22e97bada42828df3c569435fa504>
 /Inkw_Base 2458
@@ -28,7 +28,11 @@ endobj
 endobj
 
 10 0 obj
-<< /Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 202 10.54] /Matrix [1 0 0 1 0 0] /Resources << /ExtGState << /GSn << /Type /ExtGState /BM /Normal /ca 1 >> /GSm << /Type /ExtGState /BM /Multiply /ca 0.80 >> >> >> /Filter /FlateDecode /Length <n> >>
+<< /Type /ExtGState /BM /Multiply /ca 0.80 >>
+endobj
+
+11 0 obj
+<< /Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 202 10.54] /Matrix [1 0 0 1 0 0] /Resources << /ExtGState << /GSm 10 0 R >> >> /Filter /FlateDecode /Length <n> >>
 q
 /GSm gs
 0.100 0.200 0.600 rg
@@ -40,19 +44,19 @@ h f Q
 endstream
 endobj
 
-11 0 obj
-<< /Type /Annot /Subtype /Ink /F 4 /Rect [99 436.62 301 447.16] /InkList [[100 441.89 300 441.89]] /C [0.100 0.200 0.600] /BS << /W 14.00 /S /S >> /T (Inkwell) /NM (00000000000000000000000000000002) /AP << /N 10 0 R >> /Inkw_Sid (00000000000000000000000000000002) /Inkw_N 1 >>
+12 0 obj
+<< /Type /Annot /Subtype /Ink /F 4 /Rect [99 436.62 301 447.16] /InkList [[100 441.89 300 441.89]] /C [0.100 0.200 0.600] /BS << /W 14.00 /S /S >> /T (Inkwell) /NM (00000000000000000000000000000002) /AP << /N 11 0 R >> /Inkw_Sid (00000000000000000000000000000002) /Inkw_N 1 >>
 endobj
 
-12 0 obj
+13 0 obj
 << /Type /EmbeddedFile /Subtype /application#2Fx-inkwell /Params << /Size 527 >> /Filter /FlateDecode /Length <n> >>
 <sidecar 527 bytes sha256=4eccc1d8e312c0f1de5fced8a08f0ae5f4e22e97bada42828df3c569435fa504>
 endstream
 endobj
 
-13 0 obj
-<< /Type /Filespec /F (inkwell.doc) /UF (inkwell.doc) /Desc (Inkwell editable ink data \(pressure, layers, samples\)) /AFRelationship /Supplement /EF << /F 12 0 R >> >>
+14 0 obj
+<< /Type /Filespec /F (inkwell.doc) /UF (inkwell.doc) /Desc (Inkwell editable ink data \(pressure, layers, samples\)) /AFRelationship /Supplement /EF << /F 13 0 R >> >>
 endobj
 
 trailer
-<< /Size 14 /Root 6 0 R /Prev 2045 /Info 7 0 R /ID <masked> >>
+<< /Size 15 /Root 6 0 R /Prev 2045 /Info 7 0 R /ID <masked> >>

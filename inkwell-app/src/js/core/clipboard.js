@@ -3,7 +3,7 @@
  * Encapsulates copying, cutting, pasting, and duplicating of strokes/images/text.
  * ========================================================================== */
 
-import { state, emit } from './state.js';
+import { state, emit, warnDurability } from './state.js';
 import * as documentOps from './document.js';
 import * as history from './history.js';
 import * as ipc from './ipc.js';
@@ -138,14 +138,15 @@ export function copySelection() {
   // Synchronize to system clipboard
   if (texts.length && !strokes.length && !images.length) {
     writeTextToClipboard(texts.map(t => t.text).join('\n')).catch(() => {});
-  } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
-    if (images.length === 1 && !strokes.length && !texts.length) {
-      // Single image: write binary image blob if possible so external apps can paste it
-      const img = images[0];
-      const url = img.dataUrl || img.data_url || '';
+  } else if (images.length === 1 && !strokes.length && !texts.length) {
+    // Single image: write binary image natively (Wayland/X11/macOS/Windows) and via Web Clipboard API
+    const img = images[0];
+    const url = img.dataUrl || img.data_url || '';
+    const jsonStr = JSON.stringify(_clipboard);
+    ipc.writeClipboardImage(url).then(wroteNative => {
+      if (wroteNative) return;
+      if (typeof navigator === 'undefined' || !navigator.clipboard) return;
       const blob = dataUrlToBlob(url);
-      const jsonStr = JSON.stringify(_clipboard);
-
       if (blob && typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard.write === 'function') {
         const itemData = {
           [blob.type || 'image/png']: blob,
@@ -156,15 +157,11 @@ export function copySelection() {
 
         try {
           navigator.clipboard.write([new ClipboardItem(itemData)]).catch(() => {
-            if (blob) {
-              navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]).catch(() => {
-                if (typeof navigator.clipboard.writeText === 'function') {
-                  navigator.clipboard.writeText(jsonStr).catch(() => {});
-                }
-              });
-            } else if (typeof navigator.clipboard.writeText === 'function') {
-              navigator.clipboard.writeText(jsonStr).catch(() => {});
-            }
+            navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]).catch(() => {
+              if (typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(jsonStr).catch(() => {});
+              }
+            });
           });
         } catch (_) {
           if (typeof navigator.clipboard.writeText === 'function') {
@@ -174,13 +171,9 @@ export function copySelection() {
       } else if (typeof navigator.clipboard.writeText === 'function') {
         navigator.clipboard.writeText(jsonStr).catch(() => {});
       }
-    } else {
-      if (typeof navigator.clipboard.writeText === 'function') {
-        try {
-          navigator.clipboard.writeText(JSON.stringify(_clipboard)).catch(() => {});
-        } catch (_) {}
-      }
-    }
+    }).catch(() => {});
+  } else {
+    writeTextToClipboard(JSON.stringify(_clipboard)).catch(() => {});
   }
 
   emit('clipboardChanged', { count: strokes.length + images.length + texts.length });
@@ -362,6 +355,7 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
       clone.layer ?? null,
     ).catch(err => {
       console.warn('[inkwell/clipboard] commitStroke error:', err);
+      warnDurability('Change journal unavailable — pasted stroke may not survive a crash');
     });
     newStrokes.push(clone);
   }
@@ -586,8 +580,77 @@ export async function pasteImageDataUrl(dataUrl, activeSheet = 0, targetPagePt =
   return newImage;
 }
 
+async function pasteTextPayload(rawText, activeSheet, targetPagePt) {
+  if (!rawText || !rawText.trim()) return false;
+  const trimmed = rawText.trim();
+
+  // Is the text an image Data URL?
+  if (trimmed.startsWith('data:image/')) {
+    const pastedImg = await pasteImageDataUrl(trimmed, activeSheet, targetPagePt);
+    return !!pastedImg;
+  }
+
+  // Is the text serialized Inkwell JSON?
+  try {
+    const data = JSON.parse(trimmed);
+    if (data && data.type === 'inkwell_objects') {
+      _clipboard = data;
+      return pasteClipboard(activeSheet, 16, targetPagePt);
+    }
+  } catch (_) {}
+
+  // Normal text -> create sticky text note
+  const px = (targetPagePt && typeof targetPagePt.px === 'number') ? targetPagePt.px : 80;
+  const py = (targetPagePt && typeof targetPagePt.py === 'number') ? targetPagePt.py : 120;
+  const newTextObj = {
+    id: 'txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+    sheet: activeSheet,
+    x: px,
+    y: py,
+    text: trimmed,
+    fontSize: 16,
+    color: state.textColor || '#141724',
+    bold: false,
+    italic: false,
+    width: Math.max(140, Math.min(400, trimmed.length * 8)),
+    height: 36,
+    deleted: false,
+  };
+
+  documentOps.upsertTextObject(newTextObj, { recordHistory: true, isNew: true });
+  ipc.journalTextMutation('upsert', newTextObj);
+
+  state.selectedStrokes = [];
+  state.selectedImages = [];
+  state.selectedTextObjects = [newTextObj];
+
+  emit('requestToolSwitch', { tool: 'lasso', isUserSwitch: false });
+  emit('requestToolbarSync', {});
+
+  emit('selectionChanged', { strokes: [], images: [], textObjects: [newTextObj] });
+  emit('requestRedraw', {});
+  return true;
+}
+
 /** @param {number} [activeSheet] @param {any} [targetPagePt] */
 export async function pasteFromSystemClipboard(activeSheet = 0, targetPagePt = null) {
+  // 0. Native Tauri OS clipboard (bypasses WebKitGTK/Wayland navigator.clipboard blocks).
+  try {
+    const nativeClip = await ipc.readClipboardContent();
+    if (nativeClip) {
+      if (nativeClip.kind === 'image' && nativeClip.data_url) {
+        const pastedImg = await pasteImageDataUrl(nativeClip.data_url, activeSheet, targetPagePt);
+        if (pastedImg) return true;
+      } else if (nativeClip.kind === 'text' && nativeClip.text) {
+        if (await pasteTextPayload(nativeClip.text, activeSheet, targetPagePt)) {
+          return true;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[inkwell/clipboard] Native clipboard read failed, falling back:', err);
+  }
+
   // 1. Try reading system clipboard via modern navigator.clipboard.read()
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.read === 'function') {
     try {
@@ -627,54 +690,7 @@ export async function pasteFromSystemClipboard(activeSheet = 0, targetPagePt = n
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
     try {
       const text = await navigator.clipboard.readText();
-      if (text && text.trim()) {
-        const trimmed = text.trim();
-
-        // 2a. Is the text an image Data URL?
-        if (trimmed.startsWith('data:image/')) {
-          const pastedImg = await pasteImageDataUrl(trimmed, activeSheet, targetPagePt);
-          return !!pastedImg;
-        }
-
-        // 2b. Is the text serialized Inkwell JSON?
-        try {
-          const data = JSON.parse(trimmed);
-          if (data && data.type === 'inkwell_objects') {
-            _clipboard = data;
-            return pasteClipboard(activeSheet, 16, targetPagePt);
-          }
-        } catch (_) {}
-
-        // 2c. Normal text -> create sticky text note
-        const px = (targetPagePt && typeof targetPagePt.px === 'number') ? targetPagePt.px : 80;
-        const py = (targetPagePt && typeof targetPagePt.py === 'number') ? targetPagePt.py : 120;
-        const newTextObj = {
-          id: 'txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-          sheet: activeSheet,
-          x: px,
-          y: py,
-          text: trimmed,
-          fontSize: 16,
-          color: state.textColor || '#141724',
-          bold: false,
-          italic: false,
-          width: Math.max(140, Math.min(400, trimmed.length * 8)),
-          height: 36,
-          deleted: false,
-        };
-
-        documentOps.upsertTextObject(newTextObj, { recordHistory: true, isNew: true });
-        ipc.journalTextMutation('upsert', newTextObj);
-
-        state.selectedStrokes = [];
-        state.selectedImages = [];
-        state.selectedTextObjects = [newTextObj];
-
-        emit('requestToolSwitch', { tool: 'lasso', isUserSwitch: false });
-        emit('requestToolbarSync', {});
-
-        emit('selectionChanged', { strokes: [], images: [], textObjects: [newTextObj] });
-        emit('requestRedraw', {});
+      if (await pasteTextPayload(text, activeSheet, targetPagePt)) {
         return true;
       }
     } catch (err) {

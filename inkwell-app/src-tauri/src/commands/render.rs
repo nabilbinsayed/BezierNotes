@@ -76,6 +76,7 @@ struct RenderJob {
 struct RenderQueues {
     visible: VecDeque<RenderJob>,
     prefetch: VecDeque<RenderJob>,
+    evict_ptrs: Vec<usize>,
 }
 
 type SharedRenderQueues = Arc<(Mutex<RenderQueues>, Condvar)>;
@@ -103,6 +104,7 @@ impl RenderWorker {
                 Mutex::new(RenderQueues {
                     visible: VecDeque::new(),
                     prefetch: VecDeque::new(),
+                    evict_ptrs: Vec::new(),
                 }),
                 Condvar::new(),
             ));
@@ -155,6 +157,19 @@ impl RenderWorker {
         }
         cvar.notify_one();
     }
+
+    fn evict(&self, bytes_ptr: usize) {
+        let (lock, cvar) = &*self.queues;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.evict_ptrs.push(bytes_ptr);
+        cvar.notify_one();
+    }
+}
+
+/// Ask the global PDFium render worker to drop any cached `PdfDocument` handle
+/// backing a closed session's `pdf_bytes` buffer so its memory is freed.
+pub(crate) fn evict_cached_doc(bytes_ptr: usize) {
+    RenderWorker::global().evict(bytes_ptr);
 }
 
 fn job_is_stale_or_preempted(job: &RenderJob) -> bool {
@@ -174,10 +189,28 @@ fn job_is_stale_or_preempted(job: &RenderJob) -> bool {
     false
 }
 
-fn pop_next_job(queues: &(Mutex<RenderQueues>, Condvar)) -> RenderJob {
+fn drain_evictions(queues: &(Mutex<RenderQueues>, Condvar), cached_docs: &mut Vec<CachedPdfiumDoc<'_>>) {
+    let (lock, _) = queues;
+    let ptrs: Vec<usize> = {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut guard.evict_ptrs)
+    };
+    if !ptrs.is_empty() {
+        cached_docs.retain(|c| !ptrs.contains(&c.key.bytes_ptr));
+    }
+}
+
+fn pop_next_job(queues: &(Mutex<RenderQueues>, Condvar), cached_docs: Option<&mut Vec<CachedPdfiumDoc<'_>>>) -> RenderJob {
     let (lock, cvar) = queues;
+    let mut cached_docs = cached_docs;
     let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        if let Some(docs) = cached_docs.as_deref_mut() {
+            if !guard.evict_ptrs.is_empty() {
+                let ptrs = std::mem::take(&mut guard.evict_ptrs);
+                docs.retain(|c| !ptrs.contains(&c.key.bytes_ptr));
+            }
+        }
         // LIFO for visible jobs: newest visible page / instant preview renders first.
         if let Some(j) = guard.visible.pop_back() {
             return j;
@@ -195,7 +228,7 @@ fn run_render_worker(queues: SharedRenderQueues) {
     // then initialize our thread-local Pdfium handle once so `cached_docs` can
     // borrow `&pdfium` across all subsequent jobs without lifetime conflicts.
     let (pdfium, first_job) = loop {
-        let job = pop_next_job(&queues);
+        let job = pop_next_job(&queues, None);
         if job_is_stale_or_preempted(&job) {
             let _ = job.reply.send(Ok(RenderJobResult::Skipped));
             continue;
@@ -229,8 +262,9 @@ fn run_render_worker(queues: SharedRenderQueues) {
     loop {
         let job = match pending.take() {
             Some(j) => j,
-            None => pop_next_job(&queues),
+            None => pop_next_job(&queues, Some(&mut cached_docs)),
         };
+        drain_evictions(&queues, &mut cached_docs);
 
         // Drop stale off-screen jobs and yield low-priority lookahead before
         // touching PDFium so the current page starts rendering immediately.
@@ -241,13 +275,7 @@ fn run_render_worker(queues: SharedRenderQueues) {
 
         // Acquire the process-wide PDFium serialization lock so this thread
         // never races with text extraction, page ops, save, or export.
-        let pdfium_guard = match job.pdfium_lock.lock() {
-            Ok(g) => g,
-            Err(e) => {
-                let _ = job.reply.send(Err(format!("Lock error: {e}")));
-                continue;
-            }
-        };
+        let pdfium_guard = lock_or_recover(&job.pdfium_lock, "pdfium");
         if pdfium_guard.is_none() {
             let _ = job.reply.send(Err(
                 "PDFium is not available (pdfium.dll was not found at startup). \
@@ -266,40 +294,49 @@ fn run_render_worker(queues: SharedRenderQueues) {
             has_own_sidecar: job.has_own_sidecar,
         };
 
-        // Look up or load the persistent PdfDocument (2-slot LRU keeps split-view
-        // documents both open simultaneously without re-parsing fonts/XObjects).
-        let doc_idx = if let Some(pos) = cached_docs.iter().position(|c| c.key == key) {
-            if pos + 1 < cached_docs.len() {
-                let entry = cached_docs.remove(pos);
-                cached_docs.push(entry);
-            }
-            cached_docs.len() - 1
-        } else {
-            let owned_bytes = (*job.arc_bytes).clone();
-            match pdfium.load_pdf_from_byte_vec(owned_bytes, key.password.as_deref()) {
-                Ok(doc) => {
-                    if cached_docs.len() >= 2 {
-                        cached_docs.remove(0);
+        // Guard every PDFium call with catch_unwind so an unexpected panic on a
+        // corrupt PDF never kills the process-wide render worker or deadlocks waiters.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Look up or load the persistent PdfDocument (2-slot LRU keeps split-view
+            // documents both open simultaneously without re-parsing fonts/XObjects).
+            let doc_idx = if let Some(pos) = cached_docs.iter().position(|c| c.key == key) {
+                if pos + 1 < cached_docs.len() {
+                    let entry = cached_docs.remove(pos);
+                    cached_docs.push(entry);
+                }
+                cached_docs.len() - 1
+            } else {
+                let owned_bytes = (*job.arc_bytes).clone();
+                match pdfium.load_pdf_from_byte_vec(owned_bytes, key.password.as_deref()) {
+                    Ok(doc) => {
+                        if cached_docs.len() >= 2 {
+                            cached_docs.remove(0);
+                        }
+                        cached_docs.push(CachedPdfiumDoc {
+                            key,
+                            _bytes_guard: job.arc_bytes.clone(),
+                            doc,
+                            stripped_pages: HashSet::new(),
+                        });
+                        cached_docs.len() - 1
                     }
-                    cached_docs.push(CachedPdfiumDoc {
-                        key,
-                        _bytes_guard: job.arc_bytes.clone(),
-                        doc,
-                        stripped_pages: HashSet::new(),
-                    });
-                    cached_docs.len() - 1
+                    Err(e) => return Err(format!("PDFium load error: {e:?}")),
                 }
-                Err(e) => {
-                    let _ = job.reply.send(Err(format!("PDFium load error: {e:?}")));
-                    continue;
-                }
+            };
+
+            let cached = &mut cached_docs[doc_idx];
+            execute_render_job(cached, job.kind, job.ink_locked, job.replace_imported, job.has_own_sidecar)
+        }));
+        drop(pdfium_guard);
+        let reply = match result {
+            Ok(r) => r,
+            Err(_) => {
+                // Drop cached docs after a panic so a corrupted handle isn't reused.
+                cached_docs.clear();
+                Err("PDFium panicked while rendering page; worker recovered.".to_string())
             }
         };
-
-        let cached = &mut cached_docs[doc_idx];
-        let result = execute_render_job(cached, job.kind, job.ink_locked, job.replace_imported, job.has_own_sidecar);
-        drop(pdfium_guard);
-        let _ = job.reply.send(result);
+        let _ = job.reply.send(reply);
     }
 }
 

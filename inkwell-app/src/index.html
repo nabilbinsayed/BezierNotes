@@ -41,7 +41,7 @@
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
       </button>
 
-      <button id="btnRailSearch" class="rail-btn" title="Search PDF (Ctrl+Shift+P)" aria-label="Search drawer">
+      <button id="btnRailSearch" class="rail-btn" title="Search PDF (Ctrl+F)" aria-label="Search drawer">
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       </button>
 
@@ -56,7 +56,7 @@
         <span id="badgeAnnotations" class="rail-badge annotation-badge hidden">0</span>
       </button>
 
-      <!-- Layers drawer (F5) -->
+      <!-- Layers drawer -->
       <button id="btnRailLayers" class="rail-btn" title="Layers" aria-label="Layers drawer">
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
       </button>
@@ -117,10 +117,15 @@
         <span>Presentation Mode</span>
         <span class="more-shortcut">F5</span>
       </button>
-      <button id="btnMoreReadingMode" class="more-menu-item">
+      <button id="btnMoreReadingMode" class="more-menu-item" role="menuitem">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         <span id="btnMoreReadingModeLabel">Reading Mode: Normal</span>
         <span class="more-shortcut">Ctrl+Shift+D</span>
+      </button>
+      <div class="more-menu-divider"></div>
+      <button id="btnMoreCompactPdf" class="more-menu-item" role="menuitem" style="min-height: 44px;" title="Compact PDF by stripping superseded revisions into a clean copy">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+        <span>Compact PDF…</span>
       </button>
     </div>
 
@@ -340,17 +345,13 @@
           <span id="stylusTiltReadout" class="diag-badge">0°, 0°</span>
         </div>
         <div class="diag-row">
-          <span class="diag-key">Sample Age</span>
-          <span id="diagSampleAge" class="diag-badge">--</span>
-        </div>
-        <div class="diag-row">
           <span class="diag-key">Crash WAL Engine</span>
           <span class="diag-badge green">Healthy (Fsynced)</span>
         </div>
       </div>
     </div>
 
-    <!-- Layers Drawer View (F5) -->
+    <!-- Layers Drawer View -->
     <div id="drawerLayers" class="drawer-content hidden">
       <div class="layers-toolbar">
         <span id="layersSheetLabel" class="layers-sheet-label">Page 1</span>
@@ -443,17 +444,20 @@
     <header id="topHeader" class="top-header" data-tauri-drag-region>
       <!-- Left history & navigation controls -->
       <div class="header-left" data-tauri-drag-region>
-        <button id="btnNavBack" class="header-icon-btn" title="Back in navigation history" aria-label="Back">
+        <button id="btnHeaderHome" class="header-icon-btn" title="Home / Library &amp; PDF Tools (Alt+H)" aria-label="Home and Library" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg>
+        </button>
+        <button id="btnNavBack" class="header-icon-btn" title="Back in navigation history (Alt+←)" aria-label="Back" disabled aria-disabled="true">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
         </button>
-        <button id="btnNavForward" class="header-icon-btn" title="Forward in navigation history" aria-label="Forward">
+        <button id="btnNavForward" class="header-icon-btn" title="Forward in navigation history (Alt+→)" aria-label="Forward" disabled aria-disabled="true">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
         </button>
       </div>
 
       <!-- Active Document Pill -->
       <div id="tabBar" class="tab-bar" data-tauri-drag-region>
-        <div id="tabList" class="tab-list" data-tauri-drag-region></div>
+        <div id="tabList" class="tab-list" role="tablist" aria-label="Open documents" data-tauri-drag-region></div>
         <div class="new-doc-wrap">
           <button id="btnNewDocMenu" class="header-icon-btn tab-add-btn" title="Open or create a document" aria-label="Open or create a document" aria-haspopup="menu" aria-expanded="false" aria-controls="newDocMenu">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
@@ -469,6 +473,11 @@
               <span>New note</span>
               <span class="more-shortcut">Ctrl+N</span>
             </button>
+            <div id="newDocRecentSection" class="new-doc-recent-section hidden">
+              <div class="more-menu-sep" role="separator"></div>
+              <div class="new-doc-recent-heading">Recent PDFs</div>
+              <div id="newDocRecentList" class="new-doc-recent-list"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -551,6 +560,10 @@
               <p class="welcome-subtitle">Drop any PDF onto the desk, or <button id="btnWelcomeTour" type="button" class="welcome-tour-link">take a quick tour</button>.</p>
             </div>
             <div class="welcome-buttons-row">
+              <button id="btnWelcomeBackToDoc" type="button" class="btn-secondary-pill btn-hero hidden" aria-label="Return to open document">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+                <span>Back to document</span>
+              </button>
               <div id="welcomeSearchWrap" class="welcome-search-wrap hidden">
                 <svg class="welcome-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input id="inputWelcomeFilter" type="search" class="welcome-search-input" placeholder="Filter recent…" aria-label="Filter recent documents" autocomplete="off">
@@ -942,78 +955,57 @@
         <div id="docScrollbarTooltip" class="doc-scrollbar-tooltip hidden">Page 1 / 1</div>
       </div>
 
-      <!-- Floating Selection Action Bar -->
-      <div id="selectionToolbar" class="selection-toolbar hidden">
-        <button id="btnSelCopy" class="sel-tool-btn" title="Copy (Ctrl+C)" aria-label="Copy">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          <span>Copy</span>
-        </button>
-        <button id="btnSelCut" class="sel-tool-btn" title="Cut (Ctrl+X)" aria-label="Cut">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
-          <span>Cut</span>
-        </button>
-        <button id="btnSelDuplicate" class="sel-tool-btn" title="Duplicate (Ctrl+D)" aria-label="Duplicate">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h12"/></svg>
-          <span>Duplicate</span>
-        </button>
-        <div class="sel-tool-divider"></div>
-        <button id="btnSelDelete" class="sel-tool-btn danger" title="Delete (Del)" aria-label="Delete">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-          <span>Delete</span>
-        </button>
-      </div>
-
       <!-- Canvas Right-Click Context Menu -->
-      <div id="canvasContextMenu" class="canvas-context-menu hidden">
-        <div class="ctx-menu-item" id="ctxMenuCut">
+      <div id="canvasContextMenu" class="canvas-context-menu hidden" role="menu" aria-label="Canvas context menu">
+        <div class="ctx-menu-item" id="ctxMenuCut" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
           <span>Cut</span>
           <kbd>Ctrl+X</kbd>
         </div>
-        <div class="ctx-menu-item" id="ctxMenuCopy">
+        <div class="ctx-menu-item" id="ctxMenuCopy" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           <span>Copy</span>
           <kbd>Ctrl+C</kbd>
         </div>
-        <div class="ctx-menu-item" id="ctxMenuCopySvg">
+        <div class="ctx-menu-item" id="ctxMenuCopySvg" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span>Copy as SVG</span>
           <kbd>Ctrl+Alt+C</kbd>
         </div>
-        <div class="ctx-menu-item" id="ctxMenuPaste">
+        <div class="ctx-menu-item" id="ctxMenuPaste" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
           <span>Paste</span>
           <kbd>Ctrl+V</kbd>
         </div>
-        <div class="ctx-menu-item" id="ctxMenuDuplicate">
+        <div class="ctx-menu-item" id="ctxMenuDuplicate" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h12"/></svg>
           <span>Duplicate</span>
           <kbd>Ctrl+D</kbd>
         </div>
         <div class="ctx-menu-divider"></div>
-        <div class="ctx-menu-item" id="ctxMenuSelectAll">
+        <div class="ctx-menu-item" id="ctxMenuSelectAll" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/></svg>
           <span>Select All</span>
           <kbd>Ctrl+A</kbd>
         </div>
-        <div class="ctx-menu-item hidden" id="ctxMenuConvertToShape">
+        <div class="ctx-menu-item hidden" id="ctxMenuConvertToShape" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 3 21 19 3 19"/></svg>
           <span>Convert to Shape</span>
         </div>
-        <div class="ctx-menu-item hidden" id="ctxMenuImageToggleAbove">
+        <div class="ctx-menu-item hidden" id="ctxMenuImageToggleAbove" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/></svg>
           <span id="ctxMenuImageToggleAboveLabel">Bring Above Ink</span>
         </div>
-        <div class="ctx-menu-item hidden" id="ctxMenuImageFront">
+        <div class="ctx-menu-item hidden" id="ctxMenuImageFront" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m18 15-6-6-6 6"/></svg>
           <span>Bring to Front</span>
         </div>
-        <div class="ctx-menu-item hidden" id="ctxMenuImageBack">
+        <div class="ctx-menu-item hidden" id="ctxMenuImageBack" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
           <span>Send to Back</span>
         </div>
         <div class="ctx-menu-divider"></div>
-        <div class="ctx-menu-item danger" id="ctxMenuDelete">
+        <div class="ctx-menu-item danger" id="ctxMenuDelete" role="menuitem" tabindex="-1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>Delete</span>
           <kbd>Del</kbd>
@@ -1031,57 +1023,71 @@
       <!-- Per-pane controls float over each split pane (positioned from --split-x) -->
       <div id="splitPageNavCluster" class="split-page-nav-cluster hidden">
         <div class="pane-nav-subcluster" data-pane="left">
-          <span class="pane-stock" aria-hidden="true"></span>
-          <span class="pane-nav-tag" id="leftPaneDocTitle">Left</span>
-          <span class="pane-sep" aria-hidden="true"></span>
-          <button id="btnLeftPanePrev" class="nav-cluster-btn mini" title="Previous page (left pane)" aria-label="Previous page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-          <button id="btnLeftPanePageJump" class="pane-page-btn" title="Jump to page (left pane)" aria-label="Jump to page, left pane"><span id="leftPanePageNum" class="pane-page-num">1</span><span class="pane-page-total">/ <span id="leftPanePageTotal">1</span></span></button>
-          <button id="btnLeftPaneNext" class="nav-cluster-btn mini" title="Next page (left pane)" aria-label="Next page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-          <button id="btnLeftPaneAddPage" class="nav-cluster-btn mini pane-add-btn" title="Insert page in left pane (Shift+click for quick insert)" aria-label="Insert page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-          <span class="pane-sep" aria-hidden="true"></span>
-          <button id="btnLeftZoomOut" class="nav-cluster-btn mini" title="Zoom out (left pane)" aria-label="Zoom out left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-          <span id="leftPaneZoom" class="pane-zoom">100%</span>
-          <button id="btnLeftZoomIn" class="nav-cluster-btn mini" title="Zoom in (left pane)" aria-label="Zoom in left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-          <button id="btnLeftZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (left pane)" aria-label="Fit left pane">Fit</button>
+          <div class="pane-doc-meta">
+            <span class="pane-stock" aria-hidden="true"></span>
+            <span class="pane-nav-tag" id="leftPaneDocTitle">Left</span>
+          </div>
+          <div class="pane-control-group pane-page-group" role="group" aria-label="Left pane pages">
+            <button id="btnLeftPanePrev" class="nav-cluster-btn mini" title="Previous page (left pane)" aria-label="Previous page, left pane"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+            <button id="btnLeftPanePageJump" class="pane-page-btn" title="Jump to page (left pane)" aria-label="Jump to page, left pane"><span id="leftPanePageNum" class="pane-page-num">1</span><span class="pane-page-total">/ <span id="leftPanePageTotal">1</span></span></button>
+            <button id="btnLeftPaneNext" class="nav-cluster-btn mini" title="Next page (left pane)" aria-label="Next page, left pane"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+            <span class="pane-group-sep" aria-hidden="true"></span>
+            <button id="btnLeftPaneAddPage" class="nav-cluster-btn mini pane-add-btn" title="Insert page in left pane (Shift+click for quick insert)" aria-label="Insert page, left pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 17v-5"/><path d="M9.5 14.5h5"/></svg></button>
+          </div>
+          <div class="pane-control-group pane-zoom-group" role="group" aria-label="Left pane zoom">
+            <button id="btnLeftZoomOut" class="nav-cluster-btn mini" title="Zoom out (left pane)" aria-label="Zoom out left pane"><svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
+            <span id="leftPaneZoom" class="pane-zoom">100%</span>
+            <button id="btnLeftZoomIn" class="nav-cluster-btn mini" title="Zoom in (left pane)" aria-label="Zoom in left pane"><svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
+            <span class="pane-group-sep" aria-hidden="true"></span>
+            <button id="btnLeftZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (left pane)" aria-label="Fit left pane">Fit</button>
+          </div>
         </div>
         <div class="pane-nav-subcluster" data-pane="right">
-          <span class="pane-stock" aria-hidden="true"></span>
-          <span class="pane-nav-tag" id="rightPaneDocTitle">Right</span>
-          <span class="pane-sep" aria-hidden="true"></span>
-          <button id="btnRightPanePrev" class="nav-cluster-btn mini" title="Previous page (right pane)" aria-label="Previous page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-          <button id="btnRightPanePageJump" class="pane-page-btn" title="Jump to page (right pane)" aria-label="Jump to page, right pane"><span id="rightPanePageNum" class="pane-page-num">2</span><span class="pane-page-total">/ <span id="rightPanePageTotal">1</span></span></button>
-          <button id="btnRightPaneNext" class="nav-cluster-btn mini" title="Next page (right pane)" aria-label="Next page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-          <button id="btnRightPaneAddPage" class="nav-cluster-btn mini pane-add-btn" title="Insert page in right pane (Shift+click for quick insert)" aria-label="Insert page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-          <span class="pane-sep" aria-hidden="true"></span>
-          <button id="btnRightZoomOut" class="nav-cluster-btn mini" title="Zoom out (right pane)" aria-label="Zoom out right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-          <span id="rightPaneZoom" class="pane-zoom">100%</span>
-          <button id="btnRightZoomIn" class="nav-cluster-btn mini" title="Zoom in (right pane)" aria-label="Zoom in right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-          <button id="btnRightZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (right pane)" aria-label="Fit right pane">Fit</button>
-          <span class="pane-sep" aria-hidden="true"></span>
-          <button id="btnRightPaneCloseSplit" class="nav-cluster-btn mini pane-close-split-btn" title="Exit split view (Ctrl+\)" aria-label="Exit split view"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <div class="pane-doc-meta">
+            <span class="pane-stock" aria-hidden="true"></span>
+            <span class="pane-nav-tag" id="rightPaneDocTitle">Right</span>
+          </div>
+          <div class="pane-control-group pane-page-group" role="group" aria-label="Right pane pages">
+            <button id="btnRightPanePrev" class="nav-cluster-btn mini" title="Previous page (right pane)" aria-label="Previous page, right pane"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+            <button id="btnRightPanePageJump" class="pane-page-btn" title="Jump to page (right pane)" aria-label="Jump to page, right pane"><span id="rightPanePageNum" class="pane-page-num">2</span><span class="pane-page-total">/ <span id="rightPanePageTotal">1</span></span></button>
+            <button id="btnRightPaneNext" class="nav-cluster-btn mini" title="Next page (right pane)" aria-label="Next page, right pane"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+            <span class="pane-group-sep" aria-hidden="true"></span>
+            <button id="btnRightPaneAddPage" class="nav-cluster-btn mini pane-add-btn" title="Insert page in right pane (Shift+click for quick insert)" aria-label="Insert page, right pane"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 17v-5"/><path d="M9.5 14.5h5"/></svg></button>
+          </div>
+          <div class="pane-control-group pane-zoom-group" role="group" aria-label="Right pane zoom">
+            <button id="btnRightZoomOut" class="nav-cluster-btn mini" title="Zoom out (right pane)" aria-label="Zoom out right pane"><svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
+            <span id="rightPaneZoom" class="pane-zoom">100%</span>
+            <button id="btnRightZoomIn" class="nav-cluster-btn mini" title="Zoom in (right pane)" aria-label="Zoom in right pane"><svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
+            <span class="pane-group-sep" aria-hidden="true"></span>
+            <button id="btnRightZoomFit" class="nav-cluster-btn mini pane-fit" title="Fit page (right pane)" aria-label="Fit right pane">Fit</button>
+          </div>
+          <div class="pane-util-actions">
+            <button id="btnRightPaneSwapSplit" class="nav-cluster-btn mini pane-swap-split-btn" title="Swap left and right panes (Alt+Shift+S)" aria-label="Swap left and right panes"><svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg></button>
+            <button id="btnRightPaneCloseSplit" class="nav-cluster-btn mini pane-close-split-btn" title="Exit split view (Ctrl+\)" aria-label="Exit split view"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          </div>
         </div>
       </div>
 
       <!-- 4. Bottom Floating Inking & Annotation Dock -->
       <div id="floatingDock" class="floating-dock" aria-label="Annotation Dock">
-        <button id="btnDockPan" class="dock-btn" title="Pan / Hand Tool (H / Hold Space)" aria-label="Pan tool">
+        <button id="btnDockPan" class="dock-btn" title="Pan / Hand Tool (H / Hold Space)" aria-label="Pan tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"/><path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6"/><path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 0 1 2 2v4a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
           <span class="dock-shortcut">H</span>
         </button>
 
-        <button id="btnDockLasso" class="dock-btn" title="Lasso & Move (V)" aria-label="Lasso tool">
+        <button id="btnDockLasso" class="dock-btn" title="Lasso & Move (V)" aria-label="Lasso tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 22a5 5 0 0 1-2-4c0-4 4-6 9-6 4 0 7 2 7 5s-2 5-6 5c-3 0-5-1-6-3" stroke-dasharray="3 3"/><path d="M14 12c-2-2-4-7-1-10 2 2 4 7 1 10z"/></svg>
           <span class="dock-shortcut">V</span>
         </button>
 
         <div class="dock-divider"></div>
 
-        <button id="btnDockPen" class="dock-btn red-tip active" title="Fountain / Gel Pen (P)" aria-label="Pen tool">
+        <button id="btnDockPen" class="dock-btn red-tip active" title="Fountain / Gel Pen (P)" aria-label="Pen tool" aria-pressed="true">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><circle cx="11" cy="11" r="2" fill="currentColor"/></svg>
           <span class="dock-shortcut">P</span>
         </button>
 
-        <button id="btnDockHighlighter" class="dock-btn yellow-tip" title="Translucent Highlighter (M)" aria-label="Highlighter tool">
+        <button id="btnDockHighlighter" class="dock-btn yellow-tip" title="Translucent Highlighter (M)" aria-label="Highlighter tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="19" width="18" height="3" rx="1.2" fill="currentColor" fill-opacity="0.28" stroke="none"/>
             <path d="M15.6 3.4a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8l-8.4 8.4-5-5 8.4-8.4z"/>
@@ -1091,7 +1097,7 @@
           <span class="dock-shortcut">M</span>
         </button>
 
-        <button id="btnDockEraser" class="dock-btn eraser-partial" data-eraser-mode="partial" title="Eraser — Partial split (click to switch to whole stroke)" aria-label="Eraser tool">
+        <button id="btnDockEraser" class="dock-btn eraser-partial" data-eraser-mode="partial" title="Eraser — Partial split (click to switch to whole stroke)" aria-label="Eraser tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
             <path d="m11.5 7.5 5 5-4.8 4.8a2.2 2.2 0 0 1-3.1 0l-2-2a2.2 2.2 0 0 1 0-3.1l4.9-4.7z" fill="currentColor" fill-opacity="0.18" stroke="none"/>
             <path d="m6.6 12.2 7.3-7.3a2.2 2.2 0 0 1 3.1 0l3.1 3.1a2.2 2.2 0 0 1 0 3.1l-7.8 7.8a2.2 2.2 0 0 1-1.56.65H8.2a2.2 2.2 0 0 1-1.56-.65l-1.9-1.9a2.2 2.2 0 0 1 0-3.1l1.86-1.7z"/>
@@ -1101,12 +1107,12 @@
           <span class="dock-shortcut">E</span>
         </button>
 
-        <button id="btnDockLaser" class="dock-btn laser-tool" title="Laser Pointer (K)" aria-label="Laser pointer tool">
+        <button id="btnDockLaser" class="dock-btn laser-tool" title="Laser Pointer (K)" aria-label="Laser pointer tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="8" stroke-dasharray="2 4"/></svg>
           <span class="dock-shortcut">K</span>
         </button>
 
-        <button id="btnDockShapes" class="dock-btn" title="Shape: Rectangle (R)" aria-label="Shapes tool">
+        <button id="btnDockShapes" class="dock-btn" title="Shape: Rectangle (R)" aria-label="Shape: Rectangle (R)" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
           <span class="dock-shortcut">R</span>
         </button>
@@ -1116,12 +1122,12 @@
           <span class="dock-shortcut">I</span>
         </button>
 
-        <button id="btnDockText" class="dock-btn" title="Direct Text Tool (T)" aria-label="Direct text tool">
+        <button id="btnDockText" class="dock-btn" title="Direct Text Tool (T)" aria-label="Direct text tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="8" y1="20" x2="16" y2="20"/></svg>
           <span class="dock-shortcut">T</span>
         </button>
 
-        <button id="btnDockTextSelect" class="dock-btn" title="Text Selection Tool (S)" aria-label="Text selection tool">
+        <button id="btnDockTextSelect" class="dock-btn" title="Text Selection Tool (S)" aria-label="Text selection tool" aria-pressed="false">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4V2h10v2M12 2v20M7 22v-2h10v2M9 9h6M9 15h6"/></svg>
           <span class="dock-shortcut">S</span>
         </button>
@@ -1653,8 +1659,8 @@
 <!-- Command Palette Modal -->
 <div id="cmdPaletteModal" class="modal-overlay hidden" aria-modal="true" role="dialog" aria-label="Command Palette">
   <div class="cmd-palette">
-    <input type="text" id="cmdPaletteInput" placeholder="Type a command or search..." autocomplete="off">
-    <div id="cmdPaletteResults" class="cmd-results"></div>
+    <input type="text" id="cmdPaletteInput" role="combobox" aria-autocomplete="list" aria-controls="cmdPaletteResults" aria-expanded="false" placeholder="Type a command or search..." autocomplete="off">
+    <div id="cmdPaletteResults" class="cmd-results" role="listbox" aria-label="Matching commands"></div>
   </div>
 </div>
 
@@ -1669,34 +1675,34 @@
   <div id="radialLabelBadge" class="radial-label-badge">
     <span id="radialLabel">BezierNotes</span>
   </div>
-  <button class="radial-item" data-tool="pen" style="--angle: 0deg;" title="Pen (P)" aria-label="Pen tool">
+  <button class="radial-item" role="menuitem" data-tool="pen" style="--angle: 0deg;" title="Pen (P)" aria-label="Pen tool">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 19 7-7 3 3-7 7-3-3z"/><path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18z"/><circle cx="11" cy="11" r="2" fill="currentColor"/></svg>
     <span class="radial-shortcut">P</span>
     <span class="tip">Pen</span>
   </button>
-  <button class="radial-item" data-tool="highlighter" style="--angle: 60deg;" title="Highlighter (M)" aria-label="Highlighter tool">
+  <button class="radial-item" role="menuitem" data-tool="highlighter" style="--angle: 60deg;" title="Highlighter (M)" aria-label="Highlighter tool">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 11-6 6v3h3l6-6"/><path d="m22 7-3-3a2.5 2.5 0 0 0-3.5 0L7 12l5 5 8.5-8.5a2.5 2.5 0 0 0 0-3.5z"/></svg>
     <span class="radial-shortcut">M</span>
     <span class="tip">Highlighter</span>
   </button>
-  <button class="radial-item" data-tool="eraser" style="--angle: 120deg;" title="Eraser (E)" aria-label="Eraser tool">
+  <button class="radial-item" role="menuitem" data-tool="eraser" style="--angle: 120deg;" title="Eraser (E)" aria-label="Eraser tool">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l12.4-12.4a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L9.7 22.3a1 1 0 0 1-1.4 0L7 21z"/><path d="M22 21H7"/></svg>
     <span class="radial-shortcut">E</span>
     <span class="tip">Eraser</span>
   </button>
-  <button class="radial-item" data-tool="lasso" style="--angle: 180deg;" title="Lasso (V)" aria-label="Lasso tool">
+  <button class="radial-item" role="menuitem" data-tool="lasso" style="--angle: 180deg;" title="Lasso (V)" aria-label="Lasso tool">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-dasharray="3 3" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
     <span class="radial-shortcut">V</span>
     <span class="tip">Lasso</span>
   </button>
-  <button class="radial-item" data-action="undo" style="--angle: 240deg;" title="Undo (Ctrl+Z)" aria-label="Undo">
+  <button class="radial-item" role="menuitem" data-action="undo" style="--angle: 240deg;" title="Undo (Ctrl+Z)" aria-label="Undo">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
     <span class="radial-shortcut">Z</span>
     <span class="tip">Undo</span>
   </button>
-  <button class="radial-item" data-action="palette" style="--angle: 300deg;" title="Command Palette (Ctrl+Shift+P)" aria-label="Command Palette">
+  <button class="radial-item" role="menuitem" data-action="palette" style="--angle: 300deg;" title="Command Palette (Ctrl+K)" aria-label="Command Palette">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-    <span class="radial-shortcut">⌘K</span>
+    <span class="radial-shortcut">Ctrl+K</span>
     <span class="tip">Palette</span>
   </button>
 </div>
@@ -1934,7 +1940,7 @@
         <div class="shortcut-row"><span class="shortcut-desc">Ellipse Shape</span><kbd>O</kbd></div>
         <div class="shortcut-row"><span class="shortcut-desc">Line / Ruler</span><kbd>L</kbd></div>
         <div class="shortcut-row"><span class="shortcut-desc">Laser Pointer</span><kbd>K</kbd></div>
-        <div class="shortcut-row"><span class="shortcut-desc">Sticky Note / Text</span><kbd>T</kbd></div>
+        <div class="shortcut-row"><span class="shortcut-desc">Text Tool</span><kbd>T</kbd></div>
         <div class="shortcut-row"><span class="shortcut-desc">Text Selection</span><kbd>S</kbd></div>
         <div class="shortcut-row"><span class="shortcut-desc">Pan Tool (Hand)</span><kbd>H</kbd> / <kbd>Space</kbd> <i>(Hold)</i></div>
         <div class="shortcut-row"><span class="shortcut-desc">Color & Width Palette</span><kbd>C</kbd></div>
@@ -2014,8 +2020,8 @@
       <p id="confirmDeletePageMsg" style="color: var(--text-dim); margin-bottom: 24px; font-size: 14px; line-height: 1.5;">Are you sure you want to delete this page? This action cannot be undone.</p>
     </div>
     <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end;">
-      <button id="btnConfirmDeletePageCancel" class="btn-secondary" style="min-height: 38px; padding: 0 16px;">Cancel</button>
-      <button id="btnConfirmDeletePageConfirm" class="btn-primary btn-danger" style="min-height: 38px; padding: 0 18px;">Delete</button>
+      <button id="btnConfirmDeletePageCancel" class="btn-secondary" style="min-height: 44px; padding: 0 16px;">Cancel</button>
+      <button id="btnConfirmDeletePageConfirm" class="btn-primary btn-danger" style="min-height: 44px; padding: 0 18px;">Delete</button>
     </div>
   </div>
 </div>
@@ -2027,17 +2033,6 @@
     <div class="save-progress-info">
       <span class="save-progress-title">Opening PDF</span>
       <span id="openProgressMsg" class="save-progress-msg">Preparing page layout…</span>
-    </div>
-  </div>
-</div>
-
-<!-- Save Progress Overlay -->
-<div id="saveProgressOverlay" class="save-progress-overlay hidden" aria-live="polite" role="status">
-  <div class="save-progress-card">
-    <div class="save-spinner"></div>
-    <div class="save-progress-info">
-      <span class="save-progress-title">Saving PDF</span>
-      <span id="saveProgressMsg" class="save-progress-msg">Writing vector ink layers...</span>
     </div>
   </div>
 </div>
@@ -2125,7 +2120,7 @@
               <div class="pressure-curve-row">
                 <input type="range" id="pressureGammaSlider" min="0.40" max="2.40" step="0.05" value="1.00" class="custom-range-slider" aria-label="Stylus pressure response gamma">
                 <canvas id="pressureCurvePreview" class="pressure-curve-preview" width="96" height="44" aria-hidden="true"></canvas>
-                <button type="button" id="btnResetPressureGamma" class="btn-secondary" style="font-size: 12px; padding: 6px 12px; min-height: 36px;">Reset</button>
+                <button type="button" id="btnResetPressureGamma" class="btn-secondary" style="font-size: 12px; padding: 6px 12px; min-height: 44px;">Reset</button>
               </div>
             </div>
 

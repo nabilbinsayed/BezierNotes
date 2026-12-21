@@ -35,14 +35,14 @@ const TOUR_STEPS = [
   },
   {
     id: 'rail',
-    target: () => $('iconRail'),
+    target: () => $('navRail'),
     placement: 'right',
     pad: 6,
     title: 'Navigation and document drawers',
     desc: 'Browse page thumbnails, table of contents, full-text search, bookmarks, annotations, and drawing layers from the left rail. Drawers stay tucked away while you write.',
     keys: [
       { keys: ['Ctrl', 'F'], label: 'Search text' },
-      { keys: ['F5'], label: 'Layers' },
+      { keys: ['F5'], label: 'Present' },
     ],
   },
   {

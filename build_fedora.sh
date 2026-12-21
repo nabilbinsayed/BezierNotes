@@ -16,11 +16,34 @@ sudo dnf install -y \
   file-devel \
   gcc gcc-c++ make curl wget tar
 
-# Ensure user belongs to input group for direct evdev stylus streaming
-if ! groups "$USER" | grep -q "\binput\b"; then
-  echo "==> Adding $USER to 'input' group for native hardware stylus access..."
-  sudo usermod -aG input "$USER"
-  echo "    (Note: You may need to log out and log back in to activate group membership)"
+# Optional: direct evdev stylus streaming permissions (never silently elevate)
+if ! groups "$USER" | grep -qw "input"; then
+  echo ""
+  echo "==> Hardware Stylus Note (evdev direct streaming):"
+  echo "    BezierNotes works out of the box via WebKit PointerEvents without extra"
+  echo "    permissions. For optional 233 Hz direct evdev stylus streaming:"
+  echo ""
+  echo "    RECOMMENDED (least privilege): add a tablet-specific udev rule using"
+  echo "    TAG+=\"uaccess\" instead of joining the 'input' group (joining 'input'"
+  echo "    grants every process running as '$USER' read access to ALL keyboards"
+  echo "    and input devices — a system-wide keylogging risk)."
+  echo ""
+  echo "    Example /etc/udev/rules.d/70-beziernotes-tablet.rules (use IDs from lsusb):"
+  echo "      SUBSYSTEM==\"input\", ATTRS{idVendor}==\"VVVV\", ATTRS{idProduct}==\"PPPP\", TAG+=\"uaccess\""
+  echo "    Then reload with: sudo udevadm control --reload-rules && sudo udevadm trigger"
+  echo ""
+  if [ -t 0 ]; then
+    read -r -p "    Add '$USER' to the 'input' group anyway? (NOT recommended) [y/N]: " REPLY
+    if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+      echo "==> Adding $USER to 'input' group (explicitly requested)..."
+      sudo usermod -aG input "$USER"
+      echo "    (Note: Log out and log back in to activate group membership.)"
+    else
+      echo "    Skipped 'input' group modification."
+    fi
+  else
+    echo "    Non-interactive session detected; skipping 'input' group prompt."
+  fi
 fi
 
 echo "==> [2/4] Fetching pinned Linux PDFium shared library..."

@@ -94,7 +94,13 @@ pub fn log_frontend_error(message: String, source: Option<String>) -> Result<(),
         return Ok(());
     }
     let msg: String = message.chars().take(8000).collect();
-    append("JS", &format!("{msg}{}", source.map(|s| format!(" ({s})")).unwrap_or_default()));
+    let src_suffix = source
+        .map(|s| {
+            let truncated: String = s.chars().take(1024).collect();
+            format!(" ({truncated})")
+        })
+        .unwrap_or_default();
+    append("JS", &format!("{msg}{src_suffix}"));
     Ok(())
 }
 
