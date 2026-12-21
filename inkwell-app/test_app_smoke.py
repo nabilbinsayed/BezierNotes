@@ -54,6 +54,9 @@ def _resolve_suites(requested: list[str]):
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = _parse_args(argv if argv is not None else sys.argv[1:])
     if args.list:
         for suite in ALL_SUITES:

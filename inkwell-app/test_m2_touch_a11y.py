@@ -15,6 +15,9 @@ ROOT = pathlib.Path(__file__).resolve().parent
 URL = (ROOT / "src" / "index.html").as_uri()
 
 def run_tests():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     passed = 0
     failed = 0
     console_errors = []
