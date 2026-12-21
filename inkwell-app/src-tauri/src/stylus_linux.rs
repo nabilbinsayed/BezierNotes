@@ -1,3 +1,4 @@
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // inkwell-app/src-tauri/src/stylus_linux.rs
 // Native Linux evdev hardware stylus stream for Inkwell.
 // Reads raw absolute pressure, contact, and tool state directly from kernel evdev device nodes.

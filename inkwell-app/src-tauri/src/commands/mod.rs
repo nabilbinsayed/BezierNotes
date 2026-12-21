@@ -455,10 +455,12 @@ fn wal_path_for(doc_path: &Path) -> PathBuf {
         let target = base.join(&filename);
         // One-time migration of a journal written by an older build.
         let legacy = std::env::temp_dir().join(&filename);
-        if !target.exists() && legacy.exists() && std::fs::rename(&legacy, &target).is_err() {
-            if std::fs::copy(&legacy, &target).is_ok() {
-                let _ = std::fs::remove_file(&legacy);
-            }
+        if !target.exists()
+            && legacy.exists()
+            && std::fs::rename(&legacy, &target).is_err()
+            && std::fs::copy(&legacy, &target).is_ok()
+        {
+            let _ = std::fs::remove_file(&legacy);
         }
         target
     }

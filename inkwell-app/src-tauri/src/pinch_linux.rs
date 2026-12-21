@@ -1,3 +1,4 @@
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // Native Linux GTK3 touchpad pinch-to-zoom bridge for BezierNotes.
 //
 // Why this exists:

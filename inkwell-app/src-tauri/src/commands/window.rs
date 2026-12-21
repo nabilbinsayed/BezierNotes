@@ -46,7 +46,7 @@ pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
             .arg(format!("/select,\"{clean}\""))
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
@@ -56,7 +56,7 @@ pub async fn reveal_in_file_manager(path_str: String) -> Result<(), String> {
             .arg(&canonical)
             .spawn()
             .map_err(|e| format!("Failed to open Finder: {e}"))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -103,7 +103,7 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
             .args(["url.dll,FileProtocolHandler", &trimmed])
             .spawn()
             .map_err(|e| format!("Failed to open browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -111,7 +111,7 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
             .arg(&trimmed)
             .spawn()
             .map_err(|e| format!("Failed to open browser: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -228,6 +228,7 @@ pub struct ClipboardPayload {
     pub text: Option<String>,
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -297,6 +298,7 @@ fn parse_raster_data_url(data_url: &str) -> Option<(&'static str, Vec<u8>)> {
     Some((mime, bytes))
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn raster_mime_for_extension(path: &std::path::Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -307,6 +309,7 @@ fn raster_mime_for_extension(path: &std::path::Path) -> Option<&'static str> {
     }
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn percent_decode_path(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -328,6 +331,7 @@ fn percent_decode_path(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn image_payload_from_uri_list(uri_list: &str) -> Option<ClipboardPayload> {
     for raw_line in uri_list.lines() {
         let line = raw_line.trim();
@@ -392,6 +396,7 @@ fn read_cmd_stdout_capped(program: &str, args: &[&str], max_bytes: usize) -> Res
     Ok(buf)
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn select_preferred_image_mime(types: &[String]) -> Option<(&'static str, String)> {
     const PREFS: &[(&str, &str)] = &[
         ("image/png", "image/png"),
