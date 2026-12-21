@@ -581,7 +581,7 @@
       }
     }
     if (statStrokes) statStrokes.textContent = all.length + (all.length === 1 ? ' stroke' : ' strokes');
-    if (statBeziers) statBeziers.textContent = segCount + ' cubic segments';
+    if (statBeziers) statBeziers.textContent = segCount + ' curves';
   }
 
   function stopIntroAnim() {
@@ -770,10 +770,10 @@
 
   function computePressure(e, rawPt, now) {
     if (e.pointerType === 'pen' && e.pressure > 0 && e.pressure !== 0.5) {
-      if (statInput) statInput.textContent = 'Hardware stylus pressure';
+      if (statInput) statInput.textContent = 'Stylus pressure';
       return Math.pow(Math.max(0.08, Math.min(1, e.pressure)), 0.9);
     }
-    if (statInput) statInput.textContent = 'Velocity pressure';
+    if (statInput) statInput.textContent = 'Speed pressure';
     if (!lastRaw) return 0.55;
     const dt = Math.max(4, now - lastTime);
     const speed = Math.hypot(rawPt.x - lastRaw.x, rawPt.y - lastRaw.y) / dt;
@@ -867,11 +867,11 @@
       });
       if (hintEl) {
         if (mode === 'hull') {
-          hintEl.textContent = 'Showing real C¹ cubic Bézier anchors and brushed-gold control handles';
+          hintEl.textContent = 'Showing the smooth vector curves behind your ink';
         } else if (mode === 'raw') {
-          hintEl.textContent = 'Comparing against a uniform-width raw polyline saved by basic PDF tools';
+          hintEl.textContent = 'Comparing against the jagged straight lines saved by basic PDF tools';
         } else {
-          hintEl.textContent = 'Draw directly on the sheet, then download your strokes as a real vector .pdf';
+          hintEl.textContent = 'Draw on the sheet, then download your strokes as a real .pdf';
         }
       }
       render();
@@ -896,9 +896,9 @@
       stage.classList.toggle('loupe-active', loupeOn);
       if (!loupeOn) {
         loupeCanvas.classList.remove('is-visible');
-        if (hintEl) hintEl.textContent = 'Draw directly on the sheet, then download your strokes as a real vector .pdf';
+        if (hintEl) hintEl.textContent = 'Draw on the sheet, then download your strokes as a real .pdf';
       } else {
-        if (hintEl) hintEl.textContent = 'Move across any curve to compare 64× vector outline vs. raster bitmap';
+        if (hintEl) hintEl.textContent = 'Hover any stroke to compare 64× vector zoom against pixelated ink';
         lastPointer = { x: viewW * 0.48, y: viewH * 0.44, inside: true };
         renderLoupe(lastPointer.x, lastPointer.y);
       }

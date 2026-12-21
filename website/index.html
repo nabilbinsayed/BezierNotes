@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>BezierNotes · Forever yours, just a PDF</title>
-  <meta name="description" content="A PDF-first digital notebook and vector ink annotator built on the File over App philosophy. Pressure-sensitive cubic Bézier ribbons saved incrementally inside standard ISO 32000 PDFs.">
+  <meta name="description" content="Fast, lightweight PDF notebook and vector ink annotator. Pressure-sensitive ink, split-screen study, and offline PDF tools saved directly inside ordinary PDFs.">
   <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101013" media="(prefers-color-scheme: dark)">
 
   <meta property="og:type" content="website">
   <meta property="og:title" content="BezierNotes · Forever yours, just a PDF">
-  <meta property="og:description" content="Pressure-sensitive vector ink saved incrementally inside ordinary ISO 32000 PDFs. Built for pen tablets, dual-pane study, and local-first workflows.">
+  <meta property="og:description" content="Pressure-sensitive vector ink, split-screen study, and offline PDF tools saved inside ordinary PDFs.">
   <meta property="og:image" content="/img/hero-desk-light.jpg">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="BezierNotes — Write straight into the PDF">
-  <meta name="twitter:description" content="Pressure-sensitive vector ink saved incrementally inside ordinary ISO 32000 PDFs.">
+  <meta name="twitter:title" content="BezierNotes · Forever yours, just a PDF">
+  <meta name="twitter:description" content="Pressure-sensitive vector ink saved directly inside ordinary PDFs.">
   <meta name="twitter:image" content="/img/hero-desk-light.jpg">
 
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg?v=2">
@@ -39,6 +39,7 @@
   <a class="skip-link" href="#main">Skip to content</a>
 
   <header class="site-header" id="site-header">
+    <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
     <div class="shell header-row">
       <a class="brand" href="#top" aria-label="BezierNotes home">
         <img class="brand-mark brand-mark-light" src="/assets/logo-light.svg?v=2" width="28" height="28" alt="">
@@ -47,12 +48,12 @@
       </a>
 
       <nav class="primary-nav" aria-label="Primary">
-        <a href="#vision">Vision</a>
-        <a href="#ink-lab">Ink engine</a>
+        <a href="#vision">Philosophy</a>
+        <a href="#ink-lab">Try ink</a>
         <a href="#workspace">Workspace</a>
-        <a href="#format">PDF format</a>
-        <a href="#workflow">Ergonomics</a>
-        <a href="#cli">CLI</a>
+        <a href="#toolkit">Toolkit</a>
+        <a href="#workflow">Tablets</a>
+        <a href="#compatibility">Sync</a>
         <a href="#download">Download</a>
       </nav>
 
@@ -65,7 +66,7 @@
           title="Switch color theme">
           <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l1.41-1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
           <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
@@ -108,7 +109,7 @@
               </svg>
               <span id="hero-download-label">Download BezierNotes</span>
             </a>
-            <p class="hero-meta">Free desktop app for Windows and Linux · GPLv3</p>
+            <p class="hero-meta">Free &amp; open source for Windows and Linux · ~16 MB · GPLv3</p>
           </div>
         </div>
 
@@ -119,7 +120,7 @@
               src="/assets/workspace.webp?v=2"
               width="1440"
               height="900"
-              alt="BezierNotes light workspace displaying an annotated research paper with cardstock document tabs and floating pen dock"
+              alt="BezierNotes light workspace showing an annotated paper with color-coded document tabs and floating pen dock"
               fetchpriority="high">
             <img
               class="hero-shot hero-shot-dark"
@@ -132,83 +133,79 @@
       </div>
     </section>
 
-    <!-- Vision: File over App & Everything Inside One Ordinary PDF -->
+    <!-- Core Promise: File over App -->
     <section class="section vision-section" id="vision">
       <div class="shell">
         <div class="vision-thesis">
           <div class="vision-story">
-            <h2>Your notes should outlive the app that wrote them</h2>
-            <p>Inspired by Steph Ango's File over App philosophy, BezierNotes refuses to trap your work in paid cloud silos, locked databases, or detached sidecar formats (.one, .xopp, .rnote, .goodnotes) that break when you move or share a file.</p>
-            <p>Every notebook and annotated textbook is just a standard ISO 32000 PDF. Send it anywhere, sync it with any folder tool, or open it decades from now in any viewer on earth.</p>
+            <h2>Notes that outlive the app</h2>
+            <p>No proprietary files. No paid cloud. No companion folders that break when you rename or share a document.</p>
+            <p>Every notebook is a plain PDF. Open it on any phone or computer today, or twenty years from now, and keep editing it whenever you return to BezierNotes.</p>
+
+            <div class="metric-strip" aria-label="Key facts">
+              <div class="metric-pill">
+                <span class="metric-val">~16 MB</span>
+                <span class="metric-label">Native install</span>
+              </div>
+              <div class="metric-pill">
+                <span class="metric-val">100%</span>
+                <span class="metric-label">Vector PDF</span>
+              </div>
+              <div class="metric-pill">
+                <span class="metric-val">Zero</span>
+                <span class="metric-label">Cloud lock-in</span>
+              </div>
+            </div>
           </div>
 
           <div class="vision-promises">
             <div class="promise-row">
-              <h3>Standard PDF, never a wrapper</h3>
-              <p>Every save writes a normal PDF with real vector paths and annotations, with zero companion database.</p>
+              <div class="promise-head">
+                <span class="inline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>
+                </span>
+                <h3>Sharp at any zoom</h3>
+              </div>
+              <p>Textbooks stay crisp vector text. Handwriting stays smooth curves, never blurry screenshots.</p>
             </div>
             <div class="promise-row">
-              <h3>Base documents stay untouched</h3>
-              <p>PDFs are never rasterised at import, and append-only saves keep original bytes intact for Export Original.</p>
+              <div class="promise-head">
+                <span class="inline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+                </span>
+                <h3>Original file untouched</h3>
+              </div>
+              <p>Your base PDF is never damaged. Pull out a clean, unannotated copy anytime with Export Original.</p>
             </div>
             <div class="promise-row">
-              <h3>Built light from the ground up</h3>
-              <p>Native Rust and Tauri v2 with a zero-framework UI, no Electron bloat, and fast on-demand vector tiles.</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="inside-pdf">
-          <div class="section-head">
-            <h2>Everything inside one plain PDF</h2>
-            <p>Full digital-notebook functionality, mapped cleanly onto standard PDF primitives.</p>
-          </div>
-
-          <div class="capability-ledger">
-            <div class="cap-item">
-              <h3>Pressure-sensitive fountain ink</h3>
-              <p>Filled C¹ cubic Bézier ribbon outlines stay razor-sharp at 6400% zoom in every viewer.</p>
-            </div>
-            <div class="cap-item">
-              <h3>Inserted pages &amp; infinite sheets</h3>
-              <p>Add blank, lined, or grid pages incrementally, or materialise unbounded canvas sheets into standard pages on save.</p>
-            </div>
-            <div class="cap-item">
-              <h3>Layers, shapes &amp; AcroForms</h3>
-              <p>Toggleable user layers, native /Square, /Circle, and /Line vector shapes, and interactive PDF form filling.</p>
-            </div>
-            <div class="cap-item">
-              <h3>Unicode Bangla, Latin &amp; emoji notes</h3>
-              <p>Floating text notes shape into vector glyph streams so scripts render cleanly everywhere without missing fonts.</p>
-            </div>
-            <div class="cap-item">
-              <h3>Chisel highlights, signatures &amp; stamps</h3>
-              <p>PDF /Multiply markers keep text crisp underneath; signatures, screenshots, and stamps embed natively.</p>
-            </div>
-            <div class="cap-item">
-              <h3>CRDT sync &amp; graceful fallback</h3>
-              <p>Compact ~30 to 60 KB Sidecar v2 clocks merge forked copies; standard /InkList lets strokes recover even if stripped.</p>
+              <div class="promise-head">
+                <span class="inline-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                </span>
+                <h3>Instant and featherweight</h3>
+              </div>
+              <p>Opens 500-page textbooks in a blink and stays cool on battery through long study nights.</p>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Interactive Centerpiece 1: Live Bézier Ink Lab -->
-    <section class="section ink-lab" id="ink-lab">
+    <!-- Interactive Centerpiece 1: Live Ink Pad -->
+    <section class="section section-tinted ink-lab" id="ink-lab">
       <div class="shell">
         <div class="section-head">
-          <h2>Vector ribbons, not jagged strokes</h2>
-          <p>Draw on the sheet below to test our 2D One-Euro filter and cubic Bézier ribbons, inspect the control hull, or export your strokes as a real PDF.</p>
+          <h2>Ink that feels like paper</h2>
+          <p>Sketch below with a stylus, trackpad, or mouse. Turn on the 64× zoom, then download your strokes as a real PDF.</p>
         </div>
 
         <div class="desk-tray">
           <div class="ink-workbench">
-            <div class="ink-toolbar" role="toolbar" aria-label="Ink inspection controls">
-              <div class="segmented" role="radiogroup" aria-label="Render inspection mode">
-                <button type="button" class="seg-item" role="radio" aria-checked="true" data-ink-mode="ribbon">Filled ribbon</button>
-                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="hull">Bézier hull</button>
-                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="raw">Raw polyline</button>
+            <div class="ink-toolbar" role="toolbar" aria-label="Ink controls">
+              <div class="segmented" role="radiogroup" aria-label="Ink view mode">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-ink-mode="ribbon">Smooth ink</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="hull">Show curves</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="raw">Raw input</button>
               </div>
 
               <div class="ink-tools-right">
@@ -221,7 +218,7 @@
 
                 <label class="loupe-switch">
                   <input type="checkbox" id="loupe-toggle">
-                  <span>64× vector loupe</span>
+                  <span>64× zoom</span>
                 </label>
 
                 <button type="button" class="tool-icon-btn" id="ink-undo" aria-label="Undo last stroke" title="Undo stroke">
@@ -236,7 +233,7 @@
                     <path d="M3 3v5h5"></path>
                   </svg>
                 </button>
-                <button type="button" class="export-pdf-btn" id="ink-export-pdf" title="Download your drawing as a standard ISO 32000 PDF">
+                <button type="button" class="export-pdf-btn" id="ink-export-pdf" title="Download your drawing as a standard PDF">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                     <polyline points="7 10 12 15 17 10"></polyline>
@@ -248,20 +245,50 @@
             </div>
 
             <div class="paper-stage" id="paper-stage">
-              <canvas id="ink-canvas" aria-label="Interactive Bézier ink sheet. Draw with stylus, touch, or mouse."></canvas>
+              <canvas id="ink-canvas" aria-label="Interactive ink sheet. Draw with stylus, touch, or mouse."></canvas>
               <canvas id="loupe-canvas" class="loupe-canvas" width="248" height="248" aria-hidden="true"></canvas>
             </div>
 
             <div class="ink-statusbar" aria-live="polite">
-              <span id="ink-hint">Draw directly on the sheet, then download your strokes as a real vector .pdf</span>
+              <span id="ink-hint">Draw on the sheet, then download your strokes as a real .pdf</span>
               <div class="ink-readout">
                 <span id="ink-stat-strokes">3 strokes</span>
                 <span aria-hidden="true">·</span>
-                <span id="ink-stat-beziers">0 cubic segments</span>
+                <span id="ink-stat-beziers">0 curves</span>
                 <span aria-hidden="true">·</span>
-                <span id="ink-stat-input">Velocity pressure</span>
+                <span id="ink-stat-input">Speed pressure</span>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div class="editorial-trio">
+          <div class="editorial-col">
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/></svg>
+              </span>
+              <h3>Zero pen-up snap</h3>
+            </div>
+            <p>Your stroke stays exactly where you drew it when you lift the pen. No awkward reshaping.</p>
+          </div>
+          <div class="editorial-col">
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+              </span>
+              <h3>Whole or partial eraser</h3>
+            </div>
+            <p>Tap a stroke to remove it, or switch to the precision eraser to slice cleanly through just a section.</p>
+          </div>
+          <div class="editorial-col">
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+              </span>
+              <h3>Crisp highlighter</h3>
+            </div>
+            <p>Chisel-tip marker blends over printed text without washing it out, on screen and in print.</p>
           </div>
         </div>
       </div>
@@ -272,8 +299,8 @@
       <div class="shell">
         <div class="section-head section-head-split">
           <div>
-            <h2>Chrome that recedes behind the page</h2>
-            <p>Each document gets a matte cardstock cover swatch to keep tabs distinct, while every control stays quiet neutral ink.</p>
+            <h2>Focus on the page, not the chrome</h2>
+            <p>Color-coded cardstock tabs keep every open document distinct while the interface stays quiet.</p>
           </div>
 
           <div class="segmented" role="radiogroup" aria-label="Workspace preview mode">
@@ -296,7 +323,7 @@
               </button>
               <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="radial-menu" data-stock="salmon">
                 <span class="cardstock-swatch" style="--swatch:#e58a72" aria-hidden="true"></span>
-                <span>Adam Optimizer · Radial wheel</span>
+                <span>Radial quick wheel</span>
               </button>
               <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="outline-drawer" data-stock="sky">
                 <span class="cardstock-swatch" style="--swatch:#6fa4d6" aria-hidden="true"></span>
@@ -317,7 +344,7 @@
                 alt="Single-page light workspace showing vector annotations and cardstock tabs">
             </div>
 
-            <p class="ws-caption" id="ws-caption">Single-page study workspace with deterministic goldenrod cardstock tab, floating ink dock, and live saved status.</p>
+            <p class="ws-caption" id="ws-caption">Clean single-page study view with color-coded tabs, floating pen dock, and live save status.</p>
           </div>
 
           <!-- Mode B: Interactive Light/Dark Split Comparison -->
@@ -344,116 +371,201 @@
                 value="50"
                 aria-label="Compare light workspace and dark dual-pane split view">
             </div>
-            <p class="ws-caption">Drag the divider to compare daylight single-page annotation with late-night dual-pane split view. Paper stays crisp white in both themes.</p>
+            <p class="ws-caption">Drag to compare daylight single-page view with late-night split view.</p>
           </div>
         </div>
 
         <div class="editorial-trio">
           <div class="editorial-col">
-            <h3>Dual-pane split view</h3>
-            <p>Read a textbook beside ruled notes with independent pan, zoom, and pane-locked tablet mapping.</p>
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+              </span>
+              <h3>True multi-PDF split view</h3>
+            </div>
+            <p>Read a textbook on one side and write in a separate notebook on the other, each with its own scroll and zoom.</p>
           </div>
           <div class="editorial-col">
-            <h3>Stylus radial wheel</h3>
-            <p>Click your barrel button for a six-slot tool wheel right under the pen tip.</p>
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></svg>
+              </span>
+              <h3>Stylus radial wheel</h3>
+            </div>
+            <p>Click your pen barrel button for a 6-tool wheel right under the tip. Switch tools without lifting your eyes.</p>
           </div>
           <div class="editorial-col">
-            <h3>Mid-lecture page control</h3>
-            <p>Insert blank, lined, or grid pages, rotate or reorder sheets incrementally, or sketch on an infinite canvas.</p>
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/></svg>
+              </span>
+              <h3>Night, Sepia &amp; Present</h3>
+            </div>
+            <p>Switch bright PDFs to Dark Paper or Sepia at night, or hit F5 for Presentation Mode with a glowing laser pointer.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Three-Layer ISO PDF Architecture -->
-    <section class="section format-section" id="format">
-      <div class="shell format-grid">
-        <div class="format-visual">
-          <figure class="studio-figure">
-            <img
-              src="/img/three-layer-stack.webp"
-              width="1152"
-              height="864"
-              loading="lazy"
-              alt="Isometric architectural stack of three archival sheets representing the visual ribbon, semantic annotation, and private sidecar layers inside one PDF">
-          </figure>
+    <!-- Visual Study Toolkit + Offline PDF Studio -->
+    <section class="section section-tinted toolkit-section" id="toolkit">
+      <div class="shell">
+        <div class="section-head">
+          <h2>Everything for study, built in</h2>
+          <p>Replace separate note apps, shape editors, and sketchy online PDF tools with one offline workspace.</p>
         </div>
 
-        <div class="format-content">
-          <h2>Three synchronized layers, one PDF</h2>
-          <p>Universal viewing in any reader paired with lossless re-editing in BezierNotes.</p>
-
-          <div class="layer-list" role="tablist" aria-label="Three-layer PDF structure">
-            <button type="button" class="layer-item" role="tab" aria-selected="true" data-layer="visual">
-              <span class="layer-dot" style="--swatch:#151518" aria-hidden="true"></span>
-              <span class="layer-body">
-                <span class="layer-title">Visual layer</span>
-                <span class="layer-desc">Filled cubic Bézier ribbon outlines sharp at 6400% zoom and native for print.</span>
-              </span>
-            </button>
-
-            <button type="button" class="layer-item" role="tab" aria-selected="false" data-layer="semantic">
-              <span class="layer-dot" style="--swatch:#6fa4d6" aria-hidden="true"></span>
-              <span class="layer-body">
-                <span class="layer-title">Semantic layer</span>
-                <span class="layer-desc">Standard /Annot objects with /AP streams and /InkList centrelines for cross-app viewing and fallback recovery.</span>
-              </span>
-            </button>
-
-            <button type="button" class="layer-item" role="tab" aria-selected="false" data-layer="sidecar">
-              <span class="layer-dot" style="--swatch:#e0ae3c" aria-hidden="true"></span>
-              <span class="layer-body">
-                <span class="layer-title">Private sidecar</span>
-                <span class="layer-desc">Zstd-compressed CBOR in /EmbeddedFiles storing raw pressure samples, layers, and Sidecar v2 CRDT clocks.</span>
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="shell longevity-block">
-        <div class="longevity-head">
-          <div>
-            <h3>Open your saved .pdf anywhere</h3>
-            <p>Pick a scenario to see the compatibility contract from SPEC.md.</p>
-          </div>
-          <div class="segmented" role="tablist" aria-label="PDF compatibility scenarios">
-            <button type="button" class="seg-item" role="tab" aria-selected="true" data-compat="readers">Any PDF reader</button>
-            <button type="button" class="seg-item" role="tab" aria-selected="false" data-compat="stripped">Sidecar stripped</button>
-            <button type="button" class="seg-item" role="tab" aria-selected="false" data-compat="sync">Second machine</button>
-            <button type="button" class="seg-item" role="tab" aria-selected="false" data-compat="decades">20 years later</button>
-          </div>
-        </div>
-
-        <div class="longevity-panel" id="compat-panel" aria-live="polite">
-          <div class="longevity-col">
-            <h3 id="compat-title">Acrobat, Chrome, Edge, Preview, Okular &amp; mobile readers</h3>
-            <p id="compat-summary">Filled vector paths render straight from standard appearance streams with zero plugins required.</p>
-          </div>
-          <dl class="longevity-facts" id="compat-facts">
-            <div>
-              <dt>Visual fidelity</dt>
-              <dd>Vector ribbons sharp at 6400% zoom and native print</dd>
+        <div class="toolkit-grid">
+          <!-- Card 1: Interactive Stationery Specimen -->
+          <article class="tk-card">
+            <div class="tk-visual tk-paper-stage" id="tk-paper-preview" data-pattern="cornell" data-tone="ivory">
+              <div class="mini-sheet">
+                <div class="mini-sheet-pattern" aria-hidden="true"></div>
+                <span class="mini-sheet-tag" id="tk-paper-label">Cornell · Warm Ivory</span>
+              </div>
+              <div class="mini-paper-controls" role="group" aria-label="Preview paper styles">
+                <button type="button" class="mini-chip is-active" data-paper-pat="cornell" data-paper-tone="ivory" data-paper-name="Cornell · Warm Ivory">Cornell</button>
+                <button type="button" class="mini-chip" data-paper-pat="grid" data-paper-tone="white" data-paper-name="Grid · Pure White">Grid</button>
+                <button type="button" class="mini-chip" data-paper-pat="dot" data-paper-tone="sepia" data-paper-name="Dot · Archival Sepia">Dot</button>
+                <button type="button" class="mini-chip" data-paper-pat="music" data-paper-tone="obsidian" data-paper-name="Staff · Obsidian">Staff</button>
+              </div>
             </div>
-            <div>
-              <dt>Interoperability</dt>
-              <dd>Standard /Annot objects viewable, searchable, and deletable</dd>
+            <div class="tk-body">
+              <h3>9 paper styles &amp; Infinite Canvas</h3>
+              <p>Insert Ruled, Grid, Dot, Cornell, Isometric, or Music Staff pages in 6 tones, or sketch on an unbounded sheet that saves as clean PDF pages.</p>
             </div>
-            <div>
-              <dt>Private sidecar</dt>
-              <dd>Silently ignored per ISO 32000 rules</dd>
+          </article>
+
+          <!-- Card 2: Smart Shapes Specimen -->
+          <article class="tk-card">
+            <div class="tk-visual tk-shapes-stage" aria-hidden="true">
+              <svg class="tk-svg-specimen" viewBox="0 0 280 128" fill="none">
+                <rect x="24" y="22" width="76" height="52" rx="4" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 3" opacity="0.35"/>
+                <rect x="28" y="26" width="68" height="44" rx="4" stroke="var(--accent)" stroke-width="2" fill="var(--accent-soft)" fill-opacity="0.45"/>
+                <circle cx="28" cy="26" r="3" fill="var(--accent)"/>
+                <circle cx="96" cy="26" r="3" fill="var(--accent)"/>
+                <circle cx="28" cy="70" r="3" fill="var(--accent)"/>
+                <circle cx="96" cy="70" r="3" fill="var(--accent)"/>
+                <path d="M104 48 H152" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M146 42 L154 48 L146 54" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="192" cy="48" r="24" stroke="#2b5fc9" stroke-width="2" fill="#2b5fc9" fill-opacity="0.08"/>
+                <polygon points="244,24 264,72 224,72" stroke="#2c8455" stroke-width="2" fill="#2c8455" fill-opacity="0.08" stroke-linejoin="round"/>
+                <line x1="28" y1="102" x2="256" y2="102" stroke="currentColor" stroke-width="1.2" opacity="0.28"/>
+                <path d="M28 98v8M66 100v4M104 98v8M142 100v4M180 98v8M218 100v4M256 98v8" stroke="currentColor" stroke-width="1.2" opacity="0.42"/>
+              </svg>
             </div>
-          </dl>
+            <div class="tk-body">
+              <h3>15 shapes &amp; hold-to-snap</h3>
+              <p>Pause briefly after drawing a line, box, circle, or triangle to snap it clean, or place arrows, rulers, and polygons with Shift snapping.</p>
+            </div>
+          </article>
+
+          <!-- Card 3: Offline Visual PDF Studio Specimen -->
+          <article class="tk-card">
+            <div class="tk-visual tk-studio-stage" aria-hidden="true">
+              <div class="mini-pdf-flow">
+                <div class="mini-pdf-card" style="--card-stock:#e0ae3c">
+                  <span class="mini-pdf-tab"></span>
+                  <span class="mini-pdf-line w70"></span>
+                  <span class="mini-pdf-line w50"></span>
+                  <span class="mini-pdf-num">Ch. 1</span>
+                </div>
+                <div class="mini-pdf-card" style="--card-stock:#6fa4d6">
+                  <span class="mini-pdf-tab"></span>
+                  <span class="mini-pdf-line w80"></span>
+                  <span class="mini-pdf-line w40"></span>
+                  <span class="mini-pdf-num">Slides</span>
+                </div>
+                <span class="mini-flow-arrow">+</span>
+                <div class="mini-pdf-card is-merged" style="--card-stock:#6dbb8f">
+                  <span class="mini-pdf-tab"></span>
+                  <span class="mini-pdf-line w70"></span>
+                  <span class="mini-pdf-badge">Ink editable</span>
+                </div>
+              </div>
+            </div>
+            <div class="tk-body">
+              <h3>Visual PDF Studio, 100% offline</h3>
+              <p>Merge multiple PDFs while keeping your ink editable, turn photos into PDFs, or split and extract annotated pages on a live thumbnail grid.</p>
+            </div>
+          </article>
+
+          <!-- Card 4: Forms, Signatures & Stamps Specimen -->
+          <article class="tk-card">
+            <div class="tk-visual tk-form-stage" aria-hidden="true">
+              <div class="mini-form-sheet">
+                <div class="mini-form-row">
+                  <span class="mini-checkbox">✓</span>
+                  <span class="mini-form-field">Exam Submission</span>
+                </div>
+                <div class="mini-form-sig-row">
+                  <svg class="mini-sig-svg" viewBox="0 0 130 34" fill="none">
+                    <path d="M6 26 C18 6, 26 8, 22 24 C20 30, 34 14, 42 18 C48 21, 56 12, 66 19 C76 26, 94 12, 122 16" stroke="#151518" stroke-width="2.1" stroke-linecap="round"/>
+                  </svg>
+                  <span class="mini-stamp">APPROVED</span>
+                </div>
+              </div>
+            </div>
+            <div class="tk-body">
+              <h3>Forms, signatures &amp; locked PDFs</h3>
+              <p>Fill checkboxes, text fields, and dropdowns directly on the page. Drop in drawn or typed signatures and stamps, even on password-protected PDFs.</p>
+            </div>
+          </article>
+
+          <!-- Card 5: Multilingual Notes & Screenshots Specimen -->
+          <article class="tk-card">
+            <div class="tk-visual tk-note-stage" aria-hidden="true">
+              <div class="mini-note-card">
+                <div class="mini-note-head">
+                  <span class="mini-note-dot"></span>
+                  <span>Text Note</span>
+                  <span class="mini-note-kbd">Ctrl+V</span>
+                </div>
+                <p class="mini-note-sample">Theorem 3.2 · উচ্চতর গণিত ✓</p>
+                <p class="mini-note-sub">Crisp vector glyphs in every viewer</p>
+              </div>
+            </div>
+            <div class="tk-body">
+              <h3>Multilingual notes &amp; screenshots</h3>
+              <p>Paste screenshots with Ctrl+V or add floating text notes in Latin, Bangla, and emoji that look identical in every PDF viewer.</p>
+            </div>
+          </article>
+
+          <!-- Card 6: Lasso Clipping & Markdown Export Specimen -->
+          <article class="tk-card">
+            <div class="tk-visual tk-lasso-stage" aria-hidden="true">
+              <div class="mini-lasso-box">
+                <span class="lasso-handle tl"></span>
+                <span class="lasso-handle tr"></span>
+                <span class="lasso-handle bl"></span>
+                <span class="lasso-handle br"></span>
+                <svg class="mini-math-svg" viewBox="0 0 120 44" fill="none">
+                  <path d="M18 34 C24 34, 26 10, 32 10" stroke="#151518" stroke-width="2.2" stroke-linecap="round"/>
+                  <path d="M44 26 Q54 12, 64 24 T86 22" stroke="#2b5fc9" stroke-width="2.2" stroke-linecap="round"/>
+                  <path d="M94 18 L104 28 M104 18 L94 28" stroke="#b8322a" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+              </div>
+              <div class="mini-export-pills">
+                <span>SVG</span>
+                <span>PNG</span>
+                <span>Markdown</span>
+              </div>
+            </div>
+            <div class="tk-body">
+              <h3>Lasso clipping &amp; Markdown review</h3>
+              <p>Circle any handwritten diagram to copy as SVG or PNG for Obsidian or LaTeX, and export all your highlights and notes into one Markdown summary.</p>
+            </div>
+          </article>
         </div>
       </div>
     </section>
 
-    <!-- Pen-Tablet Ergonomics & Local-First Durability -->
+    <!-- Pen-Tablet Ergonomics -->
     <section class="section craft-section" id="workflow">
       <div class="shell">
         <div class="section-head">
-          <h2>Built for screenless tablets and long study nights</h2>
-          <p>Indirect pen tablets, touchscreens, and multi-device folder sync treated as first-class hardware.</p>
+          <h2>Made for screenless pen tablets</h2>
+          <p>Huion and Wacom tablets on Windows and Linux treated as first-class hardware, not an afterthought.</p>
         </div>
 
         <figure class="wide-editorial-figure">
@@ -462,52 +574,92 @@
             width="1344"
             height="756"
             loading="lazy"
-            alt="Matte-black screenless pen tablet and brass-ringed stylus resting beside an open cotton drawing notebook with a smooth black ink curve">
+            alt="Matte-black screenless pen tablet and stylus resting beside an open drawing notebook with a smooth black ink curve">
+          <figcaption class="figure-pill">Huion · Wacom · XP-Pen · Touchscreens</figcaption>
         </figure>
 
-        <div class="ledger-grid">
-          <div class="ledger-cell">
-            <h3>Featherweight native footprint</h3>
-            <p>Rust core + Tauri v2 with zero Electron bloat, instant page-box open, LRU tile caching, and O(1) incremental stroke chunking.</p>
+        <div class="editorial-trio">
+          <div class="editorial-col">
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="7" width="6" height="10" rx="1"/></svg>
+              </span>
+              <h3>Pane-locked tablet area</h3>
+            </div>
+            <p>In split view, map your entire tablet surface to just the writing pane so your handwriting stays full-scale and accurate.</p>
           </div>
-          <div class="ledger-cell">
-            <h3>Native pen-tablet precision</h3>
-            <p>Pane-locked mapping for Huion and Wacom tablets, custom pressure gamma, 233 Hz Linux evdev input with touchpad rejection, and zero pen-up snap.</p>
+          <div class="editorial-col">
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17c4 0 5-10 9-10s5 10 9 10"/></svg>
+              </span>
+              <h3>Tuned to your hand</h3>
+            </div>
+            <p>Dial in your own pressure curve, remap barrel buttons, and write naturally with tilt support and palm rejection.</p>
           </div>
-          <div class="ledger-cell">
-            <h3>Complete vector study toolkit</h3>
-            <p>Partial vector eraser, hold-to-snap shapes, lasso resize, AcroForms, Bangla and Latin text notes, and distraction-free presentation mode with a laser pointer.</p>
-          </div>
-          <div class="ledger-cell">
-            <h3>Crash-safe WAL &amp; folder sync</h3>
-            <p>Local Write-Ahead Log fsyncs outside synced folders to prevent cloud thrashing, while Sidecar v2 CRDT clocks merge Drive, OneDrive, Dropbox, or Syncthing conflicts.</p>
+          <div class="editorial-col">
+            <div class="col-head">
+              <span class="inline-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+              </span>
+              <h3>Fast keyboard control</h3>
+            </div>
+            <p>Every tool is one key away, searchable in the Command Palette (Ctrl+K), and customizable in a portable keymap.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Headless CLI & Measured Engineering -->
-    <section class="section cli-section" id="cli">
-      <div class="shell cli-grid">
-        <div class="cli-copy">
-          <h2>Inspect, validate, and merge from the terminal</h2>
-          <p>The standalone beziernotes Rust CLI handles validation, flattened exports, and CRDT conflict-copy merges without opening a window.</p>
-          <p>Press Ctrl+Shift+L in the app for the live Latency HUD, backed by an automated headless latency gate.</p>
-        </div>
-
-        <div class="terminal-box">
-          <div class="terminal-bar">
-            <div class="segmented segmented-compact" role="tablist" aria-label="CLI commands">
-              <button type="button" class="seg-item" role="tab" aria-selected="true" data-cli="merge">merge</button>
-              <button type="button" class="seg-item" role="tab" aria-selected="false" data-cli="info">info</button>
-              <button type="button" class="seg-item" role="tab" aria-selected="false" data-cli="validate">validate</button>
-              <button type="button" class="seg-item" role="tab" aria-selected="false" data-cli="export">export</button>
-            </div>
-            <button type="button" class="copy-btn" id="cli-copy" aria-label="Copy CLI command">Copy</button>
+    <!-- Universal Compatibility & Worry-Free Sync -->
+    <section class="section section-tinted format-section" id="compatibility">
+      <div class="shell">
+        <div class="longevity-head">
+          <div>
+            <h2>Opens anywhere. Syncs without worry.</h2>
+            <p>Keep your PDFs in Google Drive, OneDrive, Dropbox, Nextcloud, or Syncthing. Pick a scenario below.</p>
           </div>
-
-          <pre class="terminal-pre"><code id="cli-code"></code></pre>
+          <div class="segmented" role="tablist" aria-label="Real-world compatibility scenarios">
+            <button type="button" class="seg-item" role="tab" aria-selected="true" data-compat="readers">Any PDF viewer</button>
+            <button type="button" class="seg-item" role="tab" aria-selected="false" data-compat="stripped">Other editors</button>
+            <button type="button" class="seg-item" role="tab" aria-selected="false" data-compat="sync">Two laptops</button>
+            <button type="button" class="seg-item" role="tab" aria-selected="false" data-compat="crash">Crash recovery</button>
+          </div>
         </div>
+
+        <div class="compat-app-strip" aria-label="Tested readers and sync tools">
+          <span>Google Drive</span>
+          <span>Adobe Acrobat</span>
+          <span>Chrome &amp; Edge</span>
+          <span>Apple Preview</span>
+          <span>Drawboard</span>
+          <span>OneDrive</span>
+          <span>Syncthing</span>
+        </div>
+
+        <div class="longevity-panel" id="compat-panel" aria-live="polite">
+          <div class="longevity-col">
+            <h3 id="compat-title">Google Drive, Acrobat, Chrome, Preview &amp; Drawboard</h3>
+            <p id="compat-summary">Send your file to a professor or open it on your phone. Every stroke renders crisp and prints cleanly with zero plugins.</p>
+          </div>
+          <dl class="longevity-facts" id="compat-facts">
+            <div>
+              <dt>Always sharp</dt>
+              <dd>Vector ink stays razor-sharp at any zoom level</dd>
+            </div>
+            <div>
+              <dt>Clean sharing</dt>
+              <dd>Flatten ink into a read-only handout in one click</dd>
+            </div>
+            <div>
+              <dt>Original preserved</dt>
+              <dd>Extract the clean, unannotated PDF anytime</dd>
+            </div>
+          </dl>
+        </div>
+
+        <p class="spec-footnote">
+          Want the engineering details? <a href="https://github.com/nabilbinsayed/BezierNotes/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">Read the open PDF format spec on GitHub</a>.
+        </p>
       </div>
     </section>
 
@@ -517,7 +669,7 @@
         <div class="download-head">
           <div>
             <h2>Free, open source, and yours forever</h2>
-            <p>GPLv3 licensed, ~16 MB native Rust and Tauri v2 build with bundled PDFium and SHA256SUMS.txt checksums.</p>
+            <p>No account, no subscription, no telemetry. One ~16 MB install with everything included.</p>
           </div>
 
           <a class="btn-primary" id="release-primary-btn" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">
@@ -539,13 +691,13 @@
               <tr data-os="windows">
                 <td>Windows (x64)</td>
                 <td>Installer (<code>-setup.exe</code>)</td>
-                <td>Recommended. Desktop integration and .pdf file association.</td>
+                <td>Recommended. Desktop shortcut and .pdf file association.</td>
                 <td><a class="table-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">Get release</a></td>
               </tr>
               <tr data-os="windows">
                 <td>Windows (x64)</td>
                 <td>Portable (<code>.zip</code>)</td>
-                <td>Extract and run <code>Launch BezierNotes.bat</code> with no installation.</td>
+                <td>Unzip and run <code>Launch BezierNotes.bat</code>. No install needed.</td>
                 <td><a class="table-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">Get release</a></td>
               </tr>
               <tr data-os="linux">
@@ -557,30 +709,54 @@
               <tr data-os="linux">
                 <td>Ubuntu / Debian</td>
                 <td>Debian package (<code>.deb</code>)</td>
-                <td>Install with <code>sudo apt install ./BezierNotes_*.deb</code>.</td>
+                <td><code>sudo apt install ./BezierNotes_*.deb</code></td>
                 <td><a class="table-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">Get release</a></td>
               </tr>
               <tr data-os="linux">
                 <td>Fedora / RHEL</td>
                 <td>RPM package (<code>.rpm</code>)</td>
-                <td>Install with <code>sudo dnf install ./BezierNotes-*.rpm</code>.</td>
+                <td><code>sudo dnf install ./BezierNotes-*.rpm</code></td>
                 <td><a class="table-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">Get release</a></td>
               </tr>
               <tr data-os="linux">
                 <td>Arch / Omarchy</td>
                 <td>AUR / Local build</td>
-                <td>Package recipe in <code>packaging/aur/</code> or <code>./build_omarchy.sh</code>.</td>
+                <td>Recipe in <code>packaging/aur/</code> or <code>./build_omarchy.sh</code>.</td>
                 <td><a class="table-link" href="https://github.com/nabilbinsayed/BezierNotes/tree/main/packaging/aur" target="_blank" rel="noopener noreferrer">View recipe</a></td>
               </tr>
               <tr data-os="macos">
                 <td>macOS</td>
                 <td>Build from source</td>
-                <td>Signed notarized bundles are planned toward v1.0.</td>
+                <td>Signed releases are planned toward v1.0.</td>
                 <td><a class="table-link" href="https://github.com/nabilbinsayed/BezierNotes#building-from-source" target="_blank" rel="noopener noreferrer">Build guide</a></td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <!-- Compact optional CLI drawer for power users -->
+        <details class="power-strip" id="cli">
+          <summary class="power-summary">
+            <span>Power users &amp; developers: standalone CLI (<code>beziernotes</code>) and live latency monitor</span>
+            <span class="power-toggle-label">Show CLI</span>
+          </summary>
+
+          <div class="power-body">
+            <p class="power-copy">Inspect, validate, flatten, or merge conflict copies from the terminal. Press <code>Ctrl+Shift+L</code> inside the app for the live latency monitor.</p>
+            <div class="terminal-box">
+              <div class="terminal-bar">
+                <div class="segmented segmented-compact" role="tablist" aria-label="CLI commands">
+                  <button type="button" class="seg-item" role="tab" aria-selected="true" data-cli="merge">merge</button>
+                  <button type="button" class="seg-item" role="tab" aria-selected="false" data-cli="info">info</button>
+                  <button type="button" class="seg-item" role="tab" aria-selected="false" data-cli="validate">validate</button>
+                  <button type="button" class="seg-item" role="tab" aria-selected="false" data-cli="export">export</button>
+                </div>
+                <button type="button" class="copy-btn" id="cli-copy" aria-label="Copy CLI command">Copy</button>
+              </div>
+              <pre class="terminal-pre"><code id="cli-code"></code></pre>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
   </main>
@@ -592,7 +768,7 @@
         <img class="brand-mark-dark" src="/assets/logo-dark.svg?v=2" width="22" height="22" alt="">
         <span>BezierNotes</span>
         <span class="footer-sep" aria-hidden="true">·</span>
-        <span>File over App. Standard ISO 32000 PDFs, GPLv3 License.</span>
+        <span>File over App. Standard PDFs, GPLv3 License.</span>
       </div>
 
       <nav class="footer-links" aria-label="Project links">

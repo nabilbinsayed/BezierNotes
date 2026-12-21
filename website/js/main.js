@@ -1,5 +1,5 @@
 /* ============================================================================
- * BezierNotes Product Page — Interactions, Course Pack Preview, CLI & Releases
+ * BezierNotes Product Page: Interactions, Course Pack Preview, CLI & Releases
  * ========================================================================== */
 
 (function () {
@@ -8,11 +8,18 @@
   const FALLBACK_VERSION = 'v0.5.0';
   const RELEASES_URL = 'https://github.com/nabilbinsayed/BezierNotes/releases/latest';
 
-  // 1. Scrolled header separation
+  // 1. Scrolled header separation + reading progress hairline
   const header = document.getElementById('site-header');
+  const progressBar = document.getElementById('scroll-progress');
   function syncHeader() {
-    if (!header) return;
-    header.classList.toggle('is-scrolled', window.scrollY > 18);
+    if (header) {
+      header.classList.toggle('is-scrolled', window.scrollY > 18);
+    }
+    if (progressBar) {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const pct = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+      progressBar.style.transform = `scaleX(${pct.toFixed(4)})`;
+    }
   }
   window.addEventListener('scroll', syncHeader, { passive: true });
   syncHeader();
@@ -33,28 +40,28 @@
   const wsViews = {
     workspace: {
       src: '/assets/workspace.webp?v=2',
-      alt: 'Single-page light workspace displaying an annotated paper with goldenrod cardstock tab and floating ink dock',
-      caption: 'Single-page study workspace with deterministic goldenrod cardstock tab, floating ink dock, and live saved status.',
+      alt: 'Single-page light workspace displaying an annotated paper with color-coded tab and floating pen dock',
+      caption: 'Clean single-page study view with color-coded tabs, floating pen dock, and live save status.',
     },
     'split-view': {
       src: '/assets/split-view.webp?v=2',
       alt: 'Dual-pane split view in dark mode with a paper on the left and ruled handwritten notes on the right',
-      caption: 'Dual-pane split view in dark mode: read a textbook on the left while taking ruled vector notes on the right, each with independent zoom.',
+      caption: 'Split view in dark mode: read a textbook on the left while taking ruled notes on the right, each with its own zoom.',
     },
     'radial-menu': {
       src: '/assets/radial-menu.webp?v=2',
       alt: 'Stylus barrel-button 6-slot radial quick menu floating over a research paper in dark theme',
-      caption: 'Stylus radial quick menu: six-slot barrel-button tool wheel designed for indirect pen tablets and touchscreens.',
+      caption: 'Radial quick wheel: tap your pen barrel button to switch tools right under your cursor.',
     },
     'outline-drawer': {
       src: '/assets/outline-drawer.webp?v=2',
-      alt: 'Hierarchical document outline drawer open beside an annotated paper with multiple cardstock tabs',
-      caption: 'Hierarchical document outline and multi-tab cardstock bar for moving quickly across long textbooks and course packs.',
+      alt: 'Document outline drawer open beside an annotated paper with multiple cardstock tabs',
+      caption: 'Jump across chapters with the outline drawer and keep multiple papers open in color-coded tabs.',
     },
     'handwritten-notes': {
       src: '/assets/handwritten-notes.webp?v=2',
-      alt: 'Real handwritten calculus notes on cream grid paper inside the dark theme workspace',
-      caption: 'Real handwritten calculus worked on a grid notebook sheet with variable-width Bézier ink, 1-click theme toggle, and zero commit-snap.',
+      alt: 'Handwritten calculus notes on grid paper inside the dark theme workspace',
+      caption: 'Handwritten calculus on grid paper with smooth pressure ink, one-click dark mode, and zero pen-up snap.',
     },
   };
 
@@ -113,50 +120,59 @@
     syncSplit();
   }
 
-  // 4. Three-Layer PDF interactive focus list & Compatibility Switcher
-  document.querySelectorAll('.layer-item').forEach((item) => {
-    item.addEventListener('click', () => {
-      document.querySelectorAll('.layer-item').forEach((el) => {
-        el.setAttribute('aria-selected', String(el === item));
+  // 3b. Interactive Mini Stationery Specimen inside Toolkit Card 1
+  const paperPreview = document.getElementById('tk-paper-preview');
+  const paperLabel = document.getElementById('tk-paper-label');
+  if (paperPreview) {
+    paperPreview.querySelectorAll('[data-paper-pat]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        paperPreview.querySelectorAll('[data-paper-pat]').forEach((c) => c.classList.remove('is-active'));
+        chip.classList.add('is-active');
+        paperPreview.dataset.pattern = chip.dataset.paperPat || 'cornell';
+        paperPreview.dataset.tone = chip.dataset.paperTone || 'ivory';
+        if (paperLabel && chip.dataset.paperName) {
+          paperLabel.textContent = chip.dataset.paperName;
+        }
       });
     });
-  });
+  }
 
+  // 4. Real-world Compatibility & Sync Switcher
   const compatScenarios = {
     readers: {
-      title: 'Acrobat, Chrome, Edge, Preview, Okular & mobile readers',
-      summary: 'Filled vector paths render straight from standard appearance streams with zero plugins required.',
+      title: 'Google Drive, Acrobat, Chrome, Preview & Drawboard',
+      summary: 'Send your file to a professor or open it on your phone. Every stroke renders crisp and prints cleanly with zero plugins.',
       facts: [
-        ['Visual fidelity', 'Vector ribbons sharp at 6400% zoom and native print'],
-        ['Interoperability', 'Standard /Annot objects viewable, searchable, and deletable'],
-        ['Private sidecar', 'Silently ignored per ISO 32000 rules'],
+        ['Always sharp', 'Vector ink stays razor-sharp at any zoom level'],
+        ['Clean sharing', 'Flatten ink into a read-only handout in one click'],
+        ['Original preserved', 'Extract the clean, unannotated PDF anytime'],
       ],
     },
     stripped: {
-      title: 'Re-saved by an external PDF editor that strips private streams',
-      summary: 'Visual ink survives intact, and BezierNotes reconstructs editable strokes from standard /InkList centrelines.',
+      title: 'Edited in another PDF app',
+      summary: 'Annotations made in other apps show up in BezierNotes. Even if another editor strips extra data, your strokes still recover cleanly.',
       facts: [
-        ['Recovery path', 'Automatic fallback to /InkList + /AP stroke reconstruction'],
-        ['Data safety', 'Warns transparently and never silently drops ink'],
-        ['Version safety', 'Older builds open newer sidecars read-only'],
+        ['Two-way editing', 'Keep working on PDFs annotated in other readers'],
+        ['Automatic recovery', 'Rebuilds editable strokes if metadata is stripped'],
+        ['Never silent loss', 'Warns clearly instead of dropping your work'],
       ],
     },
     sync: {
-      title: 'Opened on another laptop via Drive, OneDrive, Dropbox, or Syncthing',
-      summary: 'Reads the ~30 to 60 KB embedded CBOR sidecar for lossless re-editing and merges forked conflict copies.',
+      title: 'Edited on two laptops at once',
+      summary: 'Sync with Google Drive, OneDrive, Dropbox, or Syncthing. If both laptops edit the same file, BezierNotes merges them together.',
       facts: [
-        ['Lossless editing', 'Restores raw pressure samples, layers, and infinite-canvas coordinates'],
-        ['Conflict merge', 'Sidecar v2 CRDT clocks and tombstones union-merge cleanly'],
-        ['Zero sync thrashing', 'Local WAL stays outside synced folders until save'],
+        ['Auto conflict merge', 'Combines ink, notes, and bookmarks from both copies'],
+        ['Honors deletions', 'Erased strokes stay erased after merging'],
+        ['No cloud lock-in', 'Zero accounts, subscriptions, or sync servers'],
       ],
     },
-    decades: {
-      title: 'Archived and opened twenty years from now',
-      summary: 'A self-contained ISO 32000 PDF with original source bytes preserved, readable without BezierNotes.',
+    crash: {
+      title: 'Battery dies or laptop crashes mid-lecture',
+      summary: 'Every stroke is quietly backed up locally outside your cloud folder. Reopen the file and your unsaved work comes right back.',
       facts: [
-        ['Longevity', 'Open ISO 32000 standard supported everywhere'],
-        ['Original recovery', 'Export Original extracts the clean base PDF'],
-        ['Ownership', 'GPLv3 licensed, local-first files under your control'],
+        ['Instant recovery', 'Unsaved strokes and page edits restore on reopen'],
+        ['No sync thrashing', 'Local backups never spam your cloud drive'],
+        ['Safe close', 'Prompts clearly if a file changes on disk'],
       ],
     },
   };
@@ -202,47 +218,46 @@
     merge: {
       raw: 'beziernotes merge notes.pdf "notes (conflicted copy).pdf" -o notes-merged.pdf',
       html: [
-        '<span class="tok-dim"># CRDT union-merge two conflict copies of one notebook</span>',
+        '<span class="tok-dim"># Merge two conflict copies of one notebook</span>',
         '<span class="tok-cmd">$</span> beziernotes merge notes.pdf \\',
         '    "notes (conflicted copy).pdf" -o merged.pdf',
         '',
-        '<span class="tok-dim">Sidecar v2 verified · common base document matched</span>',
-        'Merged 418 strokes, 14 notes, 3 bookmarks (2 tombstones)',
-        'Wrote incremental ISO 32000 PDF -> merged.pdf',
+        'Matched base document',
+        'Merged 418 strokes, 14 notes, 3 bookmarks',
+        'Saved -> merged.pdf',
       ].join('\n'),
     },
     info: {
       raw: 'beziernotes info lecture-07.pdf',
       html: [
-        '<span class="tok-dim"># Inspect pages, sidecar schema, generation, and peer devices</span>',
+        '<span class="tok-dim"># Inspect pages, annotations, and devices</span>',
         '<span class="tok-cmd">$</span> beziernotes info lecture-07.pdf',
         '',
         'Pages:      18 (2 inserted ruled sheets)',
-        'Sidecar:    v2 · generation 14 · zstd-cbor (42.8 KB)',
-        'Objects:    312 vector ribbons · 9 text notes · 4 highlights',
+        'Objects:    312 strokes · 9 text notes · 4 highlights',
         'Devices:    thinkpad-linux, desktop-win',
       ].join('\n'),
     },
     validate: {
       raw: 'beziernotes validate lecture-07.pdf',
       html: [
-        '<span class="tok-dim"># Verify PDF xref structure, appearance streams, and sidecar integrity</span>',
+        '<span class="tok-dim"># Check PDF structure and annotation integrity</span>',
         '<span class="tok-cmd">$</span> beziernotes validate lecture-07.pdf',
         '',
-        'PDF header & xref stream:   OK',
-        'Visual ribbon streams:      OK (312 filled paths)',
-        'Semantic /Annot fallback:   OK (/InkList synced)',
-        'Sidecar v2 checksum:        OK',
+        'PDF structure:       OK',
+        'Vector ink paths:    OK (312 strokes)',
+        'Recovery fallback:   OK',
+        'Metadata checksum:   OK',
       ].join('\n'),
     },
     export: {
       raw: 'beziernotes export lecture-07.pdf -o handout.pdf --flatten',
       html: [
-        '<span class="tok-dim"># Export a flattened read-only vector PDF for sharing or printing</span>',
+        '<span class="tok-dim"># Export a flattened read-only vector PDF for sharing</span>',
         '<span class="tok-cmd">$</span> beziernotes export lecture-07.pdf -o handout.pdf --flatten',
         '',
-        'Flattened 18 pages with vector ribbons preserved at infinite resolution',
-        'Stripped private sidecar -> handout.pdf',
+        'Flattened 18 pages with vector ink preserved',
+        'Saved -> handout.pdf',
       ].join('\n'),
     },
   };
@@ -284,11 +299,24 @@
   }
   renderCli('merge');
 
+  // Re-measure segmented slider inside collapsible CLI drawer when opened
+  const cliDetails = document.getElementById('cli');
+  const powerToggleLabel = document.querySelector('.power-toggle-label');
+  if (cliDetails) {
+    cliDetails.addEventListener('toggle', () => {
+      if (powerToggleLabel) {
+        powerToggleLabel.textContent = cliDetails.open ? 'Hide CLI' : 'Show CLI';
+      }
+      if (cliDetails.open) {
+        requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+      }
+    });
+  }
+
   // 6. OS-aware release table highlight & graceful live GitHub Release lookup
   function detectOS() {
     const ua = (navigator.userAgent || '').toLowerCase();
     const plat = (navigator.platform || '').toLowerCase();
-    // Check mobile platforms first so Android is never misclassified as desktop Linux
     if (/android|iphone|ipad|ipod|mobile|blackberry|iemobile|opera mini/.test(ua)) {
       return 'mobile';
     }
@@ -318,7 +346,6 @@
     }
   }
 
-  // Highlight matching desktop OS rows only (never highlight Linux on Android mobile)
   if (os === 'windows' || os === 'linux') {
     document.querySelectorAll('.release-table tbody tr[data-os]').forEach((row) => {
       if (row.dataset.os === os) {
@@ -329,7 +356,6 @@
 
   applyReleaseInfo(FALLBACK_VERSION, RELEASES_URL);
 
-  // Non-blocking release tag check (gracefully falls back to v0.5.0 offline)
   fetch('https://api.github.com/repos/nabilbinsayed/BezierNotes/releases/latest', {
     headers: { Accept: 'application/vnd.github+json' },
   })
@@ -360,6 +386,7 @@
         const top = active.offsetTop;
         const width = active.offsetWidth;
         const height = active.offsetHeight;
+        if (width === 0 || height === 0) return;
         indicator.style.width = `${width}px`;
         indicator.style.height = `${height}px`;
         indicator.style.transform = `translate3d(${left}px, ${top}px, 0)`;
@@ -385,7 +412,6 @@
   // 8. Smooth scroll-triggered editorial reveals + subtle hero desk parallax
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!reducedMotion) {
-    // Scroll-linked subtle parallax on the physical hero drafting desk (desktop)
     const deskImgs = Array.from(document.querySelectorAll('.hero-desk-img'));
     let parallaxTicking = false;
     function updateParallax() {
@@ -407,28 +433,24 @@
       }
     }, { passive: true });
 
-    // Editorial scroll reveals (only hide elements currently below the initial viewport)
     if ('IntersectionObserver' in window) {
       const revealGroups = [
         '.vision-story',
         '.promise-row',
-        '.inside-pdf .section-head',
-        '.cap-item',
         '#ink-lab .section-head',
         '.desk-tray',
         '#workspace .section-head',
         '.workspace-shell',
         '.editorial-col',
-        '.studio-figure',
-        '.format-content',
-        '.longevity-block',
+        '#toolkit .section-head',
+        '.tk-card',
         '#workflow .section-head',
         '.wide-editorial-figure',
-        '.ledger-cell',
-        '.cli-copy',
-        '.terminal-box',
+        '.longevity-head',
+        '.longevity-panel',
         '.download-head',
         '.release-table-wrap',
+        '.power-strip',
       ];
 
       const targets = Array.from(document.querySelectorAll(revealGroups.join(',')));
@@ -444,7 +466,6 @@
         { rootMargin: '0px 0px 80px 0px', threshold: 0.01 }
       );
 
-      // Stagger sibling grid cells gently by column index
       const pending = [];
       targets.forEach((el) => {
         const rect = el.getBoundingClientRect();
@@ -459,7 +480,6 @@
         }
       });
 
-      // Guarantee elements above or inside viewport after fast anchor/bottom jumps never stay hidden
       window.addEventListener('scroll', () => {
         const cutoff = window.innerHeight + 60;
         for (let i = pending.length - 1; i >= 0; i--) {
