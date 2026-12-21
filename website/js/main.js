@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const FALLBACK_VERSION = 'v0.5.0';
+  const FALLBACK_VERSION = 'v0.6.0';
   const RELEASES_URL = 'https://github.com/nabilbinsayed/BezierNotes/releases/latest';
 
   // 1. Scrolled header separation + reading progress hairline

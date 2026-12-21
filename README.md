@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.5.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.5.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.6.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.6.0" /></a>
   <a href="#downloads--releases"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-3A3A42?style=flat&labelColor=18181C" alt="Windows and Linux" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.75%2B-3A3A42?style=flat&labelColor=18181C&logo=rust&logoColor=D4D4D8" alt="Rust 1.75+" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-3A3A42?style=flat&labelColor=18181C&logo=tauri&logoColor=D4D4D8" alt="Tauri v2" /></a>
@@ -254,9 +254,9 @@ Every user-facing action is a named command accessible from the **Command Palett
 
 ## Project Status & Roadmap
 
-**Current status: `v0.5.0` — public-ready daily-driver release with Universal PDF compatibility (Google Drive Android, Drawboard, Acrobat, Chrome, Preview), upgraded pen smoothness, and Course Pack workspace.**
+**Current status: `v0.6.0` — public-ready daily-driver release with PDF compaction/repacking, visual PDF studios, C2 B-spline smoothness, native clipboard & system print, GPLv3 license, and green cross-platform CI.**
 
-All core subsystems through Milestone M8 (Plans 001–112) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
+All core subsystems through Milestone M8 (Plans 001–113) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
 
 - **Shipped and verified:** Vector wet/dry inking pipeline, PDFium LOD tile cache, three-layer PDF format with native xref-stream incremental saves and bounded file growth, native incremental page edits, Sidecar v2 CRDT conflict-copy merge, crash-safe per-user WAL with torn-tail repair, `/InkList` fallback recovery, user-visible layers, parametric PDF vector shapes, AcroForm field filling, infinite canvas sheets, Unicode vector text notes, dual-pane split view, tablet area mapping and pressure gamma, annotation review, signature studio, presentation mode, file-backed customizable keymaps, and the `beziernotes` headless CLI.
 

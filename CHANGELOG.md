@@ -2,6 +2,46 @@
 
 All notable changes, generated from commit messages by `scripts/changelog.py`.
 
+## 0.6.0
+
+### Features
+
+- **website:** update landing page, CSP headers, and ink pad styles (c260e9b)
+- **core,app,ui:** Plan 113 compaction, system print, native clipboard, WAL migration, CSP & safety hardening (9c7a0a1)
+- **website:** refresh workspace screenshots, add handwritten notes tab & bust asset cache (1de90e6)
+- **brand,ui:** Unbounded infinity logo, matted Paper Shelf cards & polished README hero (f8d1e17)
+- **ui,shapes,cursors:** elevate light mode, rail theme toggle, custom selects, 15 shapes & 16px tip-anchored cursors (e3a82e6)
+- **input,ui,perf:** native pinch-to-zoom, Ctrl+A select switch, design modifiers & Pass 2 perf optimizations (3d19725)
+- **ink,ui:** C2 B-spline smoothness, partial eraser, multiply highlighter & Paper Shelf home (8c6449d)
+- **pdf-tools,layers,pdf:** add visual PDF studios, sidecar-preserving merge, unified z-order & portal dialogs (4169be0)
+- **website:** add BezierNotes product page for Cloudflare Pages (d0743fb)
+
+### Fixes
+
+- **ci:** enable UTF-8 stdio for Python smoke tests on Windows (1d5ddd6)
+- **windows:** resolve clippy -D warnings dead-code, needless_return & collapsible_if lints (e81b6fd)
+- **ci,sec:** patch Cargo.lock CVEs, fix Windows qa_bridge/shapes & relative test URI (bb6cb9e)
+- **polish,a11y,release:** GPLv3 archive compliance, 44px studio touch targets, studio drag-drop & clock guard (9bd0341)
+- **website:** universal hero download CTA and accurate mobile OS detection (e780052)
+- **ci:** extract only PDFium runtime library so VERSION/LICENSE are never overwritten (1a9d55c)
+
+### Refactoring
+
+- **website:** tighten copy and remove cross-section redundancies (82b6286)
+
+### Documentation
+
+- sync JS unit test (33) and smoke check (251) counts (b291561)
+- **readme:** refresh all workspace screenshots and feature handwritten calculus notes (341b5ef)
+
+### Maintenance
+
+- **license:** switch BezierNotes to GNU GPLv3 across codebase, packaging, and website (9e152a6)
+
+### CI
+
+- **release:** add release verify gate, SHA-pin actions, fix Cargo 1.100 build.rs & test suites (3af9897)
+
 ## 0.5.0
 
 ### Features
@@ -38,6 +78,7 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 ### Maintenance
 
+- **release:** prepare v0.5.0 and fix CI/release PDFium pipeline (456c29d)
 - **repo,rust,assets,css,js:** prune dead code, bloated assets, M0 & duplicate workspace (Plan 111) (03c103c)
 
 ### Other
