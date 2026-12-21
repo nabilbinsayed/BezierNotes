@@ -69,6 +69,6 @@ fi
 echo "SHA-256 verified (${ACTUAL_SHA})."
 
 mkdir -p "$DEST_DIR"
-# Extract only the runtime library so PDFium's root VERSION/LICENSE files
-# never overwrite the repository's own VERSION or LICENSE.
-tar -xzf "$TMP_ARCHIVE" -C "$DEST_DIR" "$EXTRACT_PATH"
+# Extract the runtime library and third-party license texts, never PDFium's
+# root VERSION/LICENSE files (which would overwrite the repository's own).
+tar -xzf "$TMP_ARCHIVE" -C "$DEST_DIR" "$EXTRACT_PATH" licenses
