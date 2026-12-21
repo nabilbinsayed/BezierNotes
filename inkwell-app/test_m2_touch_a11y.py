@@ -70,6 +70,18 @@ def run_tests():
           render_raster: async () => new Array(64 * 64 * 4).fill(255),
           get_document_outline: async () => [],
           wal_flush: async () => true,
+          create_blank_document: async (args) => ({
+            page_infos: [{
+              page_index: 0,
+              width_pt: (args && args.widthPt) || 842.0,
+              height_pt: (args && args.heightPt) || 595.0,
+              template: (args && args.template) || 'blank',
+            }],
+            loaded_strokes: [],
+            loaded_images: [],
+            loaded_texts: [],
+            outline: [],
+          }),
         };
         window.__TAURI__ = {
           core: {

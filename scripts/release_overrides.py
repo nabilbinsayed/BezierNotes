@@ -11,6 +11,11 @@ Usage: release_overrides.py windows|linux
 """
 import json, os, sys
 
+def _quote_win_arg(value: str) -> str:
+    """Wrap an argument in double quotes for Windows signCommand parsing."""
+    return '"' + value.replace('"', '\\"') + '"'
+
+
 target = sys.argv[1] if len(sys.argv) > 1 else "linux"
 cfg = {}
 pubkey = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip()
@@ -23,7 +28,20 @@ if pubkey and os.environ.get("TAURI_SIGNING_PRIVATE_KEY", "").strip():
         "windows": {"installMode": "passive"},
     }}
 if target == "windows" and os.environ.get("AZURE_CLIENT_ID", "").strip():
-    cmd = ("trusted-signing-cli -e {e} -a {a} -c {c} -d BezierNotes %1").format(
-        e=os.environ["TRUSTED_SIGNING_ENDPOINT"], a=os.environ["TRUSTED_SIGNING_ACCOUNT"], c=os.environ["TRUSTED_SIGNING_PROFILE"])
+    required = (
+        "TRUSTED_SIGNING_ENDPOINT",
+        "TRUSTED_SIGNING_ACCOUNT",
+        "TRUSTED_SIGNING_PROFILE",
+    )
+    missing = [name for name in required if not os.environ.get(name, "").strip()]
+    if missing:
+        raise SystemExit(
+            "AZURE_CLIENT_ID is set, but required Azure Trusted Signing "
+            f"environment variable(s) are missing or empty: {', '.join(missing)}"
+        )
+    endpoint = _quote_win_arg(os.environ["TRUSTED_SIGNING_ENDPOINT"].strip())
+    account = _quote_win_arg(os.environ["TRUSTED_SIGNING_ACCOUNT"].strip())
+    profile = _quote_win_arg(os.environ["TRUSTED_SIGNING_PROFILE"].strip())
+    cmd = f'trusted-signing-cli -e {endpoint} -a {account} -c {profile} -d "BezierNotes" "%1"'
     cfg.setdefault("bundle", {})["windows"] = {"signCommand": cmd}
 print(json.dumps(cfg))

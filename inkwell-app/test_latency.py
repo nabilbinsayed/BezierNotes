@@ -186,6 +186,8 @@ def measure(self_test):
         calib = pg.evaluate(CALIBRATE)
         results = {}
         for name in ("capture", "scribble", "heavy"):
+            if self_test and name != "scribble":
+                continue
             if name == "capture" and capture is None:
                 print("  (no inkwell-capture.json: capture scenario skipped)")
                 continue

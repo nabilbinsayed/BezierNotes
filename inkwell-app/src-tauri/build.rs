@@ -17,13 +17,17 @@ fn main() {
 
     let src_lib = workspace_root.join("bin").join(lib_filename);
 
-    // OUT_DIR is something like target/debug/build/inkwell-app-<hash>/out
-    // We want target/debug/ or target/release/ — go up three levels from OUT_DIR.
+    // OUT_DIR is target/<profile>/build/<pkg>-<hash>/out (older Cargo) or
+    // target/<profile>/build/<pkg>/<hash>/out (Cargo 1.100+). Find the
+    // enclosing `build` directory rather than assuming a fixed ancestor depth
+    // so we always copy into target/<profile>/.
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let profile_dir = out_dir
         .ancestors()
-        .nth(3)
-        .expect("OUT_DIR has unexpected depth")
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(|p| p.parent())
+        .or_else(|| out_dir.ancestors().nth(3))
+        .expect("OUT_DIR has unexpected layout")
         .to_path_buf();
     let dst_lib = profile_dir.join(lib_filename);
 

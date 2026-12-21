@@ -447,7 +447,7 @@ def run_tests():
             abs(nudge_res["dx"] - 1.0) < 1e-4 and abs(nudge_res["dy"] - 10.0) < 1e-4,
         )
 
-        # 7d. Layout mode button renders distinct icons across modes & highlighter/eraser use centered 10 10 precision cursors
+        # 7d. Layout mode button renders distinct icons across modes & highlighter/eraser use 16px tip-anchored (0 0) precision cursors
         ui_polish = page.evaluate("""() => {
             const btn = document.getElementById('btnHeaderLayout');
             const splitBtn = document.getElementById('btnZoomSplit');
@@ -466,18 +466,18 @@ def run_tests():
             return {
                 distinctLayoutIcons: new Set(icons).size === 3,
                 layoutDiffersFromSplit: !icons.includes(splitBtn.innerHTML.trim()),
-                hiCentered: hiCur.includes('10 10'),
-                erCentered: erCur.includes('10 10'),
-                erPartCentered: erPartCur.includes('10 10') && erPartCur !== erCur,
+                hiTipAnchored: hiCur.includes('0 0'),
+                erTipAnchored: erCur.includes('0 0'),
+                erPartTipAnchored: erPartCur.includes('0 0') && erPartCur !== erCur,
             };
         }""")
         check(
-            f"Page layout button shows 3 distinct icons and highlighter/eraser use centered precision cursors ({ui_polish})",
+            f"Page layout button shows 3 distinct icons and highlighter/eraser use tip-anchored precision cursors ({ui_polish})",
             ui_polish["distinctLayoutIcons"]
             and ui_polish["layoutDiffersFromSplit"]
-            and ui_polish["hiCentered"]
-            and ui_polish["erCentered"]
-            and ui_polish["erPartCentered"],
+            and ui_polish["hiTipAnchored"]
+            and ui_polish["erTipAnchored"]
+            and ui_polish["erPartTipAnchored"],
         )
 
         # 7e. Ctrl+A switches to Select (lasso) tool immediately and visually indicates all selected elements

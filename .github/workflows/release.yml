@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v0.1.0)'
-        required: false
-        default: 'v0.1.0'
+        description: 'Release tag (e.g. v0.5.0)'
+        required: true
+        type: string
       draft:
         description: 'Create as draft release'
         type: boolean
@@ -19,11 +19,123 @@ permissions:
   contents: write
 
 jobs:
+  verify:
+    name: Verify Release Gate
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Validate Release Tag & VERSION
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG_NAME"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            echo "::error::Unable to determine release tag from event '$EVENT_NAME' / ref '$GITHUB_REF'."
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH[-pre])."
+            exit 1
+          fi
+          TAG_VERSION="${TAG#v}"
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+            echo "::error::Release tag version '$TAG_VERSION' does not match VERSION file '$FILE_VERSION'."
+            exit 1
+          fi
+          echo "Verified release tag $TAG matches VERSION ($FILE_VERSION)"
+
+      - name: Version Consistency
+        run: scripts/bump_version.sh --check
+
+      - name: Install Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libevdev-dev \
+            qpdf \
+            ghostscript
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Fetch Linux PDFium Shared Library
+        run: |
+          mkdir -p bin
+          mkdir -p target/release
+          scripts/fetch_pdfium.sh linux-x64 .
+          cp lib/libpdfium.so bin/libpdfium.so
+          cp lib/libpdfium.so target/release/libpdfium.so
+          sudo cp lib/libpdfium.so /usr/local/lib/libpdfium.so
+          sudo ldconfig || true
+          rm -rf lib include args.gn
+
+      - name: Install Python Test Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright pytest
+          playwright install chromium
+
+      - name: Module Boundaries
+        run: node tools/lint_boundaries.js
+
+      - name: Frontend Lint & Strict Typecheck
+        working-directory: inkwell-app
+        run: |
+          npm ci
+          npm run lint:ci
+
+      - name: Frontend JS Unit Tests
+        run: node --test inkwell-app/tests/*.test.mjs
+
+      - name: Rust Clippy & Workspace Tests
+        env:
+          BEZIER_CONFORMANCE_STRICT: '1'
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked -- --test-threads=1
+
+      - name: Desktop App Smoke Suite
+        working-directory: inkwell-app
+        run: python3 test_app_smoke.py
+
   build-windows:
     name: Build Windows Release
+    needs: [verify]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -34,7 +146,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -77,6 +189,7 @@ jobs:
           $dist = "inkwell-windows-x64-portable"
           New-Item -ItemType Directory -Force -Path $dist
           New-Item -ItemType Directory -Force -Path "$dist/bin"
+          New-Item -ItemType Directory -Force -Path "$dist/licenses"
           Copy-Item "target/release/beziernotes.exe" -Destination "$dist/beziernotes.exe"
           Copy-Item "bin/pdfium.dll" -Destination "$dist/"
           Copy-Item "bin/pdfium.dll" -Destination "$dist/bin/"
@@ -84,10 +197,13 @@ jobs:
           Copy-Item "README.md" -Destination "$dist/"
           Copy-Item "LICENSE" -Destination "$dist/"
           Copy-Item "THIRD_PARTY_NOTICES.md" -Destination "$dist/"
+          Copy-Item "licenses/*" -Destination "$dist/licenses/" -Recurse -Force
+          Copy-Item "inkwell/crates/inkwell-core/fonts/OFL-*.txt" -Destination "$dist/licenses/" -Force
+          Copy-Item "inkwell-app/src/fonts/OFL-*.txt" -Destination "$dist/licenses/" -Force
           Compress-Archive -Path "$dist/*" -DestinationPath "$dist.zip"
 
       - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-windows
           path: |
@@ -97,9 +213,10 @@ jobs:
 
   build-linux:
     name: Build Linux Release (AppImage & DEB)
+    needs: [verify]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Linux Dependencies
         run: |
@@ -127,7 +244,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
@@ -156,7 +273,7 @@ jobs:
       - name: Package Linux Portable Tarball
         run: |
           DIST="inkwell-linux-x64-portable"
-          mkdir -p "$DIST/bin"
+          mkdir -p "$DIST/bin" "$DIST/licenses"
           cp target/release/beziernotes "$DIST/beziernotes"
           cp bin/libpdfium.so "$DIST/"
           cp bin/libpdfium.so "$DIST/bin/"
@@ -164,10 +281,13 @@ jobs:
           cp README.md "$DIST/"
           cp LICENSE "$DIST/"
           cp THIRD_PARTY_NOTICES.md "$DIST/"
+          cp -r licenses/. "$DIST/licenses/"
+          cp inkwell/crates/inkwell-core/fonts/OFL-*.txt "$DIST/licenses/"
+          cp inkwell-app/src/fonts/OFL-*.txt "$DIST/licenses/"
           tar -czf "$DIST.tar.gz" "$DIST"
 
       - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux
           path: |
@@ -178,11 +298,12 @@ jobs:
 
   build-fedora-rpm:
     name: Build Fedora RPM Package
+    needs: [verify]
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: fedora:43
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Fedora Build Dependencies
         run: |
@@ -215,32 +336,32 @@ jobs:
           npx @tauri-apps/cli build --bundles rpm
 
       - name: Upload Fedora RPM Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-fedora
           path: target/release/bundle/rpm/*.rpm
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows, build-linux, build-fedora-rpm]
+    needs: [verify, build-windows, build-linux, build-fedora-rpm]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Download Windows Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-windows
           path: dist-windows
 
       - name: Download Linux Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-linux
           path: dist-linux
 
       - name: Download Fedora RPM Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-fedora
           path: dist-fedora
@@ -251,13 +372,43 @@ jobs:
           find dist-windows dist-linux dist-fedora -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" -o -name "*.tar.gz" -o -name "*.sig" \) -exec cp {} release-assets/ \;
           ls -lh release-assets
 
-      - name: Updater Manifest & AUR PKGBUILD (Plan 098)
+      - name: Determine & Validate Tag Name
+        id: tag_name
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"; [ -n "${{ github.event.inputs.tag_name }}" ] && TAG="${{ github.event.inputs.tag_name }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG_NAME"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            echo "::error::Unable to determine release tag from event '$EVENT_NAME' / ref '$GITHUB_REF'."
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH[-pre])."
+            exit 1
+          fi
           VERSION="${TAG#v}"
+          FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [ "$VERSION" != "$FILE_VERSION" ]; then
+            echo "::error::Release tag version '$VERSION' does not match VERSION file '$FILE_VERSION'."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Updater Manifest & AUR PKGBUILD (Plan 098)
+        env:
+          TAG: ${{ steps.tag_name.outputs.tag }}
+          VERSION: ${{ steps.tag_name.outputs.version }}
+          REPO: ${{ github.repository }}
+          REQUIRE_UPDATER_SIGNING: ${{ vars.REQUIRE_UPDATER_SIGNING }}
+        run: |
           if ls release-assets/*.sig >/dev/null 2>&1; then
-            python3 scripts/make_latest_json.py release-assets "$VERSION" "https://github.com/${{ github.repository }}/releases/download/$TAG"
-          elif [ "${{ vars.REQUIRE_UPDATER_SIGNING }}" = "true" ]; then
+            python3 scripts/make_latest_json.py release-assets "$VERSION" "https://github.com/$REPO/releases/download/$TAG"
+          elif [ "$REQUIRE_UPDATER_SIGNING" = "true" ]; then
             echo "::error::REQUIRE_UPDATER_SIGNING is true but no .sig files were produced (missing TAURI_SIGNING_PRIVATE_KEY)."
             exit 1
           else
@@ -269,17 +420,6 @@ jobs:
           ICON_SHA="$(sha256sum "release-assets/beziernotes.png" | cut -d' ' -f1)"
           sed -e "s/@VERSION@/$VERSION/" -e "s/@APPIMAGE@/$APPIMAGE/" -e "s/@SHA256@/$SHA/" -e "s/@ICON_SHA256@/$ICON_SHA/" packaging/aur/PKGBUILD.in > release-assets/PKGBUILD
           cd release-assets && sha256sum $(ls | grep -v SHA256SUMS) > SHA256SUMS.txt
-
-      - name: Determine Tag Name
-        id: tag_name
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag_name }}" ]; then
-            echo "tag=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          else
-            echo "tag=v0.1.0" >> $GITHUB_OUTPUT
-          fi
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -302,10 +442,12 @@ jobs:
 
             #### 🐧 Linux (x86_64)
             - **Universal (Recommended)**: `BezierNotes_<version>_amd64.AppImage` — Works on Ubuntu, Fedora, Debian, Arch, openSUSE. Make executable (`chmod +x`) and run.
-            - **Ubuntu / Debian / Mint / Pop!_OS**: `BezierNotes_<version>_amd64.deb` (`sudo apt install ./BezierNotes_*.deb`)
-            - **Fedora / RHEL / CentOS**: `BezierNotes-<version>-1.x86_64.rpm` (`sudo dnf install ./BezierNotes-*.rpm`)
+            - **Ubuntu / Debian / Mint / Pop!_OS**: `BezierNotes_<version>_amd64.deb` (`sudo apt install ./BezierNotes_*.deb` — includes `qpdf` dependency for password-protected PDFs)
+            - **Fedora / RHEL / CentOS**: `BezierNotes-<version>-1.x86_64.rpm` (`sudo dnf install ./BezierNotes-*.rpm` — includes `qpdf` dependency for password-protected PDFs)
             - **Portable**: `inkwell-linux-x64-portable.tar.gz` — Extract and run `./Launch BezierNotes.sh`.
             - **Arch / Omarchy**: the attached `PKGBUILD` (`beziernotes-bin`) installs the AppImage.
+
+            *Note: For saving password-protected PDFs on Windows or Linux AppImage/Portable, install `qpdf` on your `PATH` (automatically installed by `.deb` and `.rpm` packages).*
 
             ---
             *Verify download integrity using the included `SHA256SUMS.txt`.*
