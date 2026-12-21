@@ -1,4 +1,5 @@
 """Test to verify that canvas resizing from small to large window does not produce black holes or stale canvas size clamping."""
+import pathlib
 import shutil
 from playwright.sync_api import sync_playwright
 
@@ -27,7 +28,8 @@ def test_resize_behavior():
           delete_stroke: async () => true,
         };
         ''')
-        pg.goto('file:///mnt/Work/Own%20Programs/InkWell/inkwell-app/src/index.html')
+        url = (pathlib.Path(__file__).resolve().parent / "src" / "index.html").as_uri()
+        pg.goto(url)
         pg.wait_for_function('typeof window.getViewport === "function"')
         pg.wait_for_timeout(200)
         if pg.locator("#btnWelcomeNewNote").is_visible():

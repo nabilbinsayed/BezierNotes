@@ -300,7 +300,7 @@ pub fn start(app: tauri::AppHandle) {
         } else {
             format!("127.0.0.1:{endpoint}")
         };
-        let parsed: SocketAddr = match bind_addr.parse() {
+        let parsed: SocketAddr = match bind_addr.parse::<SocketAddr>() {
             Ok(addr) if addr.ip().is_loopback() => addr,
             Ok(addr) => {
                 eprintln!("[inkwell/qa-bridge] Refusing non-loopback TCP QA bind address: {addr}");

@@ -195,6 +195,8 @@ fn canvas_cross_check_fixture_is_current() {
         std::fs::write(&path, &got).unwrap();
         return;
     }
-    let want = std::fs::read_to_string(&path).expect("missing shape_paths.json; run with UPDATE_GOLDEN=1");
+    let want = std::fs::read_to_string(&path)
+        .expect("missing shape_paths.json; run with UPDATE_GOLDEN=1")
+        .replace("\r\n", "\n");
     assert_eq!(got, want, "shape geometry changed: run UPDATE_GOLDEN=1 and update ink.js shapeOutline to match");
 }
