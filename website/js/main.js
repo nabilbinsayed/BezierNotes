@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const FALLBACK_VERSION = 'v0.6.0';
+  const FALLBACK_VERSION = 'v0.7.0';
   const RELEASES_URL = 'https://github.com/nabilbinsayed/BezierNotes/releases/latest';
 
   // 1. Scrolled header separation + reading progress hairline
@@ -55,7 +55,7 @@
     },
     'outline-drawer': {
       src: '/assets/outline-drawer.webp?v=2',
-      alt: 'Document outline drawer open beside an annotated paper with multiple cardstock tabs',
+      alt: 'Document outline drawer open beside an annotated paper with multiple color-coded tabs',
       caption: 'Jump across chapters with the outline drawer and keep multiple papers open in color-coded tabs.',
     },
     'handwritten-notes': {
@@ -139,40 +139,40 @@
 
   // 4. Real-world Compatibility & Sync Switcher
   const compatScenarios = {
-    readers: {
-      title: 'Google Drive, Acrobat, Chrome, Preview & Drawboard',
-      summary: 'Send your file to a professor or open it on your phone. Every stroke renders crisp and prints cleanly with zero plugins.',
+    twoway: {
+      title: 'One file. Every app.',
+      summary: 'Open a PDF marked up elsewhere and keep editing. Save with Ctrl+S, and that exact file stays readable and editable in every other app.',
       facts: [
-        ['Always sharp', 'Vector ink stays razor-sharp at any zoom level'],
-        ['Clean sharing', 'Flatten ink into a read-only handout in one click'],
-        ['Original preserved', 'Extract the clean, unannotated PDF anytime'],
+        ['Incoming', 'Edits ink, highlights, shapes, and notes from other apps'],
+        ['Outgoing', 'Saves standard PDF annotations, no sidecar files'],
+        ['Fallback', 'Recovers editable ink even if metadata is stripped'],
       ],
     },
-    stripped: {
-      title: 'Edited in another PDF app',
-      summary: 'Annotations made in other apps show up in BezierNotes. Even if another editor strips extra data, your strokes still recover cleanly.',
+    readers: {
+      title: 'Looks identical everywhere.',
+      summary: 'Your Ctrl+S PDF opens as-is in desktop readers, mobile browsers, and print. Note: the Google Drive Android app previewer skips standard /Ink — open in your phone browser or a PDF app.',
       facts: [
-        ['Two-way editing', 'Keep working on PDFs annotated in other readers'],
-        ['Automatic recovery', 'Rebuilds editable strokes if metadata is stripped'],
-        ['Never silent loss', 'Warns clearly instead of dropping your work'],
+        ['Vector ink', 'Crisp at any zoom level, never pixelated'],
+        ['Flatten', 'One-click read-only handout for sharing'],
+        ['Original', 'Extract the clean, unannotated PDF anytime'],
       ],
     },
     sync: {
-      title: 'Edited on two laptops at once',
-      summary: 'Sync with Google Drive, OneDrive, Dropbox, or Syncthing. If both laptops edit the same file, BezierNotes merges them together.',
+      title: 'Safe on two laptops.',
+      summary: 'Sync with Drive, OneDrive, Dropbox, or Syncthing. Conflicting edits merge automatically.',
       facts: [
-        ['Auto conflict merge', 'Combines ink, notes, and bookmarks from both copies'],
-        ['Honors deletions', 'Erased strokes stay erased after merging'],
-        ['No cloud lock-in', 'Zero accounts, subscriptions, or sync servers'],
+        ['Auto merge', 'Combines ink, notes, and bookmarks from both copies'],
+        ['Deletions', 'Erased strokes stay erased after merging'],
+        ['No account', 'No subscription, servers, or lock-in'],
       ],
     },
     crash: {
-      title: 'Battery dies or laptop crashes mid-lecture',
-      summary: 'Every stroke is quietly backed up locally outside your cloud folder. Reopen the file and your unsaved work comes right back.',
+      title: 'Protected mid-lecture.',
+      summary: 'Unsaved strokes save quietly to a local journal outside your cloud folder.',
       facts: [
-        ['Instant recovery', 'Unsaved strokes and page edits restore on reopen'],
-        ['No sync thrashing', 'Local backups never spam your cloud drive'],
-        ['Safe close', 'Prompts clearly if a file changes on disk'],
+        ['Auto restore', 'Brings back ink and page edits on reopen'],
+        ['Quiet sync', 'Never spams your cloud folder with temp files'],
+        ['Safe close', 'Warns clearly if a file changes on disk'],
       ],
     },
   };
@@ -335,14 +335,49 @@
   const releasePrimaryLabel = document.getElementById('release-primary-label');
   const releasePrimaryBtn = document.getElementById('release-primary-btn');
 
-  function applyReleaseInfo(version, url) {
+  function findAssetUrl(assets, suffix) {
+    if (!Array.isArray(assets)) return null;
+    const match = assets.find(
+      (a) => a && typeof a.name === 'string' && a.name.endsWith(suffix) && typeof a.browser_download_url === 'string'
+    );
+    return match ? match.browser_download_url : null;
+  }
+
+  const FALLBACK_PRIMARY_ASSETS = {
+    windows: 'https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_x64-setup.exe',
+    linux: 'https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.AppImage',
+  };
+
+  function applyReleaseInfo(version, url, assets) {
+    const primarySuffix = os === 'windows' ? 'x64-setup.exe' : os === 'linux' ? 'amd64.AppImage' : null;
+    const directPrimary = primarySuffix
+      ? (findAssetUrl(assets, primarySuffix) || FALLBACK_PRIMARY_ASSETS[os])
+      : null;
+
     if (releasePrimaryLabel) {
       releasePrimaryLabel.textContent = osLabel
         ? `Download ${version} for ${osLabel}`
         : `Download ${version} on GitHub`;
     }
-    if (releasePrimaryBtn && url) {
-      releasePrimaryBtn.href = url;
+    if (releasePrimaryBtn) {
+      releasePrimaryBtn.href = directPrimary || url || RELEASES_URL;
+      if (directPrimary) {
+        releasePrimaryBtn.removeAttribute('target');
+        releasePrimaryBtn.setAttribute('rel', 'noopener');
+      } else {
+        releasePrimaryBtn.setAttribute('target', '_blank');
+        releasePrimaryBtn.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+
+    if (Array.isArray(assets)) {
+      document.querySelectorAll('.release-table a[data-asset-match]').forEach((link) => {
+        const suffix = link.getAttribute('data-asset-match');
+        const assetUrl = suffix ? findAssetUrl(assets, suffix) : null;
+        if (assetUrl) {
+          link.setAttribute('href', assetUrl);
+        }
+      });
     }
   }
 
@@ -354,7 +389,7 @@
     });
   }
 
-  applyReleaseInfo(FALLBACK_VERSION, RELEASES_URL);
+  applyReleaseInfo(FALLBACK_VERSION, RELEASES_URL, null);
 
   fetch('https://api.github.com/repos/nabilbinsayed/BezierNotes/releases/latest', {
     headers: { Accept: 'application/vnd.github+json' },
@@ -362,7 +397,7 @@
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
       if (data && typeof data.tag_name === 'string' && data.html_url) {
-        applyReleaseInfo(data.tag_name, data.html_url);
+        applyReleaseInfo(data.tag_name, data.html_url, data.assets);
       }
     })
     .catch(() => {});
