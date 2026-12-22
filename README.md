@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.6.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.6.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.7.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.7.0" /></a>
   <a href="#downloads--releases"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-3A3A42?style=flat&labelColor=18181C" alt="Windows and Linux" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.75%2B-3A3A42?style=flat&labelColor=18181C&logo=rust&logoColor=D4D4D8" alt="Rust 1.75+" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-3A3A42?style=flat&labelColor=18181C&logo=tauri&logoColor=D4D4D8" alt="Tauri v2" /></a>
@@ -254,7 +254,7 @@ Every user-facing action is a named command accessible from the **Command Palett
 
 ## Project Status & Roadmap
 
-**Current status: `v0.6.0` — public-ready daily-driver release with PDF compaction/repacking, visual PDF studios, C2 B-spline smoothness, native clipboard & system print, GPLv3 license, and green cross-platform CI.**
+**Current status: `v0.7.0` — public-ready daily-driver release with strict ISO 32000 native PDF annotations, non-deletable embedded paper templates, Smart Hand with built-in text selection, split-pane document switcher, updated onboarding tour, and true-color thumbnails/PNG export.**
 
 All core subsystems through Milestone M8 (Plans 001–113) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
 

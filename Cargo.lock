@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "inkwell-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gtk",
  "image",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "inkwell-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -1670,7 +1670,7 @@ dependencies = [
 
 [[package]]
 name = "inkwell-pdf"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "image",
  "inkwell-core",

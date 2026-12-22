@@ -2,6 +2,13 @@
 
 All notable changes, generated from commit messages by `scripts/changelog.py`.
 
+## 0.7.0
+
+### Features
+
+- **website:** highlight two-way PDF editing and prepare v0.7.0 downloads (5532a6c)
+- **pdf,app,ui:** strict native ISO 32000 PDFs, embedded templates, Smart Hand & split doc switcher (de22ce6)
+
 ## 0.6.0
 
 ### Features
@@ -18,6 +25,7 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 ### Fixes
 
+- **release:** extract PDFium licenses/ directory for portable archives (07de245)
 - **ci:** enable UTF-8 stdio for Python smoke tests on Windows (1d5ddd6)
 - **windows:** resolve clippy -D warnings dead-code, needless_return & collapsible_if lints (e81b6fd)
 - **ci,sec:** patch Cargo.lock CVEs, fix Windows qa_bridge/shapes & relative test URI (bb6cb9e)
@@ -36,6 +44,7 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 ### Maintenance
 
+- **release:** prepare v0.6.0 (1bd4715)
 - **license:** switch BezierNotes to GNU GPLv3 across codebase, packaging, and website (9e152a6)
 
 ### CI
