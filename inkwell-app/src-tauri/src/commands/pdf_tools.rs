@@ -245,9 +245,22 @@ fn render_first_page_thumb_data_url(pdfium: &Pdfium, pdf_bytes: &[u8], max_edge:
         .map_err(|e| format!("Thumbnail render failed: {e:?}"))?;
     drop(bitmap);
 
+    // `PdfRenderConfig::new()` in `pdfium-render` enables `FPDF_REVERSE_BYTE_ORDER`
+    // by default, so PDFium renders directly in RGBA byte order (do NOT swap R/B).
     for px in rgba.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
-        px[3] = 255;
+        let a = px[3];
+        if a < 255 {
+            if a == 0 {
+                *px = [255, 255, 255, 255];
+            } else {
+                let a16 = a as u16;
+                let inv = 255 - a16;
+                px[0] = ((px[0] as u16 * a16 + 255 * inv) / 255) as u8;
+                px[1] = ((px[1] as u16 * a16 + 255 * inv) / 255) as u8;
+                px[2] = ((px[2] as u16 * a16 + 255 * inv) / 255) as u8;
+                px[3] = 255;
+            }
+        }
     }
     let mut png_bytes = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png_bytes)
@@ -475,7 +488,6 @@ pub(crate) fn merge_pdf_sources_ordered(
 
     let mut pf = PdfFile::open(merged_base)
         .map_err(|e| format!("Failed to prepare merged PDF for BezierNotes ink: {e}"))?;
-    pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
     pf.set_replace_imported_ink(false);
     // Preserve any pre-existing orphan BezierNotes annotations that came from
     // non-sidecar sources (e.g. previously merged PDFs lacking a sidecar).
@@ -758,7 +770,6 @@ pub async fn merge_ordered_pdfs_dialog(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     page_templates: Option<Vec<Option<String>>>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -836,7 +847,6 @@ pub async fn merge_ordered_pdfs_dialog(
                         page_templates.clone(),
                         None,
                         false,
-                        annot_style.as_deref(),
                         author_name.as_deref(),
                     )?;
                     cached_current = Some(built.clone());
@@ -1140,10 +1150,22 @@ pub(crate) fn render_pdf_pages_to_pngs(
             .map_err(|e| format!("PDFium failed to render page {}: {e:?}", idx + 1))?;
         drop(bitmap);
 
-        // Convert BGRA -> opaque RGBA for crisp white-paper PNG output.
+        // `PdfRenderConfig::new()` renders directly in RGBA byte order; composite
+        // onto opaque white paper without swapping R/B channels.
         for px in rgba.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
-            px[3] = 255;
+            let a = px[3];
+            if a < 255 {
+                if a == 0 {
+                    *px = [255, 255, 255, 255];
+                } else {
+                    let a16 = a as u16;
+                    let inv = 255 - a16;
+                    px[0] = ((px[0] as u16 * a16 + 255 * inv) / 255) as u8;
+                    px[1] = ((px[1] as u16 * a16 + 255 * inv) / 255) as u8;
+                    px[2] = ((px[2] as u16 * a16 + 255 * inv) / 255) as u8;
+                    px[3] = 255;
+                }
+            }
         }
 
         let mut png_bytes = Vec::new();
@@ -1175,7 +1197,6 @@ pub async fn merge_pdfs_dialog(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     page_templates: Option<Vec<Option<String>>>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -1278,7 +1299,6 @@ pub async fn merge_pdfs_dialog(
                 page_templates,
                 None,
                 false,
-                annot_style.as_deref(),
                 author_name.as_deref(),
             )?;
             owned_buffers.push(cur_bytes);
@@ -1415,7 +1435,6 @@ pub async fn export_pages_png_dialog(
     selected_pages: Option<Vec<u32>>,
     dpi: Option<f64>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -1515,7 +1534,6 @@ pub async fn export_pages_png_dialog(
             page_templates,
             Some(resolved_pages.clone()),
             true,
-            annot_style.as_deref(),
             author_name.as_deref(),
         )?;
 
@@ -1573,7 +1591,6 @@ pub async fn split_pdf_into_files_dialog(
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -1653,7 +1670,6 @@ pub async fn split_pdf_into_files_dialog(
                 page_templates.clone(),
                 Some(vec![page_idx]),
                 do_flatten,
-                annot_style.as_deref(),
                 author_name.as_deref(),
             )?;
             let fname = format!("{stem}_page_{:0width$}.pdf", page_idx + 1, width = digits);
@@ -1795,7 +1811,6 @@ mod tests {
             s.samples.push(inkwell_core::Sample::new(360.0, y, 0.9, 100.0));
             doc.push_stroke(0, s);
             let mut pf = PdfFile::open(base).expect("open base");
-            pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
             pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).expect("write doc");
             pf.finish()
         };
@@ -1844,7 +1859,6 @@ mod tests {
         s.samples.push(inkwell_core::Sample::new(360.0, 200.0, 0.9, 100.0));
         doc.push_stroke(0, s);
         let mut pf = PdfFile::open(base).expect("open base");
-        pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
         pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).expect("write");
         let annotated = pf.finish();
 

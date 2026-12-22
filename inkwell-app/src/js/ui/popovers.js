@@ -39,7 +39,7 @@ let _lassoPopVisible = false;
 
 export function updateTextSelectionPopover() {
   const sel = state.textSelection;
-  const active = !!(sel && sel.text && sel.text.trim() && (state.activeTool === 'textSelect' || state.activeTool === 'textselect') && sel.rects && sel.rects.length > 0);
+  const active = !!(sel && sel.text && sel.text.trim() && (state.activeTool === 'pan' || state.activeTool === 'textSelect' || state.activeTool === 'textselect') && sel.rects && sel.rects.length > 0);
   if (!active && !_textPopVisible) return;
   const pop = $('textSelectionPopover');
   if (!pop) return;

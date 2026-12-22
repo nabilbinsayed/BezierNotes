@@ -653,6 +653,137 @@ export function bindAllUIEvents() {
     commandsModule.commands.execute('view.toggleSplit');
   });
 
+  // Split-pane document switcher dropdown (#btnLeftPaneDocPicker / #btnRightPaneDocPicker)
+  const splitDocMenu = $('splitPaneDocMenu');
+  let _splitDocMenuPane = null;
+  const closeSplitDocMenu = () => {
+    if (splitDocMenu) splitDocMenu.classList.add('hidden');
+    const lb = $('btnLeftPaneDocPicker');
+    const rb = $('btnRightPaneDocPicker');
+    if (lb) lb.setAttribute('aria-expanded', 'false');
+    if (rb) rb.setAttribute('aria-expanded', 'false');
+    _splitDocMenuPane = null;
+  };
+  const openSplitDocMenu = (pane, anchorBtn) => {
+    if (!splitDocMenu || !anchorBtn) return;
+    if (_splitDocMenuPane === pane && !splitDocMenu.classList.contains('hidden')) {
+      closeSplitDocMenu();
+      return;
+    }
+    const tabs = sessions.listTabs();
+    const curPaneTab = sessions.getTabForPane(pane);
+    const otherPane = pane === 'right' ? 'left' : 'right';
+    const otherPaneTab = sessions.getTabForPane(otherPane);
+
+    splitDocMenu.innerHTML = '';
+    for (const tab of tabs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isCurrent = !!(curPaneTab && curPaneTab.id === tab.id);
+      const isOther = !!(otherPaneTab && otherPaneTab.id === tab.id);
+      btn.className = `split-pane-doc-item${isCurrent ? ' is-current' : ''}`;
+      btn.setAttribute('role', 'menuitemradio');
+      btn.setAttribute('aria-checked', isCurrent ? 'true' : 'false');
+
+      const check = document.createElement('span');
+      check.className = 'split-pane-doc-check';
+      check.textContent = isCurrent ? '✓' : '';
+      btn.appendChild(check);
+
+      const name = document.createElement('span');
+      name.className = 'split-pane-doc-name';
+      name.textContent = tab.title || 'Untitled';
+      name.title = tab.path || tab.title || 'Untitled';
+      btn.appendChild(name);
+
+      if (isOther && !isCurrent) {
+        const badge = document.createElement('span');
+        badge.className = 'split-pane-doc-badge';
+        badge.textContent = otherPane === 'left' ? 'Left' : 'Right';
+        btn.appendChild(badge);
+      } else if (tab.pageInfos && tab.pageInfos.length) {
+        const badge = document.createElement('span');
+        badge.className = 'split-pane-doc-badge';
+        badge.textContent = `${tab.pageInfos.length}p`;
+        btn.appendChild(badge);
+      }
+
+      btn.addEventListener('click', async () => {
+        closeSplitDocMenu();
+        const vp = getViewport();
+        if (!vp) return;
+        sessions.syncActiveTabFromState(vp);
+        // Preserve the opposite pane's current tab explicitly so assigning this
+        // pane never unintentionally flips the other pane.
+        if (otherPaneTab) {
+          sessions.setSplitPaneTab(otherPane, otherPaneTab.id, vp);
+        }
+        sessions.setSplitPaneTab(pane, tab.id, vp);
+        await focusPaneAndSyncTab(pane);
+        const leftTabNow = sessions.getTabForPane('left');
+        const rightTabNow = sessions.getTabForPane('right');
+        const ltEl = $('leftPanePageTotal');
+        const rtEl = $('rightPanePageTotal');
+        if (ltEl) ltEl.textContent = `${(leftTabNow && leftTabNow.pageInfos ? leftTabNow.pageInfos.length : 1) || 1}`;
+        if (rtEl) rtEl.textContent = `${(rightTabNow && rightTabNow.pageInfos ? rightTabNow.pageInfos.length : 1) || 1}`;
+        if (typeof window.updatePaneHighlights === 'function') {
+          window.updatePaneHighlights();
+        }
+        compositor.invalidateDryPageCache();
+        compositor.scheduleFrame({ tiles: true, dry: true });
+      });
+      splitDocMenu.appendChild(btn);
+    }
+
+    const sep = document.createElement('div');
+    sep.className = 'split-pane-doc-sep';
+    splitDocMenu.appendChild(sep);
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'split-pane-doc-item split-pane-doc-action';
+    openBtn.setAttribute('role', 'menuitem');
+    openBtn.innerHTML = '<span class="split-pane-doc-check">+</span><span class="split-pane-doc-name">Open another PDF…</span>';
+    openBtn.addEventListener('click', () => {
+      closeSplitDocMenu();
+      commandsModule.commands.execute('file.open');
+    });
+    splitDocMenu.appendChild(openBtn);
+
+    const rect = anchorBtn.getBoundingClientRect();
+    splitDocMenu.classList.remove('hidden');
+    const menuW = splitDocMenu.offsetWidth || 240;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.left));
+    const top = Math.min(window.innerHeight - 80, rect.bottom + 6);
+    splitDocMenu.style.left = `${Math.round(left)}px`;
+    splitDocMenu.style.top = `${Math.round(top)}px`;
+    _splitDocMenuPane = pane;
+    const lb = $('btnLeftPaneDocPicker');
+    const rb = $('btnRightPaneDocPicker');
+    if (lb) lb.setAttribute('aria-expanded', pane === 'left' ? 'true' : 'false');
+    if (rb) rb.setAttribute('aria-expanded', pane === 'right' ? 'true' : 'false');
+  };
+  $('btnLeftPaneDocPicker') && $('btnLeftPaneDocPicker').addEventListener('click', e => {
+    e.stopPropagation();
+    openSplitDocMenu('left', $('btnLeftPaneDocPicker'));
+  });
+  $('btnRightPaneDocPicker') && $('btnRightPaneDocPicker').addEventListener('click', e => {
+    e.stopPropagation();
+    openSplitDocMenu('right', $('btnRightPaneDocPicker'));
+  });
+  document.addEventListener('pointerdown', e => {
+    if (!splitDocMenu || splitDocMenu.classList.contains('hidden')) return;
+    const t = /** @type {HTMLElement | null} */ (e.target);
+    if (t && (splitDocMenu.contains(t) || t.closest('#btnLeftPaneDocPicker, #btnRightPaneDocPicker'))) return;
+    closeSplitDocMenu();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && splitDocMenu && !splitDocMenu.classList.contains('hidden')) {
+      e.stopPropagation();
+      closeSplitDocMenu();
+    }
+  });
+
   // Dual-Pane Cluster Per-Pane Zoom Controls
   $('btnLeftZoomOut') && $('btnLeftZoomOut').addEventListener('click', () => {
     if (getViewport()) {
@@ -842,16 +973,7 @@ export function bindAllUIEvents() {
     });
   }
 
-  // PDF Annotation Compatibility (#selectPdfAnnotStyle) & Author Name (#inputAnnotAuthor)
-  const pdfAnnotStyleSelect = $select('selectPdfAnnotStyle');
-  if (pdfAnnotStyleSelect) {
-    pdfAnnotStyleSelect.value = state.pdfAnnotStyle === 'strict' ? 'strict' : 'universal';
-    pdfAnnotStyleSelect.addEventListener('change', () => {
-      const val = pdfAnnotStyleSelect.value === 'strict' ? 'strict' : 'universal';
-      state.pdfAnnotStyle = val;
-      try { localStorage.setItem('inkwell.pdfAnnotStyle', val); } catch (_) {}
-    });
-  }
+  // Annotation Author Name (#inputAnnotAuthor)
   const annotAuthorInput = $input('inputAnnotAuthor');
   if (annotAuthorInput) {
     annotAuthorInput.value = state.annotAuthor || '';

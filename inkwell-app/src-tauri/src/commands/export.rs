@@ -148,7 +148,6 @@ pub(super) fn build_export_pdf_bytes(
     page_templates: Option<Vec<Option<String>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: bool,
-    annot_style: Option<&str>,
     author_name: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     refuse_if_ink_locked(sess)?;
@@ -212,7 +211,7 @@ pub(super) fn build_export_pdf_bytes(
     let has_own_sidecar = sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire);
     pdf_file.set_replace_imported_ink(replace_imported);
     pdf_file.set_preserve_orphan_own_annots(!has_own_sidecar);
-    configure_pdf_writer(&mut pdf_file, annot_style, author_name);
+    configure_pdf_writer(&mut pdf_file, author_name);
 
     if flatten {
         pdf_file
@@ -237,7 +236,6 @@ fn export_blocking(
     page_templates: Option<Vec<Option<String>>>,
     selected_pages: Option<Vec<u32>>,
     flatten: bool,
-    annot_style: Option<&str>,
     author_name: Option<&str>,
 ) -> Result<String, String> {
     let final_bytes = build_export_pdf_bytes(
@@ -248,7 +246,6 @@ fn export_blocking(
         page_templates,
         selected_pages,
         flatten,
-        annot_style,
         author_name,
     )?;
     atomic_write(&path, &final_bytes)
@@ -279,7 +276,6 @@ pub(crate) async fn export_pdf_custom(
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
@@ -299,7 +295,6 @@ pub(crate) async fn export_pdf_custom(
             page_templates,
             selected_pages,
             do_flatten,
-            annot_style.as_deref(),
             author_name.as_deref(),
         )
     })
@@ -320,7 +315,6 @@ pub async fn export_pdf_custom_dialog(
     selected_pages: Option<Vec<u32>>,
     flatten: Option<bool>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -370,7 +364,6 @@ pub async fn export_pdf_custom_dialog(
             selected_pages,
             flatten,
             doc_id,
-            annot_style,
             author_name,
             app,
         )
@@ -500,7 +493,6 @@ fn compact_pdf_blocking(
     shapes: Option<Vec<inkwell_core::shape::ShapeObject>>,
     layers: Option<Vec<Vec<FrontendLayer>>>,
     page_templates: Option<Vec<Option<String>>>,
-    annot_style: Option<&str>,
     author_name: Option<&str>,
 ) -> Result<CompactPdfResult, String> {
     let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
@@ -547,7 +539,7 @@ fn compact_pdf_blocking(
 
     let mut writer = PdfFile::open(clean_base)
         .map_err(|e| format!("Failed preparing compacted PDF base: {e}"))?;
-    configure_pdf_writer(&mut writer, annot_style, author_name);
+    configure_pdf_writer(&mut writer, author_name);
     writer
         .write_document(&final_doc, inkwell_core::pdf::DEFAULT_GROUP)
         .map_err(|e| format!("Failed writing compacted PDF: {e}"))?;
@@ -578,7 +570,6 @@ pub async fn compact_pdf_dialog(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     page_templates: Option<Vec<Option<String>>>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -629,7 +620,6 @@ pub async fn compact_pdf_dialog(
             shapes,
             layers,
             page_templates,
-            annot_style.as_deref(),
             author_name.as_deref(),
         )
     })
@@ -700,7 +690,6 @@ pub async fn print_pdf_system(
             page_templates,
             None,
             true,
-            None,
             author_name.as_deref(),
         )?;
 
@@ -1033,13 +1022,12 @@ mod export_pipeline_tests {
             None,
             None,
             false,
-            None,
-            None,
+            Some("Export Author"),
         )
         .expect("export_blocking");
 
         let exported = std::fs::read(&out_path).unwrap();
-        assert_eq!(count_bytes(&exported, b"/Subtype /Stamp"), 1);
+        assert_eq!(count_bytes(&exported, b"/Subtype /Ink"), 1);
         assert_eq!(count_bytes(&exported, b"/NM (bn_ink_"), 1);
 
         let live = sess.doc.lock().unwrap();

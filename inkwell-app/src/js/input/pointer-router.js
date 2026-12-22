@@ -63,13 +63,28 @@ export function attachPointerHandlers(wetCanvas) {
   }
 
   function updateLinkHover(e) {
-    const tool = state.activeTool || 'pen';
+    const tool = state.activeTool || 'pan';
     const allowHover = !state.isWelcomeMode && !state.cur && e && e.buttons === 0 &&
       e.pointerType !== 'touch' && (tool === 'pan' || e.ctrlKey || e.metaKey);
     let hit = null;
+    let overText = false;
     if (allowHover && getViewport()) {
       const { ptWorld } = localXY(e);
       hit = links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport());
+      if (!hit && tool === 'pan' && !state.isSpacePressed) {
+        const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1]);
+        const cachedData = state.pageTextData && state.pageTextData[pageCoord.sheet];
+        if (cachedData) {
+          overText = !!textSelection.findCharAndOffsetAtPageCoord(
+            pageCoord.sheet,
+            pageCoord.px,
+            pageCoord.py,
+            { maxDist: 8 }
+          );
+        } else {
+          textSelection.ensurePageTextData(pageCoord.sheet);
+        }
+      }
     }
     const prev = state.hoveredLink;
     if (!sameHoveredLink(prev, hit)) {
@@ -78,10 +93,15 @@ export function attachPointerHandlers(wetCanvas) {
         wetCanvas.style.cursor = 'pointer';
         wetCanvas.title = hit.uri ? hit.uri : `Go to Page ${(hit.target_page || 0) + 1}`;
       } else {
-        if (tool !== 'lasso') wetCanvas.style.cursor = '';
+        if (tool !== 'lasso') wetCanvas.style.cursor = overText ? 'text' : '';
         wetCanvas.title = '';
       }
       compositor.redrawAll();
+    } else if (!hit && tool === 'pan' && !state.isSpacePressed) {
+      const wantCursor = overText ? 'text' : '';
+      if (wetCanvas.style.cursor !== wantCursor) {
+        wetCanvas.style.cursor = wantCursor;
+      }
     }
   }
 
@@ -155,15 +175,16 @@ export function attachPointerHandlers(wetCanvas) {
   }
 
   function isTextSelectTool() {
-    const t = state.activeTool || 'pen';
-    return t === 'textSelect' || t === 'textselect';
+    if (_activeGestureTool === 'textSelect' || _activeGestureTool === 'textselect') return true;
+    const t = state.activeTool || 'pan';
+    return t === 'textSelect' || t === 'textselect' || t === 'pan';
   }
 
   function handleCanvasContextMenu(e) {
     // Never open the canvas object menu over floating UI chrome. Inputs keep
     // their native context menu; everything else in the stage is canvas-owned.
     const uiChrome = e.target && e.target.closest && e.target.closest(
-      '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #presentationHud, #presentationBlank, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .modal-overlay, .welcome-dropzone'
+      '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #presentationHud, #presentationBlank, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .modal-overlay, .welcome-dropzone'
     );
     if (uiChrome) {
       if (uiChrome.matches && uiChrome.matches('input, textarea, [contenteditable="true"]')) return;
@@ -308,9 +329,9 @@ export function attachPointerHandlers(wetCanvas) {
     _activeGesturePane = pane;
     _activeGesturePointerId = e.pointerId;
     state._lastPointerScreenPt = [e.clientX, e.clientY];
-    const tool = state.activeTool || 'pen';
+    const tool = state.activeTool || 'pan';
 
-    if (tool !== 'textSelect' && tool !== 'textselect') {
+    if (tool !== 'textSelect' && tool !== 'textselect' && tool !== 'pan') {
       const pop = $('textSelectionPopover');
       if (pop) pop.classList.add('hidden');
     }
@@ -349,6 +370,63 @@ export function attachPointerHandlers(wetCanvas) {
       state.spaceDidPan = false;
       const isRight = (pane === 'right' && getViewport() && getViewport().splitMode);
       const hitLink = (e.button === 0) ? links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport()) : null;
+
+      // Smart Hand: clicking/dragging directly on PDF text selects text
+      // (unless holding Space to force-pan, using touch, or clicking a link).
+      if (!hitLink && e.button === 0 && !state.isSpacePressed && e.pointerType !== 'touch' && getViewport()) {
+        const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1]);
+        const cachedData = state.pageTextData && state.pageTextData[pageCoord.sheet];
+        if (cachedData) {
+          const hit = textSelection.findCharAndOffsetAtPageCoord(
+            pageCoord.sheet,
+            pageCoord.px,
+            pageCoord.py,
+            { maxDist: 10 }
+          );
+          if (hit) {
+            const now = Date.now();
+            _activeGestureTool = 'textSelect';
+            const prevAnchor = state.textSelectAnchor;
+            const isDouble = prevAnchor && (now - prevAnchor.time < 300) && (prevAnchor.sheet === pageCoord.sheet);
+            const isTriple = prevAnchor && (now - prevAnchor.time < 600) && prevAnchor.clickCount === 2;
+            if (isTriple) {
+              state.textSelection = textSelection.expandSelectionToLine(pageCoord.sheet, hit.charIndex);
+              state.textSelectAnchor = { sheet: pageCoord.sheet, charIndex: hit.charIndex, startX: e.clientX, startY: e.clientY, time: now, clickCount: 0 };
+              state.isSelectingText = false;
+              if (state.textSelection) state.selectedTextString = state.textSelection.text;
+              compositor.redrawAll();
+              updateTextSelectionPopover();
+            } else if (isDouble) {
+              state.textSelection = textSelection.expandSelectionToWord(pageCoord.sheet, hit.charIndex);
+              state.textSelectAnchor = { sheet: pageCoord.sheet, charIndex: hit.charIndex, startX: e.clientX, startY: e.clientY, time: now, clickCount: 2 };
+              state.isSelectingText = false;
+              if (state.textSelection) state.selectedTextString = state.textSelection.text;
+              compositor.redrawAll();
+              updateTextSelectionPopover();
+            } else {
+              textSelection.clearTextSelection();
+              state.isSelectingText = true;
+              state.textSelectAnchor = { sheet: pageCoord.sheet, charIndex: hit.charIndex, startX: e.clientX, startY: e.clientY, time: now, clickCount: 1 };
+              state.textSelection = textSelection.computeTextSelectionRanges(pageCoord.sheet, hit.charIndex, hit.charIndex);
+              if (state.textSelection) state.selectedTextString = state.textSelection.text;
+              compositor.redrawAll();
+              const pop = $('textSelectionPopover');
+              if (pop) pop.classList.add('hidden');
+            }
+            return;
+          }
+        } else {
+          textSelection.ensurePageTextData(pageCoord.sheet);
+        }
+      }
+
+      if (state.textSelection) {
+        textSelection.clearTextSelection();
+        state.isSelectingText = false;
+        state.textSelectAnchor = null;
+        updateTextSelectionPopover();
+        compositor.redrawAll();
+      }
       _panState = {
         isDown: true,
         startClientX: e.clientX,
@@ -449,7 +527,7 @@ export function attachPointerHandlers(wetCanvas) {
       cancelPendingTouchStroke();
       return;
     }
-    const tool = _activeGestureTool || state.activeTool || 'pen';
+    const tool = _activeGestureTool || state.activeTool || 'pan';
     // Text selection is display-rate work (character scanning + full redraw):
     // ignore high-frequency raw samples and let the pointermove listener below
     // drive it once per displayed frame.
@@ -576,7 +654,7 @@ export function attachPointerHandlers(wetCanvas) {
       try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
       return;
     }
-    const tool = _activeGestureTool || state.activeTool || 'pen';
+    const tool = _activeGestureTool || state.activeTool || 'pan';
 
     if (state.isErasing) {
       eraserTool.onEraserUp();

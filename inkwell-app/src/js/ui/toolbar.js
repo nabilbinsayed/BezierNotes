@@ -43,7 +43,7 @@ export function initToolbar(viewport) {
 }
 
 export function updateToolbarUI() {
-  const activeTool = state.activeTool || 'pen';
+  const activeTool = state.activeTool || 'pan';
 
   // Update floating dock button states
   const toolButtonMap = {
@@ -58,8 +58,8 @@ export function updateToolbarUI() {
     ruler: $('btnDockShapes'),
     line: $('btnDockShapes'),
     text: $('btnDockText'),
-    textSelect: $('btnDockTextSelect'),
-    textselect: $('btnDockTextSelect'),
+    textSelect: $('btnDockPan'),
+    textselect: $('btnDockPan'),
   };
 
   document.querySelectorAll('.dock-btn').forEach(btn => {

@@ -700,11 +700,22 @@ impl PdfFile {
         let stroke_rgb = self.parse_annot_color(d, "/C").unwrap_or([0.08, 0.09, 0.14]);
         let fill_rgb = self.parse_annot_color(d, "/IC");
         let stroke_width = self.parse_annot_width(d).unwrap_or(2.0);
-        let opacity = po::dict_get(&self.view, d, "/CA")
+        let mut opacity = po::dict_get(&self.view, d, "/CA")
             .and_then(|ca_r| parse_pdf_numbers(&self.view[ca_r.0..ca_r.1]).first().copied())
             .filter(|v| v.is_finite())
             .map(|v| v.clamp(0.05, 1.0))
             .unwrap_or(1.0);
+        // Drawboard PDF stores filled-shape opacity in `/ca` & `/FillOpacity`
+        // while keeping `/CA 1` on the border.
+        if opacity >= 0.999 && fill_rgb.is_some() {
+            if let Some(fill_op) = po::dict_get(&self.view, d, "/ca")
+                .or_else(|| po::dict_get(&self.view, d, "/FillOpacity"))
+                .and_then(|r| parse_pdf_numbers(&self.view[r.0..r.1]).first().copied())
+                .filter(|v| v.is_finite() && *v > 0.0 && *v < 0.999)
+            {
+                opacity = fill_op.clamp(0.05, 1.0);
+            }
+        }
 
         let id = format!("foreign_sh_{page_idx}_{obj_num}");
         let make_box_pts = |r: [f64; 4]| -> Vec<[f64; 2]> {

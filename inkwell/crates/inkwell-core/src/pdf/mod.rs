@@ -46,24 +46,6 @@ pub const DEFAULT_GROUP: usize = 1;
 /// Page size infinite-canvas sheets are tiled into on save (A4 portrait).
 pub const CANVAS_TILE: (f64, f64) = (595.0, 842.0);
 
-/// How Layer 2 visual annotations are encoded on `write_document`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AnnotStyle {
-    /// Strict ISO 32000-1 subtypes: `/Ink`, `/Square`, `/Circle`, `/Line`,
-    /// `/Polygon`, `/PolyLine`, `/Highlight`, `/Underline`, `/StrikeOut`,
-    /// `/FreeText`, `/Stamp`. Full Drawboard/Acrobat brush & shape editing,
-    /// though Android Google Drive skips `/Ink` and shape subtypes.
-    #[default]
-    StrictNative,
-    /// Universal compatibility: keeps native `/Highlight` and `/FreeText`
-    /// (supported by Android `PdfRenderer` / Google Drive) and emits freehand
-    /// ink, shapes, and non-highlight markups as clean ISO 32000-1 vector
-    /// `/Subtype /Stamp` annotations with zero-origin `/FormType 1 /BBox [0 0 w h]`
-    /// `/AP /N` streams. Every object stays individually selectable, movable,
-    /// and deletable in Drawboard/Acrobat/Xodo AND renders in Google Drive Android.
-    Universal,
-}
-
 /// Format a Unix timestamp (seconds since 1970-01-01T00:00:00Z) as an
 /// ISO 32000-1 §7.9.4 PDF date string `D:YYYYMMDDHHmmSSZ`.
 pub fn format_pdf_date(unix_s: u64) -> String {
@@ -224,7 +206,6 @@ pub struct PdfFile {
     new_objs: BTreeMap<u32, Vec<u8>>,
     replace_imported_ink: bool,
     preserve_orphan_own_annots: bool,
-    pub(crate) annot_style: AnnotStyle,
     pub(crate) author: Option<String>,
     pub(crate) timestamp_unix_s: Option<u64>,
     deflate: Compress,
@@ -266,7 +247,6 @@ impl PdfFile {
             new_objs: BTreeMap::new(),
             replace_imported_ink: false,
             preserve_orphan_own_annots: false,
-            annot_style: AnnotStyle::StrictNative,
             author: None,
             timestamp_unix_s: None,
             deflate: Compress::new(Compression::new(2), true),
@@ -294,13 +274,6 @@ impl PdfFile {
     /// `bn_*` / `/Inkw_Sid` / `BezierNotes` tags so future opens keep them visible.
     pub fn set_preserve_orphan_own_annots(&mut self, preserve: bool) {
         self.preserve_orphan_own_annots = preserve;
-    }
-
-    /// Select how Layer 2 annotations are emitted (`AnnotStyle::Universal` for
-    /// Google Drive Android & mobile compatibility while remaining selectable
-    /// and deletable, or `AnnotStyle::StrictNative` for `/Ink`/`/Square`/etc.).
-    pub fn set_annot_style(&mut self, style: AnnotStyle) {
-        self.annot_style = style;
     }
 
     /// Set the PDF `/T` (author) metadata stamped on BezierNotes annotations
@@ -455,6 +428,12 @@ impl PdfFile {
         let n = self.next_id;
         self.next_id += 1;
         self.new_objs.insert(n, body);
+        n
+    }
+
+    pub(crate) fn reserve_id(&mut self) -> u32 {
+        let n = self.next_id;
+        self.next_id += 1;
         n
     }
 
@@ -925,26 +904,30 @@ impl PdfFile {
             } else {
                 let mut annots = Vec::new();
 
-                // 1. Page template backgrounds (must be rendered first at the bottom of the annotation stack).
-                // Prefer deduplicated vector Form XObjects from `sheet.template` (Plan 113 #1);
-                // keep legacy raster `template_bg_*` images working for older files.
+                // 1. Page template backgrounds: embed deduplicated vector Form
+                // XObjects from `sheet.template` directly into the page `/Contents`
+                // stream (underneath page content & annotations) so third-party
+                // PDF readers like Moon+ Reader / Drawboard / Acrobat can never
+                // select or delete the paper background. Keep legacy raster
+                // `template_bg_*` images working for older files.
                 let mut emitted_legacy_tpl = false;
                 for img in &sheet.images {
                     if is_template_bg_image(&img.id) {
                         let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
-                        if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                        if let Some(a) = self.emit_image_annot(img, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                             annots.push(a);
                             emitted_legacy_tpl = true;
                         }
                     }
                 }
-                if !emitted_legacy_tpl {
-                    if let Some(ref tpl) = sheet.template {
-                        if let Some(a) = self.emit_template_annot(sheet_idx, tpl, pbox, prot) {
-                            annots.push(a);
-                        }
-                    }
-                }
+                let bg_template = if !emitted_legacy_tpl {
+                    sheet
+                        .template
+                        .as_deref()
+                        .and_then(|tpl| self.emit_template_ap(tpl, pbox, prot))
+                } else {
+                    None
+                };
 
                 // 2-4. Layer-by-layer emission matching live compositor stack:
                 //      when any object on a layer has explicit `z_order`, sort images,
@@ -958,23 +941,23 @@ impl PdfFile {
                             match item {
                                 LayerItem::Image(img) => {
                                     let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
-                                    if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                                    if let Some(a) = self.emit_image_annot(img, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                                         annots.push(a);
                                     }
                                 }
                                 LayerItem::Stroke(s) => {
                                     let sid = s.id_hex();
                                     if let Some(meta) = sheet.stroke_markups.get(&sid) {
-                                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                        if let Some(a) = self.emit_text_markup_annot(s, meta, page_num, pbox, prot, sheet.annot_meta.get(&sid)) {
                                             annots.push(a);
                                         }
-                                    } else if let Some(a) = self.emit_group(&[s], pbox, prot, sheet.annot_meta.get(&sid)) {
+                                    } else if let Some(a) = self.emit_group(&[s], page_num, pbox, prot, sheet.annot_meta.get(&sid)) {
                                         annots.push(a);
                                     }
                                 }
                                 LayerItem::Shape(shape) => {
                                     let key = if shape.id.starts_with("shp_") { shape.id.clone() } else { format!("shp_{}", shape.id) };
-                                    if let Some(a) = self.emit_shape_annot(shape, pbox, prot, sheet.annot_meta.get(&key)) {
+                                    if let Some(a) = self.emit_shape_annot(shape, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                                         annots.push(a);
                                     }
                                 }
@@ -988,7 +971,7 @@ impl PdfFile {
                             && !is_template_bg_image(&img.id)
                         {
                             let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
-                            if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                            if let Some(a) = self.emit_image_annot(img, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                                 annots.push(a);
                             }
                         }
@@ -1000,7 +983,7 @@ impl PdfFile {
                                 let sid = s.id_hex();
                                 if let Some(meta) = sheet.stroke_markups.get(&sid) {
                                     if meta.kind == doc::TextMarkupKind::Highlight {
-                                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                        if let Some(a) = self.emit_text_markup_annot(s, meta, page_num, pbox, prot, sheet.annot_meta.get(&sid)) {
                                             annots.push(a);
                                         }
                                     }
@@ -1009,7 +992,7 @@ impl PdfFile {
                         }
                         for chunk in ordered_freehand.chunks(group) {
                             let preserved = chunk.first().and_then(|s| sheet.annot_meta.get(&s.id_hex()));
-                            if let Some(a) = self.emit_group(chunk, pbox, prot, preserved) {
+                            if let Some(a) = self.emit_group(chunk, page_num, pbox, prot, preserved) {
                                 annots.push(a);
                             }
                         }
@@ -1018,7 +1001,7 @@ impl PdfFile {
                                 let sid = s.id_hex();
                                 if let Some(meta) = sheet.stroke_markups.get(&sid) {
                                     if meta.kind != doc::TextMarkupKind::Highlight {
-                                        if let Some(a) = self.emit_text_markup_annot(s, meta, pbox, prot, sheet.annot_meta.get(&sid)) {
+                                        if let Some(a) = self.emit_text_markup_annot(s, meta, page_num, pbox, prot, sheet.annot_meta.get(&sid)) {
                                             annots.push(a);
                                         }
                                     }
@@ -1029,7 +1012,7 @@ impl PdfFile {
                     for shape in &sheet.shapes {
                         if shape.layer == layer_idx {
                             let key = if shape.id.starts_with("shp_") { shape.id.clone() } else { format!("shp_{}", shape.id) };
-                            if let Some(a) = self.emit_shape_annot(shape, pbox, prot, sheet.annot_meta.get(&key)) {
+                            if let Some(a) = self.emit_shape_annot(shape, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                                 annots.push(a);
                             }
                         }
@@ -1040,7 +1023,7 @@ impl PdfFile {
                             && !is_template_bg_image(&img.id)
                         {
                             let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
-                            if let Some(a) = self.emit_image_annot(img, pbox, prot, sheet.annot_meta.get(&key)) {
+                            if let Some(a) = self.emit_image_annot(img, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                                 annots.push(a);
                             }
                         }
@@ -1051,12 +1034,12 @@ impl PdfFile {
                 for txt in &sheet.text_objects {
                     if !txt.text.trim().is_empty() {
                         let key = if txt.id.starts_with("txt_") { txt.id.clone() } else { format!("txt_{}", txt.id) };
-                        if let Some(a) = self.emit_text_annot(txt, pbox, prot, sheet.annot_meta.get(&key)) {
+                        if let Some(a) = self.emit_text_annot(txt, page_num, pbox, prot, sheet.annot_meta.get(&key)) {
                             annots.push(a);
                         }
                     }
                 }
-                self.rewrite_page(page_num, &annots)?;
+                self.rewrite_page(page_num, &annots, bg_template)?;
             }
         }
 
@@ -1414,8 +1397,49 @@ impl PdfFile {
     /// Replace the page's `/Annots`, dropping our own from the previous
     /// generation (and replaced imported editable annotations when set) while
     /// preserving unrelated third-party objects (links, widgets, popups).
-    fn rewrite_page(&mut self, page_num: u32, annots: &[u32]) -> Result<()> {
+    fn rewrite_page(
+        &mut self,
+        page_num: u32,
+        annots: &[u32],
+        bg_template: Option<(u32, [f64; 4])>,
+    ) -> Result<()> {
         let kept = self.kept_page_annots(page_num)?;
+        if let Some((xobj_id, rect)) = bg_template {
+            let existing_contents = self.page_content_refs(page_num)?;
+            let merged_resources = self.build_merged_resources(page_num, &[(xobj_id, rect)]);
+            let bg_cmd = format!(
+                "q\n1 0 0 1 {} {} cm\n/InkwX{xobj_id} Do\nQ\n",
+                fmt_coord(rect[0]),
+                fmt_coord(rect[1]),
+            );
+            let bg_stream = self.add_stream("", bg_cmd.as_bytes(), true);
+            let mut new_contents: Vec<u32> = Vec::with_capacity(existing_contents.len() + 1);
+            new_contents.push(bg_stream);
+            new_contents.extend(existing_contents);
+
+            let (pbuf, dict) = self.latest_obj_dict(page_num)?;
+            let mut body = b"<< ".to_vec();
+            body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots", "/Contents", "/Resources"]));
+            body.extend_from_slice(b"/Resources ");
+            body.extend_from_slice(&merged_resources);
+            body.push(b'\n');
+            if new_contents.len() == 1 {
+                let _ = writeln!(body, "/Contents {} 0 R", new_contents[0]);
+            } else {
+                body.extend_from_slice(b"/Contents [");
+                for n in &new_contents {
+                    let _ = write!(body, "{n} 0 R ");
+                }
+                body.extend_from_slice(b"]\n");
+            }
+            body.extend_from_slice(b"/Annots [");
+            for n in kept.iter().chain(annots.iter()) {
+                let _ = write!(body, "{n} 0 R ");
+            }
+            body.extend_from_slice(b"] >>");
+            self.replace(page_num, body);
+            return Ok(());
+        }
         let (pbuf, dict) = self.latest_obj_dict(page_num)?;
         let mut body = b"<< ".to_vec();
         body.extend_from_slice(&po::dict_without(pbuf, dict, &["/Annots"]));

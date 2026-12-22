@@ -1231,7 +1231,6 @@ mod tile_pipeline_tests {
         doc.push_stroke(0, s);
 
         let mut pf = PdfFile::open(base).unwrap();
-        pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
         pf.set_author(Some("Nabil".into()));
         pf.set_timestamp(Some(1_735_689_600));
         pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
@@ -1239,17 +1238,17 @@ mod tile_pipeline_tests {
 
         let loaded = pdfium.load_pdf_from_byte_slice(&saved, None).expect("load");
         let mut page = loaded.pages().get(0).expect("page 0");
-        assert!(!page.annotations().is_empty(), "universal stamp must exist before strip");
+        assert!(!page.annotations().is_empty(), "native ink must exist before strip");
         strip_own_annotations(&mut page, false, false, true);
         assert_eq!(
             page.annotations().len(),
             0,
-            "strip_own_annotations must strip bn_ink_ universal stamps even with custom /T author"
+            "strip_own_annotations must strip bn_ink_ annotations even with custom /T author"
         );
     }
 
     #[test]
-    fn strip_own_annotations_keeps_orphan_universal_stamps_when_sidecar_absent() {
+    fn strip_own_annotations_keeps_orphan_own_annots_when_sidecar_absent() {
         let _guard = pdfium_test_guard();
         let pdfium = match inkwell_pdf::init_pdfium() {
             Ok(p) => p,
@@ -1272,7 +1271,7 @@ mod tile_pipeline_tests {
         doc.push_stroke(0, s);
 
         let mut pf = PdfFile::open(base).unwrap();
-        pf.set_annot_style(inkwell_core::pdf::AnnotStyle::Universal);
+        pf.set_author(Some("Nabil".into()));
         pf.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP).unwrap();
         let saved = pf.finish();
 
@@ -1281,7 +1280,7 @@ mod tile_pipeline_tests {
         let before = page.annotations().len();
         assert!(before > 0);
         // When has_own_sidecar == false (e.g. merged PDF without sidecar),
-        // BezierNotes must keep the Universal stamps so pages never render blank.
+        // BezierNotes must keep orphan own annotations so pages never render blank.
         strip_own_annotations(&mut page, false, false, false);
         assert_eq!(
             page.annotations().len(),

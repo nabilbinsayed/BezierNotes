@@ -163,7 +163,6 @@ export function buildSavePayload(strokes, images, texts) {
         }));
       });
     })(),
-    annotStyle: state.pdfAnnotStyle === 'strict' ? 'strict' : 'universal',
     authorName: (state.annotAuthor && state.annotAuthor.trim()) ? state.annotAuthor.trim() : null,
     pageTemplates: (state.pageInfos || []).map(pi =>
       (pi && !pi.canvas && pi.template && pi.template !== 'blank') ? String(pi.template) : null
@@ -225,7 +224,6 @@ export async function saveReencryptedPdf({
     bookmarks: payload.bookmarks,
     shapes: payload.shapes,
     layers: payload.layers,
-    annotStyle: payload.annotStyle,
     authorName: payload.authorName,
     defaultName,
     docId: docId || state.activeSessionId || null,

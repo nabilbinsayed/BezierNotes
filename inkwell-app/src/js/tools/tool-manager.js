@@ -714,7 +714,7 @@ if (typeof window !== 'undefined') {
 }
 
 export function getActiveTool() {
-  return state.activeTool || 'pen';
+  return state.activeTool || 'pan';
 }
 
 export function setTool(toolName, { isUserSwitch = true } = {}) {
@@ -744,7 +744,9 @@ export function setTool(toolName, { isUserSwitch = true } = {}) {
     emit('selectionCleared', {});
   }
 
-  if ((state.activeTool === 'textSelect' || state.activeTool === 'textselect') && tool !== 'textSelect' && tool !== 'textselect') {
+  const wasTextCapable = state.activeTool === 'pan' || state.activeTool === 'textSelect' || state.activeTool === 'textselect';
+  const isTextCapable = tool === 'pan' || tool === 'textSelect' || tool === 'textselect';
+  if (wasTextCapable && !isTextCapable) {
     state.textSelection = null;
     state.textSelectAnchor = null;
     state.textSelectPending = null;

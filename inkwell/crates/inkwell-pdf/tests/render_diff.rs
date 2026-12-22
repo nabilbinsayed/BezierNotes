@@ -464,16 +464,16 @@ fn flattened_export_renders_without_annotations_in_pdfium_and_ghostscript() {
     }
 }
 
-/// Universal mode (`/Highlight` + `/FreeText` + vector `/Stamp`) must render
-/// identically to `StrictNative` in both PDFium and Ghostscript while keeping
-/// zero `/Subtype /Ink` / shape annotations so Google Drive Android renders them.
+/// Native annotations with custom author metadata (`/T`, `/CreationDate`, `/M`,
+/// `bn_*` `/NM`) must render identically to unattributed saves in both PDFium
+/// and Ghostscript.
 #[test]
-fn universal_stamp_mode_renders_identically_in_pdfium_and_ghostscript() {
+fn native_annotations_with_metadata_render_identically_in_pdfium_and_ghostscript() {
     let _pdfium_turn = PDFIUM.lock().unwrap_or_else(|e| e.into_inner());
     let has_gs = Command::new("gs").arg("--version").output().is_ok_and(|o| o.status.success());
     let pdfium = init_pdfium().ok();
     let (true, Some(pdfium)) = (has_gs, pdfium) else {
-        assert!(!strict(), "universal render diff needs gs and PDFium (BEZIER_CONFORMANCE_STRICT=1)");
+        assert!(!strict(), "metadata render diff needs gs and PDFium (BEZIER_CONFORMANCE_STRICT=1)");
         return;
     };
 
@@ -481,28 +481,27 @@ fn universal_stamp_mode_renders_identically_in_pdfium_and_ghostscript() {
         let base = fixture(rel);
         let n = pdfium.load_pdf_from_byte_slice(&base, None).unwrap().pages().len() as usize;
         let doc = ink_doc(n);
-        let strict_out = save(&pdfium, &base, &doc);
+        let plain_out = save(&pdfium, &base, &doc);
 
         let mut f = PdfFile::open(base.clone()).expect("open");
-        f.set_annot_style(pdf::AnnotStyle::Universal);
         f.set_author(Some("Nabil".into()));
         f.set_timestamp(Some(1_735_689_600));
-        f.write_document(&doc, pdf::DEFAULT_GROUP).expect("write universal");
-        let univ_out = f.finish();
+        f.write_document(&doc, pdf::DEFAULT_GROUP).expect("write with metadata");
+        let meta_out = f.finish();
 
-        let (pb, pa_univ) = (render_pdfium(&pdfium, &base), render_pdfium(&pdfium, &univ_out));
-        let pa_strict = render_pdfium(&pdfium, &strict_out);
-        let (gb, ga_univ) = (render_gs(&base), render_gs(&univ_out));
-        let w = pb.w.min(gb.w).min(pa_univ.w).min(ga_univ.w).min(pa_strict.w);
-        let h = pb.h.min(gb.h).min(pa_univ.h).min(ga_univ.h).min(pa_strict.h);
+        let (pb, pa_meta) = (render_pdfium(&pdfium, &base), render_pdfium(&pdfium, &meta_out));
+        let pa_plain = render_pdfium(&pdfium, &plain_out);
+        let (gb, ga_meta) = (render_gs(&base), render_gs(&meta_out));
+        let w = pb.w.min(gb.w).min(pa_meta.w).min(ga_meta.w).min(pa_plain.w);
+        let h = pb.h.min(gb.h).min(pa_meta.h).min(ga_meta.h).min(pa_plain.h);
 
-        let pm_univ = ink_mask(&pb, &pa_univ, w, h);
-        let pm_strict = ink_mask(&pb, &pa_strict, w, h);
-        let gm_univ = ink_mask(&gb, &ga_univ, w, h);
-        let score_gs = iou(&pm_univ, &gm_univ, w, h);
-        let score_strict = iou(&pm_univ, &pm_strict, w, h);
-        eprintln!("{rel} [universal]: vs_gs={score_gs:.3} vs_strict={score_strict:.3}");
-        assert!(score_gs >= MIN_IOU, "{rel}: universal PDFium vs GS disagree ({score_gs:.3})");
-        assert!(score_strict >= 0.99, "{rel}: universal vs strict save disagree ({score_strict:.3})");
+        let pm_meta = ink_mask(&pb, &pa_meta, w, h);
+        let pm_plain = ink_mask(&pb, &pa_plain, w, h);
+        let gm_meta = ink_mask(&gb, &ga_meta, w, h);
+        let score_gs = iou(&pm_meta, &gm_meta, w, h);
+        let score_plain = iou(&pm_meta, &pm_plain, w, h);
+        eprintln!("{rel} [meta]: vs_gs={score_gs:.3} vs_plain={score_plain:.3}");
+        assert!(score_gs >= MIN_IOU, "{rel}: metadata PDFium vs GS disagree ({score_gs:.3})");
+        assert!(score_plain >= 0.99, "{rel}: metadata vs plain save disagree ({score_plain:.3})");
     }
 }

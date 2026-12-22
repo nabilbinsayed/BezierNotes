@@ -13,8 +13,7 @@
 
 use std::io::Write;
 
-use super::annots::escape_pdf_string;
-use super::{canvas_rect_to_pdf, fmt_coord, fmt_rect, upright_ap_matrix, PdfFile};
+use super::{canvas_rect_to_pdf, fmt_coord, upright_ap_matrix, PdfFile};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedTemplate {
@@ -462,28 +461,6 @@ impl PdfFile {
         );
         self.template_ap_cache.insert(cache_key, ap);
         Some((ap, annot_rect))
-    }
-
-    pub(super) fn emit_template_annot(
-        &mut self,
-        sheet_idx: usize,
-        template_spec: &str,
-        page_box: [f64; 4],
-        rotate: i32,
-    ) -> Option<u32> {
-        let (ap, annot_rect) = self.emit_template_ap(template_spec, page_box, rotate)?;
-        let sid = escape_pdf_string(&format!("tpl_{sheet_idx}"));
-        let nm = escape_pdf_string(&format!("bn_tpl_{sheet_idx}"));
-        let meta = self.annot_meta_fields(None, "Inkwell");
-        let annot = self.add(
-            format!(
-                "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{}] \
-                 {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
-                fmt_rect(&annot_rect)
-            )
-            .into_bytes(),
-        );
-        Some(annot)
     }
 }
 

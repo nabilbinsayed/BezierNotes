@@ -841,7 +841,7 @@ endstream
 endobj
 
 11 0 obj
-<< /Type /Annot /Subtype /FreeText /F 4 /Rect [88.2 497.09 291.8 546.69] /T (Inkwell) /NM (txt_regular) /Contents (Regular \(with parens\) \\ backslash) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:normal;font-style:normal">Regular \(with parens\) \\ backslash</p></body>) /DA (/Helv 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 10 0 R >> /Inkw_Sid (txt_regular) >>
+<< /Type /Annot /Subtype /FreeText /P 5 0 R /F 4 /Border [0 0 0] /Rect [88.2 497.09 291.8 546.69] /Subj (Text Box) /T (Inkwell) /NM (txt_regular) /Contents (Regular \(with parens\) \\ backslash) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:normal;font-style:normal">Regular \(with parens\) \\ backslash</p></body>) /DS (font: Helvetica 12.0pt; color:#202040; font-weight:normal; font-style:normal) /DA (/Helv 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 10 0 R >> /Inkw_Sid (txt_regular) >>
 endobj
 
 12 0 obj
@@ -962,7 +962,7 @@ endstream
 endobj
 
 13 0 obj
-<< /Type /Annot /Subtype /FreeText /F 4 /Rect [88.2 497.09 291.8 546.69] /T (Inkwell) /NM (txt_bold) /Contents (Bold) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:bold;font-style:normal">Bold</p></body>) /DA (/HeB 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 12 0 R >> /Inkw_Sid (txt_bold) >>
+<< /Type /Annot /Subtype /FreeText /P 5 0 R /F 4 /Border [0 0 0] /Rect [88.2 497.09 291.8 546.69] /Subj (Text Box) /T (Inkwell) /NM (txt_bold) /Contents (Bold) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:bold;font-style:normal">Bold</p></body>) /DS (font: Helvetica 12.0pt; color:#202040; font-weight:bold; font-style:normal) /DA (/HeB 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 12 0 R >> /Inkw_Sid (txt_bold) >>
 endobj
 
 14 0 obj
@@ -1093,7 +1093,7 @@ endstream
 endobj
 
 15 0 obj
-<< /Type /Annot /Subtype /FreeText /F 4 /Rect [88.2 497.09 291.8 546.69] /T (Inkwell) /NM (txt_italic) /Contents (Italic) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:normal;font-style:italic">Italic</p></body>) /DA (/HeI 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 14 0 R >> /Inkw_Sid (txt_italic) >>
+<< /Type /Annot /Subtype /FreeText /P 5 0 R /F 4 /Border [0 0 0] /Rect [88.2 497.09 291.8 546.69] /Subj (Text Box) /T (Inkwell) /NM (txt_italic) /Contents (Italic) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:normal;font-style:italic">Italic</p></body>) /DS (font: Helvetica 12.0pt; color:#202040; font-weight:normal; font-style:italic) /DA (/HeI 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 14 0 R >> /Inkw_Sid (txt_italic) >>
 endobj
 
 16 0 obj
@@ -1344,7 +1344,7 @@ endstream
 endobj
 
 17 0 obj
-<< /Type /Annot /Subtype /FreeText /F 4 /Rect [88.2 497.09 291.8 546.69] /T (Inkwell) /NM (txt_bolditalic) /Contents (Bold italic) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:bold;font-style:italic">Bold italic</p></body>) /DA (/HeBI 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 16 0 R >> /Inkw_Sid (txt_bolditalic) >>
+<< /Type /Annot /Subtype /FreeText /P 5 0 R /F 4 /Border [0 0 0] /Rect [88.2 497.09 291.8 546.69] /Subj (Text Box) /T (Inkwell) /NM (txt_bolditalic) /Contents (Bold italic) /RC (<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p style="font-size:12.0pt;color:#202040;font-weight:bold;font-style:italic">Bold italic</p></body>) /DS (font: Helvetica 12.0pt; color:#202040; font-weight:bold; font-style:italic) /DA (/HeBI 12.00 Tf 0.125 0.125 0.251 rg) /AP << /N 16 0 R >> /Inkw_Sid (txt_bolditalic) >>
 endobj
 
 18 0 obj

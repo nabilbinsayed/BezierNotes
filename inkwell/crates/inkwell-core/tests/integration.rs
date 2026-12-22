@@ -2303,7 +2303,7 @@ fn format_pdf_date_handles_epoch_leap_year_and_utc() {
 }
 
 #[test]
-fn universal_annot_style_emits_stamps_keeps_highlights_and_freetext_native_and_stamps_metadata() {
+fn native_annotations_emit_standard_subtypes_and_stamp_author_metadata() {
     let mut doc = Document::for_pdf(1);
     let pen = synth(0x1001, 100.0, 8, ToolKind::Pen);
     let hl_mk = synth(0x1002, 160.0, 4, ToolKind::Highlighter);
@@ -2335,7 +2335,7 @@ fn universal_annot_style_emits_stamps_keeps_highlights_and_freetext_native_and_s
             sheet: 0,
             x: 80.0,
             y: 300.0,
-            text: "Universal note".into(),
+            text: "Native note".into(),
             font_size: 14.0,
             color: "#112233".into(),
             bold: false,
@@ -2346,21 +2346,18 @@ fn universal_annot_style_emits_stamps_keeps_highlights_and_freetext_native_and_s
     );
 
     let mut f = PdfFile::open(fixture()).unwrap();
-    f.set_annot_style(pdf::AnnotStyle::Universal);
     f.set_author(Some("Nabil".into()));
     f.set_timestamp(Some(1_735_689_600));
     f.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
     let out = f.finish();
 
-    // Google Drive Android skips /Ink, /Square, /Underline -> emitted as /Stamp
-    assert_eq!(count(&out, b"/Subtype /Ink"), 0);
-    assert_eq!(count(&out, b"/Subtype /Square"), 0);
-    assert_eq!(count(&out, b"/Subtype /Underline"), 0);
-    // /Highlight and /FreeText stay native (supported by Drive & Drawboard)
+    // Every object emits its standard ISO 32000-1 subtype (zero /Stamp downgrade)
+    assert_eq!(count(&out, b"/Subtype /Ink"), 1);
+    assert_eq!(count(&out, b"/Subtype /Square"), 1);
+    assert_eq!(count(&out, b"/Subtype /Underline"), 1);
     assert_eq!(count(&out, b"/Subtype /Highlight"), 1);
     assert_eq!(count(&out, b"/Subtype /FreeText"), 1);
-    // Pen stroke + underline + shape = 3 vector /Stamp annotations
-    assert_eq!(count(&out, b"/Subtype /Stamp"), 3);
+    assert_eq!(count(&out, b"/Subtype /Stamp"), 0);
     // Author + timestamps + unambiguous bn_* /NM namespace
     assert!(count(&out, b"/T (Nabil)") >= 5);
     assert!(count(&out, b"/CreationDate (D:20250101000000Z)") >= 5);
@@ -2380,7 +2377,7 @@ fn universal_annot_style_emits_stamps_keeps_highlights_and_freetext_native_and_s
 }
 
 #[test]
-fn universal_stamp_deletions_and_moves_reconcile_even_without_inkw_sid() {
+fn native_annot_deletions_and_moves_reconcile_even_without_inkw_sid() {
     let mut doc = Document::for_pdf(1);
     let s1 = synth(0xAA11, 120.0, 6, ToolKind::Pen);
     let s2 = synth(0xBB22, 240.0, 6, ToolKind::Pen);
@@ -2392,14 +2389,13 @@ fn universal_stamp_deletions_and_moves_reconcile_even_without_inkw_sid() {
     doc.upsert_shape(0, shape);
 
     let mut f = PdfFile::open(fixture()).unwrap();
-    f.set_annot_style(pdf::AnnotStyle::Universal);
     f.set_author(Some("Nabil".into()));
     f.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
     let saved = f.finish();
 
     // Simulate a 3rd-party editor (Drawboard/Acrobat) that:
-    //  1) deleted s2's /Stamp annotation (neutralize its /NM and /Inkw_Sid),
-    //  2) stripped /Inkw_Sid from the remaining /Stamp dicts (leaving standard /NM),
+    //  1) deleted s2's /Ink annotation (neutralize its /NM and /Inkw_Sid),
+    //  2) stripped /Inkw_Sid from the remaining annotation dicts (leaving standard /NM),
     //  3) translated the shape's /Rect +30 pt in X.
     // Keep exact byte lengths so the PDF xref offsets stay intact without rewriting xref.
     fn replace_same_len(haystack: &mut [u8], needle: &[u8], repl: &[u8]) {
@@ -2416,9 +2412,18 @@ fn universal_stamp_deletions_and_moves_reconcile_even_without_inkw_sid() {
 
     let mut edited = saved.clone();
     let s2_nm = format!("/NM (bn_ink_{s2_hex})");
-    assert!(edited.windows(s2_nm.len()).any(|w| w == s2_nm.as_bytes()));
+    let s2_nm_pos = edited
+        .windows(s2_nm.len())
+        .position(|w| w == s2_nm.as_bytes())
+        .expect("s2 nm");
+    let s2_obj_start = edited[..s2_nm_pos]
+        .windows(b"<< /Type /Annot".len())
+        .rposition(|w| w == b"<< /Type /Annot")
+        .expect("s2 annot start");
+    // Neutralize both subtype and /NM so s2 is neither live-own nor foreign /Ink.
+    replace_same_len(&mut edited[s2_obj_start..s2_nm_pos], b"/Subtype /Ink", b"/Subtype /Pop");
     replace_same_len(&mut edited, s2_nm.as_bytes(), b"/NM (deleted_other)");
-    // Strip /Inkw_Sid (same byte length `/X_NoSid (`) so reconciliation MUST use /NM (bn_*)!
+    // Strip /Inkw_Sid (same byte length `/X_No_Sid (`) so reconciliation MUST use /NM (bn_*)!
     replace_same_len(&mut edited, b"/Inkw_Sid (", b"/X_No_Sid (");
 
     // Shift the shape's /Rect x0 and x1 by +30.0 pt while keeping exact byte offsets
@@ -2456,12 +2461,12 @@ fn universal_stamp_deletions_and_moves_reconcile_even_without_inkw_sid() {
     };
     let pf = PdfFile::open(edited).unwrap();
     let (reconciled, report) = pf.reconcile_with_live_annots(sidecar);
-    assert_eq!(report.pruned_strokes, 1, "deleted /Stamp stroke must be pruned");
-    assert_eq!(reconciled.stroke_count(), 1, "surviving /Stamp stroke must remain");
-    assert_eq!(reconciled.sheets[0].shapes.len(), 1, "shape /Stamp must survive via bn_shp_ /NM");
+    assert_eq!(report.pruned_strokes, 1, "deleted /Ink stroke must be pruned");
+    assert_eq!(reconciled.stroke_count(), 1, "surviving /Ink stroke must remain");
+    assert_eq!(reconciled.sheets[0].shapes.len(), 1, "shape must survive via bn_shp_ /NM");
     assert!(
         (reconciled.sheets[0].shapes[0].points[0][0] - (orig_sh_x0 + 30.0)).abs() < 1.0,
-        "moved shape /Stamp must shift +30 pt (got {} vs {})",
+        "moved shape must shift +30 pt (got {} vs {})",
         reconciled.sheets[0].shapes[0].points[0][0],
         orig_sh_x0 + 30.0
     );
@@ -2500,11 +2505,10 @@ fn foreign_author_and_timestamp_metadata_survives_roundtrip() {
     assert_eq!(meta.author.as_deref(), Some("Senior Ali"));
     assert_eq!(meta.modified.as_deref(), Some("D:20250914103000+06'00'"));
 
-    // Add a new stroke authored by Nabil and save in Universal mode
+    // Add a new stroke authored by Nabil and save
     doc.push_stroke(0, synth(0xCC33, 300.0, 5, ToolKind::Pen));
     let mut writer = PdfFile::open(base.clone()).unwrap();
     writer.set_replace_imported_ink(true);
-    writer.set_annot_style(pdf::AnnotStyle::Universal);
     writer.set_author(Some("Nabil".into()));
     writer.set_timestamp(Some(1_735_689_600));
     writer.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
@@ -2515,8 +2519,112 @@ fn foreign_author_and_timestamp_metadata_survives_roundtrip() {
     assert_eq!(count(tail, b"/Subtype /Highlight"), 1);
     assert_eq!(count(tail, b"/T (Senior Ali)"), 1);
     assert_eq!(count(tail, b"/M (D:20250914103000+06'00')"), 1);
-    // Nabil's new stroke gets Nabil + new timestamp
-    assert_eq!(count(tail, b"/Subtype /Stamp"), 1);
+    // Nabil's new stroke gets native /Ink + Nabil + new timestamp
+    assert_eq!(count(tail, b"/Subtype /Ink"), 1);
     assert_eq!(count(tail, b"/T (Nabil)"), 1);
     assert_eq!(count(tail, b"/CreationDate (D:20250101000000Z)"), 1);
+}
+
+#[test]
+fn strict_native_interop_emits_page_refs_exact_inklist_opacity_and_drawboard_fill_opacity() {
+    use inkwell_core::ink::{Brush, Sample, Stroke};
+
+    let mut doc = Document::for_pdf(1);
+    doc.sheets[0].template = Some("ruled".to_string());
+
+    // 1. 4-point pen stroke (even length: must keep final endpoint in /InkList)
+    let mut s4 = Stroke::new(0xD101, ToolKind::Pen, [0.1, 0.2, 0.3], Brush::default());
+    s4.samples = vec![
+        Sample::new(100.0, 100.0, 0.6, 0.0),
+        Sample::new(150.0, 120.0, 0.6, 8.0),
+        Sample::new(200.0, 100.0, 0.6, 16.0),
+        Sample::new(250.0, 180.0, 0.6, 24.0),
+    ];
+    doc.push_stroke(0, s4);
+
+    // 2. Single-point dot (must emit >= 2 points in /InkList for third-party hit-testing)
+    let mut dot = Stroke::new(0xD102, ToolKind::Pen, [0.0, 0.0, 0.0], Brush::default());
+    dot.samples = vec![Sample::new(300.0, 300.0, 0.5, 0.0)];
+    doc.push_stroke(0, dot);
+
+    // 3. Highlighter stroke (must carry /CA 0.80 /BM /Multiply /Subj (Highlighter))
+    doc.push_stroke(0, synth(0xD103, 220.0, 4, ToolKind::Highlighter));
+
+    // 4. Translucent shape (must carry /CA 0.500 and /P)
+    let mut sh = inkwell_core::shape::fixtures().into_iter().next().unwrap();
+    sh.opacity = 0.5;
+    doc.upsert_shape(0, sh);
+
+    // 5. FreeText note (must carry /P, /Border [0 0 0], /DS, /Subj (Text Box))
+    doc.upsert_text(
+        0,
+        inkwell_core::doc::TextObject {
+            id: "txt_db".into(),
+            sheet: 0,
+            x: 80.0,
+            y: 400.0,
+            text: "Interoperable note".into(),
+            font_size: 14.0,
+            color: "#112233".into(),
+            bold: false,
+            italic: false,
+            width: 140.0,
+            height: 24.0,
+        },
+    );
+
+    let mut f = PdfFile::open(fixture()).unwrap();
+    f.write_document(&doc, pdf::DEFAULT_GROUP).unwrap();
+    let out = f.finish();
+    let tail = String::from_utf8_lossy(&out[fixture().len()..]);
+
+    // Every annotation carries /P <page_num> 0 R (fixture page 0 is obj 5)
+    assert!(tail.contains("/Subtype /Ink /P 5 0 R"), "ink missing /P");
+    assert!(tail.contains("/Subtype /Square /P 5 0 R"), "shape missing /P");
+    assert!(tail.contains("/Subtype /FreeText /P 5 0 R /F 4 /Border [0 0 0]"), "freetext missing /P or /Border");
+    assert!(tail.contains("/DS (font: Helvetica 14.0pt; color:#112233;"), "freetext missing /DS");
+    // Paper template is embedded directly into page /Contents (via /InkwX Form XObject),
+    // NOT as a /Stamp annotation, so third-party readers (Moon+ Reader, Drawboard, Acrobat)
+    // can never select or delete the paper background.
+    assert!(tail.contains("/InkwX"), "template should be embedded in page /Resources + /Contents");
+    assert!(!tail.contains("/Subtype /Stamp"), "template must not be emitted as a deletable /Stamp annotation");
+    // Highlighter carries /BM /Multiply (opacity lives only in /AP so viewers never double-apply /CA)
+    assert!(tail.contains("/BM /Multiply"), "highlighter missing /BM /Multiply");
+    assert!(tail.contains("/Subj (Highlighter)"), "highlighter missing /Subj");
+    // 4-point stroke preserved its endpoint x=250
+    assert!(tail.contains("250 661.89"), "4-point /InkList dropped final endpoint: {tail}");
+    // 1-point dot emitted 2 coordinate pairs (300 and 300.01)
+    assert!(tail.contains("300 541.89 300.01 541.89"), "1-point dot /InkList must have 2 points");
+
+    // Drawboard-style /Square with /CA 1, /IC, and /ca 0.302 imports translucent opacity
+    // and flags imported_foreign_native_ink_or_shape = true.
+    let mut db_pdf = b"%PDF-1.4\n".to_vec();
+    let objs = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Annots [4 0 R] >>\nendobj\n",
+        "4 0 obj\n<< /Type /Annot /Subtype /Square /P 3 0 R /F 4 /Rect [141 142 442 306] /C [1 1 1] /CA 1 /IC [0.98 0.2 0.22] /ca 0.302 /FillOpacity 0.302 /BS << /W 3 /S /S >> /Subj (Rectangle) /T (Drawboard User) >>\nendobj\n",
+    ];
+    let mut offs = Vec::new();
+    for o in objs {
+        offs.push(db_pdf.len());
+        db_pdf.extend_from_slice(o.as_bytes());
+    }
+    let xref_pos = db_pdf.len();
+    db_pdf.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for off in offs {
+        db_pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    db_pdf.extend_from_slice(
+        format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n").as_bytes(),
+    );
+    let pf = PdfFile::open(db_pdf).unwrap();
+    let (imported, report) = pf.reconcile_with_live_annots(None);
+    assert!(report.imported_foreign_any);
+    assert_eq!(imported.sheets[0].shapes.len(), 1);
+    assert!(
+        (imported.sheets[0].shapes[0].opacity - 0.302).abs() < 0.01,
+        "Drawboard /ca fill opacity should be imported, got {}",
+        imported.sheets[0].shapes[0].opacity
+    );
 }

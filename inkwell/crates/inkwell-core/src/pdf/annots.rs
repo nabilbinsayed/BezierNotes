@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     canvas_rect_to_pdf, canvas_to_pdf_pt, fmt_coord, fmt_rect, format_pdf_date, upright_ap_matrix,
-    write_coord, AnnotStyle, PdfFile,
+    write_coord, PdfFile,
 };
 use crate::doc;
 use crate::ink::{ribbon_path, PathCmd, Stroke, ToolKind};
@@ -64,12 +64,11 @@ pub fn compact_oversized_opaque_png_data_url(data_url: &str) -> String {
 
 impl PdfFile {
     /// Whether emitted `/NM` names should use BezierNotes's unambiguous `bn_*`
-    /// namespace (enabled in `Universal` mode, whenever a custom author `/T`
-    /// is stamped, or when preserving a third-party author — so `strip_own_annotations`
-    /// never double-renders reconciled annotations regardless of `/T`).
+    /// namespace (enabled whenever a custom author `/T` is stamped or when
+    /// preserving a third-party author — so `strip_own_annotations` never
+    /// double-renders reconciled annotations regardless of `/T`).
     fn use_bn_nm(&self, preserved: Option<&doc::AnnotMeta>) -> bool {
-        self.annot_style == AnnotStyle::Universal
-            || self.author.is_some()
+        self.author.is_some()
             || preserved
                 .and_then(|m| m.author.as_deref())
                 .is_some_and(|a| !a.trim().is_empty())
@@ -284,13 +283,12 @@ impl PdfFile {
         Some((ap, annot_rect))
     }
 
-    /// One annotation covering `strokes`, with an `/AP` appearance stream
-    /// holding their filled ribbons (`/Subtype /Stamp` in `Universal` mode for
-    /// Google Drive Android & mobile visibility while staying selectable and
-    /// deletable; `/Subtype /Ink` in `StrictNative` mode).
+    /// One standard `/Subtype /Ink` annotation covering `strokes`, with an
+    /// `/AP` appearance stream holding their filled ribbons.
     pub(super) fn emit_group(
         &mut self,
         strokes: &[&Stroke],
+        page_num: u32,
         page_box: [f64; 4],
         rotate: i32,
         preserved: Option<&doc::AnnotMeta>,
@@ -304,20 +302,10 @@ impl PdfFile {
         } else {
             head_hex.clone()
         };
-
-        if self.annot_style == AnnotStyle::Universal {
-            let annot = self.add(
-                format!(
-                    "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{}] \
-                     {meta} /NM ({nm}) \
-                     /AP << /N {ap} 0 R >> /Inkw_Sid ({head_hex}) /Inkw_N {} >>",
-                    fmt_rect(&annot_rect),
-                    strokes.len(),
-                )
-                .into_bytes(),
-            );
-            return Some(annot);
-        }
+        let (bm_token, subj) = match head.kind {
+            ToolKind::Highlighter => (" /BM /Multiply", "Highlighter"),
+            ToolKind::Pen => ("", "Pen"),
+        };
 
         let mut inklist = Vec::with_capacity(strokes.len() * 128);
         for s in strokes {
@@ -330,9 +318,13 @@ impl PdfFile {
                 &s.samples
             };
             inklist.push(b'[');
-            let step = if simplified.len() <= 2 { 1 } else { 2 };
+            // Keep all vertices for rectangles and short/angular strokes so corners
+            // never collapse; for long dense strokes, stride by 2 while always
+            // preserving the final endpoint.
+            let step = if is_rect || simplified.len() <= 8 { 1 } else { 2 };
             let mut wrote_any = false;
-            for sm in simplified.iter().step_by(step) {
+            let mut last_idx = 0usize;
+            for (idx, sm) in simplified.iter().enumerate().step_by(step) {
                 if wrote_any {
                     inklist.push(b' ');
                 }
@@ -341,15 +333,30 @@ impl PdfFile {
                 inklist.push(b' ');
                 write_coord(&mut inklist, y_pdf);
                 wrote_any = true;
+                last_idx = idx;
+            }
+            if simplified.len() > 1 && last_idx != simplified.len() - 1 {
+                let sm = &simplified[simplified.len() - 1];
+                let (x_pdf, y_pdf) = canvas_to_pdf_pt(sm.x, sm.y, page_box, rotate);
+                inklist.push(b' ');
+                write_coord(&mut inklist, x_pdf);
+                inklist.push(b' ');
+                write_coord(&mut inklist, y_pdf);
+            } else if simplified.len() == 1 {
+                let (x_pdf, y_pdf) = canvas_to_pdf_pt(simplified[0].x, simplified[0].y, page_box, rotate);
+                inklist.push(b' ');
+                write_coord(&mut inklist, x_pdf + 0.01);
+                inklist.push(b' ');
+                write_coord(&mut inklist, y_pdf);
             }
             inklist.push(b']');
         }
         let inklist_str = unsafe { std::str::from_utf8_unchecked(&inklist) };
         let annot = self.add(
             format!(
-                "<< /Type /Annot /Subtype /Ink /F 4 /Rect [{}] \
-                 /InkList [{inklist_str}] /C [{:.3} {:.3} {:.3}] \
-                 /BS << /W {:.2} /S /S >> {meta} /NM ({nm}) \
+                "<< /Type /Annot /Subtype /Ink /P {page_num} 0 R /F 4 /Rect [{}] \
+                 /InkList [{inklist_str}] /C [{:.3} {:.3} {:.3}]{bm_token} \
+                 /BS << /W {:.2} /S /S >> /Subj ({subj}) {meta} /NM ({nm}) \
                  /AP << /N {ap} 0 R >> /Inkw_Sid ({head_hex}) /Inkw_N {} >>",
                 fmt_rect(&annot_rect),
                 head.rgb[0],
@@ -480,6 +487,7 @@ impl PdfFile {
     pub(super) fn emit_image_annot(
         &mut self,
         img: &doc::ImageObject,
+        page_num: u32,
         page_box: [f64; 4],
         rotate: i32,
         preserved: Option<&doc::AnnotMeta>,
@@ -500,8 +508,8 @@ impl PdfFile {
         let meta = self.annot_meta_fields(preserved, "Inkwell");
         let annot = self.add(
             format!(
-                "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{}] \
-                 {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
+                "<< /Type /Annot /Subtype /Stamp /P {page_num} 0 R /F 4 /Rect [{}] \
+                 /Subj (Image) {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&annot_rect)
             )
             .into_bytes(),
@@ -567,6 +575,7 @@ impl PdfFile {
     pub(super) fn emit_text_annot(
         &mut self,
         text_obj: &doc::TextObject,
+        page_num: u32,
         page_box: [f64; 4],
         rotate: i32,
         preserved: Option<&doc::AnnotMeta>,
@@ -578,13 +587,19 @@ impl PdfFile {
         let contents = pdf_text_string(&text_obj.text);
         let weight = if text_obj.bold { "bold" } else { "normal" };
         let style = if text_obj.italic { "italic" } else { "normal" };
-        let rc = pdf_text_string(&format!(
-            "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\"><p style=\"font-size:{fs:.1}pt;\
-             color:#{:02x}{:02x}{:02x};font-weight:{weight};font-style:{style}\">{}</p></body>",
+        let hex_color = format!(
+            "#{:02x}{:02x}{:02x}",
             (cr * 255.0).round() as u8,
             (cg * 255.0).round() as u8,
             (cb * 255.0).round() as u8,
+        );
+        let rc = pdf_text_string(&format!(
+            "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\"><p style=\"font-size:{fs:.1}pt;\
+             color:{hex_color};font-weight:{weight};font-style:{style}\">{}</p></body>",
             xml_escape(&text_obj.text).replace('\n', "<br/>")
+        ));
+        let ds = pdf_text_string(&format!(
+            "font: Helvetica {fs:.1}pt; color:{hex_color}; font-weight:{weight}; font-style:{style}"
         ));
         let raw_sid = if text_obj.id.starts_with("txt_") {
             text_obj.id.clone()
@@ -606,8 +621,8 @@ impl PdfFile {
         };
         let annot = self.add(
             format!(
-                "<< /Type /Annot /Subtype /FreeText /F 4 /Rect [{}] \
-                 {meta} /NM ({nm}) /Contents {contents} /RC {rc} \
+                "<< /Type /Annot /Subtype /FreeText /P {page_num} 0 R /F 4 /Border [0 0 0] /Rect [{}] \
+                 /Subj (Text Box) {meta} /NM ({nm}) /Contents {contents} /RC {rc} /DS {ds} \
                  /DA ({font_tag} {:.2} Tf {:.3} {:.3} {:.3} rg) \
                  /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&annot_rect),
@@ -704,12 +719,12 @@ impl PdfFile {
         Some((ap, rect))
     }
 
-    /// One shape as a vector annotation (`/Subtype /Stamp` in `Universal` mode
-    /// for Google Drive Android compatibility; native `/Square`/`/Circle`/
-    /// `/Line`/`/Polygon`/`/PolyLine` in `StrictNative` mode), carrying `/AP`.
+    /// One shape as a standard ISO 32000-1 vector annotation (`/Square`,
+    /// `/Circle`, `/Line`, `/Polygon`, `/PolyLine`) carrying `/AP`.
     pub(super) fn emit_shape_annot(
         &mut self,
         s: &crate::shape::ShapeObject,
+        page_num: u32,
         page_box: [f64; 4],
         rotate: i32,
         preserved: Option<&doc::AnnotMeta>,
@@ -719,18 +734,14 @@ impl PdfFile {
         let raw_sid = if s.id.starts_with("shp_") { s.id.clone() } else { format!("shp_{}", s.id) };
         let sid = escape_pdf_string(&raw_sid);
         let meta = self.annot_meta_fields(preserved, "BezierNotes");
-
-        if self.annot_style == AnnotStyle::Universal {
-            let nm = escape_pdf_string(&format!("bn_{raw_sid}"));
-            let annot = self.add(
-                format!(
-                    "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{}] {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
-                    fmt_rect(&rect)
-                )
-                .into_bytes(),
-            );
-            return Some(annot);
-        }
+        let subj = match s.kind {
+            ShapeKind::Rect => "Rectangle",
+            ShapeKind::Ellipse => "Ellipse",
+            ShapeKind::Line => "Line",
+            ShapeKind::Arrow => "Arrow",
+            ShapeKind::Polygon => "Polygon",
+            ShapeKind::Polyline => "PolyLine",
+        };
 
         let pt = |q: [f64; 2]| -> [f64; 2] {
             let (px, py) = canvas_to_pdf_pt(q[0], q[1], page_box, rotate);
@@ -786,7 +797,7 @@ impl PdfFile {
         };
         let annot = self.add(
             format!(
-                "<< /Type /Annot /Subtype {subtype} /F 4 /Rect [{}] {geometry} {colour} {border} {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
+                "<< /Type /Annot /Subtype {subtype} /P {page_num} 0 R /F 4 /Rect [{}] {geometry} {colour} {border} /Subj ({subj}) {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&rect)
             )
             .into_bytes(),
@@ -884,13 +895,12 @@ impl PdfFile {
         Some((ap, rect))
     }
 
-    /// Standard PDF Text Markup annotation (`/Highlight` always stays native;
-    /// `/Underline` and `/StrikeOut` emit vector `/Stamp` in `Universal` mode
-    /// so Google Drive Android renders them too).
+    /// Standard PDF Text Markup annotation (`/Highlight`, `/Underline`, `/StrikeOut`).
     pub(super) fn emit_text_markup_annot(
         &mut self,
         stroke: &Stroke,
         meta: &doc::TextMarkupMeta,
+        page_num: u32,
         page_box: [f64; 4],
         rotate: i32,
         preserved: Option<&doc::AnnotMeta>,
@@ -903,18 +913,11 @@ impl PdfFile {
             escape_pdf_string(&format!("txtm_{}", stroke.id_hex()))
         };
         let annot_meta = self.annot_meta_fields(preserved, "BezierNotes");
-
-        if self.annot_style == AnnotStyle::Universal && meta.kind != doc::TextMarkupKind::Highlight {
-            let annot = self.add(
-                format!(
-                    "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [{}] \
-                     {annot_meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
-                    fmt_rect(&rect),
-                )
-                .into_bytes(),
-            );
-            return Some(annot);
-        }
+        let (subtype, subj) = match meta.kind {
+            doc::TextMarkupKind::Highlight => ("/Highlight", "Highlight"),
+            doc::TextMarkupKind::Underline => ("/Underline", "Underline"),
+            doc::TextMarkupKind::StrikeOut => ("/StrikeOut", "StrikeOut"),
+        };
 
         let x0 = meta.rect[0].min(meta.rect[2]);
         let y0 = meta.rect[1].min(meta.rect[3]);
@@ -926,17 +929,11 @@ impl PdfFile {
         let bl = canvas_to_pdf_pt(x0, y1, page_box, rotate);
         let br = canvas_to_pdf_pt(x1, y1, page_box, rotate);
 
-        let subtype = match meta.kind {
-            doc::TextMarkupKind::Highlight => "/Highlight",
-            doc::TextMarkupKind::Underline => "/Underline",
-            doc::TextMarkupKind::StrikeOut => "/StrikeOut",
-        };
-
         let annot = self.add(
             format!(
-                "<< /Type /Annot /Subtype {subtype} /F 4 /Rect [{}] \
+                "<< /Type /Annot /Subtype {subtype} /P {page_num} 0 R /F 4 /Rect [{}] \
                  /QuadPoints [{} {} {} {} {} {} {} {}] \
-                 /C [{r:.3} {g:.3} {b:.3}] {annot_meta} /NM ({nm}) \
+                 /C [{r:.3} {g:.3} {b:.3}] /Subj ({subj}) {annot_meta} /NM ({nm}) \
                  /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&rect),
                 fmt_coord(tl.0), fmt_coord(tl.1),

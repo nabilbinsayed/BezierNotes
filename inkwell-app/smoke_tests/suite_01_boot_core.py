@@ -48,7 +48,6 @@ def run(h: SmokeHarness) -> None:
         ('btnDockHighlighter', 'highlighter'),
         ('btnDockEraser', 'eraser'),
         ('btnDockLasso', 'lasso'),
-        ('btnDockTextSelect', 'textSelect'),
         ('btnDockShapes', 'rect'),
         ('btnDockText', 'text'),
         ('btnDockLaser', 'laser'),
@@ -69,7 +68,7 @@ def run(h: SmokeHarness) -> None:
             tool_switch_ok = False
             check(f"tool switch to {expected_tool}", False, f"actual={active}, hasClass={has_active_cls}")
     if tool_switch_ok:
-        check("all 9 dock tools toggle with correct state machine mapping and active CSS class", True)
+        check("all 8 dock tools toggle with correct state machine mapping and active CSS class", True)
 
     # Tool history tracking verification
     pg.evaluate("window.toolManager.setTool('pen')")
@@ -138,12 +137,12 @@ def run(h: SmokeHarness) -> None:
     check("left-click canvas drag in Pan mode updates viewport pan", moved_pan_x != cur_pan_x, f"cur={cur_pan_x} moved={moved_pan_x}")
 
     # -------------------------------------------------------------
-    # T4: PDF Text Selection, Highlights & Clipboard
+    # T4: PDF Text Selection (via Smart Hand), Highlights & Clipboard
     # -------------------------------------------------------------
     print("\n=== T4  PDF Text Selection, Highlights & Clipboard ===", flush=True)
-    pg.locator("#btnDockTextSelect").click(force=True)
+    pg.locator("#btnDockPan").click(force=True)
     pg.wait_for_timeout(50)
-    check("textSelect tool is active", pg.evaluate("window.state.activeTool === 'textSelect'"))
+    check("smart hand tool is active for PDF text selection", pg.evaluate("window.state.activeTool === 'pan'"))
 
     # Preload page text data in state
     pg.evaluate("import('./js/workspace/text-selection.js').then(ts => ts.ensurePageTextData(0))")
@@ -240,8 +239,8 @@ def run(h: SmokeHarness) -> None:
     pg.locator("#btnDockPen").click()
     pg.wait_for_timeout(50)
     tool_switch_cleared = pg.evaluate("window.state.activeTool === 'pen' && !window.state.textSelection && document.getElementById('textSelectionPopover').classList.contains('hidden')")
-    check("switching tool away from textSelect clears selection and hides popover", tool_switch_cleared)
-    pg.locator("#btnDockTextSelect").click()
+    check("switching tool away from Hand clears text selection and hides popover", tool_switch_cleared)
+    pg.locator("#btnDockPan").click()
     pg.wait_for_timeout(50)
 
     # -------------------------------------------------------------

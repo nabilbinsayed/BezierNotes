@@ -68,7 +68,7 @@ export function warnDurability(message) {
 
 export const state = {
   // Tool Modes & Properties
-  activeTool: 'pen',     // 'pen', 'highlighter', 'eraser', 'lasso', 'ruler', 'rect', 'ellipse', 'laser', 'text', 'textSelect', 'pan'
+  activeTool: 'pan',     // 'pan', 'pen', 'highlighter', 'eraser', 'lasso', 'ruler', 'rect', 'ellipse', 'laser', 'text', 'textSelect'
   prevTool: 'pen',        // restored after spring-loaded key release
   lastActiveTool: 'eraser', // previously used tool for Space quick-toggle
   lastUsedTool: 'rect',
@@ -311,10 +311,6 @@ export const state = {
   _strokesById: null,
   stylusTiltX: 0,
   stylusTiltY: 0,
-  /** @type {'universal' | 'strict'} */
-  pdfAnnotStyle: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function' && localStorage.getItem('inkwell.pdfAnnotStyle') === 'strict')
-    ? 'strict'
-    : 'universal',
   /** @type {string} */
   annotAuthor: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function')
     ? (localStorage.getItem('inkwell.annotAuthor') || '')

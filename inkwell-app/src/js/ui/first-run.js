@@ -51,7 +51,7 @@ const TOUR_STEPS = [
     placement: 'right',
     pad: 6,
     title: 'Side-by-side split desk',
-    desc: 'Keep a question PDF on the left and a lined notebook on the right. Each pane has independent zoom, page jump, and its own + button — Shift+click + or press Alt+N to quick-insert with your last paper style.',
+    desc: 'View two pages from the same PDF or two separate PDFs side by side — e.g. a question sheet on the left and a lined notebook on the right. Each pane has independent zoom, page jump, and its own + button (Shift+click + or press Alt+N to quick-insert with your last paper style).',
     keys: [
       { keys: ['Ctrl', '\\'], label: 'Toggle split view' },
       { keys: ['Alt', 'N'], label: 'Quick add page' },
@@ -65,17 +65,45 @@ const TOUR_STEPS = [
     revealDock: true,
     showPressure: true,
     title: 'Inking dock and pen pressure',
-    desc: 'Switch between Pen, Highlighter, Vector Eraser, Lasso, Shapes, and Text. Pause briefly at the end of a stroke to snap clean lines or shapes.',
+    desc: 'Hand pans, opens links, and selects PDF text directly. Switch to Pen, Highlighter, two Erasers (Whole-Stroke & Partial), Lasso, Shapes, or Text — pause at stroke end to snap lines/shapes, tap Space to flip with your last tool, or hold E / M / V to switch temporarily.',
     keys: [
+      { keys: ['Space'], label: 'Tap: last tool · Hold: pan' },
+      { keys: ['Q'], label: 'Radial wheel' },
       { keys: ['P'], label: 'Pen' },
-      { keys: ['M'], label: 'Highlighter' },
+      { keys: ['M'], label: 'Highlight' },
       { keys: ['E'], label: 'Eraser' },
-      { keys: ['Space'], label: 'Hold to pan' },
     ],
     extraAction: {
       label: 'Latency HUD',
       run: () => toggleLatencyHud(true),
     },
+  },
+  {
+    id: 'save-sync',
+    target: () => (state.isWelcomeMode ? null : ($('btnSave') || $('btnRailExport'))),
+    placement: 'bottom',
+    pad: 8,
+    title: 'How saving, syncing & sharing work',
+    desc: 'Your notes stay standard PDFs — no proprietary lock-in, no account required.',
+    points: [
+      {
+        lead: 'Crash-safe saves & native PDF',
+        text: 'Strokes journal locally as you write (no cloud thrashing) and save as standard ISO 32000 /Ink annotations on Ctrl+S — editable in Acrobat, Drawboard, Xodo & browsers.',
+      },
+      {
+        lead: 'Sync across devices with any folder',
+        text: 'Keep PDFs in Google Drive, OneDrive, Dropbox, Nextcloud, or Syncthing. Offline edits on two devices are detected and merged automatically.',
+      },
+      {
+        lead: 'One quirk: Google Drive Android app',
+        text: 'Your Ctrl+S PDFs work everywhere as-is — Acrobat, Drawboard, Xodo, desktop viewers, and even mobile browsers. Only the Google Drive Android app’s built-in previewer skips standard /Ink; tap “Open with” a PDF reader or view in your phone browser — no flattening needed.',
+        tone: 'note',
+      },
+    ],
+    keys: [
+      { keys: ['Ctrl', 'S'], label: 'Save PDF' },
+      { keys: ['Ctrl', 'Shift', 'E'], label: 'Export / Flatten' },
+    ],
   },
   {
     id: 'settings',
@@ -356,6 +384,26 @@ function renderTourStep() {
   const descEl = $('tourStepDesc');
   if (descEl) descEl.textContent = step.desc;
 
+  const pointsEl = $('tourPoints');
+  if (pointsEl) {
+    if (Array.isArray(step.points) && step.points.length) {
+      pointsEl.classList.remove('hidden');
+      pointsEl.innerHTML = '';
+      for (const pt of step.points) {
+        const li = document.createElement('li');
+        li.className = `tour-point-item${pt.tone === 'note' ? ' is-note' : ''}`;
+        const strong = document.createElement('strong');
+        strong.textContent = pt.lead;
+        li.appendChild(strong);
+        li.appendChild(document.createTextNode(pt.text));
+        pointsEl.appendChild(li);
+      }
+    } else {
+      pointsEl.classList.add('hidden');
+      pointsEl.innerHTML = '';
+    }
+  }
+
   const pressureBox = $('tourPressureBox');
   if (pressureBox) {
     pressureBox.classList.toggle('hidden', !step.showPressure);
@@ -518,7 +566,7 @@ export function initFirstRun() {
     legacyEl.classList.toggle('hidden', !isAutomated || !isFirstRun());
   }
 
-  // Launch the interactive 5-step spotlight tour on genuine first launch
+  // Launch the interactive 6-step spotlight tour on genuine first launch
   if (!isAutomated && !isTourDone()) {
     setTimeout(() => {
       if (!_tourOpen && !isTourDone()) {

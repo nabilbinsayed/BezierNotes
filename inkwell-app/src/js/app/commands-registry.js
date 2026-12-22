@@ -294,7 +294,7 @@ export function registerCoreCommands() {
     shortcut: 'Ctrl+C',
     execute: () => {
       const hasPdfText = !!(state.selectedTextString || (state.textSelection && state.textSelection.text));
-      if ((state.activeTool === 'textSelect' || state.activeTool === 'textselect') && hasPdfText && textSelection.copySelectedPdfText()) {
+      if ((state.activeTool === 'pan' || state.activeTool === 'textSelect' || state.activeTool === 'textselect') && hasPdfText && textSelection.copySelectedPdfText()) {
         return;
       }
       if (clipboard.copySelection()) {

@@ -63,7 +63,6 @@ pub async fn save_pdf(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     page_templates: Option<Vec<Option<String>>>,
     window: tauri::Window,
@@ -91,7 +90,6 @@ pub async fn save_pdf(
             layers,
             page_templates,
             journal_seq,
-            annot_style.as_deref(),
             author_name.as_deref(),
         )
     })
@@ -158,7 +156,7 @@ pub(super) fn save_blocking_with_layers(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     journal_seq: Option<u64>,
 ) -> Result<SaveOutcome, String> {
-    save_blocking_with_options(state, sess, generation, target_override, payload, layers, None, journal_seq, None, None)
+    save_blocking_with_options(state, sess, generation, target_override, payload, layers, None, journal_seq, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -171,7 +169,6 @@ pub(super) fn save_blocking_with_options(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     page_templates: Option<Vec<Option<String>>>,
     journal_seq: Option<u64>,
-    annot_style: Option<&str>,
     author_name: Option<&str>,
 ) -> Result<SaveOutcome, String> {
     use std::sync::atomic::Ordering;
@@ -233,7 +230,7 @@ pub(super) fn save_blocking_with_options(
     let has_own_sidecar = sess.has_own_sidecar.load(Ordering::Acquire);
     pdf_file.set_replace_imported_ink(replace_imported);
     pdf_file.set_preserve_orphan_own_annots(!has_own_sidecar);
-    configure_pdf_writer(&mut pdf_file, annot_style, author_name);
+    configure_pdf_writer(&mut pdf_file, author_name);
     pdf_file.write_document(&doc, inkwell_core::pdf::DEFAULT_GROUP)
         .map_err(|e| format!("Failed to write document annotations: {e}"))?;
 
@@ -345,7 +342,6 @@ pub async fn save_pdf_dialog(
     journal_seq: Option<u64>,
     default_name: Option<String>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     page_templates: Option<Vec<Option<String>>>,
     window: tauri::Window,
@@ -376,7 +372,6 @@ pub async fn save_pdf_dialog(
             layers,
             journal_seq,
             doc_id,
-            annot_style,
             author_name,
             page_templates,
             window,
@@ -547,7 +542,6 @@ pub async fn save_reencrypted_pdf(
     layers: Option<Vec<Vec<FrontendLayer>>>,
     default_name: Option<String>,
     doc_id: Option<String>,
-    annot_style: Option<String>,
     author_name: Option<String>,
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -615,7 +609,7 @@ pub async fn save_reencrypted_pdf(
             .map_err(|e| format!("Could not prepare writable PDF base: {e}"))?;
         pdf_file.set_replace_imported_ink(sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire));
         pdf_file.set_preserve_orphan_own_annots(!sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire));
-        configure_pdf_writer(&mut pdf_file, annot_style.as_deref(), author_name.as_deref());
+        configure_pdf_writer(&mut pdf_file, author_name.as_deref());
         pdf_file
             .write_document(&doc_clone, inkwell_core::pdf::DEFAULT_GROUP)
             .map_err(|e| format!("Failed to write document annotations: {e}"))?;
@@ -718,9 +712,9 @@ mod save_pipeline_tests {
         assert_eq!(std::fs::read(&target).unwrap(), before, "refused save must not alter the file");
     }
 
-    /// Plan 095 + Universal default: shapes save as vector `/Stamp` annotations
-    /// by default (Google Drive Android compatible & deletable), and as native
-    /// `/Square` annotations in `strict` mode, round-tripping losslessly via sidecar.
+    /// Plan 095: shapes always save as native ISO 32000 annotations (`/Square`,
+    /// etc.) with `/T` author and `/CreationDate` metadata, round-tripping
+    /// losslessly via the embedded sidecar.
     #[test]
     fn shapes_in_the_payload_are_saved_as_native_annotations() {
         let dir = tempfile::tempdir().unwrap();
@@ -728,32 +722,24 @@ mod save_pipeline_tests {
         let shapes: Vec<inkwell_core::shape::ShapeObject> =
             inkwell_core::shape::fixtures().into_iter().take(1).collect();
         let generation = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-        save_blocking(&state, &sess, generation, None, (None, None, None, None, Some(shapes.clone())), None).expect("save");
-        let saved = std::fs::read(&target).unwrap();
-        let saved_str = String::from_utf8_lossy(&saved);
-        assert!(saved_str.contains("/Subtype /Stamp") && saved_str.contains("/NM (bn_shp_"));
-        assert_eq!(saved_doc(&target).sheets[0].shapes, shapes);
-
-        // Strict native mode emits /Subtype /Square
-        let gen2 = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
         save_blocking_with_options(
             &state,
             &sess,
-            gen2,
+            generation,
             None,
             (None, None, None, None, Some(shapes.clone())),
             None,
             None,
             None,
-            Some("strict"),
             Some("Test Author"),
         )
-        .expect("strict save");
-        let strict_saved = std::fs::read(&target).unwrap();
-        let strict_str = String::from_utf8_lossy(&strict_saved);
-        assert!(strict_str.contains("/Subtype /Square"));
-        assert!(strict_str.contains("/T (Test Author)"));
-        assert!(strict_str.contains("/CreationDate (D:"));
+        .expect("save");
+        let saved = std::fs::read(&target).unwrap();
+        let saved_str = String::from_utf8_lossy(&saved);
+        assert!(saved_str.contains("/Subtype /Square"));
+        assert!(saved_str.contains("/T (Test Author)"));
+        assert!(saved_str.contains("/CreationDate (D:"));
+        assert_eq!(saved_doc(&target).sheets[0].shapes, shapes);
     }
 
     /// Plan 097: a canvas saves as tile pages, and reopening shows the
@@ -1111,5 +1097,65 @@ mod save_pipeline_tests {
         sess.set_ink_lock(Some((crate::state::InkLockKind::Encrypted, "encrypted read-only".into())));
         assert!(refuse_if_ink_locked(&sess).is_err());
         assert!(refuse_if_unreadable_ink_locked(&sess).is_ok());
+    }
+
+    #[test]
+    fn foreign_drawboard_ink_preserves_native_ink_across_saves() {
+        // Minimal PDF with a Drawboard-authored /Subtype /Ink annotation (no BezierNotes sidecar).
+        let mut base = b"%PDF-1.4\n".to_vec();
+        let objs = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Annots [4 0 R] >>\nendobj\n",
+            "4 0 obj\n<< /Type /Annot /Subtype /Ink /P 3 0 R /F 4 /Rect [100 600 220 700] /InkList [[100 700 160 650 220 600]] /C [0.5 0 0] /CA 1 /BS << /W 2 /S /S >> /Subj (Pen) /T (Drawboard User) >>\nendobj\n",
+        ];
+        let mut offs = Vec::new();
+        for o in objs {
+            offs.push(base.len());
+            base.extend_from_slice(o.as_bytes());
+        }
+        let xref_pos = base.len();
+        base.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for off in offs {
+            base.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        base.extend_from_slice(
+            format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n").as_bytes(),
+        );
+
+        let base_len = base.len();
+        let loaded = super::open::load_session_document(&base, 1);
+        assert!(loaded.replace_imported_ink);
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("drawboard_roundtrip.pdf");
+        std::fs::write(&target, &base).unwrap();
+        let state = AppState::default();
+        let sess = state.active_session();
+        *sess.doc.lock().unwrap() = Some(loaded.doc);
+        *sess.pdf_path.lock().unwrap() = Some(target.clone());
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(base.clone()));
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(base));
+        sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
+        sess.has_own_sidecar.store(loaded.has_own_sidecar, std::sync::atomic::Ordering::Release);
+
+        let gen1 = sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+        save_blocking_with_options(
+            &state,
+            &sess,
+            gen1,
+            None,
+            (None, None, None, None, None),
+            None,
+            None,
+            None,
+            Some("BezierNotes User"),
+        )
+        .expect("save 1");
+
+        let saved1 = std::fs::read(&target).unwrap();
+        let tail1 = String::from_utf8_lossy(&saved1[base_len..]);
+        assert!(tail1.contains("/Subtype /Ink /P 3 0 R"), "Drawboard ink must stay native /Ink on save 1");
+        assert!(!tail1.contains("/Subtype /Stamp"), "Drawboard ink must not be downgraded to /Stamp");
     }
 }

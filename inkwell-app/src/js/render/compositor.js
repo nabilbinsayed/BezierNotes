@@ -585,12 +585,16 @@ function findCachedDryPageFallback(docId, sheet, pi) {
 export function invalidateDryPageCache(sheet = null) {
   if (sheet === null || sheet === undefined) {
     _dryGlobalVersion++;
+    _boundsMemo.clear();
     for (const entry of _dryPageCache.values()) releaseDryEntry(entry);
     _dryPageCache.clear();
     return;
   }
   const prev = _drySheetVersions.get(sheet) || 0;
   _drySheetVersions.set(sheet, prev + 1);
+  for (const key of Array.from(_boundsMemo.keys())) {
+    if (key.endsWith(`:${sheet}`)) _boundsMemo.delete(key);
+  }
   const needle = `:${sheet}:`;
   const altPrefix = `${sheet}:`;
   for (const key of Array.from(_dryPageCache.keys())) {
@@ -654,6 +658,9 @@ function itemWithinPage(x0, y0, x1, y1, w, h) {
 }
 
 function strokeWithinPage(s, w, h) {
+  if ((!s.bbox || !Number.isFinite(s.bbox[0])) && s.points && s.points.length && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+    s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
+  }
   if (!s.bbox || !Number.isFinite(s.bbox[0])) return false;
   const margin = (s.base_width || 2) / 2;
   return itemWithinPage(s.bbox[0] - margin, s.bbox[1] - margin, s.bbox[2] + margin, s.bbox[3] + margin, w, h);

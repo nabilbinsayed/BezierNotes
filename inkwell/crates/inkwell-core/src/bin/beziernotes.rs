@@ -11,8 +11,8 @@ const USAGE: &str = "\
 usage:
   beziernotes info <file.pdf>
   beziernotes validate <file.pdf>
-  beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]
-  beziernotes compact <file.pdf> [-o <out.pdf>] [--strict-native]
+  beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--author <name>]
+  beziernotes compact <file.pdf> [-o <out.pdf>]
   beziernotes merge <a.pdf> <b.pdf> -o <out.pdf>";
 
 fn read_bytes(p: &PathBuf) -> Result<Vec<u8>, String> {
@@ -124,17 +124,15 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut flatten = false;
-    let mut strict_native = false;
     let mut author: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" | "--output" => {
-                let val = it.next().ok_or("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]")?;
+                let val = it.next().ok_or("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--author <name>]")?;
                 out = Some(PathBuf::from(val));
             }
             "--flatten" => flatten = true,
-            "--strict-native" => strict_native = true,
             "--author" => {
                 let val = it.next().ok_or("--author requires a value")?;
                 author = Some(val.clone());
@@ -144,7 +142,7 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
         }
     }
     let (Some(in_path), Some(out_path)) = (input, out) else {
-        return Err("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--strict-native] [--author <name>]".into());
+        return Err("usage: beziernotes export <file.pdf> -o <out.pdf> [--flatten] [--author <name>]".into());
     };
     let bytes = read_bytes(&in_path)?;
     let opened = PdfFile::open(bytes.clone()).map_err(|e| format!("{}: {e}", in_path.display()))?;
@@ -157,11 +155,6 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
 
     let base = pdf::writable_base(&bytes);
     let mut writer = PdfFile::open(base.to_vec()).map_err(|e| format!("base PDF error: {e}"))?;
-    writer.set_annot_style(if strict_native {
-        pdf::AnnotStyle::StrictNative
-    } else {
-        pdf::AnnotStyle::Universal
-    });
     if author.is_none() {
         author = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
@@ -284,21 +277,19 @@ fn repack_base_with_qpdf(base: &[u8]) -> Option<Vec<u8>> {
 fn cmd_compact(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
-    let mut strict_native = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" | "--output" => {
-                let val = it.next().ok_or("usage: beziernotes compact <file.pdf> [-o <out.pdf>] [--strict-native]")?;
+                let val = it.next().ok_or("usage: beziernotes compact <file.pdf> [-o <out.pdf>]")?;
                 out = Some(PathBuf::from(val));
             }
-            "--strict-native" => strict_native = true,
             _ if input.is_none() => input = Some(PathBuf::from(a)),
             other => return Err(format!("unexpected argument: {other}")),
         }
     }
     let Some(in_path) = input else {
-        return Err("usage: beziernotes compact <file.pdf> [-o <out.pdf>] [--strict-native]".into());
+        return Err("usage: beziernotes compact <file.pdf> [-o <out.pdf>]".into());
     };
     let out_path = out.unwrap_or_else(|| in_path.clone());
     let bytes = read_bytes(&in_path)?;
@@ -315,11 +306,6 @@ fn cmd_compact(args: &[String]) -> Result<(), String> {
     let repacked = repack_base_with_qpdf(base);
     let base_bytes = repacked.as_deref().unwrap_or(base);
     let mut writer = PdfFile::open(base_bytes.to_vec()).map_err(|e| format!("base PDF error: {e}"))?;
-    writer.set_annot_style(if strict_native {
-        pdf::AnnotStyle::StrictNative
-    } else {
-        pdf::AnnotStyle::Universal
-    });
     writer
         .write_document(&doc, DEFAULT_GROUP)
         .map_err(|e| format!("compact write error: {e}"))?;

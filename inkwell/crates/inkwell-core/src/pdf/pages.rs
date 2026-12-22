@@ -302,28 +302,36 @@ impl PdfFile {
                     );
                     tiles.push(page);
                 } else {
+                    if bucket.images.is_empty()
+                        && bucket.strokes.is_empty()
+                        && bucket.shapes.is_empty()
+                        && bucket.texts.is_empty()
+                    {
+                        continue;
+                    }
+                    let tile_page_num = self.reserve_id();
                     let mut annots = Vec::new();
                     for img in bucket.images {
                         let key = if img.id.starts_with("img_") { img.id.clone() } else { format!("img_{}", img.id) };
-                        if let Some(a) = self.emit_image_annot(img, pbox, 0, sheet.annot_meta.get(&key)) {
+                        if let Some(a) = self.emit_image_annot(img, tile_page_num, pbox, 0, sheet.annot_meta.get(&key)) {
                             annots.push(a);
                         }
                     }
                     for chunk in bucket.strokes.chunks(group) {
                         let preserved = chunk.first().and_then(|s| sheet.annot_meta.get(&s.id_hex()));
-                        if let Some(a) = self.emit_group(chunk, pbox, 0, preserved) {
+                        if let Some(a) = self.emit_group(chunk, tile_page_num, pbox, 0, preserved) {
                             annots.push(a);
                         }
                     }
                     for s in bucket.shapes {
                         let key = if s.id.starts_with("shp_") { s.id.clone() } else { format!("shp_{}", s.id) };
-                        if let Some(a) = self.emit_shape_annot(s, pbox, 0, sheet.annot_meta.get(&key)) {
+                        if let Some(a) = self.emit_shape_annot(s, tile_page_num, pbox, 0, sheet.annot_meta.get(&key)) {
                             annots.push(a);
                         }
                     }
                     for t in bucket.texts {
                         let key = if t.id.starts_with("txt_") { t.id.clone() } else { format!("txt_{}", t.id) };
-                        if let Some(a) = self.emit_text_annot(t, pbox, 0, sheet.annot_meta.get(&key)) {
+                        if let Some(a) = self.emit_text_annot(t, tile_page_num, pbox, 0, sheet.annot_meta.get(&key)) {
                             annots.push(a);
                         }
                     }
@@ -331,7 +339,8 @@ impl PdfFile {
                         continue;
                     }
                     let refs = annots.iter().map(|a| format!("{a} 0 R")).collect::<Vec<_>>().join(" ");
-                    let page = self.add(
+                    self.replace(
+                        tile_page_num,
                         format!(
                             "<< /Type /Page /Parent {pages_num} 0 R /MediaBox [0 0 {} {}] /Resources << >> /Annots [{refs}] /Inkw_CanvasTile [<{:032x}> {row} {col}] >>",
                             fmt_coord(tw),
@@ -340,7 +349,7 @@ impl PdfFile {
                         )
                         .into_bytes(),
                     );
-                    tiles.push(page);
+                    tiles.push(tile_page_num);
                 }
             }
         }

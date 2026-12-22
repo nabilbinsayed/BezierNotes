@@ -1137,6 +1137,8 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
     }
   }
   sessions.syncActiveTabFromState(getViewport());
+  compositor.invalidateDryPageCache();
+  compositor.scheduleFrame({ tiles: true, dry: true });
   scrollbar.updateDocScrollbar(getViewport());
   if (pathStr) recordRecentFile(pathStr, title);
   toolbar.syncDocumentChrome();

@@ -177,13 +177,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   on('toast', payload => toast.showToast(payload.message, payload.type));
   on('toolChanged', payload => {
     toolbar.updateToolbarUI();
-    if (payload && (payload.tool === 'textSelect' || payload.tool === 'textselect' || payload.tool === 'highlighter')) {
+    if (payload && (payload.tool === 'pan' || payload.tool === 'textSelect' || payload.tool === 'textselect' || payload.tool === 'highlighter')) {
       textSelection.preloadNearbyPageText(state.leftSheet, _viewport);
     }
     if (payload && payload.tool !== 'lasso') {
       state.lassoPath = null;
     }
-    if (payload && payload.tool !== 'textSelect' && payload.tool !== 'textselect') {
+    if (payload && payload.tool !== 'pan' && payload.tool !== 'textSelect' && payload.tool !== 'textselect') {
       textSelection.clearTextSelection();
       const pop = $('textSelectionPopover');
       if (pop) pop.classList.add('hidden');
@@ -197,6 +197,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     const pageDisplay = $('pageNumDisplay');
     if (pageDisplay) {
       pageDisplay.textContent = `${payload.pageIndex + 1}`;
+    }
+    if (state.activeTool === 'pan' || state.activeTool === 'textSelect' || state.activeTool === 'textselect') {
+      textSelection.preloadNearbyPageText(payload.pageIndex, _viewport);
     }
     const totalDisplay = $('pageTotalDisplay');
     if (totalDisplay) {
