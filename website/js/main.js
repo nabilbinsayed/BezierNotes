@@ -115,24 +115,24 @@
   const foaData = {
     pdf: {
       title: 'One file that opens everywhere',
-      summary: 'Send your annotated chapter straight to a classmate or keep editing in Drawboard, Acrobat, Okular, and other PDF apps without converting anything.',
+      summary: 'Share straight to a classmate or keep editing in Drawboard, Acrobat, Okular, and other PDF apps.',
       sizeLabel: '+2 MB vector ink',
       sizePct: 14,
       tone: 'good',
       facts: [
-        ['No format lock-in', 'Open ink started in other PDF editors and save edits they can open right back.'],
-        ['Zero export chore', 'Your working notebook is already the file you submit or share with classmates.'],
+        ['No format lock-in', 'Open ink from other PDF editors and save edits they can reopen.'],
+        ['Zero export chore', 'Your working notebook is already ready to share or submit.'],
       ],
     },
     vault: {
       title: 'Locked formats and bloated caches',
-      summary: 'Note apps trap ink in proprietary files that break on phones, whiteboards choke on long textbooks, and editors like Drawboard and others paywall pressure ink.',
+      summary: 'Proprietary note files break on phones, whiteboards choke on long books, and editors like Drawboard and others paywall pressure.',
       sizeLabel: '1 GB+ bloated vault',
       sizePct: 92,
       tone: 'warn',
       facts: [
-        ['Locked formats', 'Formats like OneNote (.one), Xournal++ (.xopp), Rnote (.rnote), and others fail outside their own apps.'],
-        ['Paywalled basics', 'Pressure sensitivity is often locked behind subscriptions or missing in built-in browser viewers like Chrome, Edge, and others.'],
+        ['Locked formats', 'OneNote (.one), Xournal++ (.xopp), Rnote (.rnote), and others break outside their own apps.'],
+        ['Paywalled basics', 'Pressure sensitivity is often paywalled or missing in Chrome, Edge, and other browser viewers.'],
       ],
     },
   };
