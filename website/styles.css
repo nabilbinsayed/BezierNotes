@@ -571,15 +571,15 @@ button, input {
 
 :root[data-theme="dark"] .stock-field {
   background-color: var(--bg-alt);
-  border-top: 2px solid color-mix(in srgb, var(--field-stock) 65%, var(--bg));
+  border-top: 1px solid color-mix(in srgb, var(--field-stock) 32%, var(--line));
   color: var(--ink);
   --field-ink: var(--ink);
   --field-ink-2: var(--ink-2);
 }
 
 :root[data-theme="dark"] .stock-gold {
-  background-image: radial-gradient(900px 420px at 50% 0%, rgba(217, 178, 83, 0.06), transparent 72%);
-  border-top-color: var(--accent);
+  background-image: radial-gradient(900px 420px at 50% 0%, rgba(217, 178, 83, 0.055), transparent 72%);
+  border-top-color: rgba(217, 178, 83, 0.34);
 }
 
 :root[data-theme="dark"] .stock-field .spec-footnote a {
@@ -2504,29 +2504,29 @@ p {
 
 @media (max-width: 600px) {
   :root {
-    --header-h: 56px;
+    --header-h: 60px;
   }
 
   .shell {
-    width: min(var(--shell-max), 100% - 32px);
+    width: min(var(--shell-max), 100% - 48px);
   }
 
   .section {
-    padding-block: 52px;
+    padding-block: 72px;
   }
 
   .section-head {
-    margin-bottom: 24px;
+    margin-bottom: 32px;
   }
 
   h2 {
-    font-size: clamp(2rem, 8.8vw, 2.7rem);
-    line-height: 1.02;
+    font-size: clamp(2rem, 8.2vw, 2.6rem);
+    line-height: 1.06;
   }
 
   .hero {
-    padding-top: calc(var(--header-h) + 24px);
-    padding-bottom: 48px;
+    padding-top: calc(var(--header-h) + 48px);
+    padding-bottom: 76px;
   }
 
   .hero-copy {
@@ -2538,28 +2538,32 @@ p {
   }
 
   .hero-copy h1 {
-    font-size: clamp(2.5rem, 11.2vw, 3.35rem);
-    line-height: 0.96;
+    font-size: clamp(2.45rem, 10.4vw, 3.2rem);
+    line-height: 1.02;
   }
 
   .hero-sub {
-    margin-top: 16px;
-    font-size: 0.95rem;
-    line-height: 1.5;
+    margin-top: 20px;
+    max-width: 34ch;
+    font-size: 0.975rem;
+    line-height: 1.58;
   }
 
   .hero-cta-wrap {
-    margin-top: 22px;
+    margin-top: 30px;
+    gap: 16px;
     width: 100%;
   }
 
   .hero-cta-wrap .btn-primary,
   .btn-download-lg {
-    width: 100%;
+    width: auto;
+    min-width: 236px;
+    padding-inline: 28px;
   }
 
   .hero-stage {
-    margin-top: 26px;
+    margin-top: 42px;
   }
 
   .hero-tilt-frame {
@@ -2643,19 +2647,20 @@ p {
   }
 
   .workspace-section {
-    padding-top: 52px;
+    padding-top: 72px;
   }
 
   .story-header {
-    margin-bottom: 18px;
+    margin-bottom: 24px;
   }
 
   .story-header h2 {
-    font-size: clamp(2rem, 8.8vw, 2.7rem);
+    font-size: clamp(2rem, 8.2vw, 2.6rem);
+    line-height: 1.06;
   }
 
   .workspace-explore-head {
-    margin-bottom: 16px;
+    margin-bottom: 22px;
   }
 
   .workspace-explore-head .segmented {
@@ -2665,16 +2670,16 @@ p {
   }
 
   .ws-caption {
-    padding: 14px 16px;
+    padding: 16px 18px;
   }
 
   .craft-split {
-    margin-top: 36px;
-    gap: 24px;
+    margin-top: 48px;
+    gap: 32px;
   }
 
   .exploded-stack-stage {
-    height: 224px;
+    height: 244px;
   }
 
   .exploded-stack-inner {
@@ -2686,25 +2691,25 @@ p {
   }
 
   .foa-panel {
-    padding: 20px 16px;
+    padding: 24px 20px;
   }
 
   .foa-facts > div {
     grid-template-columns: 1fr;
-    gap: 2px;
+    gap: 4px;
   }
 
   .toolkit-grid {
-    gap: 14px;
+    gap: 20px;
   }
 
   .tk-visual {
-    min-height: 168px;
-    padding: 16px;
+    min-height: 184px;
+    padding: 20px;
   }
 
   .tk-body {
-    padding: 16px 18px 18px;
+    padding: 20px 22px 24px;
   }
 
   .mini-paper-controls {
