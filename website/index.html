@@ -95,7 +95,7 @@
       <div class="shell hero-inner">
         <div class="hero-copy">
           <h1>
-            The PDF notebook built by
+            The PDF notebook<br class="hero-br"> built by
             <span class="swash-word">
               <svg class="swash-svg" viewBox="0 0 360 88" preserveAspectRatio="none" aria-hidden="true">
                 <path class="swash-path" d="M8 58 C92 48, 250 42, 352 50 L346 78 C242 74, 88 80, 12 82 Z"/>
@@ -126,20 +126,27 @@
         <figure class="hero-stage" id="hero-stage">
           <div class="app-frame hero-tilt-frame" id="hero-tilt-frame">
             <img
-              class="hero-shot hero-shot-light"
+              class="hero-shot"
+              id="hero-shot"
               src="/assets/workspace.webp?v=2"
+              data-light-src="/assets/workspace.webp?v=2"
+              data-dark-src="/assets/split-view.webp?v=2"
+              data-light-alt="BezierNotes light workspace showing an annotated lecture paper with color-coded document tabs and floating pen dock"
+              data-dark-alt="BezierNotes dark workspace in dual-pane split view with a textbook on the left and handwritten notes on the right"
               width="1440"
               height="900"
               alt="BezierNotes light workspace showing an annotated lecture paper with color-coded document tabs and floating pen dock"
               fetchpriority="high">
-            <img
-              class="hero-shot hero-shot-dark"
-              src="/assets/split-view.webp?v=2"
-              width="1440"
-              height="900"
-              alt="BezierNotes dark workspace in dual-pane split view with a textbook on the left and handwritten notes on the right"
-              fetchpriority="high">
           </div>
+          <script>
+            (function () {
+              var img = document.getElementById('hero-shot');
+              if (img && document.documentElement.dataset.theme === 'dark') {
+                img.src = img.dataset.darkSrc;
+                img.alt = img.dataset.darkAlt;
+              }
+            })();
+          </script>
         </figure>
       </div>
 
@@ -276,13 +283,9 @@
         </div>
       </div>
 
-      <!-- Explore all views (always interactive; primary header on mobile & reduced motion) -->
+      <!-- Explore all views (always interactive) -->
       <div class="shell workspace-explore">
         <div class="section-head section-head-split workspace-explore-head">
-          <div class="explore-heading-mobile">
-            <h2>Stop rewriting 100-page lecture slides</h2>
-            <p>Read on the left and solve on the right inside one PDF, tuned for laptops and screenless pen tablets.</p>
-          </div>
           <div class="explore-heading-desktop">
             <h3>Explore all views</h3>
           </div>
@@ -450,10 +453,12 @@
               <p id="foa-summary">Send your annotated notes straight to a classmate or keep editing in Drawboard, Acrobat, or Okular without converting anything.</p>
 
               <div class="foa-meter" id="foa-meter" aria-label="Relative file size for a 1,200-page annotated textbook">
-                <div class="foa-meter-track">
-                  <div class="foa-meter-fill" id="foa-meter-fill" data-tone="good" style="width: 14%"></div>
+                <div class="foa-meter-head">
                   <span class="foa-meter-track-label">1,200-page textbook</span>
                   <span class="foa-meter-val" id="foa-size">+2 MB vector ink</span>
+                </div>
+                <div class="foa-meter-track">
+                  <div class="foa-meter-fill" id="foa-meter-fill" data-tone="good" style="width: 14%"></div>
                 </div>
               </div>
 

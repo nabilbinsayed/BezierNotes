@@ -25,12 +25,27 @@
   window.addEventListener('scroll', syncHeader, { passive: true });
   syncHeader();
 
-  // 2. Light / Dark theme toggle (persisted)
+  // 2. Light / Dark theme toggle (persisted) + active hero shot swap
   const themeBtn = document.getElementById('theme-toggle');
+  const heroShot = document.getElementById('hero-shot');
+  function syncHeroShot(theme) {
+    if (!heroShot) return;
+    const isDark = theme === 'dark';
+    const nextSrc = isDark ? heroShot.dataset.darkSrc : heroShot.dataset.lightSrc;
+    const nextAlt = isDark ? heroShot.dataset.darkAlt : heroShot.dataset.lightAlt;
+    if (nextSrc && heroShot.getAttribute('src') !== nextSrc) {
+      heroShot.setAttribute('src', nextSrc);
+    }
+    if (nextAlt) {
+      heroShot.setAttribute('alt', nextAlt);
+    }
+  }
+  syncHeroShot(document.documentElement.dataset.theme);
   if (themeBtn) {
     themeBtn.addEventListener('click', () => {
       const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
+      syncHeroShot(next);
       try {
         localStorage.setItem('bn.theme', next);
       } catch (e) {}
