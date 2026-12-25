@@ -1,5 +1,5 @@
 /* ============================================================================
- * BezierNotes Product Page: Interactions, Workspace, Format Switcher & Releases
+ * BezierNotes Product Page: Plan 114 "Ink & Cardstock" Interactions & Motion
  * ========================================================================== */
 
 (function () {
@@ -7,6 +7,7 @@
 
   const FALLBACK_VERSION = 'v0.7.0';
   const RELEASES_URL = 'https://github.com/nabilbinsayed/BezierNotes/releases/latest';
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // 1. Scrolled header separation + reading progress hairline
   const header = document.getElementById('site-header');
@@ -36,7 +37,83 @@
     });
   }
 
-  // 3. Course Pack Workspace Preview (Split view leads by default + Day/Night slider)
+  // 3. Scroll-driven motion (Hero tilt ease, Pinned 3-beat Story, Exploded 3-layer PDF stack)
+  const heroTiltFrame = document.getElementById('hero-tilt-frame');
+  const heroStylus = document.getElementById('hero-stylus');
+  const storyWrap = document.getElementById('story-pin-wrap');
+  const storyStage = document.getElementById('story-stage');
+  const storyBeats = Array.from(document.querySelectorAll('[data-story-beat]'));
+  const storyBars = Array.from(document.querySelectorAll('[data-story-bar]'));
+  const explodedStack = document.getElementById('exploded-stack');
+
+  function updateScrollStory() {
+    if (reducedMotion) return;
+
+    // A. Hero perspective tilt flattens smoothly over first 420px of scroll
+    if (heroTiltFrame) {
+      const p = Math.max(0, Math.min(1, window.scrollY / 420));
+      heroTiltFrame.style.setProperty('--hero-p', p.toFixed(3));
+    }
+
+    // B. Pinned 3-beat study story (desktop only)
+    if (storyWrap && storyStage && window.innerWidth > 960) {
+      const rect = storyWrap.getBoundingClientRect();
+      const total = Math.max(1, storyWrap.offsetHeight - window.innerHeight);
+      const raw = Math.max(0, Math.min(1, -rect.top / total));
+
+      let beat = 0;
+      if (raw >= 0.66) beat = 2;
+      else if (raw >= 0.33) beat = 1;
+
+      storyStage.dataset.beat = String(beat);
+      storyBeats.forEach((el, idx) => {
+        el.classList.toggle('is-active', idx === beat);
+      });
+      storyBars.forEach((bar, idx) => {
+        const start = idx / 3;
+        const fill = Math.max(0, Math.min(1, (raw - start) * 3));
+        bar.style.transform = `scaleX(${fill.toFixed(3)})`;
+      });
+    }
+
+    // C. Exploded 3-layer PDF stack separation as it scrolls through viewport
+    if (explodedStack) {
+      const rect = explodedStack.getBoundingClientRect();
+      const vh = window.innerHeight || 900;
+      const progress = Math.max(0, Math.min(1, (vh - rect.top) / (vh * 0.85)));
+      explodedStack.style.setProperty('--stack-sep', progress.toFixed(3));
+    }
+  }
+
+  let scrollTick = false;
+  window.addEventListener('scroll', () => {
+    if (!scrollTick) {
+      scrollTick = true;
+      requestAnimationFrame(() => {
+        scrollTick = false;
+        updateScrollStory();
+      });
+    }
+  }, { passive: true });
+  window.addEventListener('resize', updateScrollStory);
+  updateScrollStory();
+
+  // Subtle pointer parallax on CSS hero stylus (desktop fine pointer only)
+  if (heroStylus && !reducedMotion && window.matchMedia('(pointer: fine)').matches) {
+    const heroSec = document.getElementById('top');
+    if (heroSec) {
+      heroSec.addEventListener('pointermove', (e) => {
+        if (window.innerWidth <= 960) return;
+        const rect = heroSec.getBoundingClientRect();
+        const nx = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+        const ny = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
+        heroStylus.style.setProperty('--px', `${(nx * 24).toFixed(1)}px`);
+        heroStylus.style.setProperty('--py', `${(ny * 20).toFixed(1)}px`);
+      }, { passive: true });
+    }
+  }
+
+  // 4. Course Pack Workspace Preview (Explore all views + Day/Night slider)
   const wsViews = {
     'split-view': {
       src: '/assets/split-view.webp?v=2',
@@ -120,7 +197,7 @@
     syncSplit();
   }
 
-  // 4. Unified Plain PDFs, Vault Comparison, Phone Sync & Crash Safety Switcher
+  // 5. Unified Plain PDFs, Vault Comparison, Phone Sync & Crash Safety Switcher
   const foaData = {
     pdf: {
       title: 'One file that outlives every app',
@@ -181,6 +258,7 @@
   function renderFoa(key) {
     const item = foaData[key] || foaData.pdf;
     const apply = () => {
+      if (foaPanel) foaPanel.dataset.activeFoa = key;
       if (foaTitle) foaTitle.textContent = item.title;
       if (foaSummary) foaSummary.textContent = item.summary;
       if (foaMeter) foaMeter.hidden = !item.meter;
@@ -217,7 +295,7 @@
     });
   });
 
-  // 5. Toolkit Card 1: Interactive Mini Stationery Specimen
+  // 6. Toolkit Card 1: Interactive Mini Stationery Specimen
   const paperPreview = document.getElementById('tk-paper-preview');
   const paperLabel = document.getElementById('tk-paper-label');
   if (paperPreview) {
@@ -234,7 +312,7 @@
     });
   }
 
-  // 6. Toolkit Card 2: Interactive Hold-to-Snap Toggle
+  // 7. Toolkit Card 2: Interactive Hold-to-Snap Toggle
   const shapesStage = document.getElementById('tk-shapes-stage');
   const snapToggle = document.getElementById('snap-toggle');
   if (shapesStage && snapToggle) {
@@ -246,7 +324,7 @@
     });
   }
 
-  // 7. Headless CLI interactive tabs & clipboard copy
+  // 8. Headless CLI interactive tabs & clipboard copy
   const cliSnippets = {
     merge: {
       raw: 'beziernotes merge notes.pdf "notes (conflicted copy).pdf" -o notes-merged.pdf',
@@ -345,7 +423,7 @@
     });
   }
 
-  // 8. OS-aware hero + release table highlight & live GitHub Release lookup
+  // 9. OS-aware hero + release table highlight & live GitHub Release lookup
   function detectOS() {
     const ua = (navigator.userAgent || '').toLowerCase();
     const plat = (navigator.platform || '').toLowerCase();
@@ -439,7 +517,7 @@
     })
     .catch(() => {});
 
-  // 9. Sliding indicator pills inside all .segmented controls
+  // 10. Sliding indicator pills inside all .segmented controls
   function initSegmentedSliders() {
     const groups = Array.from(document.querySelectorAll('.segmented'));
     const updaters = [];
@@ -481,85 +559,59 @@
   }
   initSegmentedSliders();
 
-  // 10. Smooth scroll-triggered editorial reveals + subtle hero desk parallax
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!reducedMotion) {
-    const deskImgs = Array.from(document.querySelectorAll('.hero-desk-img'));
-    let parallaxTicking = false;
-    function updateParallax() {
-      parallaxTicking = false;
-      if (window.innerWidth <= 960) {
-        deskImgs.forEach((img) => { img.style.transform = ''; });
-        return;
+  // 11. Subtle scroll-triggered editorial reveals (opacity + 12px translate)
+  if (!reducedMotion && 'IntersectionObserver' in window) {
+    const revealGroups = [
+      '#ink-lab .section-head',
+      '.workspace-shell',
+      '.craft-split',
+      '#file-over-app .section-head',
+      '.foa-visual-col',
+      '.foa-compare-col',
+      '#toolkit .section-head',
+      '.tk-card',
+      '.download-head',
+      '.release-table-wrap',
+      '.power-strip',
+    ];
+
+    const targets = Array.from(document.querySelectorAll(revealGroups.join(',')));
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight) {
+            entry.target.classList.add('is-revealed');
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px 80px 0px', threshold: 0.01 }
+    );
+
+    const pending = [];
+    targets.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top > window.innerHeight * 0.92) {
+        const parent = el.parentElement;
+        const sibIndex = parent ? Array.from(parent.children).indexOf(el) : 0;
+        const stagger = Math.min(sibIndex % 4, 3) * 45;
+        el.style.setProperty('--reveal-delay', `${stagger}ms`);
+        el.classList.add('reveal');
+        io.observe(el);
+        pending.push(el);
       }
-      const y = Math.min(window.scrollY, 900);
-      const shift = y * 0.14;
-      deskImgs.forEach((img) => {
-        img.style.transform = `translate3d(0, ${shift.toFixed(1)}px, 0)`;
-      });
-    }
+    });
+
     window.addEventListener('scroll', () => {
-      if (!parallaxTicking) {
-        parallaxTicking = true;
-        requestAnimationFrame(updateParallax);
+      const cutoff = window.innerHeight + 60;
+      for (let i = pending.length - 1; i >= 0; i--) {
+        const el = pending[i];
+        if (el.getBoundingClientRect().top <= cutoff) {
+          el.classList.add('is-revealed');
+          io.unobserve(el);
+          pending.splice(i, 1);
+        }
       }
     }, { passive: true });
-
-    if ('IntersectionObserver' in window) {
-      const revealGroups = [
-        '#ink-lab .section-head',
-        '.desk-tray',
-        '#workspace .section-head',
-        '.workspace-shell',
-        '.craft-split',
-        '#file-over-app .section-head',
-        '.foa-visual-col',
-        '.foa-compare-col',
-        '#toolkit .section-head',
-        '.tk-card',
-        '.download-head',
-        '.release-table-wrap',
-        '.power-strip',
-      ];
-
-      const targets = Array.from(document.querySelectorAll(revealGroups.join(',')));
-      const io = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight) {
-              entry.target.classList.add('is-revealed');
-              io.unobserve(entry.target);
-            }
-          });
-        },
-        { rootMargin: '0px 0px 80px 0px', threshold: 0.01 }
-      );
-
-      const pending = [];
-      targets.forEach((el) => {
-        const rect = el.getBoundingClientRect();
-        if (rect.top > window.innerHeight * 0.92) {
-          const parent = el.parentElement;
-          const sibIndex = parent ? Array.from(parent.children).indexOf(el) : 0;
-          const stagger = Math.min(sibIndex % 4, 3) * 45;
-          el.style.setProperty('--reveal-delay', `${stagger}ms`);
-          el.classList.add('reveal');
-          io.observe(el);
-          pending.push(el);
-        }
-      });
-
-      window.addEventListener('scroll', () => {
-        const cutoff = window.innerHeight + 60;
-        for (let i = pending.length - 1; i >= 0; i--) {
-          const el = pending[i];
-          if (el.getBoundingClientRect().top <= cutoff) {
-            el.classList.add('is-revealed');
-            io.unobserve(el);
-            pending.splice(i, 1);
-          }
-        }
-      }, { passive: true });
-    }
   }
 })();

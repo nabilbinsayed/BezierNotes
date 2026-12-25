@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>BezierNotes · The PDF notebook built by students</title>
   <meta name="description" content="Annotate lecture slides, solve problems side by side, and save plain PDFs with free pressure-sensitive ink.">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#141418" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FBF7EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0C0D12" media="(prefers-color-scheme: dark)">
 
   <meta property="og:type" content="website">
   <meta property="og:title" content="BezierNotes · The PDF notebook built by students">
@@ -18,9 +18,8 @@
   <meta name="twitter:image" content="/img/hero-desk-light.jpg">
 
   <link rel="icon" type="image/svg+xml" href="/assets/logo.svg?v=2">
+  <link rel="preload" href="/fonts/BricolageGrotesque-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/img/hero-desk-light.webp" as="image" media="(prefers-color-scheme: light)">
-  <link rel="preload" href="/img/hero-desk-dark.webp" as="image" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="/styles.css">
 
   <script>
@@ -87,16 +86,23 @@
   </header>
 
   <main id="main">
-    <!-- 1. Hero -->
+    <!-- 1. Hero: layered depth, monumental display type with highlighter swash, tilted product stage -->
     <section class="hero" id="top">
-      <div class="hero-backdrop" aria-hidden="true">
-        <img class="hero-desk-img hero-desk-light" src="/img/hero-desk-light.webp" alt="" width="1344" height="756" decoding="async" fetchpriority="high">
-        <img class="hero-desk-img hero-desk-dark" src="/img/hero-desk-dark.webp" alt="" width="1344" height="756" decoding="async">
-      </div>
+      <svg class="hero-ink-flourish" viewBox="0 0 1440 420" fill="none" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M-40 310 C220 90, 490 380, 790 190 S1220 70, 1480 230" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
 
       <div class="shell hero-inner">
         <div class="hero-copy">
-          <h1>The PDF notebook built by students</h1>
+          <h1>
+            The PDF notebook built by
+            <span class="swash-word">
+              <svg class="swash-svg" viewBox="0 0 360 88" preserveAspectRatio="none" aria-hidden="true">
+                <path class="swash-path" d="M8 58 C92 48, 250 42, 352 50 L346 78 C242 74, 88 80, 12 82 Z"/>
+              </svg>
+              <span>students</span>
+            </span>
+          </h1>
           <p class="hero-sub">Annotate lecture slides, solve problems side by side, and save plain PDFs with free pressure-sensitive ink.</p>
           <div class="hero-cta-wrap">
             <a class="btn-primary" id="hero-download-btn" href="#download">
@@ -117,8 +123,8 @@
           </div>
         </div>
 
-        <figure class="hero-stage">
-          <div class="app-frame">
+        <figure class="hero-stage" id="hero-stage">
+          <div class="app-frame hero-tilt-frame" id="hero-tilt-frame">
             <img
               class="hero-shot hero-shot-light"
               src="/assets/workspace.webp?v=2"
@@ -131,99 +137,154 @@
               src="/assets/split-view.webp?v=2"
               width="1440"
               height="900"
-              alt="BezierNotes dark workspace in dual-pane split view with a textbook on the left and handwritten notes on the right">
+              alt="BezierNotes dark workspace in dual-pane split view with a textbook on the left and handwritten notes on the right"
+              fetchpriority="high">
           </div>
         </figure>
       </div>
+
+      <!-- Front layer: cardstock covers peeking from edges + parallax stylus -->
+      <div class="hero-cover hero-cover-left" aria-hidden="true"></div>
+      <div class="hero-cover hero-cover-right" aria-hidden="true"></div>
+      <div class="hero-stylus" id="hero-stylus" aria-hidden="true">
+        <span class="stylus-tip"></span>
+        <span class="stylus-band"></span>
+      </div>
     </section>
 
-    <!-- 2. Live Ink Lab -->
-    <section class="section section-tinted ink-lab" id="ink-lab">
+    <!-- 2. Live Ink Lab (Gold cardstock field) -->
+    <section class="section stock-field stock-gold ink-lab" id="ink-lab">
       <div class="shell">
         <div class="section-head">
-          <h2>Pressure-sensitive ink, never paywalled</h2>
+          <h2>
+            Pressure-sensitive ink,
+            <span class="swash-word">
+              <svg class="swash-svg" viewBox="0 0 420 88" preserveAspectRatio="none" aria-hidden="true">
+                <path class="swash-path" d="M8 54 C112 44, 300 40, 412 48 L406 78 C292 74, 108 78, 12 82 Z"/>
+              </svg>
+              <span>never paywalled</span>
+            </span>
+          </h2>
           <p>Draw with a stylus, trackpad, or mouse. Tap Space to flip Pen and Highlighter, zoom 64×, and download a real PDF.</p>
         </div>
 
-        <div class="desk-tray">
-          <div class="ink-workbench">
-            <div class="ink-toolbar" role="toolbar" aria-label="Ink controls">
-              <div class="ink-tools-left">
-                <div class="segmented ink-tool-group" role="radiogroup" aria-label="Drawing tool">
-                  <button type="button" class="seg-item" role="radio" aria-checked="true" data-ink-tool="pen">Pen</button>
-                  <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-tool="highlighter">Highlighter</button>
-                </div>
-
-                <div class="segmented" role="radiogroup" aria-label="Ink view mode">
-                  <button type="button" class="seg-item" role="radio" aria-checked="true" data-ink-mode="ribbon">Smooth ink</button>
-                  <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="hull">Show curves</button>
-                  <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="raw">Raw input</button>
-                </div>
+        <div class="ink-workbench">
+          <div class="ink-toolbar floating-dock" role="toolbar" aria-label="Ink controls">
+            <div class="ink-tools-left">
+              <div class="segmented ink-tool-group" role="radiogroup" aria-label="Drawing tool">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-ink-tool="pen">Pen</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-tool="highlighter">Highlighter</button>
               </div>
 
-              <div class="ink-tools-right">
-                <div class="color-picker" role="radiogroup" aria-label="Ink color">
-                  <button type="button" class="swatch-btn" role="radio" aria-checked="true" data-ink-color="#151518" aria-label="Obsidian black ink" style="--dot:#151518"></button>
-                  <button type="button" class="swatch-btn" role="radio" aria-checked="false" data-ink-color="#2b5fc9" aria-label="Cobalt blue ink" style="--dot:#2b5fc9"></button>
-                  <button type="button" class="swatch-btn" role="radio" aria-checked="false" data-ink-color="#b8322a" aria-label="Crimson ink" style="--dot:#b8322a"></button>
-                  <button type="button" class="swatch-btn" role="radio" aria-checked="false" data-ink-color="#9e7119" aria-label="Royal gold ink" style="--dot:#9e7119"></button>
-                </div>
-
-                <label class="loupe-switch">
-                  <input type="checkbox" id="loupe-toggle">
-                  <span>64× zoom</span>
-                </label>
-
-                <button type="button" class="tool-icon-btn" id="ink-undo" aria-label="Undo last stroke" title="Undo stroke">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M9 14 4 9l5-5"></path>
-                    <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
-                  </svg>
-                </button>
-                <button type="button" class="tool-icon-btn" id="ink-reset" aria-label="Restore sample strokes" title="Reset sample">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
-                    <path d="M3 3v5h5"></path>
-                  </svg>
-                </button>
-                <button type="button" class="export-pdf-btn" id="ink-export-pdf" title="Download your drawing as a standard PDF">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                    <polyline points="7 10 12 15 17 10"></polyline>
-                    <line x1="12" y1="15" x2="12" y2="3"></line>
-                  </svg>
-                  <span>Download .pdf</span>
-                </button>
+              <div class="segmented" role="radiogroup" aria-label="Ink view mode">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-ink-mode="ribbon">Smooth ink</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="hull">Show curves</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-ink-mode="raw">Raw input</button>
               </div>
             </div>
 
+            <div class="ink-tools-right">
+              <div class="color-picker" role="radiogroup" aria-label="Ink color">
+                <button type="button" class="swatch-btn" role="radio" aria-checked="true" data-ink-color="#12131A" aria-label="Night ink" style="--dot:#12131A"></button>
+                <button type="button" class="swatch-btn" role="radio" aria-checked="false" data-ink-color="#2338D6" aria-label="Ultramarine ink" style="--dot:#2338D6"></button>
+                <button type="button" class="swatch-btn" role="radio" aria-checked="false" data-ink-color="#C23A2B" aria-label="Crimson ink" style="--dot:#C23A2B"></button>
+                <button type="button" class="swatch-btn" role="radio" aria-checked="false" data-ink-color="#1E7B4C" aria-label="Forest ink" style="--dot:#1E7B4C"></button>
+              </div>
+
+              <label class="loupe-switch">
+                <input type="checkbox" id="loupe-toggle">
+                <span>64× zoom</span>
+              </label>
+
+              <button type="button" class="tool-icon-btn" id="ink-undo" aria-label="Undo last stroke" title="Undo stroke">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 14 4 9l5-5"></path>
+                  <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
+                </svg>
+              </button>
+              <button type="button" class="tool-icon-btn" id="ink-reset" aria-label="Restore sample strokes" title="Reset sample">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                </svg>
+              </button>
+              <button type="button" class="export-pdf-btn" id="ink-export-pdf" title="Download your drawing as a standard PDF">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Download .pdf</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="paper-sheet-wrap">
+            <span class="masking-tape" aria-hidden="true"></span>
             <div class="paper-stage" id="paper-stage" tabindex="0" aria-label="Interactive ink sheet. Draw with stylus, touch, or mouse. Tap Space while focused here to swap between Pen and Highlighter.">
               <canvas id="ink-canvas" aria-hidden="true"></canvas>
               <canvas id="loupe-canvas" class="loupe-canvas" width="248" height="248" aria-hidden="true"></canvas>
             </div>
+          </div>
 
-            <div class="ink-statusbar" aria-live="polite">
-              <span id="ink-hint">Pen active · Tap Space while hovering or focused to swap to Highlighter</span>
-              <div class="ink-readout">
-                <span id="ink-stat-strokes">4 strokes</span>
-                <span aria-hidden="true">·</span>
-                <span id="ink-stat-beziers">0 curves</span>
-                <span aria-hidden="true">·</span>
-                <span id="ink-stat-input">Speed pressure</span>
-              </div>
+          <div class="ink-statusbar" aria-live="polite">
+            <span id="ink-hint">Pen active · Tap Space while hovering or focused to swap to Highlighter</span>
+            <div class="ink-readout">
+              <span id="ink-stat-strokes">4 strokes</span>
+              <span aria-hidden="true">·</span>
+              <span id="ink-stat-beziers">0 curves</span>
+              <span aria-hidden="true">·</span>
+              <span id="ink-stat-input">Speed pressure</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 3. Study Flow & Pen-Tablet Craft -->
+    <!-- 3. Study Flow (Pinned 3-beat scroll story on desktop + full interactive tabs + craft split) -->
     <section class="section workspace-section" id="workspace">
-      <div class="shell">
-        <div class="section-head section-head-split">
-          <div>
+      <!-- Desktop pinned 3-beat scroll story -->
+      <div class="story-pin-wrap" id="story-pin-wrap">
+        <div class="story-stage" id="story-stage" data-beat="0">
+          <div class="shell story-stage-inner">
+            <div class="story-header">
+              <h2>Stop rewriting 100-page lecture slides</h2>
+              <p>Read on the left and solve on the right inside one PDF, tuned for laptops and screenless pen tablets.</p>
+            </div>
+
+            <div class="story-viewport">
+              <figure class="story-beat is-active" data-story-beat="0">
+                <img src="/assets/split-view.webp?v=2" width="1440" height="900" loading="lazy" alt="Dual-pane split view showing a paper on the left and ruled notes on the right">
+                <figcaption>Read on the left.</figcaption>
+              </figure>
+              <figure class="story-beat" data-story-beat="1">
+                <img src="/assets/handwritten-notes.webp?v=2" width="1440" height="900" loading="lazy" alt="Handwritten calculus solutions on grid paper in dark mode">
+                <figcaption>Solve on the right.</figcaption>
+              </figure>
+              <figure class="story-beat" data-story-beat="2">
+                <img src="/assets/workspace.webp?v=2" width="1440" height="900" loading="lazy" alt="Daylight workspace showing an annotated lecture PDF with floating pen dock">
+                <figcaption>Switch to day mode.</figcaption>
+              </figure>
+            </div>
+
+            <div class="story-progress" aria-hidden="true">
+              <div class="story-bar"><span class="story-bar-fill" data-story-bar="0"></span></div>
+              <div class="story-bar"><span class="story-bar-fill" data-story-bar="1"></span></div>
+              <div class="story-bar"><span class="story-bar-fill" data-story-bar="2"></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Explore all views (always interactive; primary header on mobile & reduced motion) -->
+      <div class="shell workspace-explore">
+        <div class="section-head section-head-split workspace-explore-head">
+          <div class="explore-heading-mobile">
             <h2>Stop rewriting 100-page lecture slides</h2>
             <p>Read on the left and solve on the right inside one PDF, tuned for laptops and screenless pen tablets.</p>
+          </div>
+          <div class="explore-heading-desktop">
+            <h3>Explore all views</h3>
           </div>
 
           <div class="segmented" role="radiogroup" aria-label="Workspace preview mode">
@@ -236,23 +297,23 @@
           <div class="ws-tabs-panel" id="ws-tabs-panel">
             <div class="course-bar" role="tablist" aria-label="BezierNotes workspace views">
               <button type="button" class="doc-tab" role="tab" aria-selected="true" data-ws-tab="split-view" data-stock="lilac">
-                <span class="cardstock-swatch" style="--swatch:#a893d6" aria-hidden="true"></span>
+                <span class="cardstock-swatch" style="--swatch:#B3A0E3" aria-hidden="true"></span>
                 <span>Split view · Lecture 07</span>
               </button>
               <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="handwritten-notes" data-stock="mint">
-                <span class="cardstock-swatch" style="--swatch:#6dbb8f" aria-hidden="true"></span>
+                <span class="cardstock-swatch" style="--swatch:#79C79C" aria-hidden="true"></span>
                 <span>Handwritten calculus</span>
               </button>
               <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="radial-menu" data-stock="salmon">
-                <span class="cardstock-swatch" style="--swatch:#e58a72" aria-hidden="true"></span>
+                <span class="cardstock-swatch" style="--swatch:#EE917A" aria-hidden="true"></span>
                 <span>Radial quick wheel</span>
               </button>
               <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="workspace" data-stock="goldenrod">
-                <span class="cardstock-swatch" style="--swatch:#e0ae3c" aria-hidden="true"></span>
+                <span class="cardstock-swatch" style="--swatch:#E8B431" aria-hidden="true"></span>
                 <span>Annotated paper</span>
               </button>
               <button type="button" class="doc-tab" role="tab" aria-selected="false" data-ws-tab="outline-drawer" data-stock="sky">
-                <span class="cardstock-swatch" style="--swatch:#6fa4d6" aria-hidden="true"></span>
+                <span class="cardstock-swatch" style="--swatch:#7FB2E5" aria-hidden="true"></span>
                 <span>Document outline</span>
               </button>
             </div>
@@ -263,6 +324,7 @@
                 src="/assets/split-view.webp?v=2"
                 width="1440"
                 height="900"
+                loading="lazy"
                 alt="Dual-pane split view in dark mode with a textbook on the left and ruled handwritten notes on the right">
             </div>
 
@@ -271,9 +333,9 @@
 
           <div class="ws-compare-panel" id="ws-compare-panel" hidden>
             <div class="compare-stage" id="compare-stage" style="--split: 50%">
-              <img class="compare-img compare-base" src="/assets/split-view.webp?v=2" width="1440" height="900" alt="Dark theme dual-pane split view">
+              <img class="compare-img compare-base" src="/assets/split-view.webp?v=2" width="1440" height="900" loading="lazy" alt="Dark theme dual-pane split view">
               <div class="compare-overlay">
-                <img class="compare-img" src="/assets/workspace.webp?v=2" width="1440" height="900" alt="Light theme single-pane workspace">
+                <img class="compare-img" src="/assets/workspace.webp?v=2" width="1440" height="900" loading="lazy" alt="Light theme single-pane workspace">
               </div>
               <div class="compare-divider" aria-hidden="true">
                 <div class="compare-handle">
@@ -307,19 +369,19 @@
           </figure>
 
           <dl class="craft-ledger">
-            <div>
+            <div class="ledger-salmon">
               <dt>Pane-locked tablet area</dt>
               <dd>Map 100% of your Huion, Wacom, or XP-Pen pad to just the writing half in split view.</dd>
             </div>
-            <div>
+            <div class="ledger-mint">
               <dt>Fast hands (Space, Q, Ctrl+K)</dt>
               <dd>Tap Space to swap your last two tools, hold to pan, or click the barrel for the radial wheel.</dd>
             </div>
-            <div>
+            <div class="ledger-sky">
               <dt>Accessible by default</dt>
               <dd>44×44 px touch targets, clear keyboard focus rings, custom pressure curves, and portable keymaps.</dd>
             </div>
-            <div>
+            <div class="ledger-lilac">
               <dt>Built for 2 AM sessions</dt>
               <dd>Dark Paper, Archival Sepia, and F5 Presentation Mode with a laser pointer.</dd>
             </div>
@@ -328,8 +390,8 @@
       </div>
     </section>
 
-    <!-- 4. Plain PDFs & Laptop to Phone -->
-    <section class="section section-tinted foa-section" id="file-over-app">
+    <!-- 4. Plain PDFs (Sky cardstock field + scroll-exploded 3-layer CSS/SVG stack) -->
+    <section class="section stock-field stock-sky foa-section" id="file-over-app">
       <div class="shell">
         <div class="section-head">
           <h2>Plain PDFs that outlive every app</h2>
@@ -338,25 +400,38 @@
 
         <div class="foa-grid">
           <div class="foa-visual-col">
-            <figure class="studio-figure">
-              <img
-                src="/img/three-layer-stack.webp"
-                width="1200"
-                height="900"
-                loading="lazy"
-                alt="Exploded stack showing a goldenrod base PDF page, a grid drafting sheet, and smooth vector ink curves">
-            </figure>
+            <div class="exploded-stack-stage" id="exploded-stack" aria-label="Three-layer PDF structure: original textbook base, translucent grid layer, and crisp vector ink curve on top">
+              <div class="exploded-stack-inner">
+                <div class="stack-plate stack-plate-base" aria-hidden="true">
+                  <span class="plate-label">Original PDF</span>
+                </div>
+                <div class="stack-plate stack-plate-mid" aria-hidden="true">
+                  <span class="plate-label">Drafting grid</span>
+                </div>
+                <div class="stack-plate stack-plate-top" aria-hidden="true">
+                  <svg class="plate-ink-svg" viewBox="0 0 280 150" fill="none">
+                    <path d="M36 116 C64 38, 124 34, 144 78 S214 118, 246 34" stroke="#2338D6" stroke-width="5" stroke-linecap="round"/>
+                    <path d="M44 102 L222 102" stroke="#FFD84D" stroke-width="14" stroke-linecap="round" opacity="0.72" style="mix-blend-mode:multiply"/>
+                    <circle cx="64" cy="38" r="4" fill="#FBF7EE" stroke="#2338D6" stroke-width="2"/>
+                    <circle cx="246" cy="34" r="4" fill="#FBF7EE" stroke="#2338D6" stroke-width="2"/>
+                    <line x1="36" y1="116" x2="64" y2="38" stroke="#2338D6" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.55"/>
+                  </svg>
+                  <span class="plate-label">Vector /Ink</span>
+                </div>
+              </div>
+            </div>
+
             <ol class="stack-legend">
               <li>
-                <span class="stack-swatch" style="--swatch:#e0ae3c" aria-hidden="true"></span>
+                <span class="stack-swatch" style="--swatch:#E8B431" aria-hidden="true"></span>
                 <span>Original textbook stays untouched</span>
               </li>
               <li>
-                <span class="stack-swatch" style="--swatch:#6fa4d6" aria-hidden="true"></span>
+                <span class="stack-swatch" style="--swatch:#2338D6" aria-hidden="true"></span>
                 <span>Vector ink stays sharp at 6400%</span>
               </li>
               <li>
-                <span class="stack-swatch" style="--swatch:#6dbb8f" aria-hidden="true"></span>
+                <span class="stack-swatch" style="--swatch:#79C79C" aria-hidden="true"></span>
                 <span>Editable in other PDF apps</span>
               </li>
             </ol>
@@ -370,17 +445,15 @@
               <button type="button" class="seg-item" role="tab" aria-selected="false" data-foa="crash">Crash safety</button>
             </div>
 
-            <div class="foa-panel" id="foa-panel" aria-live="polite">
+            <div class="foa-panel" id="foa-panel" data-active-foa="pdf" aria-live="polite">
               <h3 id="foa-title">One file that outlives every app</h3>
               <p id="foa-summary">Send your annotated notes straight to a classmate or keep editing in Drawboard, Acrobat, or Okular without converting anything.</p>
 
               <div class="foa-meter" id="foa-meter" aria-label="Relative file size for a 1,200-page annotated textbook">
-                <div class="foa-meter-head">
-                  <span class="foa-meter-label">1,200-page textbook footprint</span>
+                <div class="foa-meter-track">
+                  <div class="foa-meter-fill" id="foa-meter-fill" data-tone="good" style="width: 14%"></div>
+                  <span class="foa-meter-track-label">1,200-page textbook</span>
                   <span class="foa-meter-val" id="foa-size">+2 MB vector ink</span>
-                </div>
-                <div class="foa-meter-track" aria-hidden="true">
-                  <div class="foa-meter-fill" id="foa-meter-fill" style="width: 14%"></div>
                 </div>
               </div>
 
@@ -408,7 +481,7 @@
       </div>
     </section>
 
-    <!-- 5. Built-in Offline Toolkit -->
+    <!-- 5. Toolkit (12-column cardstock-tinted Bento) -->
     <section class="section toolkit-section" id="toolkit">
       <div class="shell">
         <div class="section-head">
@@ -417,7 +490,7 @@
         </div>
 
         <div class="toolkit-grid">
-          <article class="tk-card">
+          <article class="tk-card bento-7 tint-gold">
             <div class="tk-visual tk-paper-stage" id="tk-paper-preview" data-pattern="cornell" data-tone="ivory">
               <div class="mini-sheet">
                 <div class="mini-sheet-pattern" aria-hidden="true"></div>
@@ -435,26 +508,26 @@
             </div>
           </article>
 
-          <article class="tk-card">
+          <article class="tk-card bento-5 tint-sky">
             <div class="tk-visual tk-shapes-stage is-snapped" id="tk-shapes-stage">
               <svg class="tk-svg-specimen" viewBox="0 0 280 120" fill="none" aria-hidden="true">
                 <g class="shape-rough">
                   <path d="M26 24 L98 20 L102 72 L24 68 Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>
                   <path d="M114 48 Q134 42 152 49" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65"/>
                   <path d="M144 42 L154 49 L143 56" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.65"/>
-                  <path d="M170 46 C172 22, 212 20, 215 47 C216 70, 174 74, 170 46 Z" stroke="#2b5fc9" stroke-width="2" opacity="0.7"/>
-                  <path d="M244 22 L265 70 L222 72 Z" stroke="#2c8455" stroke-width="2" stroke-linejoin="round" opacity="0.7"/>
+                  <path d="M170 46 C172 22, 212 20, 215 47 C216 70, 174 74, 170 46 Z" stroke="#2338D6" stroke-width="2" opacity="0.7"/>
+                  <path d="M244 22 L265 70 L222 72 Z" stroke="#1E7B4C" stroke-width="2" stroke-linejoin="round" opacity="0.7"/>
                 </g>
                 <g class="shape-clean">
-                  <rect x="28" y="24" width="68" height="44" rx="4" stroke="var(--accent)" stroke-width="2.2" fill="var(--accent-soft)" fill-opacity="0.45"/>
+                  <rect x="28" y="24" width="68" height="44" rx="4" stroke="var(--accent)" stroke-width="2.2" fill="var(--hl)" fill-opacity="0.35"/>
                   <circle cx="28" cy="24" r="3" fill="var(--accent)"/>
                   <circle cx="96" cy="24" r="3" fill="var(--accent)"/>
                   <circle cx="28" cy="68" r="3" fill="var(--accent)"/>
                   <circle cx="96" cy="68" r="3" fill="var(--accent)"/>
                   <path d="M108 46 H152" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                   <path d="M145 40 L153 46 L145 52" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                  <circle cx="192" cy="46" r="24" stroke="#2b5fc9" stroke-width="2.2" fill="#2b5fc9" fill-opacity="0.08"/>
-                  <polygon points="244,22 264,70 224,70" stroke="#2c8455" stroke-width="2.2" fill="#2c8455" fill-opacity="0.08" stroke-linejoin="round"/>
+                  <circle cx="192" cy="46" r="24" stroke="#2338D6" stroke-width="2.2" fill="#2338D6" fill-opacity="0.08"/>
+                  <polygon points="244,22 264,70 224,70" stroke="#1E7B4C" stroke-width="2.2" fill="#1E7B4C" fill-opacity="0.08" stroke-linejoin="round"/>
                 </g>
                 <line x1="28" y1="98" x2="256" y2="98" stroke="currentColor" stroke-width="1.2" opacity="0.26"/>
               </svg>
@@ -466,23 +539,23 @@
             </div>
           </article>
 
-          <article class="tk-card">
+          <article class="tk-card bento-4 tint-mint">
             <div class="tk-visual tk-studio-stage" aria-hidden="true">
               <div class="mini-pdf-flow">
-                <div class="mini-pdf-card" style="--card-stock:#e0ae3c">
+                <div class="mini-pdf-card" style="--card-stock:#E8B431">
                   <span class="mini-pdf-tab"></span>
                   <span class="mini-pdf-line w70"></span>
                   <span class="mini-pdf-line w50"></span>
                   <span class="mini-pdf-num">Ch. 1</span>
                 </div>
-                <div class="mini-pdf-card" style="--card-stock:#6fa4d6">
+                <div class="mini-pdf-card" style="--card-stock:#7FB2E5">
                   <span class="mini-pdf-tab"></span>
                   <span class="mini-pdf-line w80"></span>
                   <span class="mini-pdf-line w40"></span>
                   <span class="mini-pdf-num">Slides</span>
                 </div>
                 <span class="mini-flow-arrow">+</span>
-                <div class="mini-pdf-card is-merged" style="--card-stock:#6dbb8f">
+                <div class="mini-pdf-card is-merged" style="--card-stock:#79C79C">
                   <span class="mini-pdf-tab"></span>
                   <span class="mini-pdf-line w70"></span>
                   <span class="mini-pdf-line w50"></span>
@@ -496,7 +569,7 @@
             </div>
           </article>
 
-          <article class="tk-card">
+          <article class="tk-card bento-4 tint-salmon">
             <div class="tk-visual tk-form-stage" aria-hidden="true">
               <div class="mini-form-sheet">
                 <div class="mini-form-row">
@@ -505,7 +578,7 @@
                 </div>
                 <div class="mini-form-sig-row">
                   <svg class="mini-sig-svg" viewBox="0 0 130 34" fill="none">
-                    <path d="M6 26 C18 6, 26 8, 22 24 C20 30, 34 14, 42 18 C48 21, 56 12, 66 19 C76 26, 94 12, 122 16" stroke="#151518" stroke-width="2.1" stroke-linecap="round"/>
+                    <path d="M6 26 C18 6, 26 8, 22 24 C20 30, 34 14, 42 18 C48 21, 56 12, 66 19 C76 26, 94 12, 122 16" stroke="#12131A" stroke-width="2.1" stroke-linecap="round"/>
                   </svg>
                   <span class="mini-stamp-text">Signed</span>
                 </div>
@@ -517,7 +590,7 @@
             </div>
           </article>
 
-          <article class="tk-card">
+          <article class="tk-card bento-4 tint-lilac">
             <div class="tk-visual tk-note-stage" aria-hidden="true">
               <div class="mini-note-card">
                 <div class="mini-note-head">
@@ -535,7 +608,7 @@
             </div>
           </article>
 
-          <article class="tk-card">
+          <article class="tk-card bento-12 tint-gold">
             <div class="tk-visual tk-lasso-stage" aria-hidden="true">
               <div class="mini-lasso-box">
                 <span class="lasso-handle tl"></span>
@@ -543,24 +616,24 @@
                 <span class="lasso-handle bl"></span>
                 <span class="lasso-handle br"></span>
                 <svg class="mini-math-svg" viewBox="0 0 120 44" fill="none">
-                  <path d="M18 34 C24 34, 26 10, 32 10" stroke="#151518" stroke-width="2.2" stroke-linecap="round"/>
-                  <path d="M44 26 Q54 12, 64 24 T86 22" stroke="#2b5fc9" stroke-width="2.2" stroke-linecap="round"/>
-                  <path d="M94 18 L104 28 M104 18 L94 28" stroke="#b8322a" stroke-width="2" stroke-linecap="round"/>
+                  <path d="M18 34 C24 34, 26 10, 32 10" stroke="#12131A" stroke-width="2.2" stroke-linecap="round"/>
+                  <path d="M44 26 Q54 12, 64 24 T86 22" stroke="#2338D6" stroke-width="2.2" stroke-linecap="round"/>
+                  <path d="M94 18 L104 28 M104 18 L94 28" stroke="#C23A2B" stroke-width="2" stroke-linecap="round"/>
                 </svg>
               </div>
-              <p class="mini-export-line">SVG · PNG · Markdown</p>
             </div>
             <div class="tk-body">
               <h3>Lasso clip &amp; Markdown review</h3>
               <p>Copy any diagram as SVG or PNG, or export your highlights into a single Markdown summary.</p>
             </div>
+            <p class="mini-export-line bento-12-meta">SVG · PNG · Markdown</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- 6. Download -->
-    <section class="section section-tinted download-section" id="download">
+    <!-- 6. Download (Lilac cardstock field) -->
+    <section class="section stock-field stock-lilac download-section" id="download">
       <div class="shell">
         <div class="download-head">
           <div>
@@ -568,7 +641,7 @@
             <p>No subscriptions, accounts, or paywalled basics. One ~16 MB native install under GPLv3.</p>
           </div>
 
-          <a class="btn-primary" id="release-primary-btn" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest">
+          <a class="btn-primary btn-download-lg" id="release-primary-btn" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest">
             <span id="release-primary-label">Download v0.7.0</span>
           </a>
         </div>
@@ -674,6 +747,7 @@
         <a href="https://github.com/nabilbinsayed/BezierNotes/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPLv3 License</a>
       </nav>
     </div>
+    <div class="footer-wordmark" aria-hidden="true">BezierNotes</div>
   </footer>
 
   <script src="/js/ink-pad.js" defer></script>
