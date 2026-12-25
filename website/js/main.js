@@ -1,5 +1,5 @@
 /* ============================================================================
- * BezierNotes Product Page: Interactions, Student Showcase, Tablet Demo & CLI
+ * BezierNotes Product Page: Interactions, Workspace, Format Switcher & Releases
  * ========================================================================== */
 
 (function () {
@@ -36,90 +36,7 @@
     });
   }
 
-  // 3. File over App: Format Reality Switcher
-  const foaData = {
-    pdf: {
-      title: 'One file that outlives every app',
-      summary: 'Send your annotated notes straight to a classmate, open them on your phone, or keep editing in Acrobat, Drawboard, or Okular without converting anything.',
-      sizeLabel: '+2 MB vector ink',
-      sizePct: 14,
-      tone: 'good',
-      facts: [
-        ['Pressure sensitivity', 'Free for everyone on Windows and Linux, never paywalled'],
-        ['Send to a classmate', 'Just send the PDF. No app install or sidecar folder needed'],
-        ['Long textbooks', 'Renders vector pages on demand without rasterising or bloating'],
-      ],
-    },
-    vault: {
-      title: 'Locked inside one note app',
-      summary: 'OneNote (.one), Xournal++ (.xopp), and Rnote (.rnote) keep ink outside standard PDFs. Opening them elsewhere breaks your edits or demands an export step.',
-      sizeLabel: '1 GB+ bloated vault',
-      sizePct: 92,
-      tone: 'warn',
-      facts: [
-        ['Pressure sensitivity', 'Varies by app and platform; often desktop-only'],
-        ['Send to a classmate', 'Receiver needs the same app installed or an exported copy'],
-        ['Long textbooks', '1,200-page PDFs easily balloon past 1 GB in proprietary caches'],
-      ],
-    },
-    paid: {
-      title: 'Either smooth canvas or good PDFs, rarely both',
-      summary: 'Whiteboard apps feel great for blank sheets but struggle with long textbooks, while free PDF readers drop stylus feel and paid editors lock pressure ink behind subscriptions.',
-      sizeLabel: 'Paywall or export step',
-      sizePct: 58,
-      tone: 'mid',
-      facts: [
-        ['Pressure sensitivity', 'Paywalled in editors like Drawboard; missing in Chrome and Edge'],
-        ['Send to a classmate', 'Whiteboards force manual PDF exports that flatten your ink'],
-        ['Long textbooks', 'Infinite canvases are not built to jump through 1,200-page books'],
-      ],
-    },
-  };
-
-  const foaPanel = document.getElementById('foa-panel');
-  const foaTitle = document.getElementById('foa-title');
-  const foaSummary = document.getElementById('foa-summary');
-  const foaSize = document.getElementById('foa-size');
-  const foaFill = document.getElementById('foa-meter-fill');
-  const foaFacts = document.getElementById('foa-facts');
-
-  function renderFoa(key) {
-    const item = foaData[key] || foaData.pdf;
-    const apply = () => {
-      if (foaTitle) foaTitle.textContent = item.title;
-      if (foaSummary) foaSummary.textContent = item.summary;
-      if (foaSize) foaSize.textContent = item.sizeLabel;
-      if (foaFill) {
-        foaFill.style.width = `${item.sizePct}%`;
-        foaFill.dataset.tone = item.tone;
-      }
-      if (foaFacts) {
-        foaFacts.innerHTML = item.facts
-          .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`)
-          .join('');
-      }
-    };
-    if (foaPanel) {
-      foaPanel.classList.add('is-fading');
-      setTimeout(() => {
-        apply();
-        foaPanel.classList.remove('is-fading');
-      }, 90);
-    } else {
-      apply();
-    }
-  }
-
-  document.querySelectorAll('[data-foa]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('[data-foa]').forEach((t) => {
-        t.setAttribute('aria-selected', String(t === tab));
-      });
-      renderFoa(tab.dataset.foa || 'pdf');
-    });
-  });
-
-  // 4. Course Pack Workspace Preview (Split view leads by default + Day/Night slider)
+  // 3. Course Pack Workspace Preview (Split view leads by default + Day/Night slider)
   const wsViews = {
     'split-view': {
       src: '/assets/split-view.webp?v=2',
@@ -203,127 +120,104 @@
     syncSplit();
   }
 
-  // 5. Interactive Pane-Locked Pen Tablet Area Visualizer
-  const tabletDemo = document.getElementById('tablet-demo');
-  const tabletPad = document.getElementById('tablet-pad');
-  const tabletCursor = document.getElementById('tablet-cursor');
-  const screenCursor = document.getElementById('screen-cursor');
-  const tabletReadout = document.getElementById('tablet-mode-readout');
-  const tabletPadHint = document.getElementById('tablet-pad-hint');
-
-  let tabletMode = 'locked';
-  let padX = 0.56;
-  let padY = 0.48;
-
-  function syncTabletVisual() {
-    if (tabletDemo) tabletDemo.dataset.tabletMode = tabletMode;
-    const clampedX = Math.max(0.03, Math.min(0.97, padX));
-    const clampedY = Math.max(0.06, Math.min(0.94, padY));
-
-    if (tabletCursor) {
-      tabletCursor.style.left = `${(clampedX * 100).toFixed(1)}%`;
-      tabletCursor.style.top = `${(clampedY * 100).toFixed(1)}%`;
-    }
-    if (screenCursor) {
-      // Full mode spans 0..100% of screen width; locked mode maps 100% of pad into the right 50..100% writing pane
-      const sx = tabletMode === 'locked' ? 50 + clampedX * 50 : clampedX * 100;
-      screenCursor.style.left = `${sx.toFixed(1)}%`;
-      screenCursor.style.top = `${(clampedY * 100).toFixed(1)}%`;
-    }
-    if (tabletReadout) {
-      tabletReadout.textContent = tabletMode === 'locked'
-        ? '100% of pad mapped to writing pane'
-        : '50% of pad wasted on read-only textbook';
-    }
-  }
-
-  document.querySelectorAll('[data-tablet-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      tabletMode = btn.dataset.tabletMode === 'full' ? 'full' : 'locked';
-      document.querySelectorAll('[data-tablet-mode]').forEach((b) => {
-        b.setAttribute('aria-checked', String(b === btn));
-      });
-      syncTabletVisual();
-    });
-  });
-
-  if (tabletPad) {
-    const updateFromPointer = (e) => {
-      const rect = tabletPad.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      padX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      padY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-      syncTabletVisual();
-    };
-    tabletPad.addEventListener('pointermove', updateFromPointer);
-    tabletPad.addEventListener('pointerdown', (e) => {
-      updateFromPointer(e);
-      if (tabletPadHint) {
-        tabletPadHint.textContent = tabletMode === 'locked'
-          ? 'Writing at full tablet scale'
-          : 'Notice half the pad sits on the textbook';
-      }
-    });
-    tabletPad.addEventListener('keydown', (e) => {
-      const step = 0.08;
-      if (e.key === 'ArrowLeft') { padX = Math.max(0.03, padX - step); }
-      else if (e.key === 'ArrowRight') { padX = Math.min(0.97, padX + step); }
-      else if (e.key === 'ArrowUp') { padY = Math.max(0.06, padY - step); }
-      else if (e.key === 'ArrowDown') { padY = Math.min(0.94, padY + step); }
-      else return;
-      e.preventDefault();
-      syncTabletVisual();
-    });
-  }
-  syncTabletVisual();
-
-  // 6. Interactive Keyboard & Accessibility Dock Showcase
-  const a11yEntries = {
-    targets: {
-      title: '44×44 px targets & visible focus',
-      desc: 'Every button, tab, and slider honors touch-target sizing and crisp high-contrast focus rings across Light, Dark, and Sepia themes.',
+  // 4. Unified Plain PDFs, Vault Comparison, Phone Sync & Crash Safety Switcher
+  const foaData = {
+    pdf: {
+      title: 'One file that outlives every app',
+      summary: 'Send your annotated notes straight to a classmate or keep editing in Drawboard, Acrobat, or Okular without converting anything.',
+      meter: true,
+      sizeLabel: '+2 MB vector ink',
+      sizePct: 14,
+      tone: 'good',
+      facts: [
+        ['Two-way editing', 'Open ink started in other PDF editors and save edits they can open back.'],
+        ['Pressure sensitivity', 'Free for everyone on Windows and Linux, never paywalled.'],
+        ['Send to a classmate', 'Just share the PDF. No app install or sidecar folder needed.'],
+      ],
     },
-    swap: {
-      title: 'Swap last two tools with one tap',
-      desc: 'Tap Space to bounce between pen and highlighter mid-lecture. Hold Space to pan the page without dropping your stylus.',
+    vault: {
+      title: 'Locked formats and paywalled basics',
+      summary: 'Note apps trap ink outside standard PDFs, whiteboards choke on long textbooks, and editors like Drawboard paywall pressure ink.',
+      meter: true,
+      sizeLabel: '1 GB+ bloated vault',
+      sizePct: 92,
+      tone: 'warn',
+      facts: [
+        ['Locked formats', 'OneNote (.one), Xournal++ (.xopp), and Rnote (.rnote) break outside their own apps.'],
+        ['Paywalled basics', 'Pressure sensitivity is often gated behind subscriptions or missing in Chrome and Edge.'],
+        ['Long textbooks', '1,200-page PDFs easily balloon past 1 GB in proprietary caches.'],
+      ],
     },
-    radial: {
-      title: 'Radial wheel under your pen tip',
-      desc: 'Press Q or click your stylus barrel button to open a 6-tool wheel right where you are writing, with zero eye travel.',
+    phone: {
+      title: 'Write on your laptop. Read on your phone.',
+      summary: 'Save inside Google Drive Desktop, OneDrive, Dropbox, or Syncthing. Note: the Google Drive Android app skips standard /Ink previews. Your strokes are safe; open in your phone browser, Samsung Notes, Moon+ Reader, or export a flattened copy.',
+      meter: false,
+      facts: [
+        ['Auto merge', 'Conflicting edits from two laptops merge cleanly while keeping erased strokes erased.'],
+        ['No account', 'Sync through any folder you already use with zero paid cloud or telemetry.'],
+        ['Flatten', 'Export a one-click read-only handout whenever you need universal previews.'],
+      ],
     },
-    palette: {
-      title: 'Every command searchable with Ctrl+K',
-      desc: 'Jump to tools, page insertion, split view, or export without leaving the keyboard, backed by customizable portable keymaps.',
-    },
-    pressure: {
-      title: 'Custom pressure curve & barrel remapping',
-      desc: 'Tune light vs heavy pressure feel, tilt support, palm rejection, and side-button actions for Huion, Wacom, and XP-Pen tablets.',
-    },
-    contrast: {
-      title: 'Low-glare reading for long nights',
-      desc: 'Switch harsh white PDFs to Dark Paper or Archival Sepia, with full light and dark app chrome that follows your OS theme.',
+    crash: {
+      title: 'Protected mid-lecture.',
+      summary: 'Unsaved strokes are flushed immediately to a local journal outside your cloud folder so you never lose work or spam Drive.',
+      meter: false,
+      facts: [
+        ['Auto restore', 'Brings back ink and page edits automatically on reopen.'],
+        ['Quiet sync', 'Keeps temporary recovery files completely out of synced cloud folders.'],
+        ['Original PDF', 'Saves append-only and exports a clean unannotated copy anytime.'],
+      ],
     },
   };
 
-  const a11yTitle = document.getElementById('a11y-title');
-  const a11yDesc = document.getElementById('a11y-desc');
-  const a11yBtns = Array.from(document.querySelectorAll('[data-a11y-key]'));
+  const foaPanel = document.getElementById('foa-panel');
+  const foaTitle = document.getElementById('foa-title');
+  const foaSummary = document.getElementById('foa-summary');
+  const foaMeter = document.getElementById('foa-meter');
+  const foaSize = document.getElementById('foa-size');
+  const foaFill = document.getElementById('foa-meter-fill');
+  const foaFacts = document.getElementById('foa-facts');
 
-  function selectA11y(key, activeBtn) {
-    const info = a11yEntries[key];
-    if (!info) return;
-    a11yBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === activeBtn)));
-    if (a11yTitle) a11yTitle.textContent = info.title;
-    if (a11yDesc) a11yDesc.textContent = info.desc;
+  function renderFoa(key) {
+    const item = foaData[key] || foaData.pdf;
+    const apply = () => {
+      if (foaTitle) foaTitle.textContent = item.title;
+      if (foaSummary) foaSummary.textContent = item.summary;
+      if (foaMeter) foaMeter.hidden = !item.meter;
+      if (item.meter) {
+        if (foaSize) foaSize.textContent = item.sizeLabel;
+        if (foaFill) {
+          foaFill.style.width = `${item.sizePct}%`;
+          foaFill.dataset.tone = item.tone;
+        }
+      }
+      if (foaFacts) {
+        foaFacts.innerHTML = item.facts
+          .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`)
+          .join('');
+      }
+    };
+    if (foaPanel) {
+      foaPanel.classList.add('is-fading');
+      setTimeout(() => {
+        apply();
+        foaPanel.classList.remove('is-fading');
+      }, 90);
+    } else {
+      apply();
+    }
   }
 
-  a11yBtns.forEach((btn) => {
-    const key = btn.dataset.a11yKey || 'targets';
-    btn.addEventListener('click', () => selectA11y(key, btn));
-    btn.addEventListener('focus', () => selectA11y(key, btn));
+  document.querySelectorAll('[data-foa]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('[data-foa]').forEach((t) => {
+        t.setAttribute('aria-selected', String(t === tab));
+      });
+      renderFoa(tab.dataset.foa || 'pdf');
+    });
   });
 
-  // 7. Toolkit Card 1: Interactive Mini Stationery Specimen
+  // 5. Toolkit Card 1: Interactive Mini Stationery Specimen
   const paperPreview = document.getElementById('tk-paper-preview');
   const paperLabel = document.getElementById('tk-paper-label');
   if (paperPreview) {
@@ -340,7 +234,7 @@
     });
   }
 
-  // 8. Toolkit Card 2: Interactive Hold-to-Snap Toggle
+  // 6. Toolkit Card 2: Interactive Hold-to-Snap Toggle
   const shapesStage = document.getElementById('tk-shapes-stage');
   const snapToggle = document.getElementById('snap-toggle');
   if (shapesStage && snapToggle) {
@@ -352,80 +246,7 @@
     });
   }
 
-  // 9. Laptop to Phone & Two-Way Compatibility Switcher
-  const compatScenarios = {
-    twoway: {
-      title: 'One file. Every app.',
-      summary: 'Open a PDF marked up in Drawboard, Acrobat, or Preview and keep editing those strokes here. Hit Ctrl+S, and the exact same file stays editable back in those apps.',
-      facts: [
-        ['Incoming', 'Edits ink, highlights, shapes, and notes started elsewhere'],
-        ['Outgoing', 'Writes standard PDF annotations with zero sidecar files'],
-        ['Fallback', 'Recovers editable ink even if metadata gets stripped'],
-      ],
-    },
-    phone: {
-      title: 'Sync any folder you already use.',
-      summary: 'Save inside Google Drive Desktop, OneDrive, Dropbox, or Syncthing to read your notes on your phone. Note: the Google Drive Android app previewer skips standard /Ink strokes. Your work is safe; open it in your phone browser, Samsung Notes, Moon+ Reader, or export a flattened copy.',
-      facts: [
-        ['Auto merge', 'Conflicting edits from two laptops merge cleanly'],
-        ['Deletions', 'Erased strokes stay erased after syncing'],
-        ['No account', 'No paid cloud, telemetry, or lock-in'],
-      ],
-    },
-    viewers: {
-      title: 'Crisp in desktop viewers and print.',
-      summary: 'Your saved PDF renders identically in Chrome, Edge, Acrobat, Okular, Preview, and printed exam handouts.',
-      facts: [
-        ['Vector ink', 'Sharp at any zoom level, never pixelated'],
-        ['Flatten', 'One-click read-only copy for sharing or submission'],
-        ['Original', 'Extract the clean, unannotated PDF anytime'],
-      ],
-    },
-    crash: {
-      title: 'Protected mid-lecture.',
-      summary: 'Unsaved strokes are flushed immediately to a local journal outside your cloud folder so you never lose work or spam Drive.',
-      facts: [
-        ['Auto restore', 'Brings back ink and page edits on reopen'],
-        ['Quiet sync', 'Keeps temp files out of synced cloud folders'],
-        ['Safe close', 'Warns clearly if the PDF changed externally on disk'],
-      ],
-    },
-  };
-
-  const compatTitle = document.getElementById('compat-title');
-  const compatSummary = document.getElementById('compat-summary');
-  const compatFacts = document.getElementById('compat-facts');
-
-  document.querySelectorAll('[data-compat]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const scenario = compatScenarios[tab.dataset.compat];
-      if (!scenario) return;
-      document.querySelectorAll('[data-compat]').forEach((t) => {
-        t.setAttribute('aria-selected', String(t === tab));
-      });
-      const compatPanel = document.getElementById('compat-panel');
-      const apply = () => {
-        if (compatTitle) compatTitle.textContent = scenario.title;
-        if (compatSummary) compatSummary.textContent = scenario.summary;
-        if (compatFacts) {
-          compatFacts.innerHTML = scenario.facts
-            .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`)
-            .join('');
-        }
-      };
-      if (compatPanel) {
-        compatPanel.classList.add('is-fading');
-        setTimeout(() => {
-          apply();
-          compatPanel.classList.remove('is-fading');
-        }, 90);
-      } else {
-        apply();
-      }
-    });
-  });
-
-  // 10. Headless CLI interactive tabs & clipboard copy
+  // 7. Headless CLI interactive tabs & clipboard copy
   const cliSnippets = {
     merge: {
       raw: 'beziernotes merge notes.pdf "notes (conflicted copy).pdf" -o notes-merged.pdf',
@@ -524,7 +345,7 @@
     });
   }
 
-  // 11. OS-aware hero + release table highlight & live GitHub Release lookup
+  // 8. OS-aware hero + release table highlight & live GitHub Release lookup
   function detectOS() {
     const ua = (navigator.userAgent || '').toLowerCase();
     const plat = (navigator.platform || '').toLowerCase();
@@ -618,7 +439,7 @@
     })
     .catch(() => {});
 
-  // 12. Sliding indicator pills inside all .segmented controls
+  // 9. Sliding indicator pills inside all .segmented controls
   function initSegmentedSliders() {
     const groups = Array.from(document.querySelectorAll('.segmented'));
     const updaters = [];
@@ -660,7 +481,7 @@
   }
   initSegmentedSliders();
 
-  // 13. Smooth scroll-triggered editorial reveals + subtle hero desk parallax
+  // 10. Smooth scroll-triggered editorial reveals + subtle hero desk parallax
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!reducedMotion) {
     const deskImgs = Array.from(document.querySelectorAll('.hero-desk-img'));
@@ -686,21 +507,16 @@
 
     if ('IntersectionObserver' in window) {
       const revealGroups = [
-        '#file-over-app .section-head',
-        '.foa-visual-col',
-        '.foa-compare-col',
         '#ink-lab .section-head',
         '.desk-tray',
         '#workspace .section-head',
         '.workspace-shell',
-        '.editorial-col',
-        '#ergonomics .section-head',
-        '.tablet-demo-card',
-        '.a11y-showcase',
+        '.craft-split',
+        '#file-over-app .section-head',
+        '.foa-visual-col',
+        '.foa-compare-col',
         '#toolkit .section-head',
         '.tk-card',
-        '.longevity-head',
-        '.longevity-panel',
         '.download-head',
         '.release-table-wrap',
         '.power-strip',
