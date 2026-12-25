@@ -428,8 +428,8 @@
   let mode = 'ribbon';
   let tool = 'pen';
   let lastTool = 'highlighter';
-  let inkColor = '#151518';
-  const highlighterColor = '#f5d547';
+  let inkColor = '#12131A';
+  const highlighterColor = '#FFD84D';
   let loupeOn = false;
   let strokes = [];
   let activeStroke = null;
@@ -472,7 +472,7 @@
       const p = 0.24 + 0.72 * Math.pow(Math.sin(t * Math.PI), 0.75) * (0.72 + 0.28 * Math.cos(t * Math.PI * 4));
       wave.push({ x, y, p });
     }
-    sample.push({ color: '#151518', width: 5.4, points: wave, ribbon: buildRibbon(wave, 5.4) });
+    sample.push({ color: '#12131A', width: 5.4, points: wave, ribbon: buildRibbon(wave, 5.4) });
 
     const integral = [];
     const steps2 = 28;
@@ -483,7 +483,7 @@
       const p = 0.25 + 0.65 * Math.sin(t * Math.PI);
       integral.push({ x, y, p });
     }
-    sample.push({ color: '#2b5fc9', width: 4.2, points: integral, ribbon: buildRibbon(integral, 4.2) });
+    sample.push({ color: '#2338D6', width: 4.2, points: integral, ribbon: buildRibbon(integral, 4.2) });
 
     const underline = [];
     const steps3 = 24;
