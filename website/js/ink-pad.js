@@ -340,8 +340,13 @@
       startTx /= startLen;
       startTy /= startLen;
 
+      const apDictExtras = s.isHighlighter
+        ? ' /Resources << /ExtGState << /GS1 << /Type /ExtGState /ca 0.42 /BM /Multiply >> >> >>'
+        : '';
+      const annotAlpha = s.isHighlighter ? ' /CA 0.42' : '';
+
       const rgb = hexToPdfRgb(s.color);
-      let ap = `q\n${rgb} rg\n`;
+      let ap = `q\n${s.isHighlighter ? '/GS1 gs\n' : ''}${rgb} rg\n`;
       ap += `${fmt(px(left[0].x))} ${fmt(py(left[0].y))} m\n`;
       for (const seg of leftSegs) {
         ap += `${fmt(px(seg.c1.x))} ${fmt(py(seg.c1.y))} ${fmt(px(seg.c2.x))} ${fmt(py(seg.c2.y))} ${fmt(px(seg.p2.x))} ${fmt(py(seg.p2.y))} c\n`;
@@ -362,12 +367,12 @@
       ap += 'h f\nQ\n';
 
       const apId = addObj(
-        `<< /Type /XObject /Subtype /Form /FormType 1 /BBox [${fmt(minX)} ${fmt(minY)} ${fmt(maxX)} ${fmt(maxY)}] /Length ${ap.length} >>\nstream\n${ap}endstream`
+        `<< /Type /XObject /Subtype /Form /FormType 1 /BBox [${fmt(minX)} ${fmt(minY)} ${fmt(maxX)} ${fmt(maxY)}]${apDictExtras} /Length ${ap.length} >>\nstream\n${ap}endstream`
       );
 
       const inkList = pts.map((p) => `${fmt(px(p.x))} ${fmt(py(p.y))}`).join(' ');
       const annotId = addObj(
-        `<< /Type /Annot /Subtype /Ink /F 4 /Rect [${fmt(minX)} ${fmt(minY)} ${fmt(maxX)} ${fmt(maxY)}] /InkList [[${inkList}]] /C [${rgb}] /BS << /W ${fmt(s.width * scale * 0.6)} /S /S >> /AP << /N ${apId} 0 R >> /T (BezierNotes Web Ink Lab) /NM (bn-lab-stroke-${idx + 1}) >>`
+        `<< /Type /Annot /Subtype /Ink /F 4 /Rect [${fmt(minX)} ${fmt(minY)} ${fmt(maxX)} ${fmt(maxY)}] /InkList [[${inkList}]] /C [${rgb}]${annotAlpha} /BS << /W ${fmt(s.width * scale * 0.6)} /S /S >> /AP << /N ${apId} 0 R >> /T (BezierNotes Web Ink Lab) /NM (bn-lab-stroke-${idx + 1}) >>`
       );
       annotIds.push(annotId);
     }
@@ -419,8 +424,12 @@
   }
 
   // State
+  const inkLab = document.getElementById('ink-lab');
   let mode = 'ribbon';
+  let tool = 'pen';
+  let lastTool = 'highlighter';
   let inkColor = '#151518';
+  const highlighterColor = '#f5d547';
   let loupeOn = false;
   let strokes = [];
   let activeStroke = null;
@@ -436,6 +445,23 @@
 
   function createSampleStrokes(w, h) {
     const sample = [];
+
+    // Warm chisel-tip highlighter sweep behind the key stroke
+    const hl = [];
+    const steps0 = 20;
+    for (let i = 0; i <= steps0; i++) {
+      const t = i / steps0;
+      const x = w * (0.34 + t * 0.40);
+      const y = h * (0.64 - 0.02 * Math.sin(t * Math.PI));
+      hl.push({ x, y, p: 0.92 });
+    }
+    sample.push({
+      color: highlighterColor,
+      width: 18,
+      isHighlighter: true,
+      points: hl,
+      ribbon: buildRibbon(hl, 18),
+    });
 
     const wave = [];
     const steps1 = 44;
@@ -565,6 +591,11 @@
         targetCtx.fillRect(s.p1.x - ar, s.p1.y - ar, ar * 2, ar * 2);
         targetCtx.strokeRect(s.p1.x - ar, s.p1.y - ar, ar * 2, ar * 2);
       }
+    } else if (stroke.isHighlighter) {
+      targetCtx.globalCompositeOperation = 'multiply';
+      targetCtx.globalAlpha = 0.42;
+      targetCtx.fillStyle = stroke.color;
+      targetCtx.fill();
     } else {
       targetCtx.fillStyle = stroke.color;
       targetCtx.fill();
@@ -609,7 +640,7 @@
         } else {
           const partialPts = s.points.slice(0, budget);
           if (partialPts.length >= 2) {
-            renderStroke(ctx, { color: s.color, width: s.width, points: partialPts, ribbon: buildRibbon(partialPts, s.width) }, mode, 1);
+            renderStroke(ctx, { color: s.color, width: s.width, isHighlighter: s.isHighlighter, points: partialPts, ribbon: buildRibbon(partialPts, s.width) }, mode, 1);
           }
           budget = 0;
         }
@@ -801,10 +832,12 @@
     const p = computePressure(e, raw, now);
     lastRaw = raw;
     lastTime = now;
+    const isHl = tool === 'highlighter';
     activeStroke = {
-      color: inkColor,
-      width: 4.8,
-      points: [{ x: sm.x, y: sm.y, p }],
+      color: isHl ? highlighterColor : inkColor,
+      width: isHl ? 18 : 4.8,
+      isHighlighter: isHl,
+      points: [{ x: sm.x, y: sm.y, p: isHl ? 0.92 : p }],
       ribbon: null,
     };
     render();
@@ -830,7 +863,7 @@
       const p = computePressure(ev, { x: rx, y: ry }, t);
       const prev = activeStroke.points[activeStroke.points.length - 1];
       if (Math.hypot(sm.x - prev.x, sm.y - prev.y) >= 1.5) {
-        activeStroke.points.push({ x: sm.x, y: sm.y, p });
+        activeStroke.points.push({ x: sm.x, y: sm.y, p: activeStroke.isHighlighter ? 0.92 : p });
       }
       lastRaw = { x: rx, y: ry };
       lastTime = t;
@@ -855,6 +888,53 @@
   stage.addEventListener('pointerleave', () => {
     lastPointer.inside = false;
     loupeCanvas.classList.remove('is-visible');
+  });
+
+  // Tool switcher (Pen / Highlighter) + Space tap swap when focused/hovered
+  function setTool(nextTool, viaSpace) {
+    if (nextTool !== 'pen' && nextTool !== 'highlighter') return;
+    if (nextTool !== tool) {
+      lastTool = tool;
+      tool = nextTool;
+    }
+    document.querySelectorAll('[data-ink-tool]').forEach((b) => {
+      b.setAttribute('aria-checked', String(b.dataset.inkTool === tool));
+    });
+    if (viaSpace) {
+      document.dispatchEvent(new CustomEvent('bn:seg-update'));
+    }
+    if (hintEl) {
+      if (viaSpace) {
+        const label = tool === 'highlighter' ? 'Highlighter' : 'Pen';
+        const back = tool === 'highlighter' ? 'Pen' : 'Highlighter';
+        hintEl.textContent = `Swapped to ${label} · Tap Space to switch back to ${back}`;
+      } else if (tool === 'highlighter') {
+        hintEl.textContent = 'Highlighter active · Drag across strokes to blend, or tap Space for Pen';
+      } else {
+        hintEl.textContent = 'Pen active · Tap Space to swap to Highlighter, or download as a real .pdf';
+      }
+    }
+  }
+
+  document.querySelectorAll('[data-ink-tool]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopIntroAnim();
+      setTool(btn.dataset.inkTool || 'pen', false);
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target;
+    if (target && typeof target.closest === 'function' && target.closest('button, a, input, select, textarea, label, summary')) {
+      return;
+    }
+    const activeInLab = inkLab && inkLab.contains(document.activeElement);
+    const pointerInStage = lastPointer.inside;
+    if (!activeInLab && !pointerInStage) return;
+    e.preventDefault();
+    stopIntroAnim();
+    setTool(lastTool === tool ? (tool === 'pen' ? 'highlighter' : 'pen') : lastTool, true);
   });
 
   // Mode segmented control
