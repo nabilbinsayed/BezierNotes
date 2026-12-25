@@ -1,5 +1,5 @@
 /* ============================================================================
- * BezierNotes Product Page: Plan 114 "Ink & Cardstock" Interactions & Motion
+ * BezierNotes Product Page: Interactions & Scroll Motion
  * ========================================================================== */
 
 (function () {
@@ -52,46 +52,19 @@
     });
   }
 
-  // 3. Scroll-driven motion (Hero tilt ease, Pinned 3-beat Story, Exploded 3-layer PDF stack)
+  // 3. Scroll-driven motion (Hero tilt ease + Exploded 3-layer PDF stack)
   const heroTiltFrame = document.getElementById('hero-tilt-frame');
   const heroStylus = document.getElementById('hero-stylus');
-  const storyWrap = document.getElementById('story-pin-wrap');
-  const storyStage = document.getElementById('story-stage');
-  const storyBeats = Array.from(document.querySelectorAll('[data-story-beat]'));
-  const storyBars = Array.from(document.querySelectorAll('[data-story-bar]'));
   const explodedStack = document.getElementById('exploded-stack');
 
-  function updateScrollStory() {
+  function updateScrollMotion() {
     if (reducedMotion) return;
 
-    // A. Hero perspective tilt flattens smoothly over first 420px of scroll
     if (heroTiltFrame) {
       const p = Math.max(0, Math.min(1, window.scrollY / 420));
       heroTiltFrame.style.setProperty('--hero-p', p.toFixed(3));
     }
 
-    // B. Pinned 3-beat study story (desktop only)
-    if (storyWrap && storyStage && window.innerWidth > 960) {
-      const rect = storyWrap.getBoundingClientRect();
-      const total = Math.max(1, storyWrap.offsetHeight - window.innerHeight);
-      const raw = Math.max(0, Math.min(1, -rect.top / total));
-
-      let beat = 0;
-      if (raw >= 0.66) beat = 2;
-      else if (raw >= 0.33) beat = 1;
-
-      storyStage.dataset.beat = String(beat);
-      storyBeats.forEach((el, idx) => {
-        el.classList.toggle('is-active', idx === beat);
-      });
-      storyBars.forEach((bar, idx) => {
-        const start = idx / 3;
-        const fill = Math.max(0, Math.min(1, (raw - start) * 3));
-        bar.style.transform = `scaleX(${fill.toFixed(3)})`;
-      });
-    }
-
-    // C. Exploded 3-layer PDF stack separation as it scrolls through viewport
     if (explodedStack) {
       const rect = explodedStack.getBoundingClientRect();
       const vh = window.innerHeight || 900;
@@ -106,14 +79,13 @@
       scrollTick = true;
       requestAnimationFrame(() => {
         scrollTick = false;
-        updateScrollStory();
+        updateScrollMotion();
       });
     }
   }, { passive: true });
-  window.addEventListener('resize', updateScrollStory);
-  updateScrollStory();
+  window.addEventListener('resize', updateScrollMotion);
+  updateScrollMotion();
 
-  // Subtle pointer parallax on CSS hero stylus (desktop fine pointer only)
   if (heroStylus && !reducedMotion && window.matchMedia('(pointer: fine)').matches) {
     const heroSec = document.getElementById('top');
     if (heroSec) {
@@ -128,80 +100,7 @@
     }
   }
 
-  // 4. Course Pack Workspace Preview (Explore all views + Day/Night slider)
-  const wsViews = {
-    'split-view': {
-      src: '/assets/split-view.webp?v=2',
-      alt: 'Dual-pane split view in dark mode with a textbook on the left and ruled handwritten notes on the right',
-      caption: 'Split view in dark mode: keep the question sheet on the left and write on an inserted ruled page or second PDF on the right, each with its own zoom.',
-    },
-    'handwritten-notes': {
-      src: '/assets/handwritten-notes.webp?v=2',
-      alt: 'Handwritten calculus notes on grid paper inside the dark theme workspace',
-      caption: 'Handwritten calculus on grid paper with smooth pressure ink, one-click dark mode, and zero pen-up snap.',
-    },
-    'radial-menu': {
-      src: '/assets/radial-menu.webp?v=2',
-      alt: 'Stylus barrel-button 6-slot radial quick menu floating over a research paper in dark theme',
-      caption: 'Radial quick wheel: tap your pen barrel button or press Q to switch tools right under your tip.',
-    },
-    workspace: {
-      src: '/assets/workspace.webp?v=2',
-      alt: 'Single-page light workspace displaying an annotated paper with color-coded tab and floating pen dock',
-      caption: 'Clean single-page study view with color-coded tabs, floating pen dock, and live save status.',
-    },
-    'outline-drawer': {
-      src: '/assets/outline-drawer.webp?v=2',
-      alt: 'Document outline drawer open beside an annotated paper with multiple color-coded tabs',
-      caption: 'Jump across chapters with the outline drawer and keep multiple papers open in color-coded tabs.',
-    },
-  };
-
-  const wsShell = document.getElementById('workspace-shell');
-  const wsActiveImg = document.getElementById('ws-active-img');
-  const wsCaption = document.getElementById('ws-caption');
-  const wsTabsPanel = document.getElementById('ws-tabs-panel');
-  const wsComparePanel = document.getElementById('ws-compare-panel');
-
-  document.querySelectorAll('[data-ws-tab]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const key = tab.dataset.wsTab;
-      const view = wsViews[key];
-      if (!view) return;
-      document.querySelectorAll('[data-ws-tab]').forEach((t) => {
-        t.setAttribute('aria-selected', String(t === tab));
-      });
-      if (wsShell && tab.dataset.stock) {
-        wsShell.dataset.stock = tab.dataset.stock;
-      }
-      if (wsActiveImg) {
-        wsActiveImg.style.opacity = '0.35';
-        wsActiveImg.src = view.src;
-        wsActiveImg.alt = view.alt;
-        requestAnimationFrame(() => {
-          wsActiveImg.style.opacity = '1';
-        });
-      }
-      if (wsCaption) {
-        wsCaption.textContent = view.caption;
-      }
-    });
-  });
-
-  document.querySelectorAll('[data-ws-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.wsMode;
-      document.querySelectorAll('[data-ws-mode]').forEach((b) => {
-        b.setAttribute('aria-checked', String(b === btn));
-      });
-      if (wsTabsPanel && wsComparePanel) {
-        const isCompare = mode === 'compare';
-        wsTabsPanel.hidden = isCompare;
-        wsComparePanel.hidden = !isCompare;
-      }
-    });
-  });
-
+  // 4. Day vs. Night comparison slider
   const compareStage = document.getElementById('compare-stage');
   const compareRange = document.getElementById('compare-range');
   if (compareStage && compareRange) {
@@ -212,52 +111,28 @@
     syncSplit();
   }
 
-  // 5. Unified Plain PDFs, Vault Comparison, Phone Sync & Crash Safety Switcher
+  // 5. Plain PDF vs. Proprietary Vaults comparison toggle
   const foaData = {
     pdf: {
-      title: 'One file that outlives every app',
-      summary: 'Send your annotated notes straight to a classmate or keep editing in Drawboard, Acrobat, Okular, and other PDF apps without converting anything.',
-      meter: true,
+      title: 'One file that opens everywhere',
+      summary: 'Send your annotated chapter straight to a classmate or keep editing in Drawboard, Acrobat, Okular, and other PDF apps without converting anything.',
       sizeLabel: '+2 MB vector ink',
       sizePct: 14,
       tone: 'good',
       facts: [
-        ['Two-way editing', 'Open ink started in other PDF editors and save edits they can open back.'],
-        ['Pressure sensitivity', 'Free for everyone on Windows and Linux, never paywalled.'],
-        ['Send to a classmate', 'Just share the PDF. No app install or sidecar folder needed.'],
+        ['No format lock-in', 'Open ink started in other PDF editors and save edits they can open right back.'],
+        ['Zero export chore', 'Your working notebook is already the file you submit or share with classmates.'],
       ],
     },
     vault: {
-      title: 'Locked formats and paywalled basics',
-      summary: 'Note apps trap ink outside standard PDFs, whiteboards choke on long textbooks, and PDF editors like Drawboard and others paywall pressure ink.',
-      meter: true,
+      title: 'Locked formats and bloated caches',
+      summary: 'Note apps trap ink in proprietary files that break on phones, whiteboards choke on long textbooks, and editors like Drawboard and others paywall pressure ink.',
       sizeLabel: '1 GB+ bloated vault',
       sizePct: 92,
       tone: 'warn',
       facts: [
-        ['Locked formats', 'Formats like OneNote (.one), Xournal++ (.xopp), Rnote (.rnote), and others break outside their own apps.'],
-        ['Paywalled basics', 'Pressure sensitivity is often gated behind subscriptions or missing in built-in browser viewers like Chrome, Edge, and others.'],
-        ['Long textbooks', '1,200-page PDFs easily balloon past 1 GB in proprietary caches.'],
-      ],
-    },
-    phone: {
-      title: 'Write on your laptop. Read on your phone.',
-      summary: 'Save inside Google Drive Desktop, OneDrive, Dropbox, Syncthing, or any other sync folder. Note: the Google Drive Android app skips standard /Ink previews. Your strokes are safe; open in your phone browser, Samsung Notes, Moon+ Reader, or other PDF readers, or export a flattened copy.',
-      meter: false,
-      facts: [
-        ['Auto merge', 'Conflicting edits from two laptops merge cleanly while keeping erased strokes erased.'],
-        ['No account', 'Sync through any folder you already use with zero paid cloud or telemetry.'],
-        ['Flatten', 'Export a one-click read-only handout whenever you need universal previews.'],
-      ],
-    },
-    crash: {
-      title: 'Protected mid-lecture.',
-      summary: 'Unsaved strokes are flushed immediately to a local journal outside your cloud folder so you never lose work or spam cloud sync.',
-      meter: false,
-      facts: [
-        ['Auto restore', 'Brings back ink and page edits automatically on reopen.'],
-        ['Quiet sync', 'Keeps temporary recovery files completely out of synced cloud folders.'],
-        ['Original PDF', 'Saves append-only and exports a clean unannotated copy anytime.'],
+        ['Locked formats', 'Formats like OneNote (.one), Xournal++ (.xopp), Rnote (.rnote), and others fail outside their own apps.'],
+        ['Paywalled basics', 'Pressure sensitivity is often locked behind subscriptions or missing in built-in browser viewers like Chrome, Edge, and others.'],
       ],
     },
   };
@@ -265,7 +140,6 @@
   const foaPanel = document.getElementById('foa-panel');
   const foaTitle = document.getElementById('foa-title');
   const foaSummary = document.getElementById('foa-summary');
-  const foaMeter = document.getElementById('foa-meter');
   const foaSize = document.getElementById('foa-size');
   const foaFill = document.getElementById('foa-meter-fill');
   const foaFacts = document.getElementById('foa-facts');
@@ -273,16 +147,12 @@
   function renderFoa(key) {
     const item = foaData[key] || foaData.pdf;
     const apply = () => {
-      if (foaPanel) foaPanel.dataset.activeFoa = key;
       if (foaTitle) foaTitle.textContent = item.title;
       if (foaSummary) foaSummary.textContent = item.summary;
-      if (foaMeter) foaMeter.hidden = !item.meter;
-      if (item.meter) {
-        if (foaSize) foaSize.textContent = item.sizeLabel;
-        if (foaFill) {
-          foaFill.style.width = `${item.sizePct}%`;
-          foaFill.dataset.tone = item.tone;
-        }
+      if (foaSize) foaSize.textContent = item.sizeLabel;
+      if (foaFill) {
+        foaFill.style.width = `${item.sizePct}%`;
+        foaFill.dataset.tone = item.tone;
       }
       if (foaFacts) {
         foaFacts.innerHTML = item.facts
@@ -577,12 +447,14 @@
   // 11. Subtle scroll-triggered editorial reveals (opacity + 12px translate)
   if (!reducedMotion && 'IntersectionObserver' in window) {
     const revealGroups = [
-      '#ink-lab .section-head',
-      '.workspace-shell',
-      '.craft-split',
+      '#features .section-head',
+      '.showcase-feature',
+      '.showcase-card',
       '#file-over-app .section-head',
       '.foa-visual-col',
-      '.foa-compare-col',
+      '.foa-panel',
+      '#ink-lab .section-head',
+      '.ink-workbench',
       '#toolkit .section-head',
       '.tk-card',
       '.download-head',
