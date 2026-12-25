@@ -34,31 +34,31 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Ink & Cardstock Palette (Light) */
-  --bg: #FBF7EE;
-  --bg-alt: #F2ECDD;
+  /* Royal Obsidian & Brushed Gold Palette (Light — matches core app) */
+  --bg: #F8F6F1;
+  --bg-alt: #EFECE4;
   --surface: #FFFFFF;
-  --ink: #12131A;
-  --ink-2: #4A4B57;
-  --line: #DDD5C2;
-  --accent: #2338D6;
-  --hl: #FFD84D;
+  --ink: #141418;
+  --ink-2: #4C4B53;
+  --line: #E2DDD2;
+  --accent: #9E7318;
+  --hl: #E8C366;
 
-  /* Cardstock Fields & Swatches */
-  --stock-gold: #E8B431;
-  --stock-sky: #7FB2E5;
-  --stock-salmon: #EE917A;
-  --stock-mint: #79C79C;
-  --stock-lilac: #B3A0E3;
+  /* Refined Cardstock Fields & Swatches (from core app tokens) */
+  --stock-gold: #E0AE3C;
+  --stock-sky: #6FA4D6;
+  --stock-salmon: #E58A72;
+  --stock-mint: #6DBB8F;
+  --stock-lilac: #A893D6;
 
-  /* Primary Button */
-  --btn-bg: var(--ink);
-  --btn-fg: var(--bg);
-  --btn-hover: #252736;
+  /* Primary Button — Royal Piano Black with champagne-ivory ink */
+  --btn-bg: #141418;
+  --btn-fg: #FAF6EC;
+  --btn-hover: #28272F;
 
   /* Layered Paper Shadow Only */
-  --shadow-paper: 0 1px 0 rgba(18, 19, 26, 0.06), 0 24px 48px -20px rgba(18, 19, 26, 0.28);
-  --shadow-soft: 0 1px 0 rgba(18, 19, 26, 0.06), 0 12px 28px -14px rgba(18, 19, 26, 0.22);
+  --shadow-paper: 0 1px 0 rgba(20, 20, 24, 0.06), 0 24px 48px -20px rgba(20, 20, 24, 0.28);
+  --shadow-soft: 0 1px 0 rgba(20, 20, 24, 0.06), 0 12px 28px -14px rgba(20, 20, 24, 0.22);
 
   /* Strict 3-size body scale below hero/h2 */
   --text-lg: 1.25rem;
@@ -81,21 +81,22 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0C0D12;
-  --bg-alt: #13151C;
-  --surface: #181B24;
-  --ink: #F4EFE3;
-  --ink-2: #B9B5AA;
-  --line: #262833;
-  --accent: #7C93FF;
-  --hl: #FFD84D;
+  /* Rich Piano Black & Brushed Royal Gold (matches core app dark theme) */
+  --bg: #0B0B0E;
+  --bg-alt: #121216;
+  --surface: #18181D;
+  --ink: #F2EEE6;
+  --ink-2: #B6B1A7;
+  --line: #28272E;
+  --accent: #D9B253;
+  --hl: #E5C165;
 
-  --btn-bg: var(--hl);
-  --btn-fg: #12131A;
-  --btn-hover: #FFE27A;
+  --btn-bg: #D9B253;
+  --btn-fg: #12110E;
+  --btn-hover: #E6C46D;
 
-  --shadow-paper: 0 1px 0 rgba(255, 255, 255, 0.04), 0 30px 60px -24px rgba(0, 0, 0, 0.7);
-  --shadow-soft: 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 34px -16px rgba(0, 0, 0, 0.58);
+  --shadow-paper: 0 1px 0 rgba(217, 178, 83, 0.08), 0 30px 60px -24px rgba(0, 0, 0, 0.78);
+  --shadow-soft: 0 1px 0 rgba(217, 178, 83, 0.06), 0 16px 34px -16px rgba(0, 0, 0, 0.65);
 }
 
 *, *::before, *::after {
@@ -388,6 +389,14 @@ button, input {
   z-index: 0;
 }
 
+:root[data-theme="dark"] .hero {
+  background-image: radial-gradient(960px 480px at 50% -6%, rgba(217, 178, 83, 0.09), transparent 70%);
+}
+
+:root[data-theme="dark"] .hero-ink-flourish {
+  color: rgba(217, 178, 83, 0.16);
+}
+
 .hero-inner {
   position: relative;
   z-index: 2;
@@ -624,10 +633,15 @@ button, input {
 
 :root[data-theme="dark"] .stock-field {
   background-color: var(--bg-alt);
-  border-top: 6px solid var(--field-stock);
+  border-top: 2px solid color-mix(in srgb, var(--field-stock) 65%, var(--bg));
   color: var(--ink);
   --field-ink: var(--ink);
   --field-ink-2: var(--ink-2);
+}
+
+:root[data-theme="dark"] .stock-gold {
+  background-image: radial-gradient(900px 420px at 50% 0%, rgba(217, 178, 83, 0.06), transparent 72%);
+  border-top-color: var(--accent);
 }
 
 :root[data-theme="dark"] .stock-field .spec-footnote a {
@@ -1027,18 +1041,18 @@ p {
   height: 100vh;
   display: flex;
   align-items: center;
-  background-color: #0C0D12;
-  color: #F4EFE3;
+  background-color: #0B0B0E;
+  color: #F2EEE6;
   transition: background-color 420ms var(--ease-out), color 420ms var(--ease-out);
 }
 
 .story-stage[data-beat="1"] {
-  background-color: #13151C;
+  background-color: #121216;
 }
 
 .story-stage[data-beat="2"] {
-  background-color: #FBF7EE;
-  color: #12131A;
+  background-color: #F8F6F1;
+  color: #141418;
 }
 
 .story-stage-inner {
@@ -1664,7 +1678,13 @@ p {
 
 :root[data-theme="dark"] .tk-card {
   background-color: var(--surface);
-  border-top: 3px solid var(--card-tint, var(--stock-gold));
+  border-color: var(--line);
+  border-top: 2px solid var(--card-tint, var(--accent));
+}
+
+:root[data-theme="dark"] .tk-card:hover {
+  border-color: rgba(217, 178, 83, 0.32);
+  border-top-color: var(--card-tint, var(--accent));
 }
 
 :root[data-theme="dark"] .tk-visual {
@@ -1847,7 +1867,7 @@ p {
 
 :root[data-theme="dark"] .shape-rect-fill {
   fill: var(--accent);
-  fill-opacity: 0.18;
+  fill-opacity: 0.16;
 }
 
 /* Card 3: Offline PDF Studio */
@@ -2545,12 +2565,30 @@ p {
 }
 
 @media (max-width: 600px) {
+  :root {
+    --header-h: 56px;
+  }
+
   .shell {
     width: min(var(--shell-max), 100% - 32px);
   }
 
+  .section {
+    padding-block: 52px;
+  }
+
+  .section-head {
+    margin-bottom: 24px;
+  }
+
+  h2 {
+    font-size: clamp(2rem, 8.8vw, 2.7rem);
+    line-height: 1.02;
+  }
+
   .hero {
-    padding-top: calc(var(--header-h) + 32px);
+    padding-top: calc(var(--header-h) + 24px);
+    padding-bottom: 48px;
   }
 
   .hero-copy {
@@ -2562,16 +2600,90 @@ p {
   }
 
   .hero-copy h1 {
-    font-size: clamp(2.75rem, 12vw, 3.6rem);
+    font-size: clamp(2.5rem, 11.2vw, 3.35rem);
     line-height: 0.96;
   }
 
   .hero-sub {
-    font-size: var(--text-body);
+    margin-top: 16px;
+    font-size: 0.95rem;
+    line-height: 1.5;
+  }
+
+  .hero-cta-wrap {
+    margin-top: 22px;
+    width: 100%;
+  }
+
+  .hero-cta-wrap .btn-primary,
+  .btn-download-lg {
+    width: 100%;
+  }
+
+  .hero-stage {
+    margin-top: 26px;
   }
 
   .hero-tilt-frame {
     transform: none;
+  }
+
+  /* Compact, thumb-friendly Ink Lab dock on mobile */
+  .floating-dock {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .ink-tools-left,
+  .ink-tools-right {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .ink-tools-left .segmented {
+    width: 100%;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .ink-tools-left .seg-item {
+    padding: 0 8px;
+    text-align: center;
+  }
+
+  .ink-tools-right {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+
+  .ink-tools-right .color-picker {
+    grid-column: 1;
+    grid-row: 1;
+    justify-content: space-between;
+  }
+
+  .ink-tools-right #ink-undo {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .ink-tools-right #ink-reset {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .ink-tools-right .loupe-switch {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: center;
+  }
+
+  .ink-tools-right .export-pdf-btn {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    width: 100%;
   }
 
   .paper-sheet-wrap {
@@ -2579,16 +2691,56 @@ p {
   }
 
   .paper-stage {
-    height: 300px;
+    height: 270px;
   }
 
   .loupe-canvas {
-    width: 196px;
-    height: 196px;
+    width: 184px;
+    height: 184px;
+  }
+
+  .ink-statusbar {
+    gap: 6px;
+    font-size: 0.8125rem;
+  }
+
+  .workspace-section {
+    padding-top: 52px;
+  }
+
+  .story-header {
+    margin-bottom: 18px;
+  }
+
+  .story-header h2 {
+    font-size: clamp(2rem, 8.8vw, 2.7rem);
+  }
+
+  .workspace-explore-head {
+    margin-bottom: 16px;
+  }
+
+  .workspace-explore-head .segmented {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ws-caption {
+    padding: 14px 16px;
+  }
+
+  .craft-split {
+    margin-top: 36px;
+    gap: 24px;
   }
 
   .exploded-stack-stage {
-    height: 260px;
+    height: 224px;
+  }
+
+  .exploded-stack-inner {
+    width: min(260px, 76%);
   }
 
   .foa-segmented {
@@ -2596,12 +2748,36 @@ p {
   }
 
   .foa-panel {
-    padding: 22px 18px;
+    padding: 20px 16px;
   }
 
   .foa-facts > div {
     grid-template-columns: 1fr;
     gap: 2px;
+  }
+
+  .toolkit-grid {
+    gap: 14px;
+  }
+
+  .tk-visual {
+    min-height: 168px;
+    padding: 16px;
+  }
+
+  .tk-body {
+    padding: 16px 18px 18px;
+  }
+
+  .mini-paper-controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .mini-chip {
+    padding: 0 6px;
+    text-align: center;
   }
 
   .bento-7,
@@ -2620,7 +2796,43 @@ p {
   .toolkit-grid .bento-4:nth-of-type(5) .tk-visual {
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    min-height: 200px;
+    min-height: 168px;
+  }
+
+  .bento-12 .tk-visual {
+    min-height: 132px;
+  }
+
+  .bento-12-meta {
+    padding: 0 18px 16px;
+  }
+
+  .download-head {
+    margin-bottom: 24px;
+    gap: 18px;
+  }
+
+  .power-summary {
+    padding: 12px 14px;
+  }
+
+  .power-body {
+    padding: 0 14px 14px;
+  }
+
+  .footer-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .footer-links {
+    gap: 4px 16px;
+  }
+
+  .footer-wordmark {
+    margin-top: 12px;
+    font-size: clamp(3.2rem, 15vw, 4.8rem);
   }
 }
 
