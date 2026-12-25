@@ -305,68 +305,6 @@ button, input {
 :root[data-theme="dark"] .icon-moon { display: none; }
 
 /* ============================================================================
- * Highlighter Swash (inline SVG behind key display words)
- * ========================================================================== */
-
-.swash-word {
-  position: relative;
-  display: inline-block;
-  z-index: 1;
-  padding-inline: 0.06em;
-}
-
-.swash-word > span {
-  position: relative;
-  z-index: 2;
-}
-
-.swash-svg {
-  position: absolute;
-  left: -0.04em;
-  right: -0.04em;
-  bottom: 0.02em;
-  width: calc(100% + 0.08em);
-  height: 0.56em;
-  z-index: 1;
-  pointer-events: none;
-  overflow: visible;
-}
-
-.swash-path {
-  fill: var(--hl);
-  fill-opacity: 0.88;
-  mix-blend-mode: multiply;
-  clip-path: inset(0 100% 0 0);
-  animation: bnSwashReveal 700ms var(--ease-out) 220ms forwards;
-}
-
-:root[data-theme="dark"] .swash-svg {
-  bottom: -0.04em;
-  height: 0.22em;
-}
-
-:root[data-theme="dark"] .swash-path {
-  mix-blend-mode: normal;
-  fill-opacity: 0.95;
-}
-
-.stock-gold .swash-path {
-  fill: #FBF7EE;
-  fill-opacity: 0.85;
-  mix-blend-mode: normal;
-}
-
-:root[data-theme="dark"] .stock-gold .swash-path {
-  fill: var(--hl);
-  fill-opacity: 0.95;
-}
-
-@keyframes bnSwashReveal {
-  from { clip-path: inset(0 100% 0 0); }
-  to { clip-path: inset(0 0% 0 0); }
-}
-
-/* ============================================================================
  * 1. Hero: Monumental display type, layered depth, tilted app stage, covers
  * ========================================================================== */
 
@@ -2839,11 +2777,6 @@ p {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
-  }
-
-  .swash-path {
-    animation: none !important;
-    clip-path: inset(0 0% 0 0) !important;
   }
 
   .hero-tilt-frame,

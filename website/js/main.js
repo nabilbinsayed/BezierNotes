@@ -216,7 +216,7 @@
   const foaData = {
     pdf: {
       title: 'One file that outlives every app',
-      summary: 'Send your annotated notes straight to a classmate or keep editing in Drawboard, Acrobat, or Okular without converting anything.',
+      summary: 'Send your annotated notes straight to a classmate or keep editing in Drawboard, Acrobat, Okular, and other PDF apps without converting anything.',
       meter: true,
       sizeLabel: '+2 MB vector ink',
       sizePct: 14,
@@ -229,20 +229,20 @@
     },
     vault: {
       title: 'Locked formats and paywalled basics',
-      summary: 'Note apps trap ink outside standard PDFs, whiteboards choke on long textbooks, and editors like Drawboard paywall pressure ink.',
+      summary: 'Note apps trap ink outside standard PDFs, whiteboards choke on long textbooks, and PDF editors like Drawboard and others paywall pressure ink.',
       meter: true,
       sizeLabel: '1 GB+ bloated vault',
       sizePct: 92,
       tone: 'warn',
       facts: [
-        ['Locked formats', 'OneNote (.one), Xournal++ (.xopp), and Rnote (.rnote) break outside their own apps.'],
-        ['Paywalled basics', 'Pressure sensitivity is often gated behind subscriptions or missing in Chrome and Edge.'],
+        ['Locked formats', 'Formats like OneNote (.one), Xournal++ (.xopp), Rnote (.rnote), and others break outside their own apps.'],
+        ['Paywalled basics', 'Pressure sensitivity is often gated behind subscriptions or missing in built-in browser viewers like Chrome, Edge, and others.'],
         ['Long textbooks', '1,200-page PDFs easily balloon past 1 GB in proprietary caches.'],
       ],
     },
     phone: {
       title: 'Write on your laptop. Read on your phone.',
-      summary: 'Save inside Google Drive Desktop, OneDrive, Dropbox, or Syncthing. Note: the Google Drive Android app skips standard /Ink previews. Your strokes are safe; open in your phone browser, Samsung Notes, Moon+ Reader, or export a flattened copy.',
+      summary: 'Save inside Google Drive Desktop, OneDrive, Dropbox, Syncthing, or any other sync folder. Note: the Google Drive Android app skips standard /Ink previews. Your strokes are safe; open in your phone browser, Samsung Notes, Moon+ Reader, or other PDF readers, or export a flattened copy.',
       meter: false,
       facts: [
         ['Auto merge', 'Conflicting edits from two laptops merge cleanly while keeping erased strokes erased.'],
@@ -252,7 +252,7 @@
     },
     crash: {
       title: 'Protected mid-lecture.',
-      summary: 'Unsaved strokes are flushed immediately to a local journal outside your cloud folder so you never lose work or spam Drive.',
+      summary: 'Unsaved strokes are flushed immediately to a local journal outside your cloud folder so you never lose work or spam cloud sync.',
       meter: false,
       facts: [
         ['Auto restore', 'Brings back ink and page edits automatically on reopen.'],
