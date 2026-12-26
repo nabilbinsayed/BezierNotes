@@ -457,6 +457,8 @@
       '.ink-workbench',
       '#toolkit .section-head',
       '.tk-card',
+      '.why-head',
+      '.why-essay',
       '.download-head',
       '.release-table-wrap',
       '.power-strip',

@@ -1772,7 +1772,72 @@ p {
 }
 
 /* ============================================================================
- * 6. Download (Lilac field) + White Paper Release Sheet + CLI Drawer
+ * 6. Why BezierNotes (Calm editorial essay column)
+ * ========================================================================== */
+
+.why-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: clamp(32px, 6vw, 88px);
+  align-items: start;
+}
+
+.why-head h2 {
+  font-size: clamp(2.25rem, 4.4vw, 4rem);
+}
+
+.why-essay {
+  padding-left: clamp(20px, 3vw, 36px);
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.why-essay p {
+  margin: 0;
+  max-width: 58ch;
+  font-size: var(--text-lg);
+  line-height: 1.62;
+  letter-spacing: -0.01em;
+  color: var(--ink-2);
+}
+
+.why-essay p:first-child {
+  color: var(--ink);
+}
+
+.why-sig {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm) !important;
+  color: var(--ink-2) !important;
+}
+
+.author-link {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  text-underline-offset: 3px;
+  transition: color var(--dur) var(--ease-out), text-decoration-color var(--dur) var(--ease-out);
+}
+
+.author-link:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+}
+
+:root[data-theme="dark"] .author-link:hover {
+  color: var(--hl);
+  text-decoration-color: var(--hl);
+}
+
+/* ============================================================================
+ * 7. Download + White Paper Release Sheet + CLI Drawer
  * ========================================================================== */
 
 .download-head {
@@ -2078,7 +2143,8 @@ p {
 
   .showcase-feature-copy,
   .showcase-pair,
-  .foa-grid {
+  .foa-grid,
+  .why-grid {
     grid-template-columns: 1fr;
   }
 
@@ -2380,6 +2446,16 @@ p {
     gap: 24px;
   }
 
+  .why-essay {
+    padding-left: 20px;
+    gap: 18px;
+  }
+
+  .why-essay p {
+    font-size: var(--text-body);
+    line-height: 1.62;
+  }
+
   .tk-visual {
     min-height: 184px;
     padding: 20px;
@@ -2444,6 +2520,14 @@ p {
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;
+  }
+
+  .footer-sep {
+    display: none;
+  }
+
+  .footer-brand {
+    row-gap: 6px;
   }
 
   .footer-links {
