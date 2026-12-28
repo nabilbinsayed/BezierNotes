@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Linux Installation Guide · BezierNotes</title>
+  <meta name="description" content="Detailed Linux installation guide for BezierNotes: AppImage, Debian/Ubuntu .deb, Fedora .rpm, Arch/Omarchy PKGBUILD, portable tarball, qpdf, graphics tablet udev rules, Wayland/Hyprland notes, and building from source.">
+  <meta name="theme-color" content="#F8F6F1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0B0B0E" media="(prefers-color-scheme: dark)">
+
+  <link rel="canonical" href="https://beziernotes.site/install/linux/">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://beziernotes.site/install/linux/">
+  <meta property="og:title" content="Linux Installation Guide · BezierNotes">
+  <meta property="og:description" content="Install BezierNotes on Ubuntu, Debian, Fedora, Arch, Omarchy, and any x86_64 Linux distro — plus qpdf, tablet udev rules, and Wayland/Hyprland tips.">
+  <meta property="og:image" content="https://beziernotes.site/img/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Linux Installation Guide · BezierNotes">
+  <meta name="twitter:description" content="Install BezierNotes on Ubuntu, Debian, Fedora, Arch, Omarchy, and any x86_64 Linux distro — plus qpdf, tablet udev rules, and Wayland/Hyprland tips.">
+  <meta name="twitter:image" content="https://beziernotes.site/img/og-image.jpg">
+
+  <link rel="icon" type="image/svg+xml" href="/assets/logo.svg?v=2">
+  <link rel="preload" href="/fonts/BricolageGrotesque-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('bn.theme');
+        var theme = (saved === 'light' || saved === 'dark')
+          ? saved
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+    <div class="shell header-row">
+      <a class="brand" href="/" aria-label="BezierNotes home">
+        <img class="brand-mark brand-mark-light" src="/assets/logo-light.svg?v=2" width="28" height="28" alt="">
+        <img class="brand-mark brand-mark-dark" src="/assets/logo-dark.svg?v=2" width="28" height="28" alt="">
+        <span class="brand-name">BezierNotes</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Primary">
+        <a href="/#features">Features</a>
+        <a href="/#file-over-app">One PDF &amp; Sync</a>
+        <a href="/#ink-lab">Try ink</a>
+        <a href="/#toolkit">Toolkit</a>
+        <a href="/why/">Why</a>
+        <a href="/#download">Download</a>
+      </nav>
+
+      <div class="header-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          id="theme-toggle"
+          aria-label="Switch color theme"
+          title="Switch color theme">
+          <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l1.41-1.41M19.07 4.93l1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <a
+          class="icon-btn"
+          href="https://github.com/nabilbinsayed/BezierNotes"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="BezierNotes on GitHub"
+          title="GitHub repository">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.24c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.72 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.81 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.24C22 6.58 17.52 2 12 2z"></path>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="article-page">
+    <article class="shell article-shell">
+      <header class="article-header">
+        <a class="article-back" href="/#download">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>Back to downloads</span>
+        </a>
+        <h1>Linux Installation Guide</h1>
+        <p class="article-lead">Install BezierNotes on Ubuntu, Debian, Fedora, Arch, Omarchy, or any x86_64 Linux distro — with optional graphics-tablet, <code>qpdf</code>, and Wayland setup.</p>
+      </header>
+
+      <div class="article-body">
+        <ul class="install-toc" aria-label="Jump to section">
+          <li><a href="#choose">Pick a package</a></li>
+          <li><a href="#appimage">AppImage</a></li>
+          <li><a href="#deb">Ubuntu / Debian</a></li>
+          <li><a href="#rpm">Fedora / RHEL</a></li>
+          <li><a href="#arch">Arch / Omarchy</a></li>
+          <li><a href="#portable">Portable</a></li>
+          <li><a href="#verify">Verify checksum</a></li>
+          <li><a href="#qpdf">qpdf</a></li>
+          <li><a href="#tablet">Tablet &amp; udev</a></li>
+          <li><a href="#wayland">Wayland / Hyprland</a></li>
+          <li><a href="#source">Build from source</a></li>
+          <li><a href="#uninstall">Files &amp; uninstall</a></li>
+        </ul>
+
+        <h2 id="choose">Which package should I download?</h2>
+        <p>Every Linux release bundles PDFium — no extra runtime like .NET is required. Commands below use <code>0.7.0</code>; substitute the version number if you download a newer release from <a class="author-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</p>
+
+        <div class="release-table-wrap install-table-wrap">
+          <table class="release-table">
+            <thead>
+              <tr>
+                <th scope="col">Distro</th>
+                <th scope="col">Package</th>
+                <th scope="col">Updates</th>
+                <th scope="col">Download</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Any x86_64 Linux</td>
+                <td><code>.AppImage</code></td>
+                <td>In-app auto-update</td>
+                <td><a class="table-link" data-asset-match="amd64.AppImage" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.AppImage" rel="noopener">AppImage</a></td>
+              </tr>
+              <tr>
+                <td>Ubuntu / Debian / Mint / Pop!_OS</td>
+                <td><code>.deb</code></td>
+                <td>Reinstall newer <code>.deb</code></td>
+                <td><a class="table-link" data-asset-match="amd64.deb" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.deb" rel="noopener">.deb</a></td>
+              </tr>
+              <tr>
+                <td>Fedora / RHEL / CentOS</td>
+                <td><code>.rpm</code></td>
+                <td>Reinstall newer <code>.rpm</code></td>
+                <td><a class="table-link" data-asset-match="x86_64.rpm" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes-0.7.0-1.x86_64.rpm" rel="noopener">.rpm</a></td>
+              </tr>
+              <tr>
+                <td>Arch Linux / Omarchy</td>
+                <td><code>PKGBUILD</code></td>
+                <td>Rebuild updated <code>PKGBUILD</code></td>
+                <td><a class="table-link" data-asset-match="PKGBUILD" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/PKGBUILD" rel="noopener">PKGBUILD</a></td>
+              </tr>
+              <tr>
+                <td>Portable (no install)</td>
+                <td><code>.tar.gz</code></td>
+                <td>Replace extracted folder</td>
+                <td><a class="table-link" data-asset-match="linux-x64-portable.tar.gz" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/inkwell-linux-x64-portable.tar.gz" rel="noopener">.tar.gz</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="appimage">1. AppImage</h2>
+        <div class="install-method-meta">
+          <span class="install-badge">Recommended · Universal x86_64</span>
+        </div>
+        <p>Works across Ubuntu, Debian, Fedora, Arch, openSUSE, and other x86_64 distros. It is the <strong>only Linux package with built-in self-updating</strong> (checks daily and prompts before restarting after saving open work).</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Make executable &amp; run</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-appimage">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-appimage">chmod +x BezierNotes_0.7.0_amd64.AppImage
+./BezierNotes_0.7.0_amd64.AppImage</code></pre>
+        </div>
+
+        <p>If it refuses to launch because <strong>FUSE 2</strong> is missing on a newer distribution:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Install FUSE 2 (pick your distro)</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-fuse">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-fuse"># Ubuntu 24.04+
+sudo apt install libfuse2t64
+
+# Debian 12 / Ubuntu 22.04
+sudo apt install libfuse2
+
+# Arch Linux / Omarchy
+sudo pacman -S fuse2
+
+# Fedora / RHEL
+sudo dnf install fuse-libs</code></pre>
+        </div>
+
+        <p>Or skip FUSE entirely by extracting on launch:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Run without FUSE</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-appimage-nofuse">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-appimage-nofuse">./BezierNotes_0.7.0_amd64.AppImage --appimage-extract-and-run</code></pre>
+        </div>
+
+        <div class="install-note">
+          <strong>Desktop integration:</strong> To add the AppImage to your app launcher and associate <code>.pdf</code> files, use <a class="author-link" href="https://github.com/mijorus/gearlever" target="_blank" rel="noopener noreferrer">Gear Lever</a> or AppImageLauncher — or pick a native package below.
+        </div>
+
+        <h2 id="deb">2. Ubuntu / Debian / Linux Mint / Pop!_OS (<code>.deb</code>)</h2>
+        <p><code>apt</code> installs the required system libraries (<code>libwebkit2gtk-4.1-0</code>, <code>libgtk-3-0</code>, <code>libayatana-appindicator3-1</code>, and <code>qpdf</code>) automatically and registers the <code>.pdf</code> file association.</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Install .deb package</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-deb">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-deb">sudo apt install ./BezierNotes_0.7.0_amd64.deb</code></pre>
+        </div>
+
+        <h2 id="rpm">3. Fedora / RHEL / CentOS (<code>.rpm</code>)</h2>
+        <p><code>dnf</code> installs <code>webkit2gtk4.1</code>, <code>gtk3</code>, and <code>qpdf</code> automatically and registers the <code>.pdf</code> file association.</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Install .rpm package</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-rpm">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-rpm">sudo dnf install ./BezierNotes-0.7.0-1.x86_64.rpm</code></pre>
+        </div>
+
+        <p>Prefer building locally on Fedora? Clone the repo and run <code>./build_fedora.sh</code> to compile and generate fresh <code>.rpm</code> and <code>.AppImage</code> bundles.</p>
+
+        <h2 id="arch">4. Arch Linux / Omarchy (<code>PKGBUILD</code> or local build)</h2>
+        <p>Every GitHub release attaches a <code>PKGBUILD</code> for <code>beziernotes-bin</code> (generated from <a class="author-link" href="https://github.com/nabilbinsayed/BezierNotes/blob/main/packaging/aur/PKGBUILD.in" target="_blank" rel="noopener noreferrer"><code>packaging/aur/PKGBUILD.in</code></a>). It installs the AppImage to <code>/opt/beziernotes/BezierNotes.AppImage</code>, links <code>/usr/bin/beziernotes</code>, and configures the desktop entry and icon. Dependencies: <code>webkit2gtk-4.1</code>, <code>gtk3</code>, <code>fuse2</code> (optional: <code>qpdf</code>).</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Build &amp; install via release PKGBUILD</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-arch">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-arch">mkdir -p beziernotes-bin &amp;&amp; mv PKGBUILD beziernotes-bin/
+cd beziernotes-bin
+makepkg -si</code></pre>
+        </div>
+
+        <p>To compile from source on Arch or Omarchy instead, clone the repository and run <code>./build_omarchy.sh</code>. It installs to <code>~/.local/lib/beziernotes</code>, creates <code>~/.local/bin/beziernotes</code> and a desktop entry, and offers to add the Hyprland full-opacity rule.</p>
+
+        <h2 id="portable">5. Portable tarball (<code>.tar.gz</code>)</h2>
+        <p>Extract anywhere and run the bundled launcher script. The tarball includes <code>beziernotes</code> and <code>libpdfium.so</code>; your system still needs GTK 3 and WebKit2GTK 4.1 installed.</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Extract &amp; launch</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-portable">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-portable">tar -xzf inkwell-linux-x64-portable.tar.gz
+cd inkwell-linux-x64-portable
+./Launch\ BezierNotes.sh</code></pre>
+        </div>
+
+        <h2 id="verify">Verify your download</h2>
+        <p>Every release ships with <a class="author-link" data-asset-match="SHA256SUMS.txt" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/SHA256SUMS.txt" rel="noopener"><code>SHA256SUMS.txt</code></a>. Place it in the same directory as the file you downloaded and verify:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Verify SHA-256 checksum</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-sha">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-sha">sha256sum -c SHA256SUMS.txt --ignore-missing</code></pre>
+        </div>
+
+        <p>Look for <code>&lt;filename&gt;: OK</code>.</p>
+
+        <h2 id="qpdf">Password-protected PDFs (<code>qpdf</code>)</h2>
+        <p><code>.deb</code> and <code>.rpm</code> packages install <code>qpdf</code> automatically. If you use the <strong>AppImage</strong>, <strong>Portable tarball</strong>, or <strong>Arch / Omarchy</strong> package, install <code>qpdf</code> so you can save encrypted / password-protected PDFs and compact repacked documents:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Install qpdf</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-qpdf">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-qpdf"># Arch Linux / Omarchy
+sudo pacman -S qpdf
+
+# Ubuntu / Debian / Mint / Pop!_OS
+sudo apt install qpdf
+
+# Fedora / RHEL
+sudo dnf install qpdf
+
+# openSUSE
+sudo zypper install qpdf</code></pre>
+        </div>
+
+        <h2 id="tablet">Graphics tablet &amp; stylus permissions (optional)</h2>
+        <p>BezierNotes works <strong>out of the box</strong> with WebKit PointerEvents — no permissions changes are required to draw with pressure sensitivity.</p>
+        <p>For optional direct kernel <strong><code>evdev</code> hardware stylus streaming</strong> (lower latency on Huion, Wacom, XP-Pen, and similar tablets), add a <strong>tablet-specific udev rule</strong> using <code>TAG+="uaccess"</code> so only your active desktop session can read that tablet.</p>
+
+        <div class="install-note">
+          <strong>Avoid adding your user to the global <code>input</code> group.</strong> Joining <code>input</code> grants every process running as you read access to <em>all</em> keyboards and input devices on the machine. A single-device <code>uaccess</code> rule grants least-privilege access to your tablet only.
+        </div>
+
+        <ol class="article-list">
+          <li>Find your tablet's USB vendor and product IDs with <code>lsusb</code> (for example <code>ID 256c:006d</code> gives vendor <code>256c</code> and product <code>006d</code>).</li>
+          <li>Create <code>/etc/udev/rules.d/70-beziernotes-tablet.rules</code> with your IDs:</li>
+        </ol>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>/etc/udev/rules.d/70-beziernotes-tablet.rules</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-udev">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-udev">SUBSYSTEM=="input", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", TAG+="uaccess"</code></pre>
+        </div>
+
+        <ol class="article-list" start="3">
+          <li>Reload udev rules and replug your tablet:</li>
+        </ol>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Reload udev rules</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-udev-reload">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-udev-reload">sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</code></pre>
+        </div>
+
+        <p>When direct streaming is active, the in-app Latency HUD (<code>Ctrl+Shift+L</code>) displays an <code>evdev → IPC</code> row.</p>
+
+        <h2 id="wayland">Wayland, X11, file dialogs &amp; Hyprland</h2>
+        <p>On Linux, BezierNotes automatically sets <code>GDK_BACKEND=wayland,x11</code> (native Wayland with X11 fallback) and <code>GTK_USE_PORTAL=1</code> (routes file open/save dialogs through your desktop's XDG FileChooser portal, falling back to GTK3 when no portal is running).</p>
+        <p>If you run into a compositor or file-dialog quirk, override either variable when launching:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Optional launch overrides</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-env">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-env">GDK_BACKEND=x11 beziernotes
+GTK_USE_PORTAL=0 beziernotes</code></pre>
+        </div>
+
+        <p><strong>Hyprland / Omarchy opacity rule:</strong> if your compositor applies default transparency to windows, keep BezierNotes fully opaque (e.g. in <code>~/.config/hypr/hyprland.lua</code>):</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>~/.config/hypr/hyprland.lua</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-hypr">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-hypr">-- BezierNotes PDF-Native Ink Annotator
+o.window("^(BezierNotes|beziernotes|Inkwell|inkwell-app|dev\\.inkwell\\.app)$", { tag = "-default-opacity", opacity = "1.0 1.0" })</code></pre>
+        </div>
+
+        <h2 id="source">Build from source</h2>
+        <p>You need Rust 1.75+ (pinned via <code>rust-toolchain.toml</code>), Node.js 18+, and your distro's WebKit2GTK / GTK3 development headers:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Install build dependencies</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-build-deps">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-build-deps"># Ubuntu / Debian
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libevdev-dev qpdf
+
+# Fedora / RHEL
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel \
+  librsvg2-devel openssl-devel libevdev-devel libxdo-devel file-devel \
+  rpm-build gcc gcc-c++ make curl wget tar nodejs npm qpdf
+
+# Arch Linux / Omarchy
+sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3 libsoup3 openssl \
+  curl cairo pango python qpdf</code></pre>
+        </div>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Clone, fetch pinned PDFium &amp; run</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-build">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-build">git clone https://github.com/nabilbinsayed/BezierNotes.git
+cd BezierNotes
+./scripts/fetch_pdfium.sh linux-x64 .
+mkdir -p bin &amp;&amp; cp lib/libpdfium.so bin/libpdfium.so
+cargo run -p inkwell-app</code></pre>
+        </div>
+
+        <h2 id="uninstall">Local files, updates &amp; uninstalling</h2>
+        <p>Crash-recovery journals and rotating diagnostic logs live locally outside any cloud-sync folder:</p>
+
+        <div class="release-table-wrap install-table-wrap">
+          <table class="release-table">
+            <thead>
+              <tr>
+                <th scope="col">Data</th>
+                <th scope="col">Linux path</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>WAL crash-recovery journal</td>
+                <td><code>$XDG_STATE_HOME/inkwell/wal</code> (default: <code>~/.local/state/inkwell/wal</code>)</td>
+              </tr>
+              <tr>
+                <td>Rotating diagnostic logs</td>
+                <td><code>$XDG_STATE_HOME/beziernotes/logs</code> (default: <code>~/.local/state/beziernotes/logs</code>)</td>
+              </tr>
+              <tr>
+                <td>App identifier (settings/storage)</td>
+                <td><code>dev.inkwell.app</code> (preserved across upgrades)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>Updating:</strong> AppImage builds check daily for updates and prompt before restarting. On <code>.deb</code>, <code>.rpm</code>, Arch <code>PKGBUILD</code>, portable, and local builds, in-app self-update is disabled because your package manager owns the install — install the newer package or rebuild the updated <code>PKGBUILD</code>.</p>
+
+        <ul class="article-list">
+          <li><strong>AppImage:</strong> Delete the <code>.AppImage</code> file.</li>
+          <li><strong>Portable tarball:</strong> Delete the extracted <code>inkwell-linux-x64-portable</code> folder.</li>
+          <li><strong>Ubuntu / Debian (<code>.deb</code>):</strong> Run <code>dpkg -l | grep -i bezier</code> to check the package name, then <code>sudo apt remove &lt;package-name&gt;</code>.</li>
+          <li><strong>Fedora / RHEL (<code>.rpm</code>):</strong> Run <code>rpm -qa | grep -i bezier</code> to check the package name, then <code>sudo dnf remove &lt;package-name&gt;</code>.</li>
+          <li><strong>Arch / Omarchy (<code>PKGBUILD</code>):</strong> Run <code>sudo pacman -R beziernotes-bin</code>.</li>
+          <li><strong>Arch / Omarchy (<code>./build_omarchy.sh</code>):</strong> Remove <code>~/.local/bin/beziernotes</code>, <code>~/.local/lib/beziernotes</code>, <code>~/.local/share/applications/dev.inkwell.app.desktop</code>, and <code>~/.local/share/icons/hicolor/*/apps/dev.inkwell.app.png</code>.</li>
+        </ul>
+
+        <div class="article-cta">
+          <a class="btn-primary" data-asset-match="amd64.AppImage" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.AppImage" rel="noopener">Download AppImage (v0.7.0)</a>
+          <a class="article-secondary-link" href="https://github.com/nabilbinsayed/BezierNotes/issues" target="_blank" rel="noopener noreferrer">Report an issue on GitHub</a>
+        </div>
+      </div>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-row">
+      <div class="footer-brand">
+        <img class="brand-mark-light" src="/assets/logo-light.svg?v=2" width="22" height="22" alt="">
+        <img class="brand-mark-dark" src="/assets/logo-dark.svg?v=2" width="22" height="22" alt="">
+        <span>BezierNotes</span>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <span>Made by <a class="author-link" href="https://github.com/nabilbinsayed" target="_blank" rel="noopener noreferrer">Nabil Bin Sayed</a> with ❤️</span>
+      </div>
+
+      <nav class="footer-links" aria-label="Project links">
+        <a href="/why/">Why BezierNotes</a>
+        <a href="/install/linux/" aria-current="page">Linux install</a>
+        <a href="https://github.com/nabilbinsayed/BezierNotes" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/nabilbinsayed/BezierNotes/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/nabilbinsayed/BezierNotes/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">Format spec</a>
+        <a href="https://github.com/nabilbinsayed/BezierNotes/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+        <a href="https://github.com/nabilbinsayed/BezierNotes/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">GPLv3 License</a>
+        <a href="mailto:nabilbinsayed@protonmail.com?subject=BezierNotes%20Feedback" aria-label="Send feedback via email to nabilbinsayed@protonmail.com">Feedback</a>
+      </nav>
+    </div>
+    <div class="footer-wordmark" aria-hidden="true">BezierNotes</div>
+  </footer>
+
+  <script src="/js/main.js" defer></script>
+</body>
+</html>

@@ -293,6 +293,26 @@
       }
     });
   }
+  // 8b. Install-guide code block copy buttons
+  document.querySelectorAll('[data-copy-target]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const targetId = btn.getAttribute('data-copy-target');
+      const codeEl = targetId ? document.getElementById(targetId) : null;
+      if (!codeEl) return;
+      const text = (codeEl.textContent || '').trim();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied';
+        setTimeout(() => {
+          btn.textContent = 'Copy';
+        }, 1800);
+      } catch (e) {
+        btn.textContent = 'Failed';
+      }
+    });
+  });
+
   renderCli('merge');
 
   const cliDetails = document.getElementById('cli');
@@ -371,7 +391,7 @@
     }
 
     if (Array.isArray(assets)) {
-      document.querySelectorAll('.release-table a[data-asset-match]').forEach((link) => {
+      document.querySelectorAll('a[data-asset-match]').forEach((link) => {
         const suffix = link.getAttribute('data-asset-match');
         const assetUrl = suffix ? findAssetUrl(assets, suffix) : null;
         if (assetUrl) {

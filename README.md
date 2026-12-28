@@ -177,15 +177,175 @@ Pre-compiled installers and portable packages for **Linux (x64)** and **Windows 
 |---|---|---|
 | **Windows (x64)** | **Installer (`-setup.exe`)** | Recommended. Desktop integration and `.pdf` file association. |
 | **Windows (x64)** | **Portable (`.zip`)** | Extract and run `Launch BezierNotes.bat`. No installation needed. |
-| **Linux (x64)** | **AppImage (`.AppImage`)** | Works across distributions; `chmod +x` and run. |
-| **Linux (Ubuntu / Debian)** | **Debian Package (`.deb`)** | `sudo apt install ./BezierNotes_*.deb` |
-| **Linux (Fedora / RHEL)** | **RPM Package (`.rpm`)** | `sudo dnf install ./BezierNotes-*.rpm` |
-| **Linux (Arch / Omarchy)** | **AUR / Local Build** | See `packaging/aur/` or `./build_omarchy.sh`. |
+| **Linux (x64)** | **AppImage (`.AppImage`)** | Works across distributions; `chmod +x` and run. Supports in-app updates. |
+| **Linux (Ubuntu / Debian)** | **Debian Package (`.deb`)** | `sudo apt install ./BezierNotes_*.deb` (includes `qpdf`). |
+| **Linux (Fedora / RHEL)** | **RPM Package (`.rpm`)** | `sudo dnf install ./BezierNotes-*.rpm` (includes `qpdf`). |
+| **Linux (Arch / Omarchy)** | **`PKGBUILD` / Local Build** | Attached `beziernotes-bin` `PKGBUILD`, `packaging/aur/`, or `./build_omarchy.sh`. |
 | **Linux (Portable)** | **Tarball (`.tar.gz`)** | Extract and run `./Launch BezierNotes.sh`. |
 | **macOS** | **Planned / Build from source** | Notarized `.dmg` / `.app` releases are planned; build from source today via [Building from Source](#building-from-source). |
 
+### Linux Installation
+
+> A formatted, copy-friendly version of this guide is also available on the product page at **[beziernotes.site/install/linux/](https://beziernotes.site/install/linux/)**.
+
+Download the package for your distribution from **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases/latest)** (all examples below use `0.7.0` — replace with the latest version if newer).
+
+#### 1. AppImage (Recommended — universal x86_64)
+
+Works on Ubuntu, Debian, Fedora, Arch, openSUSE, and most other x86_64 distributions, and is the **only Linux format that supports in-app auto-updates**.
+
+```bash
+chmod +x BezierNotes_0.7.0_amd64.AppImage
+./BezierNotes_0.7.0_amd64.AppImage
+```
+
+If it refuses to start because **FUSE 2** is not installed on a newer distribution:
+
+```bash
+# Ubuntu 24.04+
+sudo apt install libfuse2t64
+
+# Debian 12 / Ubuntu 22.04
+sudo apt install libfuse2
+
+# Arch Linux / Omarchy
+sudo pacman -S fuse2
+
+# Fedora / RHEL
+sudo dnf install fuse-libs
+```
+
+Or run the AppImage without installing FUSE:
+
+```bash
+./BezierNotes_0.7.0_amd64.AppImage --appimage-extract-and-run
+```
+
+> **Tip:** To launch from your desktop menu with an icon and `.pdf` association, use a tool like [Gear Lever](https://github.com/mijorus/gearlever) or AppImageLauncher, or choose a native package (`.deb`, `.rpm`, or Arch `PKGBUILD`) below.
+
+#### 2. Ubuntu / Debian / Linux Mint / Pop!_OS (`.deb`)
+
+`apt` automatically installs the required runtime dependencies (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libayatana-appindicator3-1`, and `qpdf`) and registers the `.pdf` file association:
+
+```bash
+sudo apt install ./BezierNotes_0.7.0_amd64.deb
+```
+
+#### 3. Fedora / RHEL / CentOS (`.rpm`)
+
+`dnf` automatically installs the required runtime dependencies (`webkit2gtk4.1`, `gtk3`, and `qpdf`) and registers the `.pdf` file association:
+
+```bash
+sudo dnf install ./BezierNotes-0.7.0-1.x86_64.rpm
+```
+
+To build `.rpm` and `.AppImage` packages locally on Fedora instead, run `./build_fedora.sh` from a clone of this repository.
+
+#### 4. Arch Linux / Omarchy (`PKGBUILD` or local build)
+
+Each GitHub release attaches a `PKGBUILD` for `beziernotes-bin` (generated from [`packaging/aur/PKGBUILD.in`](packaging/aur/PKGBUILD.in)) that installs the AppImage to `/opt/beziernotes/BezierNotes.AppImage`, symlinks `/usr/bin/beziernotes`, and sets up the desktop entry and icon (`depends`: `webkit2gtk-4.1`, `gtk3`, `fuse2`; `optdepends`: `qpdf`):
+
+```bash
+# Download PKGBUILD from the latest release into an empty directory, then:
+mkdir -p beziernotes-bin && mv PKGBUILD beziernotes-bin/
+cd beziernotes-bin
+makepkg -si
+```
+
+To build and install locally on Arch / Omarchy instead, run `./build_omarchy.sh` from a clone of this repository (installs to `~/.local/lib/beziernotes`, creates `~/.local/bin/beziernotes` and a desktop entry, and optionally adds the Hyprland full-opacity window rule).
+
+#### 5. Portable Tarball (`.tar.gz`)
+
+No package manager installation needed. The archive bundles `beziernotes` and `libpdfium.so`; your system still needs GTK 3 and WebKit2GTK 4.1 (`libwebkit2gtk-4.1-0` on Debian/Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch):
+
+```bash
+tar -xzf inkwell-linux-x64-portable.tar.gz
+cd inkwell-linux-x64-portable
+./Launch\ BezierNotes.sh
+```
+
+#### Verify Download Integrity
+
+Download `SHA256SUMS.txt` from the same release page into the folder containing your download, then verify:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+Expected output for the file you downloaded: `<filename>: OK`.
+
+#### Password-Protected PDFs (`qpdf`)
+
+`.deb` and `.rpm` packages install `qpdf` automatically. On **AppImage**, **Portable**, and **Arch / Omarchy**, install `qpdf` if you want to save encrypted / password-protected PDFs or compact repacked documents:
+
+```bash
+# Arch Linux / Omarchy
+sudo pacman -S qpdf
+
+# Ubuntu / Debian / Mint / Pop!_OS
+sudo apt install qpdf
+
+# Fedora / RHEL
+sudo dnf install qpdf
+
+# openSUSE
+sudo zypper install qpdf
+```
+
+#### Graphics Tablet & Stylus Permissions (Optional Low-Latency `evdev`)
+
+BezierNotes works **out of the box** via WebKit PointerEvents with no extra permissions.
+
+For optional direct kernel **`evdev` hardware stylus streaming** (lower latency on Huion, Wacom, XP-Pen, and similar tablets), add a **tablet-specific udev rule** with `TAG+="uaccess"` so only your active desktop session gets access to that tablet — avoid adding your user to the global `input` group, which grants every process running as you read access to all keyboards and input devices.
+
+1. Find your tablet's vendor and product IDs:
+   ```bash
+   lsusb
+   ```
+   Look for a line like `ID 256c:006d` (here `VVVV` = `256c`, `PPPP` = `006d`).
+2. Create `/etc/udev/rules.d/70-beziernotes-tablet.rules` (replace `VVVV` and `PPPP`):
+   ```udev
+   SUBSYSTEM=="input", ATTRS{idVendor}=="VVVV", ATTRS{idProduct}=="PPPP", TAG+="uaccess"
+   ```
+3. Reload rules and replug your tablet:
+   ```bash
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+When active, the in-app Latency HUD (`Ctrl+Shift+L`) displays an `evdev → IPC` row.
+
+#### Wayland, X11, File Dialogs & Hyprland
+
+- BezierNotes automatically sets `GDK_BACKEND=wayland,x11` (native Wayland with X11 fallback) and `GTK_USE_PORTAL=1` (native XDG Desktop Portal file dialogs, falling back to GTK3 if no portal is running).
+- If you hit a compositor or file-dialog quirk, override either variable at launch:
+  ```bash
+  GDK_BACKEND=x11 beziernotes
+  GTK_USE_PORTAL=0 beziernotes
+  ```
+- **Hyprland / Omarchy opacity rule:** If your compositor applies default transparency to app windows, add a full-opacity rule (for example in `~/.config/hypr/hyprland.lua`):
+  ```lua
+  -- BezierNotes PDF-Native Ink Annotator
+  o.window("^(BezierNotes|beziernotes|Inkwell|inkwell-app|dev\\.inkwell\\.app)$", { tag = "-default-opacity", opacity = "1.0 1.0" })
+  ```
+
+#### Linux File Locations & Uninstalling
+
+| Data | Location |
+|---|---|
+| **WAL crash-recovery journal** | `$XDG_STATE_HOME/inkwell/wal` (default: `~/.local/state/inkwell/wal`) |
+| **Rotating diagnostic logs** | `$XDG_STATE_HOME/beziernotes/logs` (default: `~/.local/state/beziernotes/logs`) |
+| **App identifier (settings/storage)** | `dev.inkwell.app` (preserved permanently across upgrades) |
+
+- **AppImage:** Delete the `.AppImage` file.
+- **Portable tarball:** Delete the extracted `inkwell-linux-x64-portable` directory.
+- **Debian / Ubuntu (`.deb`):** Find the exact package name with `dpkg -l | grep -i bezier`, then run `sudo apt remove <package-name>`.
+- **Fedora / RHEL (`.rpm`):** Find the exact package name with `rpm -qa | grep -i bezier`, then run `sudo dnf remove <package-name>`.
+- **Arch / Omarchy (`PKGBUILD`):** `sudo pacman -R beziernotes-bin`.
+- **Arch / Omarchy (`./build_omarchy.sh`):** Remove `~/.local/bin/beziernotes`, `~/.local/lib/beziernotes`, `~/.local/share/applications/dev.inkwell.app.desktop`, and `~/.local/share/icons/hicolor/*/apps/dev.inkwell.app.png`.
+
 ### Updating
-- **From v0.3.0 onward:** BezierNotes checks for updates daily and prompts to restart when an update is ready. It never restarts unattended and saves open work first. You can also check manually via **Help → Check for Updates**.
+- **From v0.3.0 onward:** On Windows and Linux AppImage, BezierNotes checks for updates daily and prompts to restart when an update is ready. It never restarts unattended and saves open work first. You can also check manually via **Help → Check for Updates**.
+- **Linux `.deb`, `.rpm`, Arch `PKGBUILD`, Portable, and local builds:** In-app self-update is intentionally disabled because package managers own those installs. Update by installing the newer `.deb`/`.rpm`, rebuilding the updated `PKGBUILD`, or downloading the newer tarball.
 - **From v0.2.0 or earlier:** Download and install the latest release over your existing copy. Settings, colors, saved signatures, and keymaps are preserved.
 
 ---
@@ -305,12 +465,32 @@ InkWell/
 
 ### Prerequisites
 - **Rust toolchain:** `rustc` and `cargo` 1.75+ (pinned via `rust-toolchain.toml`)
-- **Node.js:** v18+ (for tests and boundary linting; no frontend bundler step is required)
+- **Node.js:** v18+ (for tests, typechecking, and boundary linting; no frontend bundler step is required)
+- **Linux system libraries:**
+
+```bash
+# Ubuntu / Debian
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libevdev-dev qpdf
+
+# Fedora / RHEL
+sudo dnf install webkit2gtk4.1-devel gtk3-devel libayatana-appindicator-gtk3-devel \
+  librsvg2-devel openssl-devel libevdev-devel libxdo-devel file-devel \
+  rpm-build gcc gcc-c++ make curl wget tar nodejs npm qpdf
+
+# Arch Linux / Omarchy
+sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3 libsoup3 openssl \
+  curl cairo pango python qpdf
+```
+
 - **PDFium:** Fetch the SHA-256-pinned library for your platform before building:
 
 ```bash
-# Linux x64 (use win-x64 or mac-arm64 / mac-x64 as appropriate)
+# Linux x64 (extracts lib/libpdfium.so; copy to bin/ for Launch BezierNotes.sh)
 ./scripts/fetch_pdfium.sh linux-x64 .
+mkdir -p bin && cp lib/libpdfium.so bin/libpdfium.so
+
+# Windows x64 (use win-x64; mac-arm64 / mac-x64 for macOS)
 ```
 
 ### Run Locally
