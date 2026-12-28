@@ -1550,7 +1550,9 @@ impl PdfFile {
         let est_tail: usize = self.new_objs.values().map(|b| b.len() + 48).sum::<usize>() + 256;
         let mut buf = std::mem::take(&mut self.view);
         buf.truncate(self.base_len); // drop materialised object-stream copies
-        buf.reserve(est_tail);
+        // Use reserve_exact (never reserve) so appending 50 KB to a 70 MB PDF
+        // allocates 70.05 MB instead of doubling to 140 MB.
+        buf.reserve_exact(est_tail + 1024);
         if !buf.ends_with(b"\n") {
             buf.push(b'\n');
         }
@@ -1614,6 +1616,7 @@ impl PdfFile {
             buf.extend_from_slice(b" >>\n");
         }
         let _ = write!(buf, "startxref\n{xref_off}\n%%EOF\n");
+        buf.shrink_to_fit();
         buf
     }
 }

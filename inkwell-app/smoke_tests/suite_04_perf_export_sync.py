@@ -197,7 +197,7 @@ def run(h: SmokeHarness) -> None:
       };
     }""")
     check("pan frames blit the cached #dry page bitmap instead of re-rasterizing ink",
-          dry_cache_res["cacheSize"] >= 2 and
+          dry_cache_res["cacheSize"] >= 1 and
           dry_cache_res["rendersAfterPan"] == dry_cache_res["rendersSettled"] and
           dry_cache_res["rendersAfterMargin"] == dry_cache_res["rendersAfterPan"] and
           dry_cache_res["marginCacheable"] is False and
@@ -264,6 +264,19 @@ def run(h: SmokeHarness) -> None:
           f"res={wet_chunk_res}")
 
     dry_invalidate_res = pg.evaluate("""import('./js/core/document.js').then((docOps) => {
+      // Seed enough strokes to engage the offscreen #dry page cache, then
+      // delete one stroke and verify cache invalidation + re-rasterisation.
+      for (let k = 0; k < 40; k++) {
+        const pts = [{ x: 40, y: 60 + k * 4, p: 0.7, w: 1.6 }, { x: 100, y: 60 + k * 4, p: 0.7, w: 1.6 }];
+        window.state.strokes.push({
+          id: 'inv_' + k, kind: 'pen', rgb: [0.05, 0.05, 0.1], cssColor: '#111',
+          base_width: 1.6, sheet: 0, deleted: false, points: pts,
+          bbox: window.Ink.computeStrokeBbox(pts, 1.6),
+        });
+      }
+      window.state._strokesBySheet = null;
+      window.compositor.redrawAll();
+      window.compositor.redrawAll();
       const stroke = window.state.strokes.find(s => !s.deleted);
       const rendersBefore = window.compositor.getDryPageRenderCount();
       docOps.deleteStrokes([stroke.id], { recordHistory: false });

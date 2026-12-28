@@ -158,8 +158,8 @@ pub(super) fn build_export_pdf_bytes(
     let mut export_doc = lock_or_recover(&sess.doc, "doc")
         .clone()
         .ok_or("No document open")?;
-    let original_bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
-        .clone()
+    let original_bytes = sess
+        .original_pdf_slice()
         .ok_or("No original PDF loaded")?;
 
     let (images, strokes, texts, bookmarks, shapes) = payload;
@@ -376,9 +376,9 @@ pub async fn export_pdf_custom_dialog(
 /// Export the unannotated original base PDF bytes (Plan 106 F10) without
 /// mutating the live editing session.
 fn export_original_blocking(sess: &DocSession, path: PathBuf) -> Result<String, String> {
-    let bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
-        .clone()
-        .or_else(|| lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone())
+    let bytes = sess
+        .original_pdf_slice()
+        .or_else(|| lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone().map(crate::state::SharedPdfSlice::full))
         .ok_or("No PDF loaded")?;
     let base = inkwell_core::pdf::writable_base(bytes.as_slice());
     if base.is_empty() {
@@ -506,7 +506,8 @@ fn compact_pdf_blocking(
         apply_frontend_templates_to_doc(&mut doc, page_templates);
         let pdf_bytes = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
             .clone()
-            .or_else(|| lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone())
+            .map(crate::state::SharedPdfSlice::full)
+            .or_else(|| sess.original_pdf_slice())
             .ok_or("No PDF loaded")?;
         let before = pdf_bytes.len();
         let base = inkwell_core::pdf::writable_base(pdf_bytes.as_slice()).to_vec();

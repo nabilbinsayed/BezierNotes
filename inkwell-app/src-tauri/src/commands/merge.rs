@@ -84,7 +84,7 @@ fn current_path(sess: &DocSession) -> Result<PathBuf, String> {
 }
 
 fn session_base(sess: &DocSession) -> Result<[u8; 32], String> {
-    let bytes = sess.original_pdf_bytes.lock().map_err(|e| format!("Lock error: {e}"))?.clone().ok_or("No original PDF loaded")?;
+    let bytes = sess.original_pdf_slice().ok_or("No original PDF loaded")?;
     Ok(inkwell_core::pdf::base_fingerprint(&bytes))
 }
 

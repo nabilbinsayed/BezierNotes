@@ -26,7 +26,40 @@ pub(super) struct LoadedDoc {
     pub has_own_sidecar: bool,
 }
 
+#[cfg(test)]
 pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
+    let mut infos: Vec<PageInfo> = (0..n_pages)
+        .map(|i| PageInfo {
+            page_index: i,
+            width_pt: 595.0,
+            height_pt: 842.0,
+            template: None,
+            canvas: false,
+            blank: false,
+        })
+        .collect();
+    load_session_document_for_pages(bytes, &mut infos, false)
+}
+
+pub(super) fn load_session_document_for_pages(
+    bytes: &[u8],
+    page_infos: &mut Vec<PageInfo>,
+    is_encrypted: bool,
+) -> LoadedDoc {
+    // Open `PdfFile` ONCE for canvas-tile dropping, sidecar reading, and
+    // live-annotation reconciliation (instead of cloning the PDF 3 times).
+    let pf_opt = if is_encrypted {
+        None
+    } else {
+        PdfFile::open(bytes.to_vec()).ok()
+    };
+    if let Some(ref pf) = pf_opt {
+        let real = pf.real_page_count();
+        if real < page_infos.len() {
+            page_infos.truncate(real);
+        }
+    }
+    let n_pages = page_infos.len();
     let pad_sheets = |mut d: Document| -> Document {
         // pad PDF-backed sheets, keeping canvas sheets last
         let mut pdf_sheets = d
@@ -41,9 +74,6 @@ pub(super) fn load_session_document(bytes: &[u8], n_pages: usize) -> LoadedDoc {
         d
     };
 
-    // Open `PdfFile` ONCE so sidecar reading and live-annotation reconciliation
-    // share the same xref index instead of cloning and parsing the PDF twice.
-    let pf_opt = PdfFile::open(bytes.to_vec()).ok();
     let sidecar_res = match pf_opt.as_ref() {
         Some(pf) => pf.read_sidecar_status(),
         None => inkwell_core::pdf::read_sidecar(bytes),
@@ -201,11 +231,7 @@ pub async fn close_document(
     sess.cleanup_owned_temp();
     *lock_or_recover(&sess.doc, "doc") = None;
     *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
-    let prev_ptr = lock_or_recover(&sess.pdf_bytes, "pdf_bytes")
-        .take()
-        .map(|b| b.as_ptr() as usize);
-    *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = None;
-    if let Some(ptr) = prev_ptr {
+    if let Some(ptr) = sess.clear_pdf_bytes() {
         super::render::evict_cached_doc(ptr);
     }
     sess.clear_page_caches();

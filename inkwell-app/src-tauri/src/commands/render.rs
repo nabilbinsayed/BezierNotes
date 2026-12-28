@@ -17,6 +17,52 @@ struct DocCacheKey {
     has_own_sidecar: bool,
 }
 
+/// Zero-copy `Read + Seek` adapter around `Arc<Vec<u8>>` for PDFium's
+/// `load_pdf_from_reader`. Eliminates cloning 10–200 MB PDFs inside the render
+/// worker while keeping the underlying buffer alive for PDFium's `FPDF_FILEACCESS`.
+struct SharedArcReader {
+    buf: Arc<Vec<u8>>,
+    pos: usize,
+}
+
+impl SharedArcReader {
+    fn new(buf: Arc<Vec<u8>>) -> Self {
+        Self { buf, pos: 0 }
+    }
+}
+
+impl std::io::Read for SharedArcReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.buf.len() {
+            return Ok(0);
+        }
+        let avail = &self.buf[self.pos..];
+        let n = avail.len().min(out.len());
+        out[..n].copy_from_slice(&avail[..n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for SharedArcReader {
+    fn seek(&mut self, style: std::io::SeekFrom) -> std::io::Result<u64> {
+        let len = self.buf.len() as i64;
+        let next = match style {
+            std::io::SeekFrom::Start(off) => off as i64,
+            std::io::SeekFrom::End(delta) => len.saturating_add(delta),
+            std::io::SeekFrom::Current(delta) => (self.pos as i64).saturating_add(delta),
+        };
+        if next < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to a negative position",
+            ));
+        }
+        self.pos = (next as usize).min(self.buf.len());
+        Ok(self.pos as u64)
+    }
+}
+
 struct CachedPdfiumDoc<'a> {
     key: DocCacheKey,
     /// Keeps the original `Arc<Vec<u8>>` alive while cached so `bytes_ptr` can
@@ -306,8 +352,8 @@ fn run_render_worker(queues: SharedRenderQueues) {
                 }
                 cached_docs.len() - 1
             } else {
-                let owned_bytes = (*job.arc_bytes).clone();
-                match pdfium.load_pdf_from_byte_vec(owned_bytes, key.password.as_deref()) {
+                let reader = SharedArcReader::new(job.arc_bytes.clone());
+                match pdfium.load_pdf_from_reader(reader, key.password.as_deref()) {
                     Ok(doc) => {
                         if cached_docs.len() >= 2 {
                             cached_docs.remove(0);
@@ -585,44 +631,28 @@ fn encode_rgba_as_fast_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u
     Ok(out)
 }
 
-/// Render (or fetch from the LRU cache) a full-page PDFium bitmap at `scale`.
-/// Used when the full scaled page fits within the 4096px dimension cap.
-/// Returns `Ok(None)` when skipped due to a newer epoch or visible preemption.
-fn page_bitmap_for_scale_opts(
+type RenderedFullPage = (Arc<Vec<u8>>, u32, u32, i32, i32);
+
+/// Render a full-page PDFium bitmap at `scale` without caching raw RGBA in
+/// `page_bitmap_cache`. Used by the atomic full-page PNG path so 6–38 MiB raw
+/// RGBA buffers are encoded to compact ~150–450 KiB PNGs and dropped immediately.
+fn render_full_page_uncached(
     state: &AppState,
     sess: &DocSession,
     page: u32,
     scale: f64,
     epoch: u64,
     is_low_priority: bool,
-) -> Result<Option<PageBitmapData>, String> {
+) -> Result<Option<RenderedFullPage>, String> {
     if epoch > 0 && epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
         return Ok(None);
     }
-
     let arc_bytes = sess
         .pdf_bytes
         .lock()
         .map_err(|e| format!("Lock error: {e}"))?
         .clone()
         .ok_or("No PDF loaded")?;
-
-    let (page_w, page_h) = {
-        let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
-        dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
-    };
-
-    let target_w = ((page_w * scale).round().max(1.0) as i32).min(4096);
-    let target_h = ((page_h * scale).round().max(1.0) as i32).min(4096);
-
-    let cached = {
-        let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
-        cache_guard.get(page, target_w, target_h)
-    };
-    if let Some(cached_data) = cached {
-        return Ok(Some(cached_data));
-    }
-
     if is_low_priority
         && sess
             .active_tile_renders
@@ -631,7 +661,6 @@ fn page_bitmap_for_scale_opts(
     {
         return Ok(None);
     }
-
     let ink_locked = sess.ink_locked.lock().map_err(|e| format!("Lock error: {e}"))?.is_some();
     let replace_imported = sess.replace_imported_ink.load(std::sync::atomic::Ordering::Acquire);
     let has_own_sidecar = sess.has_own_sidecar.load(std::sync::atomic::Ordering::Acquire);
@@ -674,28 +703,67 @@ fn page_bitmap_for_scale_opts(
         }
     };
 
-    let encoded_png = Arc::new(std::sync::OnceLock::new());
-    let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
-    cache_guard.put(CachedPageBitmap {
-        page,
-        target_w: actual_tw,
-        target_h: actual_th,
-        rgba_bytes: rgba.clone(),
-        bitmap_w: bw,
-        bitmap_h: bh,
-        encoded_png: encoded_png.clone(),
-    });
-
     if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.insert(page, (actual_w, actual_h));
     }
-
     if std::env::var_os("INKWELL_PROFILE_TILES").is_some() {
         eprintln!(
             "[inkwell/tile] page {page} rendered {bw}x{bh} at scale {scale:.3} in {} ms (low={is_low_priority}, epoch={epoch})",
             started.elapsed().as_millis()
         );
     }
+    Ok(Some((rgba, bw, bh, actual_tw, actual_th)))
+}
+
+/// Render (or fetch from the LRU cache) a full-page PDFium bitmap at `scale`.
+/// Used for sub-tile cropping when the full scaled page fits within 4096px.
+/// Returns `Ok(None)` when skipped due to a newer epoch or visible preemption.
+fn page_bitmap_for_scale_opts(
+    state: &AppState,
+    sess: &DocSession,
+    page: u32,
+    scale: f64,
+    epoch: u64,
+    is_low_priority: bool,
+) -> Result<Option<PageBitmapData>, String> {
+    if epoch > 0 && epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(None);
+    }
+
+    let (page_w, page_h) = {
+        let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+        dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
+    };
+
+    let target_w = ((page_w * scale).round().max(1.0) as i32).min(4096);
+    let target_h = ((page_h * scale).round().max(1.0) as i32).min(4096);
+
+    let cached = {
+        let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
+        cache_guard.get(page, target_w, target_h)
+    };
+    if let Some(cached_data) = cached {
+        return Ok(Some(cached_data));
+    }
+
+    let Some((rgba, bw, bh, actual_tw, actual_th)) =
+        render_full_page_uncached(state, sess, page, scale, epoch, is_low_priority)?
+    else {
+        return Ok(None);
+    };
+
+    let encoded_png = Arc::new(std::sync::OnceLock::new());
+    let mut cache_guard = sess.page_bitmap_cache.lock().map_err(|e| format!("Lock error: {e}"))?;
+    cache_guard.put(CachedPageBitmap {
+        page,
+        target_w: actual_tw,
+        target_h: actual_th,
+        rgba_bytes: Some(rgba.clone()),
+        bitmap_w: bw,
+        bitmap_h: bh,
+        encoded_png: encoded_png.clone(),
+        tracked_bytes: 0,
+    });
 
     Ok(Some((rgba, bw, bh, encoded_png)))
 }
@@ -986,6 +1054,83 @@ pub async fn render_tile(
             sess.render_epoch
                 .fetch_max(req_epoch, std::sync::atomic::Ordering::AcqRel);
         }
+        if req_epoch > 0 && req_epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+
+        // Fast low-RAM path for atomic full-page renders (`rect == [0, 0, pageW, pageH]`):
+        // Checks compact PNG cache first, and on miss encodes to PNG and drops the
+        // 6–38 MiB raw RGBA buffer immediately instead of hoarding raw RGBA in Rust.
+        let rw = (rect[2] - rect[0]).max(1.0);
+        let rh = (rect[3] - rect[1]).max(1.0);
+        let base_span = if rw <= 512.0 && rh <= 512.0 { 512.0 } else { rw.max(rh) };
+        let scale = (px as f64) / base_span;
+        let out_w = (rw * scale).round().max(1.0) as u32;
+        let out_h = (rh * scale).round().max(1.0) as u32;
+        let (page_w, page_h) = {
+            let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
+            dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
+        };
+        let is_full_page = rect[0].abs() < 0.5
+            && rect[1].abs() < 0.5
+            && (rw - page_w).abs() < 1.0
+            && (rh - page_h).abs() < 1.0
+            && (page_w * scale).round() <= 4096.0
+            && (page_h * scale).round() <= 4096.0;
+
+        if is_full_page {
+            let target_w = ((page_w * scale).round().max(1.0) as i32).min(4096);
+            let target_h = ((page_h * scale).round().max(1.0) as i32).min(4096);
+            if let Some(png) = sess
+                .page_bitmap_cache
+                .lock()
+                .map_err(|e| format!("Lock error: {e}"))?
+                .get_encoded_png(page, target_w, target_h)
+            {
+                return Ok((*png).clone());
+            }
+
+            let _guard = if !is_low_priority {
+                sess.active_tile_renders
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                Some(ActiveTileRenderGuard(&sess.active_tile_renders))
+            } else {
+                None
+            };
+
+            let Some((rgba, bw, bh, actual_tw, actual_th)) =
+                render_full_page_uncached(&state, &sess, page, scale, req_epoch, is_low_priority)?
+            else {
+                return Ok(Vec::new());
+            };
+            if req_epoch > 0 && req_epoch < sess.render_epoch.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(Vec::new());
+            }
+            if bw == out_w && bh == out_h {
+                let png = encode_rgba_as_fast_png(rgba.as_slice(), bw, bh)?;
+                drop(rgba); // Immediately return 6–38 MiB raw RGBA buffer to OS!
+                let png_arc = Arc::new(png.clone());
+                if let Ok(mut cache_guard) = sess.page_bitmap_cache.lock() {
+                    cache_guard.put_png_only(page, actual_tw, actual_th, bw, bh, png_arc);
+                }
+                return Ok(png);
+            }
+            // Rare mismatch in predicted page dimensions: fall through to crop path.
+            let encoded_png = Arc::new(std::sync::OnceLock::new());
+            if let Ok(mut cache_guard) = sess.page_bitmap_cache.lock() {
+                cache_guard.put(CachedPageBitmap {
+                    page,
+                    target_w: actual_tw,
+                    target_h: actual_th,
+                    rgba_bytes: Some(rgba),
+                    bitmap_w: bw,
+                    bitmap_h: bh,
+                    encoded_png,
+                    tracked_bytes: 0,
+                });
+            }
+        }
+
         let Some((rgba_out, out_w, out_h)) =
             render_tile_rgba_opts(&state, &sess, page, rect, px, req_epoch, is_low_priority)?
         else {

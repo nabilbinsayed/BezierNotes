@@ -216,10 +216,7 @@ pub struct OrderedImageItem {
 }
 
 /// Render page 0 of `pdf_bytes` into a compact PNG data URL for studio previews.
-fn render_first_page_thumb_data_url(pdfium: &Pdfium, pdf_bytes: &[u8], max_edge: i32) -> Result<(usize, f64, f64, Option<String>), String> {
-    let doc = pdfium
-        .load_pdf_from_byte_slice(pdf_bytes, None)
-        .map_err(|e| format!("Could not open PDF (encrypted or invalid?): {e:?}"))?;
+fn render_first_page_thumb_from_doc(doc: &PdfDocument<'_>, max_edge: i32) -> Result<(usize, f64, f64, Option<String>), String> {
     let count = doc.pages().len() as usize;
     if count == 0 {
         return Ok((0, 595.0, 842.0, None));
@@ -268,6 +265,22 @@ fn render_first_page_thumb_data_url(pdfium: &Pdfium, pdf_bytes: &[u8], max_edge:
         .map_err(|e| format!("Thumbnail PNG encode failed: {e}"))?;
     let data_url = format!("data:image/png;base64,{}", encode_base64_standard(&png_bytes));
     Ok((count, w_pt, h_pt, Some(data_url)))
+}
+
+fn render_first_page_thumb_data_url(pdfium: &Pdfium, pdf_bytes: &[u8], max_edge: i32) -> Result<(usize, f64, f64, Option<String>), String> {
+    let doc = pdfium
+        .load_pdf_from_byte_slice(pdf_bytes, None)
+        .map_err(|e| format!("Could not open PDF (encrypted or invalid?): {e:?}"))?;
+    render_first_page_thumb_from_doc(&doc, max_edge)
+}
+
+/// Stream cover thumbnail directly from disk via PDFium's file reader instead
+/// of loading 10–128 MB PDFs into RAM just to render a 280px welcome card.
+fn render_first_page_thumb_data_url_from_path(pdfium: &Pdfium, path: &Path, max_edge: i32) -> Result<(usize, f64, f64, Option<String>), String> {
+    let doc = pdfium
+        .load_pdf_from_file(path, None)
+        .map_err(|e| format!("Could not open PDF (encrypted or invalid?): {e:?}"))?;
+    render_first_page_thumb_from_doc(&doc, max_edge)
 }
 
 /// Parse an optional user page-range spec (e.g. `"1-3, 5"`) against `total_pages`
@@ -555,18 +568,7 @@ pub async fn get_recent_pdf_thumbnails(
                 }
             };
             let _ = meta;
-            let bytes = match std::fs::read(&pb) {
-                Ok(b) => b,
-                Err(_) => {
-                    out.push(RecentPdfThumbnail {
-                        path: raw,
-                        page_count: 0,
-                        thumbnail_data_url: None,
-                    });
-                    continue;
-                }
-            };
-            match render_first_page_thumb_data_url(pdfium, &bytes, clamped_px) {
+            match render_first_page_thumb_data_url_from_path(pdfium, &pb, clamped_px) {
                 Ok((page_count, _w, _h, thumb)) => {
                     out.push(RecentPdfThumbnail {
                         path: raw,
@@ -583,6 +585,7 @@ pub async fn get_recent_pdf_thumbnails(
                 }
             }
         }
+        crate::trim_allocator();
         Ok(out)
     })
     .await
@@ -620,15 +623,15 @@ pub async fn inspect_pdf_paths_with_previews(
             .ok_or("PDFium is unavailable, so PDF previews cannot be rendered")?;
         let mut previews = Vec::with_capacity(cleaned.len());
         for pb in cleaned {
-            let bytes = std::fs::read(&pb)
-                .map_err(|e| format!("Could not read {}: {e}", pb.display()))?;
-            let file_size = bytes.len() as u64;
+            let file_size = std::fs::metadata(&pb)
+                .map_err(|e| format!("Could not inspect {}: {e}", pb.display()))?
+                .len();
             let name = pb
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "Document.pdf".to_string());
             let (page_count, width_pt, height_pt, thumb) =
-                render_first_page_thumb_data_url(pdfium, &bytes, 160)?;
+                render_first_page_thumb_data_url_from_path(pdfium, &pb, 160)?;
             previews.push(PdfFilePreview {
                 kind: "path".to_string(),
                 path: Some(pb.to_string_lossy().to_string()),

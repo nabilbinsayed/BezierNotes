@@ -63,6 +63,7 @@ pub(super) fn replay_entries(
                     height_pt,
                     template: None,
                     canvas: false,
+                    blank: true,
                 });
                 for (i, p) in page_infos.iter_mut().enumerate() {
                     p.page_index = i;
@@ -124,6 +125,7 @@ pub(super) fn replay_entries(
                     height_pt: h,
                     template: src_info.and_then(|p| p.template),
                     canvas: false,
+                    blank: false,
                 });
                 for (i, p) in page_infos.iter_mut().enumerate() {
                     p.page_index = i;
@@ -434,6 +436,7 @@ mod page_replay_tests {
                         height_pt: r.height().value as f64,
                         template: None,
                         canvas: false,
+                        blank: false,
                     }
                 })
                 .collect()
@@ -616,8 +619,8 @@ mod page_replay_tests {
         let orig_n = 2usize;
         let mut doc = Document::for_pdf(orig_n);
         let mut infos = vec![
-            PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false },
-            PageInfo { page_index: 1, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false },
+            PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false, blank: false },
+            PageInfo { page_index: 1, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false, blank: false },
         ];
         let mut ids = IdGen::seeded(101);
         let s0 = stroke_on(ids.next_id());

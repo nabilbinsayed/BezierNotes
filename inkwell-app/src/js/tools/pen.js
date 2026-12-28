@@ -21,6 +21,8 @@ const WET_CHUNK_POINTS = 24;
 const WET_TAIL_KEEP = 12;
 
 let _wetLayer = null; // { canvas, ctx, scaleKey, psx, psy, covered, hasClipped }
+let _wetLayerIdleTimer = null;
+const WET_LAYER_IDLE_DISPOSE_MS = 3000;
 const _tailBuf = [];
 
 // ---- Hold-to-Snap (smart shape recognition) ------------------------------
@@ -191,24 +193,59 @@ function handleSnappedMove(px, py, baseW, pane, viewport) {
 }
 
 /**
+ * Immediately free the full-viewport offscreen wet-chunk backing canvas
+ * (reclaims 15–30 MiB in WebKitGTK when idle or leaving a document).
+ */
+export function disposeWetChunkLayer() {
+  if (_wetLayerIdleTimer) {
+    clearTimeout(_wetLayerIdleTimer);
+    _wetLayerIdleTimer = null;
+  }
+  if (_wetLayer) {
+    try {
+      if (_wetLayer.canvas) {
+        _wetLayer.canvas.width = 0;
+        _wetLayer.canvas.height = 0;
+      }
+    } catch (_) {}
+    _wetLayer = null;
+  }
+}
+
+/**
  * Drop the frozen-prefix raster layer. Called on every stroke start/end so a
  * new stroke can never inherit the previous stroke's accumulated chunks.
+ * Schedules an idle release so continuous writing stays zero-alloc while
+ * resting RAM drops immediately after lifting the pen.
  */
 export function resetWetChunkLayer() {
   if (_wetLayer) {
     _wetLayer.scaleKey = null;
     _wetLayer.covered = 0;
     _wetLayer.hasClipped = false;
+    if (_wetLayerIdleTimer) clearTimeout(_wetLayerIdleTimer);
+    _wetLayerIdleTimer = setTimeout(() => {
+      _wetLayerIdleTimer = null;
+      if (!state.cur) disposeWetChunkLayer();
+    }, WET_LAYER_IDLE_DISPOSE_MS);
   }
 }
 
 function wetLayerFor(wctx) {
   if (!wctx || !wctx.canvas) return null;
+  if (_wetLayerIdleTimer) {
+    clearTimeout(_wetLayerIdleTimer);
+    _wetLayerIdleTimer = null;
+  }
   const w = wctx.canvas.width;
   const h = wctx.canvas.height;
   if (!(w > 0 && h > 0)) return null;
   let layer = _wetLayer;
   if (!layer || layer.canvas.width !== w || layer.canvas.height !== h) {
+    if (layer && layer.canvas) {
+      layer.canvas.width = 0;
+      layer.canvas.height = 0;
+    }
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;

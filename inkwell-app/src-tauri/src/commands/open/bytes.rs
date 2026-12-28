@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::wal_replay::{replay_wal_journal, Replayed};
-use super::{load_session_document, resolve_target_session, BLANK_WAL_NONCE};
+use super::{load_session_document_for_pages, resolve_target_session, BLANK_WAL_NONCE};
 
 #[tauri::command]
 pub async fn create_blank_document(
@@ -55,6 +55,11 @@ pub async fn create_blank_document(
         };
 
         let mut res = open_pdf_bytes_inner(doc_title, pdf_bytes, true, None, new_session, doc_id, state.inner())?;
+        if let Some(pi) = res.page_infos.get_mut(0) {
+            // Fresh blank whiteboard page has zero PDF content objects; the
+            // frontend draws paper & template guidelines natively as vectors.
+            pi.blank = true;
+        }
         let cleaned_tpl = template
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty() && s != "blank");
@@ -163,14 +168,8 @@ pub(super) fn open_pdf_bytes_inner(
             .map_err(|e| format!("Failed flushing scratch PDF {path:?}: {e}"))?;
     }
 
-    // Canvas tile pages (Plan 097) are regenerated on save, not pages of the
-    // document: drop them before matching sheets to pages.
-    if !is_encrypted {
-        drop_canvas_tiles(&arc_bytes, &mut page_infos);
-    }
+    let loaded = load_session_document_for_pages(&arc_bytes, &mut page_infos, is_encrypted);
     let n_pages = page_infos.len();
-
-    let loaded = load_session_document(&arc_bytes, n_pages);
     let mut doc = loaded.doc;
     let lock_kind = loaded.lock_kind.or_else(|| is_encrypted.then_some(InkLockKind::Encrypted));
     let locked_reason = loaded.locked.or_else(|| {
@@ -256,17 +255,19 @@ pub(super) fn open_pdf_bytes_inner(
     sess.set_owned_temp_path(Some(path.clone()));
     *lock_or_recover(&sess.doc, "doc") = Some(doc);
     *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
-    if let Some(new_bytes) = replayed.bytes {
-        let final_arc = Arc::new(new_bytes);
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(final_arc.clone());
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(final_arc);
+    let prev_ptr = if let Some(new_bytes) = replayed.bytes {
+        let len = new_bytes.len();
+        sess.set_pdf_bytes_shared_base(Arc::new(new_bytes), len)
     } else {
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(arc_bytes.clone());
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(if locked_reason.is_some() {
-            arc_bytes.clone()
+        let base_len = if locked_reason.is_some() {
+            arc_bytes.len()
         } else {
-            rebased_original(arc_bytes)
-        });
+            inkwell_core::pdf::writable_base(&arc_bytes).len()
+        };
+        sess.set_pdf_bytes_shared_base(arc_bytes, base_len)
+    };
+    if let Some(ptr) = prev_ptr {
+        super::super::render::evict_cached_doc(ptr);
     }
     sess.clear_page_caches();
     if unique_wal {

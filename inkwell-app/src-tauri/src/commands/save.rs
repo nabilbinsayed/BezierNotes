@@ -2,18 +2,6 @@
 
 use super::*;
 
-/// The save base for a freshly opened file: the bytes before our previous
-/// generation when the file is exactly "base + one BezierNotes generation",
-/// otherwise the whole file (see `inkwell_core::pdf::writable_base`).
-pub(super) fn rebased_original(bytes: Arc<Vec<u8>>) -> Arc<Vec<u8>> {
-    let base_len = inkwell_core::pdf::writable_base(&bytes).len();
-    if base_len == bytes.len() {
-        bytes
-    } else {
-        Arc::new(bytes[..base_len].to_vec())
-    }
-}
-
 /// Open `bytes` for appending a BezierNotes generation.
 ///
 /// Valid PDFs of every xref flavour (classic, xref streams, object streams,
@@ -206,9 +194,10 @@ pub(super) fn save_blocking_with_options(
     // Snapshot, then release the document so inking (commit_stroke) never
     // waits on PDF generation.
     let doc = lock_or_recover(&sess.doc, "doc").clone().ok_or("No document open")?;
-    let original_bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
-        .clone()
+    let original_bytes = sess
+        .original_pdf_slice()
         .ok_or("No original PDF loaded")?;
+    let original_len = original_bytes.len();
 
     // Open PDF and append vector ink layers, image annotations, and text annotations
     let (norm_bytes, mut pdf_file) = open_writable_base(state, &original_bytes)?;
@@ -247,12 +236,16 @@ pub(super) fn save_blocking_with_options(
         eprintln!("[inkwell] Removed {swept} orphaned save temp file(s) next to {target_path:?}");
     }
 
-    // Update in-memory state with the written PDF bytes
+    // Update in-memory state with the written PDF bytes: `final_bytes` starts
+    // with the exact `original_bytes` (or repaired `norm_bytes`) prefix, so both
+    // `pdf_bytes` and `original_pdf_slice()` share ONE single `Arc<Vec<u8>>`!
     let had_repair = norm_bytes.is_some();
-    if let Some(nb) = norm_bytes {
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(nb));
+    let base_len = norm_bytes.as_ref().map_or(original_len, |nb| nb.len());
+    drop(norm_bytes);
+    drop(original_bytes);
+    if let Some(prev_ptr) = sess.set_pdf_bytes_shared_base(Arc::new(final_bytes), base_len) {
+        super::render::evict_cached_doc(prev_ptr);
     }
-    *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(final_bytes));
 
     let is_save_as = {
         let current_path = lock_or_recover(&sess.pdf_path, "pdf_path");
@@ -265,6 +258,8 @@ pub(super) fn save_blocking_with_options(
     // base PDF itself changed (repair, replaced foreign annotations, or form values).
     if had_repair || replace_imported || !doc.form_values.is_empty() {
         sess.clear_page_caches();
+    } else {
+        crate::trim_allocator();
     }
 
     // Trim only what this snapshot covers: edits journalled while the save
@@ -589,19 +584,19 @@ pub async fn save_reencrypted_pdf(
         apply_frontend_layers_to_doc(&mut doc_clone, layers)?;
         apply_frontend_payload_to_doc(&mut doc_clone, images, strokes, texts, bookmarks, shapes)?;
 
-        let original_bytes = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes")
-            .clone()
+        let original_bytes = sess
+            .original_pdf_slice()
             .ok_or_else(|| "No original PDF loaded".to_string())?;
         let sess_password = lock_or_recover(&sess.pdf_password, "pdf_password").clone();
 
-        let writable_bytes = match PdfFile::open((*original_bytes).clone()) {
-            Ok(_) => (*original_bytes).clone(),
+        let writable_bytes = match PdfFile::open(original_bytes.as_slice().to_vec()) {
+            Ok(_) => original_bytes.as_slice().to_vec(),
             Err(inkwell_core::pdfobj::Error::Encrypted) => {
                 super::open::decrypt_pdf_bytes_with_pdfium(&state, &original_bytes, sess_password.as_deref())?
             }
             Err(_) => {
                 let (norm_bytes, _) = open_writable_base(&state, &original_bytes)?;
-                norm_bytes.unwrap_or_else(|| (*original_bytes).clone())
+                norm_bytes.unwrap_or_else(|| original_bytes.as_slice().to_vec())
             }
         };
 
@@ -766,7 +761,7 @@ mod save_pipeline_tests {
         assert_eq!((f.page_count(), f.real_page_count()), (3, 1), "1 page + 2 tiles");
 
         let doc = saved_doc(&target);
-        let mut infos = vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false }; 3];
+        let mut infos = vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false, blank: false }; 3];
         drop_canvas_tiles(&saved, &mut infos);
         append_canvas_pages(&doc, &mut infos);
         assert_eq!(infos.len(), 2);

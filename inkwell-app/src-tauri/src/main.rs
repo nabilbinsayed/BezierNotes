@@ -14,6 +14,53 @@ mod qa_bridge;
 
 use state::AppState;
 
+/// Tune glibc's `ptmalloc2` allocator on Linux before any worker threads or
+/// WebKitGTK child processes spawn:
+/// - Caps arenas to 2 (prevents Tokio `spawn_blocking` threads from accumulating
+///   dozens of 64 MiB anonymous arenas).
+/// - Fixes `M_MMAP_THRESHOLD` at 128 KiB (disables glibc's dynamic 32 MiB ratchet
+///   so large PDF buffers and rendered page bitmaps are `munmap`ped back to the OS
+///   immediately on `drop()`).
+/// - Propagates `MALLOC_ARENA_MAX=2` and `MALLOC_MMAP_THRESHOLD_=131072` to child
+///   `WebKitWebProcess` / `WebKitNetworkProcess` processes as well.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn configure_linux_allocator() {
+    extern "C" {
+        fn mallopt(param: std::os::raw::c_int, value: std::os::raw::c_int) -> std::os::raw::c_int;
+    }
+    const M_TRIM_THRESHOLD: std::os::raw::c_int = -1;
+    const M_MMAP_THRESHOLD: std::os::raw::c_int = -3;
+    const M_ARENA_MAX: std::os::raw::c_int = -8;
+    unsafe {
+        let _ = mallopt(M_ARENA_MAX, 2);
+        let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+        let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+    }
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        std::env::set_var("MALLOC_ARENA_MAX", "2");
+    }
+    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
+        std::env::set_var("MALLOC_MMAP_THRESHOLD_", "131072");
+    }
+    if std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
+        std::env::set_var("MALLOC_TRIM_THRESHOLD_", "131072");
+    }
+}
+
+/// Ask the platform allocator to return freed heap pages to the OS after heavy
+/// operations (document close, save, cache eviction).
+pub(crate) fn trim_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> std::os::raw::c_int;
+        }
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
+}
+
 macro_rules! app_invoke_handler {
     ($($extra:path),* $(,)?) => {
         tauri::generate_handler![
@@ -99,6 +146,9 @@ macro_rules! app_invoke_handler {
 }
 
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    configure_linux_allocator();
+
     // WebView2 tuning, Windows only. Must be set before the webview starts.
     #[cfg(target_os = "windows")]
     std::env::set_var(

@@ -28,7 +28,7 @@ use ink::{
     apply_frontend_layers, apply_frontend_layers_to_doc, apply_frontend_payload,
     apply_frontend_payload_to_doc, apply_frontend_templates, apply_frontend_templates_to_doc,
 };
-use save::{open_writable_base, rebased_original};
+use save::open_writable_base;
 
 /// Lock a mutex, recovering from poisoning (and logging the event) instead of
 /// panicking and taking down subsequent ink/save/journal calls.
@@ -491,6 +491,9 @@ pub struct PageInfo {
     /// An infinite canvas sheet (Plan 097): no PDF page behind it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub canvas: bool,
+    /// Blank/whiteboard PDF page with no base PDF content objects to rasterise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
 }
 
 /// The page a canvas sheet is shown as: its content plus room to keep
@@ -504,10 +507,12 @@ pub(crate) fn canvas_page_info(index: usize, sheet: &inkwell_core::doc::Sheet) -
         height_pt: (((b[3].max(0.0) + th * 0.5) / th).ceil() * th).max(th),
         template: sheet.template.clone().or(Some("dot".into())),
         canvas: true,
+        blank: false,
     }
 }
 
 /// Drop canvas tile pages (Plan 097; always after the document's own pages).
+#[cfg(test)]
 pub(crate) fn drop_canvas_tiles(bytes: &[u8], page_infos: &mut Vec<PageInfo>) {
     if let Ok(f) = PdfFile::open(bytes.to_vec()) {
         let real = f.real_page_count();
@@ -755,10 +760,8 @@ pub(super) fn extract_pdf_meta_checked(
     password: Option<&str>,
     state: &AppState,
 ) -> Result<(Vec<PageInfo>, Vec<inkwell_pdf::TocItem>, bool), String> {
-    let is_core_encrypted = matches!(
-        PdfFile::open(bytes.to_vec()),
-        Err(inkwell_core::pdfobj::Error::Encrypted)
-    );
+    // Zero-copy trailer check (avoids cloning a 50–200 MB PDF just to test `/Encrypt`).
+    let is_core_encrypted = inkwell_core::xref::ObjIndex::is_encrypted(bytes);
     let pdfium_guard = lock_or_recover(&state.pdfium, "pdfium");
     if let Some(pdfium) = pdfium_guard.as_ref() {
         match pdfium.load_pdf_from_byte_slice(bytes, password) {
@@ -774,7 +777,7 @@ pub(super) fn extract_pdf_meta_checked(
                             .page_size(i as i32)
                             .map(|r| (r.width().value as f64, r.height().value as f64))
                             .unwrap_or((595.0, 842.0));
-                        PageInfo { page_index: i, width_pt: w, height_pt: h, template: None, canvas: false }
+                        PageInfo { page_index: i, width_pt: w, height_pt: h, template: None, canvas: false, blank: false }
                     })
                     .collect();
                 let outline = inkwell_pdf::extract_outline(&doc);
@@ -804,13 +807,13 @@ pub(super) fn extract_pdf_meta_checked(
         let page_infos = (0..n)
             .map(|i| {
                 let (w, h) = file.page_size_displayed_at(i).unwrap_or((595.0, 842.0));
-                PageInfo { page_index: i, width_pt: w, height_pt: h, template: None, canvas: false }
+                PageInfo { page_index: i, width_pt: w, height_pt: h, template: None, canvas: false, blank: false }
             })
             .collect();
         return Ok((page_infos, Vec::new(), false));
     }
     Ok((
-        vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false }],
+        vec![PageInfo { page_index: 0, width_pt: 595.0, height_pt: 842.0, template: None, canvas: false, blank: false }],
         Vec::new(),
         is_core_encrypted,
     ))

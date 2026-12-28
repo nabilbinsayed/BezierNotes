@@ -10,6 +10,8 @@ import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
 import * as sessions from '../core/sessions.js';
 import * as compositor from '../render/compositor.js';
+import * as tiles from '../render/tiles.js';
+import * as penTool from '../tools/pen.js';
 import * as navigation from '../workspace/navigation.js';
 import * as links from '../workspace/links.js';
 import * as scrollbar from '../workspace/scrollbar.js';
@@ -933,6 +935,9 @@ export async function closeTabById(tabId = null) {
     } catch (err) {
       console.warn('[inkwell/doc] closeSession error:', err);
     }
+    tiles.evictTilesForDoc(targetId);
+    compositor.invalidateDryPageCache();
+    penTool.disposeWetChunkLayer();
     const { closed, nextTab } = sessions.closeTab(targetId, vp);
     if (closed && nextTab) {
       await ipc.setActiveSession(nextTab.id);
@@ -979,6 +984,9 @@ export async function closeTabById(tabId = null) {
     outline: [],
     bookmarks: [],
   });
+  tiles.clearTileCache();
+  compositor.releaseStageBuffers();
+  penTool.disposeWetChunkLayer();
   forms.clearForm();
   hideConflictBanner();
   $('externalChangeBanner') && $('externalChangeBanner').classList.add('hidden');

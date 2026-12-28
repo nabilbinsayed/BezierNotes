@@ -150,7 +150,7 @@ async function handleReorderPage(fromIdx, toIdx) {
 let _thumbObserver = null;
 let _thumbQueue = new Map();
 let _thumbFrame = null;
-const MAX_RENDERED_THUMBS = 48;
+const MAX_RENDERED_THUMBS = 24;
 const _visibleThumbs = new Set();
 const _renderedThumbCards = new Map(); // idx -> card
 
@@ -176,9 +176,16 @@ function computeAnnotationCountsBySheet() {
 }
 
 export async function drawThumbnailCanvas(canvas, idx, pi) {
+  if (!pi) pi = (state.pageInfos && state.pageInfos[idx]) || { width_pt: 595, height_pt: 842 };
+  const targetW = Number(canvas.dataset && canvas.dataset.thumbW) || canvas.width || 240;
+  const targetH = Number(canvas.dataset && canvas.dataset.thumbH) || canvas.height ||
+    Math.round(targetW * ((pi.height_pt || 842) / (pi.width_pt || 595)));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  if (!pi) pi = (state.pageInfos && state.pageInfos[idx]) || { width_pt: 595, height_pt: 842 };
   const thumbW = canvas.width;
   const thumbH = canvas.height;
   const pw = (pi && pi.width_pt > 0) ? pi.width_pt : 595;
@@ -201,8 +208,8 @@ export async function drawThumbnailCanvas(canvas, idx, pi) {
     ctx.restore();
   }
 
-  // Real PDF page content (not for non-white custom paper or canvas pages)
-  if (parsedTpl.paperHex.toLowerCase() === '#ffffff' && !pi.canvas) {
+  // Real PDF page content (not for non-white custom paper, blank notebook pages, or canvas pages)
+  if (parsedTpl.paperHex.toLowerCase() === '#ffffff' && !pi.canvas && !pi.blank) {
     try {
       const baseSpan = (pw <= 512 && ph <= 512) ? 512 : Math.max(pw, ph);
       const px = Math.round((thumbW / pw) * baseSpan);   // backend output width = pw*px/baseSpan = thumbW
@@ -296,14 +303,28 @@ function pruneRenderedThumbnails() {
     _renderedThumbCards.delete(oldIdx);
     const oldCanvas = oldCard && oldCard.querySelector ? oldCard.querySelector('canvas.thumb-canvas') : null;
     if (oldCanvas) {
-      const octx = oldCanvas.getContext('2d');
-      if (octx) octx.clearRect(0, 0, oldCanvas.width, oldCanvas.height);
+      oldCanvas.width = 0;
+      oldCanvas.height = 0;
     }
     if (oldCard) {
       oldCard.classList.remove('thumb-rendered');
       if (_thumbObserver && oldCard.isConnected) _thumbObserver.observe(oldCard);
     }
   }
+}
+
+export function releaseThumbnailBuffers() {
+  _thumbQueue.clear();
+  for (const [, card] of _renderedThumbCards) {
+    const c = card && card.querySelector ? card.querySelector('canvas.thumb-canvas') : null;
+    if (c) {
+      c.width = 0;
+      c.height = 0;
+    }
+    if (card) card.classList.remove('thumb-rendered');
+  }
+  _renderedThumbCards.clear();
+  tiles.clearThumbnailCache();
 }
 
 async function paintThumbJob(job) {
@@ -477,13 +498,16 @@ export function renderThumbnails() {
     actions.appendChild(btnDel);
     card.appendChild(actions);
 
-    // Thumbnail Canvas Preview (painted lazily when scrolled into view)
+    // Thumbnail Canvas Preview (backing store allocated lazily when scrolled into view)
     const canvas = document.createElement('canvas');
     canvas.className = 'thumb-canvas';
     const thumbW = 240;
     const thumbH = Math.round(thumbW * ((pi.height_pt || 842) / (pi.width_pt || 595)));
-    canvas.width = thumbW;
-    canvas.height = thumbH;
+    canvas.dataset.thumbW = String(thumbW);
+    canvas.dataset.thumbH = String(thumbH);
+    canvas.style.aspectRatio = `${thumbW} / ${thumbH}`;
+    canvas.width = 0;
+    canvas.height = 0;
     card.appendChild(canvas);
 
     // Annotation count badge

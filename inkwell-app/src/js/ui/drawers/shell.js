@@ -7,7 +7,7 @@ import * as annotations from '../../workspace/annotations.js';
 import { openSettingsModal } from '../toolbar.js';
 import { updateHardwareDiagnosticsUI, renderDocInfo } from './doc-info.js';
 import { bindBookmarkEvents, renderBookmarks } from './bookmarks.js';
-import { renderThumbnails } from './thumbnails.js';
+import { renderThumbnails, releaseThumbnailBuffers } from './thumbnails.js';
 import { renderOutline } from './outline.js';
 import { bindSearchEvents, executeSearch } from './search.js';
 import { bindLayerEvents, renderLayers } from './layers.js';
@@ -129,12 +129,14 @@ export function openDrawer(drawerName) {
 }
 
 export function closeDrawer() {
+  const wasThumbs = state.activeDrawer === 'thumbnails';
   const drawer = $('navDrawer');
   if (drawer) drawer.classList.add('hidden');
   state.activeDrawer = null;
   document.querySelectorAll('.rail-btn').forEach(btn => {
     if (btn.id !== 'btnRailSplit') btn.classList.remove('active');
   });
+  if (wasThumbs) releaseThumbnailBuffers();
   emit('drawerClosed', {});
 }
 

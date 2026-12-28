@@ -150,8 +150,12 @@ impl ObjIndex {
 
         // Materialise object streams after the real file, capping both total
         // decoded stream bytes (even for unmatched members) and materialized bytes.
+        // Accumulate into a separate buffer first and `reserve_exact` once so
+        // `buf` (which may be a 50–200 MB PDF) never triggers Vec's 2× doubling.
         let mut total_decoded_bytes: usize = 0;
         let mut materialized_bytes: usize = 0;
+        let mut mat_buf: Vec<u8> = Vec::new();
+        let mut mat_bodies: Vec<(u32, usize)> = Vec::new();
         let mut stms: Vec<_> = packed.into_iter().collect();
         if stms.len() > MAX_OBJ_STREAMS {
             return Err(Error::Malformed("too many object streams"));
@@ -229,14 +233,73 @@ impl ObjIndex {
                 if materialized_bytes > MAX_INDEX_STREAM_BYTES {
                     return Err(Error::Malformed("object stream materialized size limit exceeded"));
                 }
-                buf.extend_from_slice(obj_hdr.as_bytes());
-                bodies.insert(num, buf.len());
-                buf.extend_from_slice(slice);
-                buf.extend_from_slice(b"\nendobj\n");
+                mat_buf.extend_from_slice(obj_hdr.as_bytes());
+                mat_bodies.push((num, mat_buf.len()));
+                mat_buf.extend_from_slice(slice);
+                mat_buf.extend_from_slice(b"\nendobj\n");
+            }
+        }
+        if !mat_buf.is_empty() {
+            let base = buf.len();
+            buf.reserve_exact(mat_buf.len());
+            buf.extend_from_slice(&mat_buf);
+            for (num, rel_off) in mat_bodies {
+                bodies.insert(num, base + rel_off);
             }
         }
 
         Ok(Self { bodies, trailer, last_xref, last_is_stream, last_prev, max_obj })
+    }
+
+    /// Lightweight, zero-copy check for whether a PDF's trailer chain declares
+    /// `/Encrypt`. Walks only xref/trailer headers without cloning the file or
+    /// decoding object streams.
+    pub fn is_encrypted(buf: &[u8]) -> bool {
+        let Ok(last_xref) = po::last_startxref(buf) else {
+            return false;
+        };
+        if last_xref >= buf.len() {
+            return false;
+        }
+        let mut visited = HashSet::new();
+        let mut queue = vec![last_xref];
+        while let Some(off) = queue.pop() {
+            if !visited.insert(off) || visited.len() > 4096 {
+                continue;
+            }
+            let at = po::skip_ws(buf, off);
+            let dict = if buf.get(at..at + 4) == Some(b"xref") {
+                let Some(tr_pos) = po::find(buf, b"trailer", at + 4) else {
+                    continue;
+                };
+                let Ok(d) = po::dict_inner(buf, tr_pos + 7) else {
+                    continue;
+                };
+                d
+            } else {
+                let Some(obj_pos) = po::find(buf, b"obj", at) else {
+                    continue;
+                };
+                let Ok(d) = po::dict_inner(buf, obj_pos + 3) else {
+                    continue;
+                };
+                d
+            };
+            if po::dict_get(buf, dict, "/Encrypt").is_some() {
+                return true;
+            }
+            if let Some(p) = opt_usize(buf, dict, "/Prev") {
+                if p < buf.len() {
+                    queue.push(p);
+                }
+            }
+            if let Some(x) = opt_usize(buf, dict, "/XRefStm") {
+                if x < buf.len() {
+                    queue.push(x);
+                }
+            }
+        }
+        false
     }
 
     /// `(body_start, body_end)` of object `num`: the same contract as

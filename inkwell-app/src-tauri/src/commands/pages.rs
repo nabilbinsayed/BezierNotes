@@ -192,10 +192,11 @@ pub(super) fn pdf_reorder_page(
         .map_err(|e| format!("PDFium save_to_bytes failed: {e:?}"))
 }
 
-type NativePageOpOutcome<T> = Result<Option<(Vec<u8>, Vec<u8>, T)>, String>;
+type NativePageOpPair<T> = (Arc<Vec<u8>>, Arc<Vec<u8>>, T);
+type NativePageOpOutcome<T> = Result<Option<NativePageOpPair<T>>, String>;
 
 fn try_native_page_op<T>(
-    orig_opt: Option<Arc<Vec<u8>>>,
+    orig_opt: Option<crate::state::SharedPdfSlice>,
     pdf_opt: Option<Arc<Vec<u8>>>,
     pdfium_mutex: &std::sync::Mutex<Option<Pdfium>>,
     native_op: impl Fn(&mut PdfFile) -> inkwell_core::pdfobj::Result<T>,
@@ -204,18 +205,18 @@ fn try_native_page_op<T>(
     let Some(pdf_arc) = pdf_opt else {
         return Ok(None);
     };
-    let orig_arc = orig_opt.as_ref().unwrap_or(&pdf_arc);
+    let orig_slice = orig_opt.unwrap_or_else(|| crate::state::SharedPdfSlice::full(pdf_arc.clone()));
 
-    let native_attempt = (|| -> inkwell_core::pdfobj::Result<(Vec<u8>, Vec<u8>, T)> {
-        let mut orig_pf = PdfFile::open(orig_arc.as_slice().to_vec())?;
+    let native_attempt = (|| -> inkwell_core::pdfobj::Result<NativePageOpPair<T>> {
+        let mut orig_pf = PdfFile::open(orig_slice.as_slice().to_vec())?;
         let meta = native_op(&mut orig_pf)?;
-        let new_orig = orig_pf.finish();
-        let new_pdf = if Arc::ptr_eq(orig_arc, &pdf_arc) || orig_arc.as_slice() == pdf_arc.as_slice() {
+        let new_orig = Arc::new(orig_pf.finish());
+        let new_pdf = if orig_slice.as_slice() == pdf_arc.as_slice() {
             new_orig.clone()
         } else {
             let mut render_pf = PdfFile::open(pdf_arc.as_slice().to_vec())?;
             let _ = native_op(&mut render_pf)?;
-            render_pf.finish()
+            Arc::new(render_pf.finish())
         };
         Ok((new_pdf, new_orig, meta))
     })();
@@ -229,8 +230,29 @@ fn try_native_page_op<T>(
                 .as_ref()
                 .ok_or_else(|| "PDFium is unavailable, so pages can't be changed.".to_string())?;
             let (new_pdf, meta) = pdfium_op(pdfium, &pdf_arc)?;
-            Ok(Some((new_pdf.clone(), new_pdf, meta)))
+            let shared = Arc::new(new_pdf);
+            Ok(Some((shared.clone(), shared, meta)))
         }
+    }
+}
+
+fn commit_page_op_bytes(sess: &DocSession, new_pdf: Arc<Vec<u8>>, new_orig: Arc<Vec<u8>>) {
+    let prev_ptr = if Arc::ptr_eq(&new_pdf, &new_orig) {
+        let len = new_pdf.len();
+        sess.set_pdf_bytes_shared_base(new_pdf, len)
+    } else {
+        let old = {
+            let mut g = lock_or_recover(&sess.pdf_bytes, "pdf_bytes");
+            let prev = g.take().map(|b| b.as_ptr() as usize);
+            *g = Some(new_pdf);
+            prev
+        };
+        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(new_orig);
+        sess.original_base_len.store(0, std::sync::atomic::Ordering::Release);
+        old
+    };
+    if let Some(ptr) = prev_ptr {
+        super::render::evict_cached_doc(ptr);
     }
 }
 
@@ -396,7 +418,7 @@ fn insert_blank_page_blocking(
     validate_dimensions(width_pt, height_pt)?;
 
     // 1. Run fallible incremental native / PDFium operation first
-    let orig_bytes_opt = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone();
+    let orig_bytes_opt = sess.original_pdf_slice();
     let pdf_bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = try_native_page_op(
         orig_bytes_opt,
@@ -418,8 +440,7 @@ fn insert_blank_page_blocking(
     }
 
     if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
+        commit_page_op_bytes(sess, new_pdf, new_orig);
     }
 
     sess.clear_page_caches();
@@ -441,6 +462,7 @@ fn insert_blank_page_blocking(
         height_pt,
         template: cleaned_tpl,
         canvas: false,
+        blank: true,
     })
 }
 
@@ -494,7 +516,7 @@ fn delete_page_blocking(
         }
     }
 
-    let orig_bytes_opt = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone();
+    let orig_bytes_opt = sess.original_pdf_slice();
     let pdf_bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = try_native_page_op(
         orig_bytes_opt,
@@ -511,8 +533,7 @@ fn delete_page_blocking(
     }
 
     if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
+        commit_page_op_bytes(sess, new_pdf, new_orig);
     }
 
     sess.clear_page_caches();
@@ -577,7 +598,7 @@ fn duplicate_page_blocking(
     let mut out_w = 595.0;
     let mut out_h = 842.0;
 
-    let orig_bytes_opt = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone();
+    let orig_bytes_opt = sess.original_pdf_slice();
     let pdf_bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = try_native_page_op(
         orig_bytes_opt,
@@ -606,8 +627,7 @@ fn duplicate_page_blocking(
     if let Some((new_pdf, new_orig, (w, h))) = maybe_new_bytes {
         out_w = w;
         out_h = h;
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
+        commit_page_op_bytes(sess, new_pdf, new_orig);
     }
 
     sess.clear_page_caches();
@@ -660,6 +680,7 @@ fn duplicate_page_blocking(
             height_pt: out_h,
             template: cloned_template,
             canvas: false,
+            blank: false,
         },
         id_map,
     })
@@ -698,7 +719,7 @@ fn rotate_page_blocking(
     // A save requested before this edit carries a payload for the old page
     // layout. Bump the generation so it skips its write (Plan 100).
     sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let orig_bytes_opt = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone();
+    let orig_bytes_opt = sess.original_pdf_slice();
     let pdf_bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
     let mut orig_w = 595.0;
     let mut orig_h = 842.0;
@@ -717,8 +738,7 @@ fn rotate_page_blocking(
     if let Some((new_pdf, new_orig, (w, h))) = maybe_new_bytes {
         orig_w = w;
         orig_h = h;
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
+        commit_page_op_bytes(sess, new_pdf, new_orig);
     }
 
     let out_w = orig_h;
@@ -752,6 +772,7 @@ fn rotate_page_blocking(
         height_pt: out_h,
         template: rot_template,
         canvas: false,
+        blank: false,
     })
 }
 
@@ -800,7 +821,7 @@ fn reorder_page_blocking(
         }
     }
 
-    let orig_bytes_opt = lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes").clone();
+    let orig_bytes_opt = sess.original_pdf_slice();
     let pdf_bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
     let maybe_new_bytes = try_native_page_op(
         orig_bytes_opt,
@@ -817,8 +838,7 @@ fn reorder_page_blocking(
     }
 
     if let Some((new_pdf, new_orig, ())) = maybe_new_bytes {
-        *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(Arc::new(new_pdf));
-        *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(Arc::new(new_orig));
+        commit_page_op_bytes(sess, new_pdf, new_orig);
     }
 
     sess.clear_page_caches();
@@ -980,11 +1000,11 @@ mod tests {
         *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
 
         insert_blank_page_blocking(&state, &sess, 1, 595.0, 842.0, None, 1).expect("native insert");
-        let after_insert = sess.original_pdf_bytes.lock().unwrap().as_ref().unwrap().clone();
+        let after_insert = sess.original_pdf_slice().expect("original slice after insert");
         assert!(after_insert.starts_with(&orig), "insert must preserve original PDF bytes as prefix");
 
         rotate_page_blocking(&state, &sess, 0, true, 2).expect("native rotate");
-        let after_rotate = sess.original_pdf_bytes.lock().unwrap().as_ref().unwrap().clone();
+        let after_rotate = sess.original_pdf_slice().expect("original slice after rotate");
         assert!(after_rotate.starts_with(after_insert.as_slice()), "rotate must append incrementally");
 
         let reopened = PdfFile::open(after_rotate.as_slice().to_vec()).expect("reopen");

@@ -10,9 +10,9 @@ import * as ipc from '../core/ipc.js';
 import { hasCustomPaperColor } from './templates.js';
 
 export const TILE_PT = 512;
-export const TILE_CACHE_MAX = 240;
-export const TILE_CACHE_MAX_BYTES = 192 * 1024 * 1024;
-export const THUMB_CACHE_MAX = 80;
+export const TILE_CACHE_MAX = 36;
+export const TILE_CACHE_MAX_BYTES = 28 * 1024 * 1024;
+export const THUMB_CACHE_MAX = 20;
 export const FULL_PAGE_MAX_PX = 3072;
 export const PREVIEW_PX = 512;
 const FULL_PAGE_LOD_STEPS = [512, 768, 1024, 1280, 1600, 1920, 2400, 3072];
@@ -98,6 +98,33 @@ function clearBitmapMap(cacheMap, pendingMap, isStageTile = false) {
 
 export function clearThumbnailCache() {
   clearBitmapMap(thumbCache, thumbPending, false);
+}
+
+/**
+ * Release every cached tile/thumbnail ImageBitmap belonging to a closed tab
+ * immediately so closing a document frees WebKit GPU/RAM right away.
+ */
+export function evictTilesForDoc(docId) {
+  if (!docId) return;
+  const prefix = `${docId}:`;
+  for (const [key, val] of Array.from(tileCache.entries())) {
+    if (!key.startsWith(prefix)) continue;
+    closeBitmap(val);
+    tileCache.delete(key);
+    const sz = tileByteSizes.get(key) || 0;
+    tileByteSizes.delete(key);
+    tileCacheBytes = Math.max(0, tileCacheBytes - sz);
+  }
+  for (const [key, val] of Array.from(thumbCache.entries())) {
+    if (!key.startsWith(prefix)) continue;
+    closeBitmap(val);
+    thumbCache.delete(key);
+  }
+  for (const key of Array.from(_backendPrefetchedAt.keys())) {
+    if (key.startsWith(prefix)) _backendPrefetchedAt.delete(key);
+  }
+  _tileQueue = _tileQueue.filter(item => item && item.docId !== docId);
+  _lookaheadQueue = _lookaheadQueue.filter(item => item && item.docId !== docId);
 }
 
 export function clearTileCache() {
@@ -368,7 +395,7 @@ export function blitTileBitmap(ctx, data, tr, pl, pane, viewport, seamlessFullPa
  */
 export function drawTileData(ctx, data, tr, pl, pane, pi, viewport, dpr, clipPaneFn) {
   if (!ctx || !data || !viewport || !pl) return;
-  if (pi && (hasCustomPaperColor(pi.template) || pi.canvas)) return;
+  if (pi && (hasCustomPaperColor(pi.template) || pi.canvas || pi.blank)) return;
 
   const [pageX0, pageY0] = viewport.worldToScreen(pl.x, pl.y, pane);
   const [pageX1, pageY1] = viewport.worldToScreen(
@@ -395,8 +422,8 @@ export function drawTileData(ctx, data, tr, pl, pane, pi, viewport, dpr, clipPan
  */
 export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, clipPaneFn, isCurrentEpoch = () => true, missingOut = null, docId = null) {
   if (!ctx || !viewport || !pl || !pi) return;
-  // tinted/dark paper and canvas pages (Plan 097) have no PDF page to render
-  if (hasCustomPaperColor(pi.template) || pi.canvas) return;
+  // tinted/dark paper, blank notebook pages, and canvas pages (Plan 097) have no PDF underlay to rasterise
+  if (hasCustomPaperColor(pi.template) || pi.canvas || pi.blank) return;
 
   const [wx0, wy0] = viewport.screenToWorld(bounds.x, bounds.y, pane);
   const [wx1, wy1] = viewport.screenToWorld(bounds.x + bounds.width, bounds.y + bounds.height, pane);

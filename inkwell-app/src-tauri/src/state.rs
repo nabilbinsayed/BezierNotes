@@ -26,19 +26,56 @@ pub enum WalOp {
 
 pub type PageBoxRotate = (Option<[f64; 4]>, i32);
 
+/// Shared zero-copy view of a prefix (or full slice) of an `Arc<Vec<u8>>`.
+/// Lets `DocSession` serve `original_pdf_bytes` directly from `pdf_bytes` when
+/// the file is `original + BezierNotes incremental update`, eliminating a full
+/// duplicate copy of 10–200 MB PDFs in RAM.
+#[derive(Clone)]
+pub struct SharedPdfSlice {
+    buf: Arc<Vec<u8>>,
+    len: usize,
+}
+
+impl SharedPdfSlice {
+    pub fn full(buf: Arc<Vec<u8>>) -> Self {
+        let len = buf.len();
+        Self { buf, len }
+    }
+
+    pub fn prefix(buf: Arc<Vec<u8>>, len: usize) -> Self {
+        let clamped = len.min(buf.len());
+        Self { buf, len: clamped }
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl std::ops::Deref for SharedPdfSlice {
+    type Target = [u8];
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
 pub struct CachedPageBitmap {
     pub page: u32,
     pub target_w: i32,
     pub target_h: i32,
-    /// Normalized, opaque RGBA pixels (alpha already composited over white), so
-    /// tile crops are plain row memcpys on every cache hit.
-    pub rgba_bytes: Arc<Vec<u8>>,
+    /// Optional opaque RGBA pixels for active sub-tile cropping. Atomic
+    /// full-page renders immediately drop raw RGBA (6–38 MiB/page) after
+    /// encoding the compact PNG (~150–450 KiB/page).
+    pub rgba_bytes: Option<Arc<Vec<u8>>>,
     pub bitmap_w: u32,
     pub bitmap_h: u32,
-    /// Lazily-populated fast lossless PNG encoding of the full page, so
-    /// repeated full-page hits (split view, tab switch, re-zoom return) skip
-    /// RGBA->RGB conversion and PNG compression entirely.
+    /// Fast lossless PNG encoding of the full page (counted in `current_bytes`).
     pub encoded_png: Arc<std::sync::OnceLock<Arc<Vec<u8>>>>,
+    pub tracked_bytes: usize,
 }
 
 pub type CachedPageHit = (Arc<Vec<u8>>, u32, u32, Arc<std::sync::OnceLock<Arc<Vec<u8>>>>);
@@ -53,22 +90,29 @@ pub struct PageBitmapLruCache {
 impl PageBitmapLruCache {
     pub fn new(max_entries: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(max_entries),
+            entries: Vec::with_capacity(max_entries.min(32)),
             max_entries,
             current_bytes: 0,
-            max_bytes: 256 * 1024 * 1024, // 256 MB budget
+            // Tight 32 MiB budget (down from 256 MiB): holds ~50–100 compressed
+            // full-page PNGs OR 2–4 raw RGBA pages for active sub-tile cropping.
+            max_bytes: 32 * 1024 * 1024,
         }
     }
 
+    fn entry_bytes(rgba: &Option<Arc<Vec<u8>>>, png: &std::sync::OnceLock<Arc<Vec<u8>>>) -> usize {
+        let r = rgba.as_ref().map_or(0, |v| v.len());
+        let p = png.get().map_or(0, |v| v.len());
+        r + p
+    }
+
+    /// Look up a cached raw RGBA full-page bitmap (for sub-tile cropping).
     pub fn get(&mut self, page: u32, target_w: i32, target_h: i32) -> Option<CachedPageHit> {
-        if let Some(pos) = self.entries.iter().position(|c| c.page == page && c.target_w == target_w && c.target_h == target_h) {
+        if let Some(pos) = self.entries.iter().position(|c| {
+            c.page == page && c.target_w == target_w && c.target_h == target_h && c.rgba_bytes.is_some()
+        }) {
             let item = self.entries.remove(pos);
-            let res = (
-                item.rgba_bytes.clone(),
-                item.bitmap_w,
-                item.bitmap_h,
-                item.encoded_png.clone(),
-            );
+            let rgba = item.rgba_bytes.as_ref()?.clone();
+            let res = (rgba, item.bitmap_w, item.bitmap_h, item.encoded_png.clone());
             self.entries.push(item);
             Some(res)
         } else {
@@ -76,18 +120,93 @@ impl PageBitmapLruCache {
         }
     }
 
-    pub fn put(&mut self, entry: CachedPageBitmap) {
-        if let Some(pos) = self.entries.iter().position(|c| c.page == entry.page && c.target_w == entry.target_w && c.target_h == entry.target_h) {
-            let old = self.entries.remove(pos);
-            self.current_bytes = self.current_bytes.saturating_sub(old.rgba_bytes.len());
+    /// Look up an already-encoded full-page PNG (works even after raw RGBA was dropped).
+    pub fn get_encoded_png(&mut self, page: u32, target_w: i32, target_h: i32) -> Option<Arc<Vec<u8>>> {
+        if let Some(pos) = self.entries.iter().position(|c| {
+            c.page == page
+                && c.target_w == target_w
+                && c.target_h == target_h
+                && c.encoded_png.get().is_some()
+        }) {
+            let item = self.entries.remove(pos);
+            let png = item.encoded_png.get()?.clone();
+            self.entries.push(item);
+            Some(png)
+        } else {
+            None
         }
-        let new_bytes = entry.rgba_bytes.len();
-        while !self.entries.is_empty() && (self.current_bytes + new_bytes > self.max_bytes || self.entries.len() >= self.max_entries) {
+    }
+
+    pub fn put(&mut self, mut entry: CachedPageBitmap) {
+        if let Some(pos) = self.entries.iter().position(|c| {
+            c.page == entry.page && c.target_w == entry.target_w && c.target_h == entry.target_h
+        }) {
+            let old = self.entries.remove(pos);
+            self.current_bytes = self.current_bytes.saturating_sub(old.tracked_bytes);
+        }
+        let new_bytes = Self::entry_bytes(&entry.rgba_bytes, &entry.encoded_png);
+        entry.tracked_bytes = new_bytes;
+        // Never keep more than 3 raw RGBA full pages simultaneously (prevents
+        // multi-page sub-tile renders from hoarding 100+ MiB).
+        if entry.rgba_bytes.is_some() {
+            let mut raw_count = self.entries.iter().filter(|e| e.rgba_bytes.is_some()).count();
+            while raw_count >= 3 {
+                if let Some(pos) = self.entries.iter().position(|e| e.rgba_bytes.is_some()) {
+                    let e = &mut self.entries[pos];
+                    if let Some(rgba) = e.rgba_bytes.take() {
+                        self.current_bytes = self.current_bytes.saturating_sub(rgba.len());
+                        e.tracked_bytes = e.tracked_bytes.saturating_sub(rgba.len());
+                    }
+                    if e.encoded_png.get().is_none() {
+                        self.entries.remove(pos);
+                    }
+                    raw_count -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        while !self.entries.is_empty()
+            && (self.current_bytes + new_bytes > self.max_bytes || self.entries.len() >= self.max_entries)
+        {
             let evicted = self.entries.remove(0);
-            self.current_bytes = self.current_bytes.saturating_sub(evicted.rgba_bytes.len());
+            self.current_bytes = self.current_bytes.saturating_sub(evicted.tracked_bytes);
         }
         self.current_bytes += new_bytes;
         self.entries.push(entry);
+    }
+
+    /// Store a compact PNG-only full-page cache entry (no raw RGBA retained).
+    pub fn put_png_only(&mut self, page: u32, target_w: i32, target_h: i32, bitmap_w: u32, bitmap_h: u32, png: Arc<Vec<u8>>) {
+        let lock = Arc::new(std::sync::OnceLock::new());
+        let _ = lock.set(png);
+        self.put(CachedPageBitmap {
+            page,
+            target_w,
+            target_h,
+            rgba_bytes: None,
+            bitmap_w,
+            bitmap_h,
+            encoded_png: lock,
+            tracked_bytes: 0,
+        });
+    }
+
+    /// Drop raw RGBA buffers across all entries (keeping compact encoded PNGs)
+    /// when a tab moves into the background.
+    pub fn drop_raw_bitmaps(&mut self) {
+        let mut i = 0;
+        while i < self.entries.len() {
+            if let Some(rgba) = self.entries[i].rgba_bytes.take() {
+                self.current_bytes = self.current_bytes.saturating_sub(rgba.len());
+                self.entries[i].tracked_bytes = self.entries[i].tracked_bytes.saturating_sub(rgba.len());
+            }
+            if self.entries[i].encoded_png.get().is_none() {
+                self.entries.remove(i);
+            } else {
+                i += 1;
+            }
+        }
     }
 
     pub fn clear(&mut self) {
@@ -169,10 +288,15 @@ pub struct DocSession {
     pub pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
     /// Password used to unlock an encrypted PDF for the active view-only session.
     pub pdf_password: Mutex<Option<String>>,
-    /// Pristine bytes from the originally opened file. Never mutated by save
-    /// cycles. Used as the base for image embedding to prevent compounding
-    /// duplicate image objects across repeated saves.
+    /// Pristine bytes from the originally opened file when they diverge from a
+    /// prefix of `pdf_bytes` (e.g. after a page-edit on an annotated file, or
+    /// in unit tests that populate `original_pdf_bytes` directly). In normal
+    /// open/save flows this stays `None` and `original_base_len` slices
+    /// `pdf_bytes` with zero duplication.
     pub original_pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
+    /// When `original_pdf_bytes` is `None` and this is non-zero, the original
+    /// base PDF is `&pdf_bytes[..original_base_len]`.
+    pub original_base_len: std::sync::atomic::AtomicUsize,
     pub wal: Mutex<Option<Sender<WalOp>>>,
     /// Multi-page in-memory LRU cache for rendered full-page PDFium bitmaps
     /// to avoid redundant page rasterization across tiles on active/split/adjacent pages.
@@ -231,9 +355,10 @@ impl Default for DocSession {
             pdf_bytes: Mutex::new(None),
             pdf_password: Mutex::new(None),
             original_pdf_bytes: Mutex::new(None),
+            original_base_len: std::sync::atomic::AtomicUsize::new(0),
             wal: Mutex::new(None),
-            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(64)),
-            page_text_cache: Mutex::new(PageTextLruCache::new(512, 32 * 1024 * 1024)),
+            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(24)),
+            page_text_cache: Mutex::new(PageTextLruCache::new(128, 8 * 1024 * 1024)),
             page_box_rotate_cache: Mutex::new(HashMap::new()),
             active_tile_renders: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             render_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -293,6 +418,60 @@ impl DocSession {
         }
     }
 
+    /// Store `pdf` as the session's live PDF bytes where `&pdf[..base_len]` is
+    /// the original base PDF. Shares a single `Arc<Vec<u8>>` allocation (zero
+    /// duplicate buffer) and returns any previously held `pdf_bytes` pointer so
+    /// the caller can evict it from the PDFium `RenderWorker`.
+    pub fn set_pdf_bytes_shared_base(&self, pdf: Arc<Vec<u8>>, base_len: usize) -> Option<usize> {
+        let clamped = base_len.min(pdf.len());
+        let prev_ptr = {
+            let mut g = self.pdf_bytes.lock().unwrap_or_else(|e| e.into_inner());
+            let old = g.take().map(|b| b.as_ptr() as usize);
+            *g = Some(pdf);
+            old
+        };
+        *self.original_pdf_bytes.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.original_base_len.store(clamped, std::sync::atomic::Ordering::Release);
+        prev_ptr
+    }
+
+    /// Return the session's original base PDF bytes as a zero-copy `SharedPdfSlice`.
+    /// Checks an explicit `original_pdf_bytes` override first (backward-compatible
+    /// with divergent page edits and tests), then falls back to the prefix of
+    /// `pdf_bytes` recorded by `original_base_len`.
+    pub fn original_pdf_slice(&self) -> Option<SharedPdfSlice> {
+        if let Some(orig) = self
+            .original_pdf_bytes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Some(SharedPdfSlice::full(orig));
+        }
+        let pdf = self
+            .pdf_bytes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let base_len = self.original_base_len.load(std::sync::atomic::Ordering::Acquire);
+        let len = if base_len > 0 { base_len.min(pdf.len()) } else { pdf.len() };
+        Some(SharedPdfSlice::prefix(pdf, len))
+    }
+
+    /// Clear both `pdf_bytes` and `original_pdf_bytes`, returning the old
+    /// `pdf_bytes` pointer (if any) for `RenderWorker` eviction.
+    pub fn clear_pdf_bytes(&self) -> Option<usize> {
+        let prev_ptr = self
+            .pdf_bytes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .map(|b| b.as_ptr() as usize);
+        *self.original_pdf_bytes.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.original_base_len.store(0, std::sync::atomic::Ordering::Release);
+        prev_ptr
+    }
+
     /// Drop every derived per-page cache (rasterized bitmaps + extracted text).
     /// Must be called on document load, page insertion/deletion/rotation and
     /// session switches so no stale page content can ever be served.
@@ -306,6 +485,7 @@ impl DocSession {
         if let Ok(mut cache) = self.page_box_rotate_cache.lock() {
             cache.clear();
         }
+        crate::trim_allocator();
     }
 
     /// Set or clear the session's ink lock reason and classification.
@@ -507,12 +687,25 @@ impl AppState {
 
     /// Switch the active foreground session to an existing `id`.
     pub fn activate_session(&self, id: &str) -> Result<Arc<DocSession>, String> {
-        let sess = {
+        let (sess, others): (Arc<DocSession>, Vec<Arc<DocSession>>) = {
             let map = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            map.get(id).cloned().ok_or_else(|| format!("Unknown session: {id}"))?
+            let target = map.get(id).cloned().ok_or_else(|| format!("Unknown session: {id}"))?;
+            let bg = map
+                .iter()
+                .filter(|(k, _)| k.as_str() != id)
+                .map(|(_, v)| v.clone())
+                .collect();
+            (target, bg)
         };
         let mut active = self.active_session_id.lock().unwrap_or_else(|e| e.into_inner());
         *active = id.to_string();
+        drop(active);
+        // Trim raw RGBA caches on background tabs while keeping compact PNGs.
+        for bg in others {
+            if let Ok(mut cache) = bg.page_bitmap_cache.lock() {
+                cache.drop_raw_bitmaps();
+            }
+        }
         Ok(sess)
     }
 
@@ -549,8 +742,10 @@ impl AppState {
             sess.set_ink_lock(None);
             sess.clear_password();
             sess.cleanup_owned_temp();
+            sess.clear_pdf_bytes();
             sess.clear_page_caches();
             sess.clear_disk_stamp();
+            crate::trim_allocator();
             true
         } else {
             false
@@ -677,5 +872,42 @@ mod disk_stamp_tests {
             sess.journal_seq_hi.load(std::sync::atomic::Ordering::Acquire),
             0
         );
+    }
+
+    #[test]
+    fn shared_pdf_slice_avoids_duplicate_original_allocation() {
+        let sess = DocSession::default();
+        let combined = Arc::new(b"%PDF-1.7\nbase-body\n%%EOF\n%incremental".to_vec());
+        let base_len = b"%PDF-1.7\nbase-body\n%%EOF".len();
+        sess.set_pdf_bytes_shared_base(combined.clone(), base_len);
+        assert!(sess.original_pdf_bytes.lock().unwrap().is_none());
+        let slice = sess.original_pdf_slice().expect("shared slice");
+        assert_eq!(slice.as_slice(), b"%PDF-1.7\nbase-body\n%%EOF");
+        assert_eq!(slice.len(), base_len);
+    }
+
+    #[test]
+    fn page_bitmap_cache_caps_raw_rgba_and_retains_png_only_entries() {
+        let mut cache = PageBitmapLruCache::new(16);
+        for p in 0..5u32 {
+            cache.put(CachedPageBitmap {
+                page: p,
+                target_w: 100,
+                target_h: 100,
+                rgba_bytes: Some(Arc::new(vec![255u8; 40_000])),
+                bitmap_w: 100,
+                bitmap_h: 100,
+                encoded_png: Arc::new(std::sync::OnceLock::new()),
+                tracked_bytes: 0,
+            });
+        }
+        let raw_count = cache.entries.iter().filter(|e| e.rgba_bytes.is_some()).count();
+        assert!(raw_count <= 3, "raw RGBA pages must be capped at <= 3, got {raw_count}");
+
+        cache.put_png_only(9, 1000, 1400, 1000, 1400, Arc::new(vec![1, 2, 3, 4]));
+        assert_eq!(cache.get_encoded_png(9, 1000, 1400).unwrap().as_slice(), &[1, 2, 3, 4]);
+        cache.drop_raw_bitmaps();
+        assert_eq!(cache.entries.iter().filter(|e| e.rgba_bytes.is_some()).count(), 0);
+        assert!(cache.get_encoded_png(9, 1000, 1400).is_some(), "compact PNG survives background trim");
     }
 }

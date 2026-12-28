@@ -85,9 +85,10 @@ pub(super) fn unlock_encrypted_session_inner(
     }
 
     let decrypted = decrypt_pdf_bytes_with_pdfium(state, &raw_bytes, password.as_deref())?;
-    let dec_arc = Arc::new(decrypted);
-    *lock_or_recover(&sess.pdf_bytes, "pdf_bytes") = Some(dec_arc.clone());
-    *lock_or_recover(&sess.original_pdf_bytes, "original_pdf_bytes") = Some(dec_arc);
+    let dec_len = decrypted.len();
+    if let Some(ptr) = sess.set_pdf_bytes_shared_base(Arc::new(decrypted), dec_len) {
+        super::super::render::evict_cached_doc(ptr);
+    }
     sess.set_ink_lock(None);
     sess.clear_password();
     sess.cleanup_owned_temp();

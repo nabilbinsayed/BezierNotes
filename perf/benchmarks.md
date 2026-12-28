@@ -11,6 +11,7 @@ Recorded before and after the frontend Canvas2D/UI and Rust core/backend perform
 | JS Engine Microbenchmarks | `node inkwell-app/bench_engine.mjs` | `traceRibbonContour`, `openPolylineToCubics`, `computeStrokeBbox`, 1,000-page `Viewport` lookups, and 10,000-stroke linear vs 2D spatial-grid eraser queries |
 | Rust Core Engine | `cargo run --release -q -p inkwell-core --example bench_core` | 1,000-stroke RDP simplification, ribbon outline generation, sidecar encode/read, incremental PDF save, and annotation reconciliation |
 | Rust PDFium Scroll Render | `cargo run --release -q -p inkwell-pdf --example bench_scroll_render -- Higher_Math_Bangla_chapter_3.pdf` | 15-page HiDPI (2×) per-page reload + 4-tile crop vs. persistent `PdfDocument` + zero-copy full-page render |
+| Live Desktop RAM Benchmark | `python3 tools/bench_memory.py` | End-to-end live `inkwell-app` + `WebKitWebProcess` + `WebKitNetworkProcess` RSS / PSS / Swap across Welcome, blank note, 9.2 MB PDF open, 15-page scroll, zoom+ink+save, multi-PDF, and close |
 
 ---
 
@@ -121,3 +122,63 @@ Same-machine, idle before/after comparison on top of the Pass 1 baseline above.
 | `test_latency.py` `heavy` (2k strokes) | p99 present | 72.6 ms | **18.8 ms** | **3.86× faster (-74%)** |
 | `test_latency.py` `scribble` | p99 present | 35.6 ms | **27.9 ms** | **-22%** |
 | `test_latency.py` `capture` (11,901 samples) | p99 present | 30.1 ms | **27.9 ms** | **-7%** |
+
+---
+
+## Pass 3 — End-to-End RAM & Allocator Optimization
+
+Same-machine, idle before/after comparison on the real compiled release binary (`target/release/inkwell-app --features qa-bridge`) via `python3 tools/bench_memory.py`.
+
+### Key Memory & Efficiency Optimizations
+
+**Rust Backend, PDF Core & Linux Allocator**
+- **Eliminated 4–5× PDF byte duplication (`state.rs`, `commands/open/`, `save.rs`, `pages.rs`, `render.rs`, `xref.rs`, `pdf/mod.rs`)**:
+  - Replaced duplicate `original_pdf_bytes` copies with zero-copy `SharedPdfSlice` + `original_base_len` sharing a single `Arc<Vec<u8>>` across open/save/page-ops.
+  - Replaced `RenderWorker`'s full-PDF clone (`load_pdf_from_byte_vec`) with zero-copy `SharedArcReader` (`load_pdf_from_reader`) and added `evict_cached_doc` on every `pdf_bytes` replacement (open, save, page edit, unlock, close).
+  - Replaced `PdfFile::open(bytes.to_vec())` encryption probe in `extract_pdf_meta_checked` with zero-copy `ObjIndex::is_encrypted(bytes)`, and fused `drop_canvas_tiles` + `load_session_document` into one `PdfFile` parse.
+  - Replaced `Vec::reserve` geometric doubling in `PdfFile::finish()` and `ObjIndex::build()` with `reserve_exact` + `shrink_to_fit()` (eliminating 2× PDF-size virtual/swap spikes on large PDFs).
+  - Streamed Welcome/Studio PDF cover thumbnails directly from disk via `pdfium.load_pdf_from_file` instead of `std::fs::read` (eliminating up to 12 × 128 MiB file reads on startup).
+- **Compact PNG-only full-page backend cache (`state.rs`, `commands/render.rs`)**:
+  - Atomic full-page renders now encode fast lossless PNG, store only the compact PNG (~150–450 KiB) in `page_bitmap_cache`, and immediately drop the 6–38 MiB raw RGBA buffer.
+  - Tightened per-session budgets: `PageBitmapLruCache` from 256 MiB / 64 entries → **32 MiB / 24 entries** (max 3 raw RGBA pages for sub-tile cropping; background tabs drop raw RGBA on tab switch), and `PageTextLruCache` from 32 MiB / 512 pages → **8 MiB / 128 pages**.
+- **Linux glibc allocator & WebKitGTK tuning (`main.rs`, `pinch_linux.rs`)**:
+  - Configured `mallopt(M_ARENA_MAX, 2)`, `M_MMAP_THRESHOLD = 128 KiB`, `M_TRIM_THRESHOLD = 128 KiB` (and exported `MALLOC_ARENA_MAX=2` / `MALLOC_MMAP_THRESHOLD_=131072` to WebKit child processes) plus `malloc_trim(0)` after cache clears/saves/closes — eliminating 64 MiB glibc thread-arena hoarding across Tokio worker threads.
+  - Configured WebKitGTK `WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER` and non-killing `WebKitMemoryPressureSettings` (`kill_threshold = 0.0`, `memory_limit = 220 MiB`) so WebKit promptly runs GC and `bmalloc` scavenging instead of hoarding dead decoded image blobs.
+
+**Frontend Canvases, Tile Caches & Blank Pages**
+- **Lazy canvas backing stores & WebKit compositing surface release (`compositor.js`, `pen.js`, `thumbnails.js`, `document-loading.js`)**:
+  - Kept `#highlights` at `0×0` + `display: none` whenever no multiply highlighters are visible (eliminating its 15–30 MiB backing store and isolated `mix-blend-mode` compositing surface).
+  - Released all 4 stage canvases (`0×0` + `display: none`) on the Welcome screen and on document close; capped canvas DPR at `2.0`.
+  - Added 3s idle disposal for `_wetLayer` (the 5th full-viewport wet-chunk canvas in `pen.js`) with immediate disposal on document close.
+  - Made sidebar thumbnail canvases lazy-allocated (`0×0` until scrolled into view, zeroed on prune, released on drawer close) and capped rendered thumbnails at 24.
+- **Right-sized frontend caches & blank-page vector fast path (`tiles.js`, `compositor.js`, `open/bytes.rs`, `pages.rs`)**:
+  - Lowered `TILE_CACHE_MAX_BYTES` from 192 MiB → **28 MiB** (`TILE_CACHE_MAX` 240 → 36, `THUMB_CACHE_MAX` 80 → 20), added `evictTilesForDoc(docId)` on tab close, and tightened directional lookahead (`+1..+2` full-res, `+3..+5/-1` 512px preview).
+  - Engaged offscreen `#dry` page caching (`DRY_CACHE_MAX_PAGES` 12 → 4, `DRY_CACHE_MAX_BYTES` 96 → 32 MiB) only on pages with >= 32 strokes, >= 1 image, or >= 8 text notes (empty/lightweight ruled notes draw directly in <0.15 ms with 0 MiB offscreen canvas RAM).
+  - Marked fresh blank/whiteboard pages with `PageInfo.blank = true` so the frontend skips redundant PDFium rasterization of empty white pages.
+
+### Pass 3 Before vs. After Results
+
+#### 1. Live App Memory (`python3 tools/bench_memory.py`, `Higher_Math_Bangla_chapter_3.pdf` 9.2 MB)
+
+| Stage | Before PSS+Swap | After PSS+Swap | Savings | Host Before → After | WebProcess Before → After | Total RSS Before → After |
+|---|---:|---:|---:|---:|---:|---:|
+| `1_startup_welcome` | 292.3 MiB | **262.8 MiB** | **-29.5 MiB (-10.1%)** | 100.5 → **77.0 MiB** | 171.6 → **165.7 MiB** | 438.4 → **406.5 MiB** |
+| `2_blank_note_pen_only` | 310.0 MiB | **286.8 MiB** | **-23.2 MiB (-7.5%)** | 100.8 → **77.1 MiB** | 188.8 → **187.4 MiB** | 456.9 → **431.1 MiB** |
+| `4_open_pdf_9mb` | 400.6 MiB | **343.5 MiB** | **-57.1 MiB (-14.3%)** | 159.9 → **110.8 MiB** | 219.0 → **208.8 MiB** | 549.5 → **490.0 MiB** |
+| `5_after_scroll_15p` | 668.7 MiB | **360.2 MiB** | **-308.5 MiB (-46.1%)** | 331.1 → **121.3 MiB** | 315.9 → **215.0 MiB** | 817.4 → **508.5 MiB** |
+| `6_zoom_ink_save` | 939.5 MiB | **388.8 MiB** | **-550.7 MiB (-58.6%)** | 536.1 → **136.0 MiB** | 382.7 → **228.6 MiB** | 1,089.0 → **537.6 MiB** |
+| `7_idle_after_save` | 939.5 MiB | **386.4 MiB** | **-553.1 MiB (-58.9%)** | 536.1 → **136.0 MiB** | 382.7 → **226.3 MiB** | 1,089.0 → **537.0 MiB** |
+| `8_open_second_pdf` | 955.0 MiB | **389.2 MiB** | **-565.8 MiB (-59.2%)** | 549.5 → **132.4 MiB** | 384.6 → **232.2 MiB** | 1,104.5 → **539.8 MiB** |
+
+*(Working-set RAM growth from Welcome to 15-page scroll + zoom + ink + save + 2nd PDF dropped from **+662.7 MiB → +126.4 MiB**, a **5.2× reduction**.)*
+
+#### 2. Responsiveness & Latency Preserved (Pass 3 After)
+
+| Benchmark | Metric | Pass 3 After |
+|---|---|---:|
+| `pan_inbounds_2k` (30 frames) | avg / p95 / max | **0.01 / 0.10 / 0.20 ms** |
+| `pan_margin_2k` (30 frames) | avg / p95 / max | **0.00 / 0.00 / 0.10 ms** |
+| `zoom_2k` (25 zoom steps) | avg / p95 / max | **0.04 / 0.10 / 0.40 ms** |
+| `commit_then_pan_2k` (10 cycles) | avg / p50 / max | **0.55 / 0.20 / 3.90 ms** |
+| `scroll_multipage_20p` (80 frames) | avg / p50 / max / misses | **0.28 / 0.20 / 0.90 ms / 1 miss** (13 cached pages vs 31) |
+| `test_latency.py` `capture` / `scribble` / `heavy` | p50 / p99 input→draw / p99 present | **0.10 / 0.30 ms / 17.4–18.0 ms** (PASS, scale 1.00) |

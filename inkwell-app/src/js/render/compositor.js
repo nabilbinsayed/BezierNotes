@@ -40,6 +40,9 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     invalidateDryPageCache();
     _boundsMemo.clear();
     _lastLookaheadKey = '';
+    if (Array.isArray(pageInfos) && pageInfos.length > 0) {
+      ensureStageCanvasesSized();
+    }
     if (_viewport && Array.isArray(pageInfos)) {
       const rightTab = _viewport.splitMode ? sessions.getTabForPane('right') : null;
       const activeId = sessions.getActiveTabId();
@@ -56,6 +59,9 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     invalidateDryPageCache();
     _boundsMemo.clear();
     _lastLookaheadKey = '';
+    if (state.pageInfos && state.pageInfos.length > 0) {
+      ensureStageCanvasesSized();
+    }
     scheduleRedrawTiles();
     redrawAll();
   });
@@ -181,28 +187,138 @@ export function clipToPane(ctx, pane = 'left') {
   ctx.clip();
 }
 
+let _stageBuffersActive = false;
+let _highlightsAllocated = false;
+
+function hasOpenDocument() {
+  return !state.isWelcomeMode && Array.isArray(state.pageInfos) && state.pageInfos.length > 0;
+}
+
+function sizeCanvas(c, w, h) {
+  if (!c) return null;
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  c.style.width = '100%';
+  c.style.height = '100%';
+  const ctx = makeCtx(c);
+  if (ctx && w > 0 && h > 0) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.scale(state.dpr, state.dpr);
+  }
+  return ctx;
+}
+
+function releaseHighlightsCanvas() {
+  if (!_highlightsCanvas) return;
+  if (_highlightsCanvas.width !== 0 || _highlightsCanvas.height !== 0) {
+    _highlightsCanvas.width = 0;
+    _highlightsCanvas.height = 0;
+  }
+  if (_highlightsCanvas.style) {
+    _highlightsCanvas.style.display = 'none';
+  }
+  _highlightsAllocated = false;
+  _highlightsCanvasHasContent = false;
+}
+
+function ensureHighlightsCanvasSized() {
+  if (!_highlightsCanvas) return false;
+  updateStageRect();
+  const r = _stageRect;
+  if (!r || r.width <= 0 || r.height <= 0) return false;
+  const w = Math.round(r.width * state.dpr);
+  const h = Math.round(r.height * state.dpr);
+  if (!(w > 0 && h > 0)) return false;
+  if (_highlightsCanvas.style && _highlightsCanvas.style.display === 'none') {
+    _highlightsCanvas.style.display = '';
+  }
+  if (!_highlightsAllocated || _highlightsCanvas.width !== w || _highlightsCanvas.height !== h) {
+    _hctx = sizeCanvas(_highlightsCanvas, w, h);
+    _highlightsAllocated = !!_hctx;
+  }
+  return _highlightsAllocated;
+}
+
+export function ensureStageCanvasesSized() {
+  updateStageRect();
+  const r = _stageRect;
+  if (!r || r.width <= 0 || r.height <= 0) return;
+  state.dpr = Math.min(2.0, Math.max(1, window.devicePixelRatio || 1));
+  const w = Math.round(r.width * state.dpr);
+  const h = Math.round(r.height * state.dpr);
+  if (!(w > 0 && h > 0)) return;
+  for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
+    if (c && c.style && c.style.display === 'none') c.style.display = '';
+  }
+  const needResize = !_stageBuffersActive ||
+    (_tilesCanvas && (_tilesCanvas.width !== w || _tilesCanvas.height !== h)) ||
+    (_dryCanvas && (_dryCanvas.width !== w || _dryCanvas.height !== h)) ||
+    (_wetCanvas && (_wetCanvas.width !== w || _wetCanvas.height !== h));
+  if (!needResize) return;
+
+  _tctx = sizeCanvas(_tilesCanvas, w, h);
+  _dctx = sizeCanvas(_dryCanvas, w, h);
+  _wctx = sizeCanvas(_wetCanvas, w, h);
+  if (_highlightsAllocated || _highlightsCanvasHasContent) {
+    if (_highlightsCanvas && _highlightsCanvas.style) _highlightsCanvas.style.display = '';
+    _hctx = sizeCanvas(_highlightsCanvas, w, h);
+    _highlightsAllocated = !!_hctx;
+  } else {
+    releaseHighlightsCanvas();
+  }
+  _stageBuffersActive = true;
+}
+
+/**
+ * Free all full-viewport stage canvas backing stores and their WebKit
+ * compositing surfaces when returning to the Welcome screen (no document open),
+ * reclaiming 50–100+ MiB in WebKitGTK.
+ */
+export function releaseStageBuffers() {
+  invalidateDryPageCache();
+  _boundsMemo.clear();
+  _lastLookaheadKey = '';
+  for (const c of [_tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas]) {
+    if (!c) continue;
+    c.width = 0;
+    c.height = 0;
+    if (c.style) c.style.display = 'none';
+  }
+  _stageBuffersActive = false;
+  _highlightsAllocated = false;
+  _dryCanvasHasContent = false;
+  _highlightsCanvasHasContent = false;
+}
+
 export function resize() {
   updateStageRect();
   const r = _stageRect;
   if (!r || r.width <= 0 || r.height <= 0) return;
-  state.dpr = Math.max(1, window.devicePixelRatio || 1);
+  state.dpr = Math.min(2.0, Math.max(1, window.devicePixelRatio || 1));
 
-  for (const c of [_tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas]) {
-    if (!c) continue;
-    c.width = Math.round(r.width * state.dpr);
-    c.height = Math.round(r.height * state.dpr);
-    c.style.width = '100%';
-    c.style.height = '100%';
+  if (!hasOpenDocument()) {
+    releaseStageBuffers();
+    return;
   }
 
-  _tctx = makeCtx(_tilesCanvas);
-  _hctx = makeCtx(_highlightsCanvas);
-  _dctx = makeCtx(_dryCanvas);
-  _wctx = makeCtx(_wetCanvas);
-
-  for (const ctx of [_tctx, _hctx, _dctx, _wctx]) {
-    if (ctx) ctx.scale(state.dpr, state.dpr);
+  for (const c of [_tilesCanvas, _dryCanvas, _wetCanvas]) {
+    if (c && c.style && c.style.display === 'none') c.style.display = '';
   }
+  const w = Math.round(r.width * state.dpr);
+  const h = Math.round(r.height * state.dpr);
+  _tctx = sizeCanvas(_tilesCanvas, w, h);
+  _dctx = sizeCanvas(_dryCanvas, w, h);
+  _wctx = sizeCanvas(_wetCanvas, w, h);
+  if (_highlightsAllocated || _highlightsCanvasHasContent) {
+    if (_highlightsCanvas && _highlightsCanvas.style) _highlightsCanvas.style.display = '';
+    _hctx = sizeCanvas(_highlightsCanvas, w, h);
+    _highlightsAllocated = !!_hctx;
+  } else {
+    releaseHighlightsCanvas();
+  }
+  _stageBuffersActive = true;
 
   scheduleRedrawTiles();
   redrawAll();
@@ -301,6 +417,9 @@ function paneModel(pane = 'left') {
 
 export function redrawTiles() {
   if (!_tctx || !_tilesCanvas || !_viewport) return;
+  if (!hasOpenDocument()) return;
+  ensureStageCanvasesSized();
+  if (!_tilesCanvas.width || !_tilesCanvas.height) return;
   const drawEpoch = ++_redrawTilesEpoch;
   _tctx.setTransform(1, 0, 0, 1, 0, 0);
   _tctx.clearRect(0, 0, _tilesCanvas.width, _tilesCanvas.height);
@@ -448,7 +567,7 @@ function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
     const pushTarget = (arr, idx) => {
       if (idx < 0 || idx >= pageInfos.length) return;
       const pi = pageInfos[idx];
-      if (!pi || pi.canvas || templates.hasCustomPaperColor(pi.template)) return;
+      if (!pi || pi.canvas || pi.blank || templates.hasCustomPaperColor(pi.template)) return;
       arr.push({
         sheet: idx,
         width_pt: pi.width_pt || 595,
@@ -462,22 +581,16 @@ function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
     if (scrollingUp) {
       pushTarget(fullTargets, firstVis - 1);
       pushTarget(fullTargets, firstVis - 2);
-      if (!_viewport.splitMode) pushTarget(fullTargets, firstVis - 3);
-      pushTarget(fullTargets, lastVis + 1);
       if (!_viewport.splitMode) {
-        for (let k = 4; k <= 8; k++) pushTarget(previewTargets, firstVis - k);
-        pushTarget(previewTargets, lastVis + 2);
-        pushTarget(previewTargets, lastVis + 3);
+        for (let k = 3; k <= 5; k++) pushTarget(previewTargets, firstVis - k);
+        pushTarget(previewTargets, lastVis + 1);
       }
     } else {
       pushTarget(fullTargets, lastVis + 1);
       pushTarget(fullTargets, lastVis + 2);
-      if (!_viewport.splitMode) pushTarget(fullTargets, lastVis + 3);
-      pushTarget(fullTargets, firstVis - 1);
       if (!_viewport.splitMode) {
-        for (let k = 4; k <= 8; k++) pushTarget(previewTargets, lastVis + k);
-        pushTarget(previewTargets, firstVis - 2);
-        pushTarget(previewTargets, firstVis - 3);
+        for (let k = 3; k <= 5; k++) pushTarget(previewTargets, lastVis + k);
+        pushTarget(previewTargets, firstVis - 1);
       }
     }
   }
@@ -505,9 +618,10 @@ const _drySheetVersions = new Map(); // sheet -> invalidation counter
 let _dryGlobalVersion = 1;
 let _dryRenderCount = 0;
 
-const DRY_CACHE_MAX_PAGES = 12;
-const DRY_CACHE_MAX_BYTES = 96 * 1024 * 1024;
+const DRY_CACHE_MAX_PAGES = 4;
+const DRY_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const DRY_CACHE_MAX_SCALE = 3.0; // device pixels per layout point
+const DRY_CACHE_MIN_STROKES = 32; // Below this, direct vector draw is <0.15ms and saves 10-25 MiB/page!
 const _lastPaneRenderScale = { left: 0, right: 0 };
 let _dryZoomSettleTimer = null;
 
@@ -954,6 +1068,26 @@ function pageContentWithinBounds(pl, model = null) {
   return within;
 }
 
+function shouldCacheDryPage(pl, model = null) {
+  const active = !model || model.isActive;
+  const strokeList = active ? documentOps.getStrokesForSheet(pl.sheet) : model.strokesForSheet(pl.sheet);
+  if (strokeList && strokeList.length >= DRY_CACHE_MIN_STROKES) return true;
+  const imgList = active ? (state.images || []) : (model.images || []);
+  for (let i = 0; i < imgList.length; i++) {
+    const img = imgList[i];
+    if (img && !img.deleted && (img.sheet || 0) === pl.sheet) return true;
+  }
+  const txtList = active ? (state.textObjects || []) : (model.textObjects || []);
+  let txtCount = 0;
+  for (let i = 0; i < txtList.length; i++) {
+    const t = txtList[i];
+    if (t && !t.deleted && (t.sheet || 0) === pl.sheet && t.text) {
+      if (++txtCount >= 8) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Return a cached offscreen canvas for one page at `z`, rendering it on miss.
  * Component-space bitmap caching keeps pan frames pixel-identical to the vector
@@ -1027,6 +1161,9 @@ let _highlightsCanvasHasContent = false;
 
 export function redrawAll() {
   if (!_dctx || !_dryCanvas || !_viewport) return;
+  if (!hasOpenDocument()) return;
+  ensureStageCanvasesSized();
+  if (!_dryCanvas.width || !_dryCanvas.height) return;
 
   const panes = visiblePanes();
   const hasGlobalOverlays = !!(
@@ -1085,15 +1222,24 @@ export function redrawAll() {
     }
   }
   if (!anyDryContent && !_dryCanvasHasContent && !anyHighlightContent && !_highlightsCanvasHasContent) {
+    if (_highlightsAllocated) releaseHighlightsCanvas();
     if (!state.cur) clearWet();
     return;
   }
 
-  if (_hctx && _highlightsCanvas && (anyHighlightContent || _highlightsCanvasHasContent)) {
-    _hctx.setTransform(1, 0, 0, 1, 0, 0);
-    _hctx.clearRect(0, 0, _highlightsCanvas.width, _highlightsCanvas.height);
-    _hctx.scale(state.dpr, state.dpr);
-    _highlightsCanvasHasContent = anyHighlightContent;
+  if (_highlightsCanvas) {
+    if (anyHighlightContent) {
+      if (ensureHighlightsCanvasSized() && _hctx) {
+        _hctx.setTransform(1, 0, 0, 1, 0, 0);
+        _hctx.clearRect(0, 0, _highlightsCanvas.width, _highlightsCanvas.height);
+        _hctx.scale(state.dpr, state.dpr);
+        _highlightsCanvasHasContent = true;
+      }
+    } else if (_highlightsAllocated || _highlightsCanvasHasContent) {
+      // No visible multiply highlighters: drop the full-viewport backing store
+      // immediately to reclaim 15–30 MiB in WebKitGTK.
+      releaseHighlightsCanvas();
+    }
   }
 
   _dctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1149,9 +1295,10 @@ export function redrawAll() {
     for (const pl of visiblePages) {
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
       const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
-      const withinBounds = !transformActive && pageContentWithinBounds(pl, model);
+      const wantCache = !transformActive && shouldCacheDryPage(pl, model);
+      const withinBounds = wantCache && pageContentWithinBounds(pl, model);
 
-      if (canUsePageCache) {
+      if (canUsePageCache && wantCache) {
         // Hybrid cache: cache all in-bounds strokes into the page bitmap, and
         // only vector-draw the rare strokes/objects spilling into the margin.
         const entry = getOrRenderDryPage(pl, pi, z, model);
@@ -1170,7 +1317,7 @@ export function redrawAll() {
           }
           continue;
         }
-      } else if (!transformActive) {
+      } else if (wantCache) {
         // Actively zooming (or > max cache scale): GPU-scale an existing cached
         // bitmap for this page at 60/120 fps and schedule a crisp settled pass.
         const fallback = findCachedDryPageFallback(model.docId, pl.sheet, pi);
@@ -1228,7 +1375,11 @@ export function drawCommittedStroke(stroke) {
   if (!_dctx || !_viewport || !stroke) return;
   const sheet = stroke.sheet || 0;
   const isDarkPage = isSheetDarkPaper(sheet);
-  const targetCtx = (_hctx && stroke.kind === 'highlighter' && !isDarkPage) ? _hctx : _dctx;
+  const useHighlightsLayer = !!(stroke.kind === 'highlighter' && !isDarkPage && _highlightsCanvas);
+  if (useHighlightsLayer) {
+    ensureHighlightsCanvasSized();
+  }
+  const targetCtx = (useHighlightsLayer && _hctx) ? _hctx : _dctx;
   if (targetCtx === _hctx) {
     _highlightsCanvasHasContent = true;
   } else {

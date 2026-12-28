@@ -111,7 +111,44 @@ pub fn attach(window: &tauri::WebviewWindow) {
 
     let win = window.clone();
     if let Err(e) = window.with_webview(move |platform_webview| {
+        use gtk::glib::object::ObjectType;
         let wv = platform_webview.inner();
+        // Configure WebKitGTK for low-memory desktop document viewing:
+        // 1. DOCUMENT_VIEWER cache model disables multi-tab browser MemoryCache/PageCache.
+        // 2. Non-killing MemoryPressureSettings (kill_threshold=0.0) triggers WebKit's
+        //    own JSC GC, bmalloc scavenger, and dead ImageBuffer purge promptly.
+        unsafe {
+            extern "C" {
+                fn webkit_web_view_get_context(web_view: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+                fn webkit_web_context_set_cache_model(context: *mut std::ffi::c_void, cache_model: std::os::raw::c_int);
+                fn webkit_memory_pressure_settings_new() -> *mut std::ffi::c_void;
+                fn webkit_memory_pressure_settings_set_memory_limit(settings: *mut std::ffi::c_void, memory_limit: std::os::raw::c_uint);
+                fn webkit_memory_pressure_settings_set_conservative_threshold(settings: *mut std::ffi::c_void, value: f64);
+                fn webkit_memory_pressure_settings_set_strict_threshold(settings: *mut std::ffi::c_void, value: f64);
+                fn webkit_memory_pressure_settings_set_kill_threshold(settings: *mut std::ffi::c_void, value: f64);
+                fn webkit_memory_pressure_settings_set_poll_interval(settings: *mut std::ffi::c_void, value: f64);
+                fn webkit_website_data_manager_set_memory_pressure_settings(settings: *mut std::ffi::c_void);
+                fn webkit_memory_pressure_settings_free(settings: *mut std::ffi::c_void);
+            }
+            let wv_ptr: *mut std::ffi::c_void = wv.as_ptr() as *mut std::ffi::c_void;
+            if !wv_ptr.is_null() {
+                let ctx = webkit_web_view_get_context(wv_ptr);
+                if !ctx.is_null() {
+                    const WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER: std::os::raw::c_int = 0;
+                    webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
+                }
+            }
+            let mp = webkit_memory_pressure_settings_new();
+            if !mp.is_null() {
+                webkit_memory_pressure_settings_set_memory_limit(mp, 220);
+                webkit_memory_pressure_settings_set_conservative_threshold(mp, 0.50);
+                webkit_memory_pressure_settings_set_strict_threshold(mp, 0.80);
+                webkit_memory_pressure_settings_set_kill_threshold(mp, 0.0);
+                webkit_memory_pressure_settings_set_poll_interval(mp, 5.0);
+                webkit_website_data_manager_set_memory_pressure_settings(mp);
+                webkit_memory_pressure_settings_free(mp);
+            }
+        }
         wv.add_events(gdk::EventMask::TOUCHPAD_GESTURE_MASK);
         wv.connect_event(move |_widget, event| {
             if event.event_type() != gdk::EventType::TouchpadPinch {
