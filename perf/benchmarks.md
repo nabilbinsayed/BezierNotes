@@ -182,3 +182,29 @@ Same-machine, idle before/after comparison on the real compiled release binary (
 | `commit_then_pan_2k` (10 cycles) | avg / p50 / max | **0.55 / 0.20 / 3.90 ms** |
 | `scroll_multipage_20p` (80 frames) | avg / p50 / max / misses | **0.28 / 0.20 / 0.90 ms / 1 miss** (13 cached pages vs 31) |
 | `test_latency.py` `capture` / `scribble` / `heavy` | p50 / p99 input→draw / p99 present | **0.10 / 0.30 ms / 17.4–18.0 ms** (PASS, scale 1.00) |
+
+### Pass 3b — RAM Hardening & Cache-Eviction Thrash Fixes
+
+Follow-up hardening on top of Pass 3 eliminating cache-eviction thrash under deep zoom and multi-page scrolling.
+
+**Fixes Applied**
+- **Visible-set pinning (`tiles.js`, `compositor.js`)**: Protected currently visible stage tiles and `_dryPageCache` entries from eviction while in view (preventing thrash when the cache cap is reached), covered by `tests/tiles-eviction.test.mjs` and `tests/dry-cache-eviction.test.mjs`.
+- **Decoupled Rust page caches (`state.rs`, `commands/render.rs`)**: Separated compact PNG-only full-page cache from a dedicated 2-slot raw RGBA deep-zoom sub-tile cache so normal scrolling never competes with deep-zoom crops.
+- **Deep-zoom prefetch cap (`tiles.js`)**: Capped lookahead prefetch under deep zoom to avoid speculative off-screen raster bursts.
+- **WebKitGTK memory pressure tuning (`pinch_linux.rs`)**: Raised/tuned non-killing `WebKitMemoryPressureSettings` thresholds to **384 MiB** so active sessions avoid premature GC/scavenge churn while staying bounded.
+- **Welcome-return canvas sizing (`document-loading.js`)**: Ensures stage canvases cleanly resize/reset when returning to Welcome.
+
+#### Post-Hardening Live App Memory (`python3 tools/bench_memory.py`, `Higher_Math_Bangla_chapter_3.pdf` 9.2 MB)
+
+| Stage | Baseline PSS+Swap | Pass 3 PSS+Swap | Hardened PSS+Swap | vs. Baseline | Host | WebProcess | Total RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `1_startup_welcome` | 292.3 MiB | 262.8 MiB | **263.5 MiB** | **-9.8%** | 75.5 MiB | 168.2 MiB | 405.9 MiB |
+| `2_blank_note_pen_only` | 310.0 MiB | 286.8 MiB | **278.8 MiB** | **-10.1%** | 75.5 MiB | 182.2 MiB | 421.7 MiB |
+| `4_open_pdf_9mb` | 400.6 MiB | 343.5 MiB | **337.6 MiB** | **-15.7%** | 118.0 MiB | 197.2 MiB | 482.7 MiB |
+| `5_after_scroll_15p` | 668.7 MiB | 360.2 MiB | **336.4 MiB** | **-49.7%** | 118.0 MiB | 195.9 MiB | 481.5 MiB |
+| `6_zoom_ink_save` | 939.5 MiB | 388.8 MiB | **369.6 MiB** | **-60.7%** | 134.3 MiB | 211.7 MiB | 515.1 MiB |
+| `7_idle_after_save` | 939.5 MiB | 386.4 MiB | **368.6 MiB** | **-60.8%** | 134.3 MiB | 210.9 MiB | 514.3 MiB |
+| `8_open_second_pdf` | 955.0 MiB | 389.2 MiB | **373.1 MiB** | **-60.9%** | 130.3 MiB | 219.0 MiB | 518.9 MiB |
+| `9_closed_to_welcome` | — | — | **323.6 MiB** | — | 78.4 MiB | 221.7 MiB | 466.2 MiB |
+
+*(Peak Total PSS+Swap: **373.1 MiB**, **-60.9%** vs 955.0 MiB baseline; working-set growth from Welcome to peak: **+109.6 MiB**, down from +662.7 MiB baseline and +126.4 MiB Pass 3.)*

@@ -462,6 +462,7 @@ export function redrawTiles() {
 
   const isCurrentEpoch = () => drawEpoch === _redrawTilesEpoch;
   const missing = [];
+  const visibleKeys = new Set();
   for (const pane of panes) {
     const model = models[pane];
     const visiblePages = visibleByPane[pane];
@@ -471,12 +472,13 @@ export function redrawTiles() {
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
       if (!pi) continue;
       tiles.redrawTilesForPage(
-        _tctx, pane, pi, pl, _viewport, state.dpr, bounds, clipToPane, isCurrentEpoch, missing, model.docId,
+        _tctx, pane, pi, pl, _viewport, state.dpr, bounds, clipToPane, isCurrentEpoch, missing, model.docId, visibleKeys,
       );
     }
     if (!isCurrentEpoch()) return;
   }
 
+  tiles.setVisibleTileKeys(visibleKeys);
   tiles.evictTileCache();
 
   // Always update the visible queue (even when empty, so Tier-1 lookahead can
@@ -613,7 +615,8 @@ export function scheduleRedrawAll() {
 // vector ribbon on every frame (5–18 ms/frame). A page rendered at the current
 // quantized scale is cached offscreen, so a pure pan frame becomes N single
 // `drawImage` blits (< 0.3 ms/page, effectively O(1) in annotation count).
-const _dryPageCache = new Map(); // sheet -> { canvas, ctx, versionKey, scale, targetW, targetH, bytes, lastUsed }
+const _dryPageCache = new Map(); // cacheKey -> { cacheKey, canvas, ctx, versionKey, scale, targetW, targetH, bytes, lastUsed }
+let _pinnedDryKeys = new Set();
 const _drySheetVersions = new Map(); // sheet -> invalidation counter
 let _dryGlobalVersion = 1;
 let _dryRenderCount = 0;
@@ -700,6 +703,7 @@ export function invalidateDryPageCache(sheet = null) {
   if (sheet === null || sheet === undefined) {
     _dryGlobalVersion++;
     _boundsMemo.clear();
+    _pinnedDryKeys.clear();
     for (const entry of _dryPageCache.values()) releaseDryEntry(entry);
     _dryPageCache.clear();
     return;
@@ -715,6 +719,7 @@ export function invalidateDryPageCache(sheet = null) {
     if (!key.includes(needle) && !key.startsWith(altPrefix)) continue;
     releaseDryEntry(_dryPageCache.get(key));
     _dryPageCache.delete(key);
+    _pinnedDryKeys.delete(key);
   }
 }
 
@@ -752,12 +757,20 @@ function releaseDryEntry(entry) {
 function evictDryPageCache() {
   let totalBytes = 0;
   for (const entry of _dryPageCache.values()) totalBytes += entry.bytes;
-  while (_dryPageCache.size > 1 && (_dryPageCache.size > DRY_CACHE_MAX_PAGES || totalBytes > DRY_CACHE_MAX_BYTES)) {
-    const oldestKey = _dryPageCache.keys().next().value;
-    const oldest = _dryPageCache.get(oldestKey);
-    _dryPageCache.delete(oldestKey);
-    totalBytes -= oldest ? oldest.bytes : 0;
-    releaseDryEntry(oldest);
+  if (_dryPageCache.size <= DRY_CACHE_MAX_PAGES && (_dryPageCache.size <= 1 || totalBytes <= DRY_CACHE_MAX_BYTES)) {
+    return;
+  }
+  // Never evict dry page bitmaps pinned by the currently visible frame: at
+  // renderScale=3.0 (150% @ 2x DPR), two visible annotated A4 pages total
+  // ~36 MiB (> 32 MiB) and would otherwise ping-pong re-rasterize on every pan.
+  for (const [key, entry] of _dryPageCache.entries()) {
+    if (_dryPageCache.size <= DRY_CACHE_MAX_PAGES && (_dryPageCache.size <= 1 || totalBytes <= DRY_CACHE_MAX_BYTES)) {
+      break;
+    }
+    if (_pinnedDryKeys.has(key)) continue;
+    _dryPageCache.delete(key);
+    totalBytes = Math.max(0, totalBytes - (entry ? entry.bytes : 0));
+    releaseDryEntry(entry);
   }
 }
 
@@ -1094,7 +1107,7 @@ function shouldCacheDryPage(pl, model = null) {
  * path at the same zoom because the canvas is rendered at exactly
  * `pl.width * z * dpr` device pixels and blitted 1:1.
  */
-function getOrRenderDryPage(pl, pi, z, model = null) {
+function getOrRenderDryPage(pl, pi, z, model = null, pinnedKeys = null) {
   if (typeof document === 'undefined' || !document.createElement) return null;
   const docId = model ? model.docId : (state.activeSessionId || 'primary');
   const sheet = pl.sheet;
@@ -1106,6 +1119,7 @@ function getOrRenderDryPage(pl, pi, z, model = null) {
   // One entry per (docId, page, scale): a split view with independent zooms or
   // two different documents keeps variants cached instead of re-rasterising.
   const cacheKey = `${docId}:${sheet}:${targetW}x${targetH}`;
+  if (pinnedKeys) pinnedKeys.add(cacheKey);
 
   const existing = _dryPageCache.get(cacheKey);
   if (existing && existing.versionKey === versionKey && existing.canvas) {
@@ -1131,6 +1145,7 @@ function getOrRenderDryPage(pl, pi, z, model = null) {
   offCtx.restore();
 
   const entry = {
+    cacheKey,
     canvas,
     ctx: offCtx,
     versionKey,
@@ -1141,7 +1156,9 @@ function getOrRenderDryPage(pl, pi, z, model = null) {
     lastUsed: performance.now(),
   };
   _dryPageCache.set(cacheKey, entry);
-  evictDryPageCache();
+  if (!pinnedKeys) {
+    evictDryPageCache();
+  }
   return entry;
 }
 
@@ -1223,6 +1240,10 @@ export function redrawAll() {
   }
   if (!anyDryContent && !_dryCanvasHasContent && !anyHighlightContent && !_highlightsCanvasHasContent) {
     if (_highlightsAllocated) releaseHighlightsCanvas();
+    if (_pinnedDryKeys.size > 0 || _dryPageCache.size > DRY_CACHE_MAX_PAGES) {
+      _pinnedDryKeys.clear();
+      evictDryPageCache();
+    }
     if (!state.cur) clearWet();
     return;
   }
@@ -1251,13 +1272,20 @@ export function redrawAll() {
     clearWet();
   }
 
-  if (!state.inkVisible) return;
+  if (!state.inkVisible) {
+    if (_pinnedDryKeys.size > 0) {
+      _pinnedDryKeys.clear();
+      evictDryPageCache();
+    }
+    return;
+  }
 
   // Live lasso transforms must always use the exact vector path: the selected
   // objects are hidden from #dry while being dragged, which a page bitmap
   // cannot represent.
   const transformActive = !!state.transformMode;
   const dryDrawOpts = { drawMode: _hctx ? 'opaque' : 'all' };
+  const visibleDryKeys = new Set();
 
   for (const pane of panes) {
     const model = modelsByPane[pane] || paneModel(pane);
@@ -1301,7 +1329,7 @@ export function redrawAll() {
       if (canUsePageCache && wantCache) {
         // Hybrid cache: cache all in-bounds strokes into the page bitmap, and
         // only vector-draw the rare strokes/objects spilling into the margin.
-        const entry = getOrRenderDryPage(pl, pi, z, model);
+        const entry = getOrRenderDryPage(pl, pi, z, model, visibleDryKeys);
         if (entry) {
           _dctx.globalCompositeOperation = 'source-over';
           _dctx.globalAlpha = 1.0;
@@ -1322,6 +1350,7 @@ export function redrawAll() {
         // bitmap for this page at 60/120 fps and schedule a crisp settled pass.
         const fallback = findCachedDryPageFallback(model.docId, pl.sheet, pi);
         if (fallback) {
+          if (fallback.cacheKey) visibleDryKeys.add(fallback.cacheKey);
           _dctx.globalCompositeOperation = 'source-over';
           _dctx.globalAlpha = 1.0;
           try {
@@ -1352,6 +1381,9 @@ export function redrawAll() {
     }
     _dctx.restore();
   }
+
+  _pinnedDryKeys = visibleDryKeys;
+  evictDryPageCache();
 
   const activeTabId = sessions.getActiveTabId();
   const activePanes = visiblePanes().filter(pane => {
@@ -1446,7 +1478,7 @@ export async function renderPageForPrint(sheetIndex, maxPx = 1600) {
   ctx.fillRect(0, 0, outW, outH);
 
   // Rasterize full PDF base page when available
-  if (!pi.canvas && !templates.hasCustomPaperColor(pi.template)) {
+  if (!pi.canvas && !pi.blank && !templates.hasCustomPaperColor(pi.template)) {
     try {
       const px = Math.min(2048, Math.max(outW, outH));
       const tile = await tiles.fetchTile(sheetIndex, [0, 0, wPt, hPt], px);

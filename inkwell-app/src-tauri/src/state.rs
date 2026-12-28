@@ -80,26 +80,49 @@ pub struct CachedPageBitmap {
 
 pub type CachedPageHit = (Arc<Vec<u8>>, u32, u32, Arc<std::sync::OnceLock<Arc<Vec<u8>>>>);
 
+pub struct CachedPngPage {
+    pub page: u32,
+    pub target_w: i32,
+    pub target_h: i32,
+    pub png: Arc<Vec<u8>>,
+}
+
 pub struct PageBitmapLruCache {
-    pub entries: Vec<CachedPageBitmap>,
-    pub max_entries: usize,
-    pub current_bytes: usize,
-    pub max_bytes: usize,
+    /// Transient raw RGBA full-page scratch buffers used ONLY for deep-zoom
+    /// sub-tile cropping (`> 3072px` and `<= 4096px`). Kept separate from
+    /// `png_entries` so a 30–47 MiB raw page never wipes out compact PNGs and
+    /// two concurrent deep-zoom pages (Split View / straddling a page break)
+    /// can coexist without thrashing PDFium.
+    pub raw_entries: Vec<CachedPageBitmap>,
+    pub raw_max_entries: usize,
+    pub raw_current_bytes: usize,
+    pub raw_max_bytes: usize,
+    /// Compact lossless PNG full-page cache (~150–450 KiB per page).
+    pub png_entries: Vec<CachedPngPage>,
+    pub png_max_entries: usize,
+    pub png_current_bytes: usize,
+    pub png_max_bytes: usize,
 }
 
 impl PageBitmapLruCache {
     pub fn new(max_entries: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(max_entries.min(32)),
-            max_entries,
-            current_bytes: 0,
-            // Tight 32 MiB budget (down from 256 MiB): holds ~50–100 compressed
-            // full-page PNGs OR 2–4 raw RGBA pages for active sub-tile cropping.
-            max_bytes: 32 * 1024 * 1024,
+            raw_entries: Vec::with_capacity(2),
+            raw_max_entries: 2,
+            raw_current_bytes: 0,
+            // Fits two 4096px-capped deep-zoom raw RGBA pages (e.g. 2 × 30.6 MiB
+            // A4 @ 202% HiDPI or 2 × 47.4 MiB) simultaneously while staying 0 B
+            // during normal <= 3072px atomic PNG viewing.
+            raw_max_bytes: 96 * 1024 * 1024,
+            png_entries: Vec::with_capacity(max_entries.min(32)),
+            png_max_entries: max_entries.max(1),
+            png_current_bytes: 0,
+            // Dedicated 16 MiB compact PNG cache (~35–80 pages), isolated from raw RGBA.
+            png_max_bytes: 16 * 1024 * 1024,
         }
     }
 
-    fn entry_bytes(rgba: &Option<Arc<Vec<u8>>>, png: &std::sync::OnceLock<Arc<Vec<u8>>>) -> usize {
+    fn raw_entry_bytes(rgba: &Option<Arc<Vec<u8>>>, png: &std::sync::OnceLock<Arc<Vec<u8>>>) -> usize {
         let r = rgba.as_ref().map_or(0, |v| v.len());
         let p = png.get().map_or(0, |v| v.len());
         r + p
@@ -107,111 +130,122 @@ impl PageBitmapLruCache {
 
     /// Look up a cached raw RGBA full-page bitmap (for sub-tile cropping).
     pub fn get(&mut self, page: u32, target_w: i32, target_h: i32) -> Option<CachedPageHit> {
-        if let Some(pos) = self.entries.iter().position(|c| {
+        if let Some(pos) = self.raw_entries.iter().position(|c| {
             c.page == page && c.target_w == target_w && c.target_h == target_h && c.rgba_bytes.is_some()
         }) {
-            let item = self.entries.remove(pos);
+            let item = self.raw_entries.remove(pos);
             let rgba = item.rgba_bytes.as_ref()?.clone();
             let res = (rgba, item.bitmap_w, item.bitmap_h, item.encoded_png.clone());
-            self.entries.push(item);
+            self.raw_entries.push(item);
             Some(res)
         } else {
             None
         }
     }
 
-    /// Look up an already-encoded full-page PNG (works even after raw RGBA was dropped).
+    /// Look up an already-encoded full-page PNG (checks compact PNG LRU first,
+    /// then any raw entry that has already encoded its PNG).
     pub fn get_encoded_png(&mut self, page: u32, target_w: i32, target_h: i32) -> Option<Arc<Vec<u8>>> {
-        if let Some(pos) = self.entries.iter().position(|c| {
+        if let Some(pos) = self.png_entries.iter().position(|c| {
+            c.page == page && c.target_w == target_w && c.target_h == target_h
+        }) {
+            let item = self.png_entries.remove(pos);
+            let png = item.png.clone();
+            self.png_entries.push(item);
+            return Some(png);
+        }
+        if let Some(pos) = self.raw_entries.iter().position(|c| {
             c.page == page
                 && c.target_w == target_w
                 && c.target_h == target_h
                 && c.encoded_png.get().is_some()
         }) {
-            let item = self.entries.remove(pos);
+            let item = self.raw_entries.remove(pos);
             let png = item.encoded_png.get()?.clone();
-            self.entries.push(item);
-            Some(png)
-        } else {
-            None
+            self.raw_entries.push(item);
+            return Some(png);
         }
+        None
     }
 
     pub fn put(&mut self, mut entry: CachedPageBitmap) {
-        if let Some(pos) = self.entries.iter().position(|c| {
+        if entry.rgba_bytes.is_none() {
+            if let Some(png) = entry.encoded_png.get().cloned() {
+                self.put_png_only(
+                    entry.page,
+                    entry.target_w,
+                    entry.target_h,
+                    entry.bitmap_w,
+                    entry.bitmap_h,
+                    png,
+                );
+            }
+            return;
+        }
+        if let Some(pos) = self.raw_entries.iter().position(|c| {
             c.page == entry.page && c.target_w == entry.target_w && c.target_h == entry.target_h
         }) {
-            let old = self.entries.remove(pos);
-            self.current_bytes = self.current_bytes.saturating_sub(old.tracked_bytes);
+            let old = self.raw_entries.remove(pos);
+            self.raw_current_bytes = self.raw_current_bytes.saturating_sub(old.tracked_bytes);
         }
-        let new_bytes = Self::entry_bytes(&entry.rgba_bytes, &entry.encoded_png);
+        let new_bytes = Self::raw_entry_bytes(&entry.rgba_bytes, &entry.encoded_png);
         entry.tracked_bytes = new_bytes;
-        // Never keep more than 3 raw RGBA full pages simultaneously (prevents
-        // multi-page sub-tile renders from hoarding 100+ MiB).
-        if entry.rgba_bytes.is_some() {
-            let mut raw_count = self.entries.iter().filter(|e| e.rgba_bytes.is_some()).count();
-            while raw_count >= 3 {
-                if let Some(pos) = self.entries.iter().position(|e| e.rgba_bytes.is_some()) {
-                    let e = &mut self.entries[pos];
-                    if let Some(rgba) = e.rgba_bytes.take() {
-                        self.current_bytes = self.current_bytes.saturating_sub(rgba.len());
-                        e.tracked_bytes = e.tracked_bytes.saturating_sub(rgba.len());
-                    }
-                    if e.encoded_png.get().is_none() {
-                        self.entries.remove(pos);
-                    }
-                    raw_count -= 1;
-                } else {
-                    break;
-                }
-            }
-        }
-        while !self.entries.is_empty()
-            && (self.current_bytes + new_bytes > self.max_bytes || self.entries.len() >= self.max_entries)
+        while !self.raw_entries.is_empty()
+            && (self.raw_current_bytes + new_bytes > self.raw_max_bytes
+                || self.raw_entries.len() >= self.raw_max_entries)
         {
-            let evicted = self.entries.remove(0);
-            self.current_bytes = self.current_bytes.saturating_sub(evicted.tracked_bytes);
+            let evicted = self.raw_entries.remove(0);
+            self.raw_current_bytes = self.raw_current_bytes.saturating_sub(evicted.tracked_bytes);
         }
-        self.current_bytes += new_bytes;
-        self.entries.push(entry);
+        self.raw_current_bytes += new_bytes;
+        self.raw_entries.push(entry);
     }
 
     /// Store a compact PNG-only full-page cache entry (no raw RGBA retained).
-    pub fn put_png_only(&mut self, page: u32, target_w: i32, target_h: i32, bitmap_w: u32, bitmap_h: u32, png: Arc<Vec<u8>>) {
-        let lock = Arc::new(std::sync::OnceLock::new());
-        let _ = lock.set(png);
-        self.put(CachedPageBitmap {
+    pub fn put_png_only(
+        &mut self,
+        page: u32,
+        target_w: i32,
+        target_h: i32,
+        _bitmap_w: u32,
+        _bitmap_h: u32,
+        png: Arc<Vec<u8>>,
+    ) {
+        if let Some(pos) = self.png_entries.iter().position(|c| {
+            c.page == page && c.target_w == target_w && c.target_h == target_h
+        }) {
+            let old = self.png_entries.remove(pos);
+            self.png_current_bytes = self.png_current_bytes.saturating_sub(old.png.len());
+        }
+        let new_bytes = png.len();
+        while !self.png_entries.is_empty()
+            && (self.png_current_bytes + new_bytes > self.png_max_bytes
+                || self.png_entries.len() >= self.png_max_entries)
+        {
+            let evicted = self.png_entries.remove(0);
+            self.png_current_bytes = self.png_current_bytes.saturating_sub(evicted.png.len());
+        }
+        self.png_current_bytes += new_bytes;
+        self.png_entries.push(CachedPngPage {
             page,
             target_w,
             target_h,
-            rgba_bytes: None,
-            bitmap_w,
-            bitmap_h,
-            encoded_png: lock,
-            tracked_bytes: 0,
+            png,
         });
     }
 
     /// Drop raw RGBA buffers across all entries (keeping compact encoded PNGs)
     /// when a tab moves into the background.
     pub fn drop_raw_bitmaps(&mut self) {
-        let mut i = 0;
-        while i < self.entries.len() {
-            if let Some(rgba) = self.entries[i].rgba_bytes.take() {
-                self.current_bytes = self.current_bytes.saturating_sub(rgba.len());
-                self.entries[i].tracked_bytes = self.entries[i].tracked_bytes.saturating_sub(rgba.len());
-            }
-            if self.entries[i].encoded_png.get().is_none() {
-                self.entries.remove(i);
-            } else {
-                i += 1;
-            }
-        }
+        self.raw_entries.clear();
+        self.raw_current_bytes = 0;
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
-        self.current_bytes = 0;
+        self.raw_entries.clear();
+        self.raw_current_bytes = 0;
+        self.png_entries.clear();
+        self.png_current_bytes = 0;
     }
 }
 
@@ -889,25 +923,54 @@ mod disk_stamp_tests {
     #[test]
     fn page_bitmap_cache_caps_raw_rgba_and_retains_png_only_entries() {
         let mut cache = PageBitmapLruCache::new(16);
-        for p in 0..5u32 {
+        // Seed compact PNG entries first.
+        cache.put_png_only(9, 1000, 1400, 1000, 1400, Arc::new(vec![1, 2, 3, 4]));
+        cache.put_png_only(10, 1000, 1400, 1000, 1400, Arc::new(vec![5, 6, 7, 8]));
+
+        // Insert two large 32 MiB deep-zoom raw RGBA pages (64 MiB combined):
+        // both must coexist for concurrent Split/Facing sub-tile cropping AND
+        // must NOT evict compact PNGs.
+        let big_page = 32 * 1024 * 1024;
+        for p in 0..2u32 {
             cache.put(CachedPageBitmap {
                 page: p,
-                target_w: 100,
-                target_h: 100,
-                rgba_bytes: Some(Arc::new(vec![255u8; 40_000])),
-                bitmap_w: 100,
-                bitmap_h: 100,
+                target_w: 2380,
+                target_h: 3368,
+                rgba_bytes: Some(Arc::new(vec![255u8; big_page])),
+                bitmap_w: 2380,
+                bitmap_h: 3368,
                 encoded_png: Arc::new(std::sync::OnceLock::new()),
                 tracked_bytes: 0,
             });
         }
-        let raw_count = cache.entries.iter().filter(|e| e.rgba_bytes.is_some()).count();
-        assert!(raw_count <= 3, "raw RGBA pages must be capped at <= 3, got {raw_count}");
+        assert_eq!(cache.raw_entries.len(), 2, "2 deep-zoom pages must coexist without PDFium thrash");
+        assert!(cache.get(0, 2380, 3368).is_some());
+        assert!(cache.get(1, 2380, 3368).is_some());
+        assert_eq!(
+            cache.get_encoded_png(9, 1000, 1400).unwrap().as_slice(),
+            &[1, 2, 3, 4],
+            "large raw RGBA pages must never wipe compact PNG cache"
+        );
+        assert_eq!(cache.get_encoded_png(10, 1000, 1400).unwrap().as_slice(), &[5, 6, 7, 8]);
 
-        cache.put_png_only(9, 1000, 1400, 1000, 1400, Arc::new(vec![1, 2, 3, 4]));
-        assert_eq!(cache.get_encoded_png(9, 1000, 1400).unwrap().as_slice(), &[1, 2, 3, 4]);
+        // A 3rd raw RGBA page evicts the oldest raw page, capping raw count at 2.
+        cache.put(CachedPageBitmap {
+            page: 2,
+            target_w: 2380,
+            target_h: 3368,
+            rgba_bytes: Some(Arc::new(vec![255u8; big_page])),
+            bitmap_w: 2380,
+            bitmap_h: 3368,
+            encoded_png: Arc::new(std::sync::OnceLock::new()),
+            tracked_bytes: 0,
+        });
+        assert_eq!(cache.raw_entries.len(), 2, "raw RGBA cache must stay capped at <= 2 pages");
+        assert!(cache.get(0, 2380, 3368).is_none());
+
+        // Background trim drops all raw RGBA while preserving compact PNGs.
         cache.drop_raw_bitmaps();
-        assert_eq!(cache.entries.iter().filter(|e| e.rgba_bytes.is_some()).count(), 0);
+        assert_eq!(cache.raw_entries.len(), 0);
+        assert_eq!(cache.raw_current_bytes, 0);
         assert!(cache.get_encoded_png(9, 1000, 1400).is_some(), "compact PNG survives background trim");
     }
 }

@@ -619,6 +619,7 @@ export function hideHomeView() {
   if (vp && vp.splitMode && typeof window.updatePaneHighlights === 'function') {
     window.updatePaneHighlights();
   }
+  compositor.ensureStageCanvasesSized();
   compositor.scheduleRedrawTiles();
   compositor.redrawAll();
   return true;
@@ -730,6 +731,7 @@ function refreshUiAfterTabActivation(tab) {
   if (tab && tab.path) forms.loadForm();
   else forms.clearForm();
   compositor.invalidateDryPageCache();
+  compositor.ensureStageCanvasesSized();
   compositor.scheduleRedrawTiles();
   compositor.redrawAll();
 }

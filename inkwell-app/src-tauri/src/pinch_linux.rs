@@ -140,11 +140,15 @@ pub fn attach(window: &tauri::WebviewWindow) {
             }
             let mp = webkit_memory_pressure_settings_new();
             if !mp.is_null() {
-                webkit_memory_pressure_settings_set_memory_limit(mp, 220);
-                webkit_memory_pressure_settings_set_conservative_threshold(mp, 0.50);
-                webkit_memory_pressure_settings_set_strict_threshold(mp, 0.80);
+                // Keep limits comfortably above normal resting WebKitWebProcess
+                // RSS (~180–260 MiB on HiDPI Linux) so strict mode never fires
+                // periodic 5s JIT-jettison / full-GC stalls during active inking,
+                // while still capping runaway marathon sessions.
+                webkit_memory_pressure_settings_set_memory_limit(mp, 384);
+                webkit_memory_pressure_settings_set_conservative_threshold(mp, 0.65);
+                webkit_memory_pressure_settings_set_strict_threshold(mp, 0.85);
                 webkit_memory_pressure_settings_set_kill_threshold(mp, 0.0);
-                webkit_memory_pressure_settings_set_poll_interval(mp, 5.0);
+                webkit_memory_pressure_settings_set_poll_interval(mp, 10.0);
                 webkit_website_data_manager_set_memory_pressure_settings(mp);
                 webkit_memory_pressure_settings_free(mp);
             }

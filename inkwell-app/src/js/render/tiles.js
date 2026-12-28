@@ -12,7 +12,7 @@ import { hasCustomPaperColor } from './templates.js';
 export const TILE_PT = 512;
 export const TILE_CACHE_MAX = 36;
 export const TILE_CACHE_MAX_BYTES = 28 * 1024 * 1024;
-export const THUMB_CACHE_MAX = 20;
+export const THUMB_CACHE_MAX = 24;
 export const FULL_PAGE_MAX_PX = 3072;
 export const PREVIEW_PX = 512;
 const FULL_PAGE_LOD_STEPS = [512, 768, 1024, 1280, 1600, 1920, 2400, 3072];
@@ -23,6 +23,7 @@ const LOOKAHEAD_MAX_INFLIGHT = 2;
 const tileCache = new Map();
 const tileByteSizes = new Map();
 let tileCacheBytes = 0;
+let _pinnedTileKeys = new Set();
 const tilesPending = new Map();
 const lookaheadPending = new Map();
 const thumbCache = new Map();
@@ -66,16 +67,32 @@ function evictMapCache(cacheMap, maxEntries, isStageTile = false) {
     }
     return;
   }
-  while (cacheMap.size > maxEntries || (cacheMap.size > 1 && tileCacheBytes > TILE_CACHE_MAX_BYTES)) {
-    const first = cacheMap.entries().next();
-    if (first.done) break;
-    const [key, val] = first.value;
+  if (cacheMap.size <= maxEntries && (cacheMap.size <= 1 || tileCacheBytes <= TILE_CACHE_MAX_BYTES)) {
+    return;
+  }
+  // Never evict tiles pinned by the currently visible frame: at deep zoom
+  // (e.g. 202% HiDPI) a single page's 2x2 sub-tile set can exceed the 28 MiB
+  // budget, and evicting a visible tile triggers an infinite re-fetch ping-pong.
+  for (const [key, val] of cacheMap.entries()) {
+    if (cacheMap.size <= maxEntries && (cacheMap.size <= 1 || tileCacheBytes <= TILE_CACHE_MAX_BYTES)) {
+      break;
+    }
+    if (_pinnedTileKeys.has(key)) continue;
     closeBitmap(val);
     cacheMap.delete(key);
     const sz = tileByteSizes.get(key) || 0;
     tileByteSizes.delete(key);
     tileCacheBytes = Math.max(0, tileCacheBytes - sz);
   }
+}
+
+/**
+ * Pin the tile keys currently visible/needed on screen so LRU eviction never
+ * drops active tiles mid-frame (preventing deep-zoom eviction thrashing).
+ * @param {Iterable<string>|null|undefined} keys
+ */
+export function setVisibleTileKeys(keys) {
+  _pinnedTileKeys = keys ? new Set(keys) : new Set();
 }
 
 export function evictTileCache() {
@@ -123,6 +140,9 @@ export function evictTilesForDoc(docId) {
   for (const key of Array.from(_backendPrefetchedAt.keys())) {
     if (key.startsWith(prefix)) _backendPrefetchedAt.delete(key);
   }
+  for (const key of Array.from(_pinnedTileKeys)) {
+    if (key.startsWith(prefix)) _pinnedTileKeys.delete(key);
+  }
   _tileQueue = _tileQueue.filter(item => item && item.docId !== docId);
   _lookaheadQueue = _lookaheadQueue.filter(item => item && item.docId !== docId);
 }
@@ -132,6 +152,7 @@ export function clearTileCache() {
   _visibleEpoch += 1;
   _lastVisibleSig = '';
   _currentEpochInflight = 0;
+  _pinnedTileKeys.clear();
   _tileQueue.length = 0;
   _lookaheadQueue.length = 0;
   clearBitmapMap(tileCache, tilesPending, true);
@@ -194,9 +215,10 @@ function tileCacheKey(docId, page, rect, px) {
   return `${prefix}:${page}:${rect.join(',')}:${px}`;
 }
 
-export function findCachedTileFallback(sheetIdx, tr, docId = null, targetPx = 512, isFullPage = false) {
+function findCachedTileFallbackEntry(sheetIdx, tr, docId = null, targetPx = 512, isFullPage = false) {
   const lodSteps = isFullPage ? FULL_PAGE_LOD_STEPS : TILE_LOD_STEPS;
   let best = null;
+  let bestKey = null;
   let bestScore = Infinity;
   for (let i = 0; i < lodSteps.length; i++) {
     const altPx = lodSteps[i];
@@ -210,6 +232,7 @@ export function findCachedTileFallback(sheetIdx, tr, docId = null, targetPx = 51
     if (score < bestScore) {
       bestScore = score;
       best = hit;
+      bestKey = altKey;
     }
   }
   // Small full-page rects (<=512pt) also check TILE_LOD_STEPS (e.g. 256/1536/2048).
@@ -225,10 +248,16 @@ export function findCachedTileFallback(sheetIdx, tr, docId = null, targetPx = 51
       if (score < bestScore) {
         bestScore = score;
         best = hit;
+        bestKey = altKey;
       }
     }
   }
-  return best;
+  return best ? { key: bestKey, data: best } : null;
+}
+
+export function findCachedTileFallback(sheetIdx, tr, docId = null, targetPx = 512, isFullPage = false) {
+  const entry = findCachedTileFallbackEntry(sheetIdx, tr, docId, targetPx, isFullPage);
+  return entry ? entry.data : null;
 }
 
 function decodeBlobToImage(blob) {
@@ -263,6 +292,12 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
     try {
       const raw = await ipc.fetchTile(page, rect, px, docId, priority, epoch);
       if (!raw || generation !== _cacheGeneration) return null;
+      // Skip decoding/caching low-priority lookahead tiles when the visible
+      // working set already fills or exceeds the stage tile cache budget.
+      if (isStageTile && priority === 'low' && !_pinnedTileKeys.has(key) &&
+          (tileCacheBytes >= TILE_CACHE_MAX_BYTES || cacheMap.size >= maxEntries)) {
+        return null;
+      }
 
       const rw = Math.max(1.0, rect[2] - rect[0]);
       const rh = Math.max(1.0, rect[3] - rect[1]);
@@ -420,7 +455,7 @@ export function drawTileData(ctx, data, tr, pl, pane, pi, viewport, dpr, clipPan
  * `pl` and collect misses into `missingOut` for background fetch. Returns
  * immediately: no IPC, no awaiting, so scroll frames never stall on PDFium.
  */
-export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, clipPaneFn, isCurrentEpoch = () => true, missingOut = null, docId = null) {
+export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, clipPaneFn, isCurrentEpoch = () => true, missingOut = null, docId = null, pinnedOut = null) {
   if (!ctx || !viewport || !pl || !pi) return;
   // tinted/dark paper, blank notebook pages, and canvas pages (Plan 097) have no PDF underlay to rasterise
   if (hasCustomPaperColor(pi.template) || pi.canvas || pi.blank) return;
@@ -453,6 +488,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     // Atomic full-page fast path: 1 IPC, 1 ImageBitmap, 1 drawImage — never
     // renders halfway through in separate quadrants.
     const fullKey = tileCacheKey(docId, pl.sheet, fullRect, fullPx);
+    if (pinnedOut) pinnedOut.add(fullKey);
     const cached = tileCache.get(fullKey);
     if (cached) {
       tileCache.delete(fullKey);
@@ -462,9 +498,10 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
       return;
     }
 
-    const fallback = findCachedTileFallback(pl.sheet, fullRect, docId, fullPx, true);
-    if (fallback && isCurrentEpoch()) {
-      blitTileBitmap(ctx, fallback, fullRect, pl, pane, viewport, true);
+    const fallbackEntry = findCachedTileFallbackEntry(pl.sheet, fullRect, docId, fullPx, true);
+    if (fallbackEntry) {
+      if (pinnedOut && fallbackEntry.key) pinnedOut.add(fallbackEntry.key);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, fallbackEntry.data, fullRect, pl, pane, viewport, true);
     }
 
     if (missingOut) {
@@ -475,7 +512,8 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
       // Cold page jump at high resolution: queue a fast 512px preview first so
       // the page snaps in within ~15 ms instead of showing blank white while
       // full-res renders.
-      if (!fallback && fullPx >= 1280) {
+      if (!fallbackEntry && fullPx >= 1280) {
+        if (pinnedOut) pinnedOut.add(tileCacheKey(docId, pl.sheet, fullRect, PREVIEW_PX));
         missingOut.push({
           sheet: pl.sheet,
           rect: fullRect,
@@ -491,7 +529,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
         rect: fullRect,
         px: fullPx,
         docId,
-        drewFallback: !!fallback,
+        drewFallback: !!fallbackEntry,
         isPreview: false,
         dist2,
       });
@@ -502,9 +540,9 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
 
   // Deep-zoom path (> 3072px full page): blit any cached full-page bitmap first
   // as a seamless underlay so zooming in never flashes blank white.
-  const fullUnderlay = findCachedTileFallback(pl.sheet, fullRect, docId, FULL_PAGE_MAX_PX + 1, true);
-  if (fullUnderlay && isCurrentEpoch()) {
-    blitTileBitmap(ctx, fullUnderlay, fullRect, pl, pane, viewport, true);
+  const fullUnderlayEntry = findCachedTileFallbackEntry(pl.sheet, fullRect, docId, FULL_PAGE_MAX_PX + 1, true);
+  if (fullUnderlayEntry && isCurrentEpoch()) {
+    blitTileBitmap(ctx, fullUnderlayEntry.data, fullRect, pl, pane, viewport, true);
   }
 
   const gridTiles = tileGridForRect(rx0, ry0, rx1, ry1);
@@ -513,6 +551,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     return;
   }
   const px = quantizeTilePx(zoom, dpr);
+  let anySubTileMissing = false;
 
   for (const gt of gridTiles) {
     const tr = [
@@ -524,6 +563,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     if (tr[2] <= tr[0] || tr[3] <= tr[1]) continue;
 
     const trKey = tileCacheKey(docId, pl.sheet, tr, px);
+    if (pinnedOut) pinnedOut.add(trKey);
     const cached = tileCache.get(trKey);
     if (cached) {
       tileCache.delete(trKey);
@@ -532,8 +572,12 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
       continue;
     }
 
-    const fallback = findCachedTileFallback(pl.sheet, tr, docId, px, false);
-    if (fallback && isCurrentEpoch()) blitTileBitmap(ctx, fallback, tr, pl, pane, viewport);
+    anySubTileMissing = true;
+    const fallbackEntry = findCachedTileFallbackEntry(pl.sheet, tr, docId, px, false);
+    if (fallbackEntry) {
+      if (pinnedOut && fallbackEntry.key) pinnedOut.add(fallbackEntry.key);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, fallbackEntry.data, tr, pl, pane, viewport);
+    }
 
     if (missingOut) {
       const cx = (tr[0] + tr[2]) * 0.5;
@@ -546,11 +590,17 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
         rect: tr,
         px,
         docId,
-        drewFallback: !!(fallback || fullUnderlay),
+        drewFallback: !!(fallbackEntry || fullUnderlayEntry),
         isPreview: false,
         dist2: dx * dx + dy * dy,
       });
     }
+  }
+
+  // Keep the full-page underlay pinned only while sub-tiles are still loading,
+  // releasing it once the full sharp grid is cached.
+  if (anySubTileMissing && pinnedOut && fullUnderlayEntry && fullUnderlayEntry.key) {
+    pinnedOut.add(fullUnderlayEntry.key);
   }
 
   ctx.restore();
@@ -581,7 +631,15 @@ function pumpTileQueue() {
 
   // Tier 1 & 2: continuous directional lookahead into frontend GPU ImageBitmap
   // cache (nearest full-res pages first, then wide 512px preview cushion).
-  while (_tileQueue.length === 0 && _currentEpochInflight === 0 && _lookaheadInflight < LOOKAHEAD_MAX_INFLIGHT && _lookaheadQueue.length > 0) {
+  // Pause lookahead when pinned visible tiles already fill or exceed the cache budget.
+  while (
+    _tileQueue.length === 0 &&
+    _currentEpochInflight === 0 &&
+    _lookaheadInflight < LOOKAHEAD_MAX_INFLIGHT &&
+    _lookaheadQueue.length > 0 &&
+    tileCacheBytes < TILE_CACHE_MAX_BYTES &&
+    tileCache.size < TILE_CACHE_MAX
+  ) {
     const next = _lookaheadQueue.shift();
     if (!next) break;
     const key = tileCacheKey(next.docId, next.sheet, next.rect, next.px);
@@ -658,12 +716,22 @@ export function scheduleLookaheadPages(fullTargets, previewTargets = [], onLooka
   const now = Date.now();
 
   if (Array.isArray(fullTargets)) {
+    let deepZoomPrefetched = 0;
     for (let i = 0; i < fullTargets.length; i++) {
       const t = fullTargets[i];
       if (!t || t.sheet == null) continue;
       const fullPx = quantizeFullPagePx(t.width_pt, t.height_pt, t.zoom, t.dpr);
       if (fullPx <= 0) {
-        // Deep-zoom page (> 3072px): deduplicated/throttled backend cache warm.
+        // Deep-zoom page (> 3072px): skip backend raw-RGBA prefetch while the
+        // visible set already fills the frontend budget, and warm at most 1
+        // nearest adjacent page so we never thrash the backend 2-slot raw cache.
+        if (
+          deepZoomPrefetched >= 1 ||
+          tileCacheBytes >= TILE_CACHE_MAX_BYTES ||
+          tileCache.size >= TILE_CACHE_MAX
+        ) {
+          continue;
+        }
         const tilePx = quantizeTilePx(t.zoom, t.dpr);
         const bkey = `${t.docId || 'active'}:${t.sheet}:${tilePx}`;
         if (now - (_backendPrefetchedAt.get(bkey) || 0) >= 8000) {
@@ -674,6 +742,7 @@ export function scheduleLookaheadPages(fullTargets, previewTargets = [], onLooka
             if (_backendPrefetchedAt.size > 256) _backendPrefetchedAt.clear();
           }
           _backendPrefetchedAt.set(bkey, now);
+          deepZoomPrefetched += 1;
           ipc.prefetchPage(t.sheet, tilePx, t.docId).catch(() => {});
         }
         continue;

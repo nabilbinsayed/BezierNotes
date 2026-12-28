@@ -1067,14 +1067,16 @@ pub async fn render_tile(
         let scale = (px as f64) / base_span;
         let out_w = (rw * scale).round().max(1.0) as u32;
         let out_h = (rh * scale).round().max(1.0) as u32;
-        let (page_w, page_h) = {
+        let known_dims = {
             let dim_guard = sess.page_dimensions.lock().map_err(|e| format!("Lock error: {e}"))?;
-            dim_guard.get(&page).copied().unwrap_or((595.0, 842.0))
+            dim_guard.get(&page).copied()
         };
+        let (page_w, page_h) = known_dims.unwrap_or((rw, rh));
         let is_full_page = rect[0].abs() < 0.5
             && rect[1].abs() < 0.5
-            && (rw - page_w).abs() < 1.0
-            && (rh - page_h).abs() < 1.0
+            && (known_dims.map_or(rw > 512.0 || rh > 512.0, |(pw, ph)| {
+                (rw - pw).abs() < 1.0 && (rh - ph).abs() < 1.0
+            }))
             && (page_w * scale).round() <= 4096.0
             && (page_h * scale).round() <= 4096.0;
 
