@@ -184,6 +184,14 @@ Pre-compiled installers and portable packages for **Linux (x64)** and **Windows 
 | **Linux (Portable)** | **Tarball (`.tar.gz`)** | Extract and run `./Launch BezierNotes.sh`. |
 | **macOS** | **Planned / Build from source** | Notarized `.dmg` / `.app` releases are planned; build from source today via [Building from Source](#building-from-source). |
 
+### Let your agent install it
+
+Point your coding agent to [GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases/latest) and tell it to install the latest version for your operating system, or give it this prompt:
+
+```text
+Install the latest release of BezierNotes for my operating system from https://github.com/nabilbinsayed/BezierNotes/releases/latest
+```
+
 ### Linux Installation
 
 > A formatted, copy-friendly version of this guide is also available on the product page at **[beziernotes.site/install/linux/](https://beziernotes.site/install/linux/)**.

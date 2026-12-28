@@ -105,6 +105,7 @@
 
       <div class="article-body">
         <ul class="install-toc" aria-label="Jump to section">
+          <li><a href="#agent">Agent install</a></li>
           <li><a href="#choose">Pick a package</a></li>
           <li><a href="#appimage">AppImage</a></li>
           <li><a href="#deb">Ubuntu / Debian</a></li>
@@ -118,6 +119,17 @@
           <li><a href="#source">Build from source</a></li>
           <li><a href="#uninstall">Files &amp; uninstall</a></li>
         </ul>
+
+        <h2 id="agent">Let your agent install it</h2>
+        <p>Point your coding agent to <a class="author-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and tell it to install the latest version for your distro, or give it this prompt:</p>
+
+        <div class="install-code">
+          <div class="install-code-head">
+            <span>Agent prompt</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-agent-linux">Copy</button>
+          </div>
+          <pre class="terminal-pre"><code id="cmd-agent-linux">Install the latest Linux release of BezierNotes for my distribution from https://github.com/nabilbinsayed/BezierNotes/releases/latest using https://beziernotes.site/install/linux/</code></pre>
+        </div>
 
         <h2 id="choose">Which package should I download?</h2>
         <p>Every Linux release bundles PDFium — no extra runtime like .NET is required. Commands below use <code>0.7.0</code>; substitute the version number if you download a newer release from <a class="author-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</p>

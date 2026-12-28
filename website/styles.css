@@ -2144,6 +2144,10 @@ p {
   flex-wrap: wrap;
 }
 
+.install-agent-box {
+  margin-top: 20px;
+}
+
 .install-guide-callout a {
   display: inline-flex;
   align-items: center;
