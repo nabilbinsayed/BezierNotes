@@ -168,31 +168,43 @@ export function describeTemplateSpec(raw) {
   return `${patLabel} · ${colorLabel}`;
 }
 
-export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left') {
+export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left', opts = null) {
   if (!pl || !ctx || !viewport) return;
   const [sx0, sy0] = viewport.worldToScreen(pl.x, pl.y, pane);
   const [sx1, sy1] = viewport.worldToScreen(pl.x + pl.width, pl.y + pl.height, pane);
   const w = sx1 - sx0;
   const h = sy1 - sy0;
+  if (!(w > 0) || !(h > 0)) return;
 
   const parsed = parseTemplateSpec(pi && pi.template);
+  const skipOpaquePaperFill = !!(opts && opts.skipOpaquePaperFill && parsed.isPlainWhite && !pi?.blank && !pi?.canvas);
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(dpr, dpr);
 
-  // Zero-blur layered soft paper elevation shadow: avoids WebKitGTK/Cairo's
-  // expensive per-frame CPU Gaussian blur.
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.06)';
-  ctx.fillRect(sx0 - 6, sy0 + 2, w + 12, h + 14);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.09)';
-  ctx.fillRect(sx0 - 3, sy0 + 3, w + 6, h + 8);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
-  ctx.fillRect(sx0 - 1, sy0 + 2, w + 2, h + 4);
+  // Zero-overdraw layered soft paper elevation shadow: paints ONLY the narrow
+  // outer perimeter strips outside [sx0..sx1, sy0..sy1] instead of filling the
+  // entire page interior 3x (cuts shadow fill-rate by ~97% on HiDPI GPUs).
+  const drawShadowBand = (padX, topOff, bottomOff, fillStyle) => {
+    ctx.fillStyle = fillStyle;
+    const sideH = h - topOff;
+    if (sideH > 0) {
+      ctx.fillRect(sx0 - padX, sy0 + topOff, padX, sideH);
+      ctx.fillRect(sx1, sy0 + topOff, padX, sideH);
+    }
+    ctx.fillRect(sx0 - padX, sy1, w + padX * 2, bottomOff);
+  };
+  drawShadowBand(6, 2, 16, 'rgba(0, 0, 0, 0.06)');
+  drawShadowBand(3, 3, 11, 'rgba(0, 0, 0, 0.09)');
+  drawShadowBand(1, 2, 6, 'rgba(0, 0, 0, 0.14)');
 
-  // Page paper surface
-  ctx.fillStyle = parsed.paperHex;
-  ctx.fillRect(sx0, sy0, w, h);
+  // Page paper surface (skipped when an opaque full-page PDF tile is cached
+  // and about to paint the exact same rectangle immediately afterward).
+  if (!skipOpaquePaperFill) {
+    ctx.fillStyle = parsed.paperHex;
+    ctx.fillRect(sx0, sy0, w, h);
+  }
 
   // Subtle page border
   ctx.strokeStyle = parsed.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';

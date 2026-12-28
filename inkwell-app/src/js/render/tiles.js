@@ -10,15 +10,16 @@ import * as ipc from '../core/ipc.js';
 import { hasCustomPaperColor } from './templates.js';
 
 export const TILE_PT = 512;
-export const TILE_CACHE_MAX = 36;
-export const TILE_CACHE_MAX_BYTES = 28 * 1024 * 1024;
+export const TILE_CACHE_MAX = 48;
+export const TILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 export const THUMB_CACHE_MAX = 24;
 export const FULL_PAGE_MAX_PX = 3072;
 export const PREVIEW_PX = 512;
-const FULL_PAGE_LOD_STEPS = [512, 768, 1024, 1280, 1600, 1920, 2400, 3072];
+const FULL_PAGE_LOD_STEPS = [512, 768, 1024, 1280, 1600, 1920, 2160, 2560, 3072];
 const TILE_LOD_STEPS = [256, 512, 768, 1024, 1536, 2048];
 const TILE_MAX_INFLIGHT = 4;
-const LOOKAHEAD_MAX_INFLIGHT = 2;
+const LOOKAHEAD_MAX_INFLIGHT = 1;
+const SCROLL_LOOKAHEAD_QUIET_MS = 120;
 
 const tileCache = new Map();
 const tileByteSizes = new Map();
@@ -39,6 +40,86 @@ let _currentEpochInflight = 0;
 let _lookaheadInflight = 0;
 let _tileQueueReadyCb = null;
 let _lookaheadReadyCb = null;
+let _scrollActiveUntil = 0;
+let _scrollQuietTimer = null;
+let _scrollQuietCb = null;
+let _fastScrollUntil = 0;
+let _zoomActiveUntil = 0;
+let _zoomQuietTimer = null;
+let _zoomQuietCb = null;
+const ZOOM_TILE_SETTLE_MS = 110;
+const FAST_SCROLL_PX_PER_SEC = 1200;
+
+/**
+ * Signal active scroll/pinch motion so heavy full-res lookahead decodes (>512px)
+ * yield to smooth 60/120 Hz frames and resume automatically once motion settles.
+ * When scrolling rapidly (`pxPerSec >= 1200`), also defers heavy (>512px) visible
+ * upgrades for pages that already have a preview/fallback so fast flick-scrolling
+ * stays locked at 60/120 FPS and snaps crisp as soon as motion slows.
+ */
+export function notifyScrollActivity(pxPerSec = 0, onSettled = null) {
+  const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  _scrollActiveUntil = now + SCROLL_LOOKAHEAD_QUIET_MS;
+  if (pxPerSec >= FAST_SCROLL_PX_PER_SEC) {
+    _fastScrollUntil = now + ZOOM_TILE_SETTLE_MS;
+  }
+  if (typeof onSettled === 'function') _scrollQuietCb = onSettled;
+  if (_scrollQuietTimer) clearTimeout(_scrollQuietTimer);
+  _scrollQuietTimer = setTimeout(() => {
+    _scrollQuietTimer = null;
+    const cb = _scrollQuietCb;
+    if (typeof cb === 'function') cb();
+    pumpTileQueue();
+  }, SCROLL_LOOKAHEAD_QUIET_MS + 12);
+}
+
+/**
+ * Signal active zoom/pinch scale motion so intermediate throwaway LOD upgrades
+ * (when a page already has a cached fallback bitmap being GPU-scaled smoothly)
+ * wait until zoom settles instead of decoding 5–6 intermediate bitmaps mid-pinch.
+ */
+export function notifyZoomActivity(onSettled = null) {
+  const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  _zoomActiveUntil = now + ZOOM_TILE_SETTLE_MS;
+  if (typeof onSettled === 'function') _zoomQuietCb = onSettled;
+  if (_zoomQuietTimer) clearTimeout(_zoomQuietTimer);
+  _zoomQuietTimer = setTimeout(() => {
+    _zoomQuietTimer = null;
+    const cb = _zoomQuietCb;
+    if (typeof cb === 'function') cb();
+  }, ZOOM_TILE_SETTLE_MS + 10);
+}
+
+export function isScrollActive() {
+  const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  return now < _scrollActiveUntil;
+}
+
+export function isFastScrolling() {
+  const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  return now < _fastScrollUntil;
+}
+
+export function isZoomActive() {
+  const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  return now < _zoomActiveUntil;
+}
+
+/**
+ * True when an opaque full-page tile (exact LOD or full-page fallback) is
+ * already cached for `(docId, sheetIdx)`, letting the compositor skip the
+ * redundant white background fill underneath it.
+ */
+export function hasCachedFullPageTile(sheetIdx, pi, zoom, dpr, docId = null) {
+  if (!pi || hasCustomPaperColor(pi.template) || pi.canvas || pi.blank) return false;
+  const fullRect = [0, 0, pi.width_pt, pi.height_pt];
+  const fullPx = quantizeFullPagePx(pi.width_pt, pi.height_pt, zoom, dpr);
+  if (fullPx > 0) {
+    if (tileCache.has(tileCacheKey(docId, sheetIdx, fullRect, fullPx))) return true;
+    return !!findCachedTileFallbackEntry(sheetIdx, fullRect, docId, fullPx, true);
+  }
+  return !!findCachedTileFallbackEntry(sheetIdx, fullRect, docId, FULL_PAGE_MAX_PX + 1, true);
+}
 
 export function getTileCacheSize() {
   return tileCache.size;
@@ -410,8 +491,10 @@ export async function fetchThumbnailTile(page, pw, ph, px, docId = null) {
  * Blit one tile bitmap. The caller is responsible for having applied the DPR
  * transform, the pane clip and the page-rectangle clip, so this is a single
  * `drawImage` with a sub-pixel seam fudge — no per-tile save/clip/restore.
+ * When `bounds` is provided, source-crops to the visible viewport intersection
+ * to avoid sampling off-screen regions of 12–27 MiB HiDPI bitmaps.
  */
-export function blitTileBitmap(ctx, data, tr, pl, pane, viewport, seamlessFullPage = false) {
+export function blitTileBitmap(ctx, data, tr, pl, pane, viewport, seamlessFullPage = false, bounds = null) {
   const [sx0, sy0] = viewport.worldToScreen(pl.x + tr[0], pl.y + tr[1], pane);
   const [sx1, sy1] = viewport.worldToScreen(pl.x + tr[2], pl.y + tr[3], pane);
   const fudge = seamlessFullPage ? 0 : 0.6;
@@ -419,6 +502,27 @@ export function blitTileBitmap(ctx, data, tr, pl, pane, viewport, seamlessFullPa
   const dh = (sy1 - sy0) + fudge;
   if (!(dw > 0) || !(dh > 0)) return;
   try {
+    const srcTotalW = data.naturalWidth || data.width || 0;
+    const srcTotalH = data.naturalHeight || data.height || 0;
+    if (bounds && srcTotalW > 1 && srcTotalH > 1) {
+      const dstX1 = sx0 + dw;
+      const dstY1 = sy0 + dh;
+      const vx0 = Math.max(sx0, bounds.x);
+      const vy0 = Math.max(sy0, bounds.y);
+      const vx1 = Math.min(dstX1, bounds.x + bounds.width);
+      const vy1 = Math.min(dstY1, bounds.y + bounds.height);
+      if (vx1 <= vx0 || vy1 <= vy0) return;
+      if (vx0 > sx0 + 1 || vy0 > sy0 + 1 || vx1 < dstX1 - 1 || vy1 < dstY1 - 1) {
+        const srcX = ((vx0 - sx0) / dw) * srcTotalW;
+        const srcY = ((vy0 - sy0) / dh) * srcTotalH;
+        const srcW = ((vx1 - vx0) / dw) * srcTotalW;
+        const srcH = ((vy1 - vy0) / dh) * srcTotalH;
+        if (srcW > 0.5 && srcH > 0.5) {
+          ctx.drawImage(data, srcX, srcY, srcW, srcH, vx0, vy0, vx1 - vx0, vy1 - vy0);
+          return;
+        }
+      }
+    }
     ctx.drawImage(data, sx0, sy0, dw, dh);
   } catch (_) { /* tainted/closed bitmap — next redraw retries */ }
 }
@@ -493,7 +597,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     if (cached) {
       tileCache.delete(fullKey);
       tileCache.set(fullKey, cached);
-      if (isCurrentEpoch()) blitTileBitmap(ctx, cached, fullRect, pl, pane, viewport, true);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, cached, fullRect, pl, pane, viewport, true, bounds);
       ctx.restore();
       return;
     }
@@ -501,7 +605,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     const fallbackEntry = findCachedTileFallbackEntry(pl.sheet, fullRect, docId, fullPx, true);
     if (fallbackEntry) {
       if (pinnedOut && fallbackEntry.key) pinnedOut.add(fallbackEntry.key);
-      if (isCurrentEpoch()) blitTileBitmap(ctx, fallbackEntry.data, fullRect, pl, pane, viewport, true);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, fallbackEntry.data, fullRect, pl, pane, viewport, true, bounds);
     }
 
     if (missingOut) {
@@ -511,7 +615,10 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
       const dist2 = dx * dx + dy * dy;
       // Cold page jump at high resolution: queue a fast 512px preview first so
       // the page snaps in within ~15 ms instead of showing blank white while
-      // full-res renders.
+      // full-res renders. During fast flick-scrolling or active pinch/zoom,
+      // skip queueing heavy full-res upgrades until motion slows/settles (110ms)
+      // so UHD/integrated GPUs never stall decoding throwaway 15-27 MiB pages.
+      const deferHeavyUpgrade = (isFastScrolling() || isZoomActive()) && fullPx > PREVIEW_PX;
       if (!fallbackEntry && fullPx >= 1280) {
         if (pinnedOut) pinnedOut.add(tileCacheKey(docId, pl.sheet, fullRect, PREVIEW_PX));
         missingOut.push({
@@ -524,15 +631,17 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
           dist2,
         });
       }
-      missingOut.push({
-        sheet: pl.sheet,
-        rect: fullRect,
-        px: fullPx,
-        docId,
-        drewFallback: !!fallbackEntry,
-        isPreview: false,
-        dist2,
-      });
+      if (!(deferHeavyUpgrade && (fallbackEntry || fullPx >= 1280))) {
+        missingOut.push({
+          sheet: pl.sheet,
+          rect: fullRect,
+          px: fullPx,
+          docId,
+          drewFallback: !!fallbackEntry,
+          isPreview: false,
+          dist2,
+        });
+      }
     }
     ctx.restore();
     return;
@@ -542,7 +651,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
   // as a seamless underlay so zooming in never flashes blank white.
   const fullUnderlayEntry = findCachedTileFallbackEntry(pl.sheet, fullRect, docId, FULL_PAGE_MAX_PX + 1, true);
   if (fullUnderlayEntry && isCurrentEpoch()) {
-    blitTileBitmap(ctx, fullUnderlayEntry.data, fullRect, pl, pane, viewport, true);
+    blitTileBitmap(ctx, fullUnderlayEntry.data, fullRect, pl, pane, viewport, true, bounds);
   }
 
   const gridTiles = tileGridForRect(rx0, ry0, rx1, ry1);
@@ -568,7 +677,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     if (cached) {
       tileCache.delete(trKey);
       tileCache.set(trKey, cached);
-      if (isCurrentEpoch()) blitTileBitmap(ctx, cached, tr, pl, pane, viewport);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, cached, tr, pl, pane, viewport, false, bounds);
       continue;
     }
 
@@ -576,7 +685,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
     const fallbackEntry = findCachedTileFallbackEntry(pl.sheet, tr, docId, px, false);
     if (fallbackEntry) {
       if (pinnedOut && fallbackEntry.key) pinnedOut.add(fallbackEntry.key);
-      if (isCurrentEpoch()) blitTileBitmap(ctx, fallbackEntry.data, tr, pl, pane, viewport);
+      if (isCurrentEpoch()) blitTileBitmap(ctx, fallbackEntry.data, tr, pl, pane, viewport, false, bounds);
     }
 
     if (missingOut) {
@@ -609,7 +718,22 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
 function pumpTileQueue() {
   // Tier 0: visible pages/tiles for the current epoch always dispatch immediately
   // without waiting on stale off-screen requests from earlier scroll epochs.
-  while (_currentEpochInflight < TILE_MAX_INFLIGHT && _tileQueue.length > 0) {
+  // During active pinch/zoom, skip intermediate LOD upgrades for pages that
+  // already have a cached fallback being GPU-scaled smoothly (they upgrade in
+  // one shot as soon as zoom settles). During active scroll, cap concurrent
+  // heavy full-res upgrades so multiple 14–27 MiB GPU uploads don't stack.
+  const scrollingNow = isScrollActive();
+  const fastScrollingNow = isFastScrolling();
+  const zoomingNow = isZoomActive();
+  const maxVisibleInflight = (scrollingNow && _tileQueue.length > 0 && _tileQueue[0] && _tileQueue[0].drewFallback && _tileQueue[0].px > 1280)
+    ? 1
+    : TILE_MAX_INFLIGHT;
+  while (_currentEpochInflight < maxVisibleInflight && _tileQueue.length > 0) {
+    if ((zoomingNow || fastScrollingNow) && _tileQueue[0] && _tileQueue[0].drewFallback && _tileQueue[0].px > PREVIEW_PX) {
+      // Drop throwaway mid-pinch / fast-flick LOD upgrades; settle timer triggers final crisp LOD.
+      _tileQueue.shift();
+      continue;
+    }
     const next = _tileQueue.shift();
     if (!next) break;
     const key = tileCacheKey(next.docId, next.sheet, next.rect, next.px);
@@ -631,8 +755,11 @@ function pumpTileQueue() {
 
   // Tier 1 & 2: continuous directional lookahead into frontend GPU ImageBitmap
   // cache (nearest full-res pages first, then wide 512px preview cushion).
-  // Pause lookahead when pinned visible tiles already fill or exceed the cache budget.
+  // Pause lookahead when pinned visible tiles already fill or exceed the cache budget,
+  // and defer heavy (>512px) lookahead decodes during active scroll/zoom motion so
+  // large createImageBitmap + GPU texture uploads never hitch 60/120 Hz frames.
   while (
+    !zoomingNow &&
     _tileQueue.length === 0 &&
     _currentEpochInflight === 0 &&
     _lookaheadInflight < LOOKAHEAD_MAX_INFLIGHT &&
@@ -640,7 +767,14 @@ function pumpTileQueue() {
     tileCacheBytes < TILE_CACHE_MAX_BYTES &&
     tileCache.size < TILE_CACHE_MAX
   ) {
-    const next = _lookaheadQueue.shift();
+    let pickIdx = 0;
+    if (scrollingNow) {
+      // While scrolling, only dispatch lightweight <=512px previews; heavy
+      // full-res lookahead resumes automatically once motion settles (120ms).
+      pickIdx = _lookaheadQueue.findIndex(item => item && item.px <= PREVIEW_PX);
+      if (pickIdx < 0) break;
+    }
+    const [next] = _lookaheadQueue.splice(pickIdx, 1);
     if (!next) break;
     const key = tileCacheKey(next.docId, next.sheet, next.rect, next.px);
     if (tileCache.has(key) || tilesPending.has(key) || lookaheadPending.has(key)) continue;

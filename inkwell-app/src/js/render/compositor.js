@@ -41,7 +41,7 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     _boundsMemo.clear();
     _lastLookaheadKey = '';
     if (Array.isArray(pageInfos) && pageInfos.length > 0) {
-      ensureStageCanvasesSized();
+      ensureStageCanvasesSized(true);
     }
     if (_viewport && Array.isArray(pageInfos)) {
       const rightTab = _viewport.splitMode ? sessions.getTabForPane('right') : null;
@@ -60,7 +60,7 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     _boundsMemo.clear();
     _lastLookaheadKey = '';
     if (state.pageInfos && state.pageInfos.length > 0) {
-      ensureStageCanvasesSized();
+      ensureStageCanvasesSized(true);
     }
     scheduleRedrawTiles();
     redrawAll();
@@ -115,6 +115,7 @@ export function getCanvases() {
 }
 
 export function getContexts() {
+  _wetCanvasDirty = true;
   return { tctx: _tctx, hctx: _hctx, dctx: _dctx, wctx: _wctx };
 }
 
@@ -189,6 +190,9 @@ export function clipToPane(ctx, pane = 'left') {
 
 let _stageBuffersActive = false;
 let _highlightsAllocated = false;
+let _wetCanvasDirty = false;
+let _highlightsReleaseTimer = null;
+const HIGHLIGHTS_IDLE_RELEASE_MS = 4000;
 
 function hasOpenDocument() {
   return !state.isWelcomeMode && Array.isArray(state.pageInfos) && state.pageInfos.length > 0;
@@ -210,7 +214,15 @@ function sizeCanvas(c, w, h) {
   return ctx;
 }
 
+function cancelHighlightsReleaseTimer() {
+  if (_highlightsReleaseTimer) {
+    clearTimeout(_highlightsReleaseTimer);
+    _highlightsReleaseTimer = null;
+  }
+}
+
 function releaseHighlightsCanvas() {
+  cancelHighlightsReleaseTimer();
   if (!_highlightsCanvas) return;
   if (_highlightsCanvas.width !== 0 || _highlightsCanvas.height !== 0) {
     _highlightsCanvas.width = 0;
@@ -223,9 +235,34 @@ function releaseHighlightsCanvas() {
   _highlightsCanvasHasContent = false;
 }
 
+function scheduleReleaseHighlightsCanvas() {
+  if (!_highlightsAllocated && !_highlightsCanvasHasContent) return;
+  if (_highlightsCanvasHasContent && _hctx && _highlightsCanvas && _highlightsCanvas.width > 0 && _highlightsCanvas.height > 0) {
+    _hctx.setTransform(1, 0, 0, 1, 0, 0);
+    _hctx.clearRect(0, 0, _highlightsCanvas.width, _highlightsCanvas.height);
+    _hctx.scale(state.dpr, state.dpr);
+    _highlightsCanvasHasContent = false;
+  }
+  if (_highlightsReleaseTimer) return;
+  _highlightsReleaseTimer = setTimeout(() => {
+    _highlightsReleaseTimer = null;
+    if (!_highlightsCanvasHasContent) {
+      releaseHighlightsCanvas();
+    }
+  }, HIGHLIGHTS_IDLE_RELEASE_MS);
+}
+
 function ensureHighlightsCanvasSized() {
   if (!_highlightsCanvas) return false;
-  updateStageRect();
+  cancelHighlightsReleaseTimer();
+  // O(1) hot-path guard: never force a DOM layout reflow on scroll/pan frames
+  // when the highlights surface is already allocated at the current stage size.
+  if (_highlightsAllocated && _stageBuffersActive && _highlightsCanvas.width > 0 && _highlightsCanvas.height > 0) {
+    return true;
+  }
+  if (!_stageRect || _stageRect.width <= 0 || _stageRect.height <= 0) {
+    updateStageRect();
+  }
   const r = _stageRect;
   if (!r || r.width <= 0 || r.height <= 0) return false;
   const w = Math.round(r.width * state.dpr);
@@ -241,7 +278,11 @@ function ensureHighlightsCanvasSized() {
   return _highlightsAllocated;
 }
 
-export function ensureStageCanvasesSized() {
+export function ensureStageCanvasesSized(force = false) {
+  // O(1) hot-path guard: when stage canvases are already active, skip
+  // getBoundingClientRect() completely so 60/120 Hz scroll frames trigger zero
+  // synchronous layout reflows. Window/container resizes flow through resize().
+  if (_stageBuffersActive && !force) return;
   updateStageRect();
   const r = _stageRect;
   if (!r || r.width <= 0 || r.height <= 0) return;
@@ -277,6 +318,7 @@ export function ensureStageCanvasesSized() {
  * reclaiming 50–100+ MiB in WebKitGTK.
  */
 export function releaseStageBuffers() {
+  cancelHighlightsReleaseTimer();
   invalidateDryPageCache();
   _boundsMemo.clear();
   _lastLookaheadKey = '';
@@ -284,12 +326,15 @@ export function releaseStageBuffers() {
     if (!c) continue;
     c.width = 0;
     c.height = 0;
-    if (c.style) c.style.display = 'none';
+  }
+  if (_highlightsCanvas && _highlightsCanvas.style) {
+    _highlightsCanvas.style.display = 'none';
   }
   _stageBuffersActive = false;
   _highlightsAllocated = false;
   _dryCanvasHasContent = false;
   _highlightsCanvasHasContent = false;
+  _wetCanvasDirty = false;
 }
 
 export function resize() {
@@ -415,14 +460,59 @@ function paneModel(pane = 'left') {
   };
 }
 
+let _lastMotionSig = '';
+let _lastZoomSig = '';
+let _lastMotionPanX = 0;
+let _lastMotionPanY = 0;
+let _lastMotionRightPanY = 0;
+let _lastMotionTs = 0;
+let _scrollVelocityEma = 0;
+
 export function redrawTiles() {
   if (!_tctx || !_tilesCanvas || !_viewport) return;
   if (!hasOpenDocument()) return;
   ensureStageCanvasesSized();
   if (!_tilesCanvas.width || !_tilesCanvas.height) return;
+  const zoomSig = `${Math.round(_viewport.zoom * 1000)}|${_viewport.splitMode ? Math.round(_viewport.rightZoom * 1000) : ''}`;
+  if ((_lastZoomSig && zoomSig !== _lastZoomSig) || _viewport._nativePinch) {
+    tiles.notifyZoomActivity(() => {
+      if (_viewport) scheduleRedrawTiles();
+    });
+  }
+  _lastZoomSig = zoomSig;
+  const curPanX = _viewport.panX || 0;
+  const curPanY = _viewport.panY || 0;
+  const curRightPanY = _viewport.splitMode ? (_viewport.rightPanY || 0) : 0;
+  const motionSig = `${Math.round(curPanX)},${Math.round(curPanY)},${zoomSig}|${_viewport.splitMode ? `${Math.round(_viewport.rightPanX || 0)},${Math.round(curRightPanY)}` : ''}`;
+  if (_lastMotionSig && motionSig !== _lastMotionSig) {
+    const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const dtMs = nowMs - _lastMotionTs;
+    const dist = Math.hypot(curPanX - _lastMotionPanX, curPanY - _lastMotionPanY) + Math.abs(curRightPanY - _lastMotionRightPanY);
+    if (dtMs > 0 && dtMs < 160) {
+      const instVel = (dist * 1000) / Math.max(8, dtMs);
+      _scrollVelocityEma = _scrollVelocityEma > 0 ? (_scrollVelocityEma * 0.55 + instVel * 0.45) : instVel;
+    } else {
+      // Discrete jump (PgDown / goToPage / single wheel click): stay at 0 so
+      // full-res starts immediately; fast-scroll deferral engages on sustained motion.
+      _scrollVelocityEma = 0;
+    }
+    _lastMotionTs = nowMs;
+    tiles.notifyScrollActivity(_scrollVelocityEma, () => {
+      _scrollVelocityEma = 0;
+      if (_viewport) scheduleRedrawTiles();
+    });
+  }
+  _lastMotionPanX = curPanX;
+  _lastMotionPanY = curPanY;
+  _lastMotionRightPanY = curRightPanY;
+  _lastMotionSig = motionSig;
+
   const drawEpoch = ++_redrawTilesEpoch;
   _tctx.setTransform(1, 0, 0, 1, 0, 0);
   _tctx.clearRect(0, 0, _tilesCanvas.width, _tilesCanvas.height);
+  if ('imageSmoothingQuality' in _tctx) {
+    _tctx.imageSmoothingQuality = (tiles.isScrollActive() || tiles.isZoomActive()) ? 'low' : 'medium';
+  }
 
   const panes = visiblePanes();
   const models = {};
@@ -435,8 +525,10 @@ export function redrawTiles() {
     if (typeof _viewport.syncLayoutForPane === 'function') {
       _viewport.syncLayoutForPane(pane, model.pageInfos);
     }
-    const visiblePages = _viewport.getVisiblePages(pane);
+    const visiblePages = _viewport.getVisiblePages(pane, 96);
     visibleByPane[pane] = visiblePages;
+    const bounds = paneBounds(pane);
+    const z = (pane === 'right' && _viewport.splitMode) ? _viewport.rightZoom : _viewport.zoom;
     _tctx.save();
     _tctx.setTransform(1, 0, 0, 1, 0, 0);
     _tctx.scale(state.dpr, state.dpr);
@@ -445,7 +537,11 @@ export function redrawTiles() {
       sawAnyPage = true;
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
       if (!pi || !templates.isDarkPaper(pi.template)) allVisibleDarkTemplate = false;
-      templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane);
+      const [, sy0] = _viewport.worldToScreen(pl.x, pl.y, pane);
+      const [, sy1] = _viewport.worldToScreen(pl.x, pl.y + pl.height, pane);
+      if (sy1 < bounds.y - 24 || sy0 > bounds.y + bounds.height + 24) continue;
+      const skipOpaquePaperFill = tiles.hasCachedFullPageTile(pl.sheet, pi, z, state.dpr, model.docId);
+      templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane, { skipOpaquePaperFill });
     }
     _tctx.restore();
   }
@@ -584,14 +680,14 @@ function scheduleLookaheadPrefetch(panes, visibleByPane, models) {
       pushTarget(fullTargets, firstVis - 1);
       pushTarget(fullTargets, firstVis - 2);
       if (!_viewport.splitMode) {
-        for (let k = 3; k <= 5; k++) pushTarget(previewTargets, firstVis - k);
+        for (let k = 3; k <= 6; k++) pushTarget(previewTargets, firstVis - k);
         pushTarget(previewTargets, lastVis + 1);
       }
     } else {
       pushTarget(fullTargets, lastVis + 1);
       pushTarget(fullTargets, lastVis + 2);
       if (!_viewport.splitMode) {
-        for (let k = 3; k <= 5; k++) pushTarget(previewTargets, lastVis + k);
+        for (let k = 3; k <= 6; k++) pushTarget(previewTargets, lastVis + k);
         pushTarget(previewTargets, firstVis - 1);
       }
     }
@@ -1209,7 +1305,7 @@ export function redrawAll() {
       if (typeof _viewport.syncLayoutForPane === 'function') {
         _viewport.syncLayoutForPane(pane, model.pageInfos);
       }
-      const vis = _viewport.getVisiblePages(pane);
+      const vis = _viewport.getVisiblePages(pane, 24);
       modelsByPane[pane] = model;
       visibleByPane[pane] = vis;
       if ((model.images && model.images.length) || (model.textObjects && model.textObjects.length)) {
@@ -1239,12 +1335,12 @@ export function redrawAll() {
     }
   }
   if (!anyDryContent && !_dryCanvasHasContent && !anyHighlightContent && !_highlightsCanvasHasContent) {
-    if (_highlightsAllocated) releaseHighlightsCanvas();
+    if (_highlightsAllocated) scheduleReleaseHighlightsCanvas();
     if (_pinnedDryKeys.size > 0 || _dryPageCache.size > DRY_CACHE_MAX_PAGES) {
       _pinnedDryKeys.clear();
       evictDryPageCache();
     }
-    if (!state.cur) clearWet();
+    if (!state.cur) clearWetIfDirty();
     return;
   }
 
@@ -1257,9 +1353,10 @@ export function redrawAll() {
         _highlightsCanvasHasContent = true;
       }
     } else if (_highlightsAllocated || _highlightsCanvasHasContent) {
-      // No visible multiply highlighters: drop the full-viewport backing store
-      // immediately to reclaim 15–30 MiB in WebKitGTK.
-      releaseHighlightsCanvas();
+      // Clear immediately and defer freeing the GPU backing store until
+      // highlighters stay off-screen for 4s so scrolling past highlighted pages
+      // never triggers per-page GPU surface alloc/destroy or layer rebuilds.
+      scheduleReleaseHighlightsCanvas();
     }
   }
 
@@ -1269,7 +1366,7 @@ export function redrawAll() {
   _dryCanvasHasContent = anyDryContent;
 
   if (!state.cur) {
-    clearWet();
+    clearWetIfDirty();
   }
 
   if (!state.inkVisible) {
@@ -1289,9 +1386,35 @@ export function redrawAll() {
 
   for (const pane of panes) {
     const model = modelsByPane[pane] || paneModel(pane);
-    const visiblePages = visibleByPane[pane] || _viewport.getVisiblePages(pane);
+    const visiblePages = visibleByPane[pane] || _viewport.getVisiblePages(pane, 24);
+    const bounds = paneBounds(pane);
     const z = pane === 'right' && _viewport.splitMode ? _viewport.rightZoom : _viewport.zoom;
     const renderScale = z * state.dpr;
+    const dpr = state.dpr || 1;
+    const blitDryCanvasCropped = (srcCanvas, psx, psy, dstW, dstH, align1to1) => {
+      if (!srcCanvas || !(dstW > 0) || !(dstH > 0)) return;
+      const drawX = align1to1 ? (Math.round(psx * dpr) / dpr) : psx;
+      const drawY = align1to1 ? (Math.round(psy * dpr) / dpr) : psy;
+      const vx0 = Math.max(drawX, bounds.x);
+      const vy0 = Math.max(drawY, bounds.y);
+      const vx1 = Math.min(drawX + dstW, bounds.x + bounds.width);
+      const vy1 = Math.min(drawY + dstH, bounds.y + bounds.height);
+      if (vx1 <= vx0 || vy1 <= vy0) return;
+      const srcTotalW = srcCanvas.width || 0;
+      const srcTotalH = srcCanvas.height || 0;
+      if (srcTotalW > 1 && srcTotalH > 1 &&
+          (vx0 > drawX + 1 || vy0 > drawY + 1 || vx1 < drawX + dstW - 1 || vy1 < drawY + dstH - 1)) {
+        const srcX = ((vx0 - drawX) / dstW) * srcTotalW;
+        const srcY = ((vy0 - drawY) / dstH) * srcTotalH;
+        const srcW = ((vx1 - vx0) / dstW) * srcTotalW;
+        const srcH = ((vy1 - vy0) / dstH) * srcTotalH;
+        if (srcW > 0.5 && srcH > 0.5) {
+          _dctx.drawImage(srcCanvas, srcX, srcY, srcW, srcH, vx0, vy0, vx1 - vx0, vy1 - vy0);
+          return;
+        }
+      }
+      _dctx.drawImage(srcCanvas, drawX, drawY, dstW, dstH);
+    };
     // A zoom gesture changes the bitmap scale every frame; allocating a fresh
     // full-page canvas per frame would churn tens of MB. Render vectors directly
     // while the scale is moving and start caching on the first settled frame.
@@ -1334,7 +1457,7 @@ export function redrawAll() {
           _dctx.globalCompositeOperation = 'source-over';
           _dctx.globalAlpha = 1.0;
           try {
-            _dctx.drawImage(entry.canvas, psx, psy, pl.width * z, pl.height * z);
+            blitDryCanvasCropped(entry.canvas, psx, psy, pl.width * z, pl.height * z, true);
           } catch (_) { /* disposed bitmap — next redraw re-renders */ }
           if (!withinBounds) {
             _dctx.save();
@@ -1354,7 +1477,7 @@ export function redrawAll() {
           _dctx.globalCompositeOperation = 'source-over';
           _dctx.globalAlpha = 1.0;
           try {
-            _dctx.drawImage(fallback.canvas, psx, psy, pl.width * z, pl.height * z);
+            blitDryCanvasCropped(fallback.canvas, psx, psy, pl.width * z, pl.height * z, false);
           } catch (_) { /* disposed bitmap */ }
           if (!withinBounds) {
             _dctx.save();
@@ -1397,9 +1520,19 @@ export function redrawAll() {
   overlays.drawMergeHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
 
   // Draw selection / lasso & hovered link overlays on wet layer (clipped per visible pane)
-  for (const pane of activePanes) {
-    overlays.drawSelectionOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
-    overlays.drawHoveredLinkOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
+  const hasWetOverlays = !!(
+    state.lassoPath ||
+    state.hoveredLink ||
+    (state.selectedStrokes && state.selectedStrokes.length) ||
+    (state.selectedImages && state.selectedImages.length) ||
+    (state.selectedTextObjects && state.selectedTextObjects.length)
+  );
+  if (hasWetOverlays) {
+    _wetCanvasDirty = true;
+    for (const pane of activePanes) {
+      overlays.drawSelectionOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
+      overlays.drawHoveredLinkOverlay(_wctx, state, _viewport, state.dpr, pane, clipToPane);
+    }
   }
 }
 
@@ -1444,11 +1577,23 @@ export function drawCommittedStroke(stroke) {
   }
 }
 
+function clearWetIfDirty() {
+  if (!_wetCanvasDirty || !_wctx || !_wetCanvas) return;
+  _wctx.setTransform(1, 0, 0, 1, 0, 0);
+  _wctx.clearRect(0, 0, _wetCanvas.width, _wetCanvas.height);
+  _wctx.scale(state.dpr, state.dpr);
+  _wetCanvasDirty = false;
+}
+
 export function clearWet() {
   if (!_wctx || !_wetCanvas) return;
   _wctx.setTransform(1, 0, 0, 1, 0, 0);
   _wctx.clearRect(0, 0, _wetCanvas.width, _wetCanvas.height);
   _wctx.scale(state.dpr, state.dpr);
+  // Tools often call clearWet() right before painting onto wctx; keeping
+  // _wetCanvasDirty=true ensures the next steady-state scroll frame sweeps
+  // once and then skips clearing #wet on all subsequent scroll frames.
+  _wetCanvasDirty = true;
 }
 
 /**

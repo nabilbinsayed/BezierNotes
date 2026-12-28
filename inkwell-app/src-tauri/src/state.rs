@@ -391,7 +391,7 @@ impl Default for DocSession {
             original_pdf_bytes: Mutex::new(None),
             original_base_len: std::sync::atomic::AtomicUsize::new(0),
             wal: Mutex::new(None),
-            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(24)),
+            page_bitmap_cache: Mutex::new(PageBitmapLruCache::new(32)),
             page_text_cache: Mutex::new(PageTextLruCache::new(128, 8 * 1024 * 1024)),
             page_box_rotate_cache: Mutex::new(HashMap::new()),
             active_tile_renders: Arc::new(std::sync::atomic::AtomicUsize::new(0)),

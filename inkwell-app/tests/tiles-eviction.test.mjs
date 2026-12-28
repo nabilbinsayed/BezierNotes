@@ -70,7 +70,7 @@ function makeViewport(zoom = 2.02) {
   };
 }
 
-test('pinned 202% HiDPI 2x2 A4 sub-tiles (>28 MiB) never evict each other', async () => {
+test('pinned deep-zoom HiDPI sub-tiles (>TILE_CACHE_MAX_BYTES) never evict each other', async () => {
   tiles.clearTileCache();
   closedBitmaps.length = 0;
 
@@ -80,7 +80,7 @@ test('pinned 202% HiDPI 2x2 A4 sub-tiles (>28 MiB) never evict each other', asyn
   const vp = makeViewport(2.02);
   const dpr = 2.0;
 
-  // Verify the reproduction hits the exact deep-zoom 2048px 2x2 grid (>28 MiB)
+  // Verify the reproduction hits the exact deep-zoom 2048px 2x2 grid
   assert.equal(tiles.quantizeFullPagePx(pageInfo.width_pt, pageInfo.height_pt, vp.zoom, dpr), 0);
   const px = tiles.quantizeTilePx(vp.zoom, dpr);
   assert.equal(px, 2048);
@@ -89,7 +89,7 @@ test('pinned 202% HiDPI 2x2 A4 sub-tiles (>28 MiB) never evict each other', asyn
     [0, 0, 512, 512],     // 16.00 MiB
     [512, 0, 595, 512],   //  2.59 MiB
     [0, 512, 512, 842],   // 10.31 MiB
-    [512, 512, 595, 842], //  1.67 MiB (total = 30.57 MiB > 28 MiB)
+    [512, 512, 595, 842], //  1.67 MiB (total per page = 30.57 MiB)
   ];
 
   mockInvokeHandler = async (cmd) => {
@@ -97,43 +97,49 @@ test('pinned 202% HiDPI 2x2 A4 sub-tiles (>28 MiB) never evict each other', asyn
     return null;
   };
 
-  // Simulate compositor frame 1 collecting visible pinned keys
+  // Simulate compositor frame spanning 3 pages (~91.7 MiB > 64 MiB TILE_CACHE_MAX_BYTES)
   const pinnedKeys = new Set();
   const missing = [];
-  tiles.redrawTilesForPage(
-    makeNoopCtx(), 'left', pageInfo, pl, vp, dpr,
-    { x: 0, y: 0, width: 1400, height: 1800 },
-    null, () => true, missing, docId, pinnedKeys,
-  );
-  assert.equal(missing.length, 4);
-  assert.equal(pinnedKeys.size, 4);
+  for (const sheet of [0, 1, 2]) {
+    tiles.redrawTilesForPage(
+      makeNoopCtx(), 'left', pageInfo, { ...pl, sheet }, vp, dpr,
+      { x: 0, y: 0, width: 1400, height: 1800 },
+      null, () => true, missing, docId, pinnedKeys,
+    );
+  }
+  assert.equal(missing.length, 12);
+  assert.equal(pinnedKeys.size, 12);
 
   tiles.setVisibleTileKeys(pinnedKeys);
 
-  // Fetch all 4 tiles; total decoded bytes = 30.57 MiB > TILE_CACHE_MAX_BYTES (28 MiB)
-  for (const r of rects) {
-    const res = await tiles.fetchTile(pl.sheet, r, px, docId, 1);
-    assert.ok(res && res.data);
+  // Fetch all 12 tiles (~91.7 MiB > 64 MiB TILE_CACHE_MAX_BYTES)
+  for (const sheet of [0, 1, 2]) {
+    for (const r of rects) {
+      const res = await tiles.fetchTile(sheet, r, px, docId, 1);
+      assert.ok(res && res.data);
+    }
   }
   tiles.evictTileCache();
 
-  // All 4 visible tiles must remain cached and none may be closed/evicted
-  assert.equal(tiles.getTileCacheSize(), 4);
+  // All 12 visible tiles must remain cached and none may be closed/evicted
+  assert.equal(tiles.getTileCacheSize(), 12);
   assert.equal(closedBitmaps.length, 0);
 
   // Next redraw reports zero missing tiles (no ping-pong dance)
   const missingAfter = [];
-  tiles.redrawTilesForPage(
-    makeNoopCtx(), 'left', pageInfo, pl, vp, dpr,
-    { x: 0, y: 0, width: 1400, height: 1800 },
-    null, () => true, missingAfter, docId, new Set(),
-  );
+  for (const sheet of [0, 1, 2]) {
+    tiles.redrawTilesForPage(
+      makeNoopCtx(), 'left', pageInfo, { ...pl, sheet }, vp, dpr,
+      { x: 0, y: 0, width: 1400, height: 1800 },
+      null, () => true, missingAfter, docId, new Set(),
+    );
+  }
   assert.equal(missingAfter.length, 0);
 
-  // Once the user scrolls away and unpins the tiles, eviction trims back <= 28 MiB
+  // Once the user scrolls away and unpins the tiles, eviction trims back <= 64 MiB
   tiles.setVisibleTileKeys(new Set());
   tiles.evictTileCache();
-  assert.ok(tiles.getTileCacheSize() < 4, 'unpinned tiles should evict down to budget');
+  assert.ok(tiles.getTileCacheSize() < 12, 'unpinned tiles should evict down to budget');
   assert.ok(closedBitmaps.length > 0, 'evicted bitmaps should be closed');
 });
 
@@ -152,18 +158,25 @@ test('full-page underlay stays pinned while sub-tiles load and unpins once sharp
     return null;
   };
 
-  // Seed a 2400px full-page underlay (~17 MiB)
-  await tiles.fetchTile(pl.sheet, fullRect, 2400, docId, 1);
+  // Seed a 2160px full-page underlay (~12.6 MiB) plus 3 other 16 MiB tiles (~48 MiB) so total fits until sub-tiles load
+  await tiles.fetchTile(pl.sheet, fullRect, 2160, docId, 1);
+  for (let s = 1; s <= 3; s++) {
+    await tiles.fetchTile(s, [0, 0, 512, 512], 2048, docId, 1);
+  }
 
   const vp = makeViewport(2.02);
-  const pinnedLoading = new Set();
+  const pinnedLoading = new Set([
+    `${docId}:1:0,0,512,512:2048`,
+    `${docId}:2:0,0,512,512:2048`,
+    `${docId}:3:0,0,512,512:2048`,
+  ]);
   const missingLoading = [];
   tiles.redrawTilesForPage(
     makeNoopCtx(), 'left', pageInfo, pl, vp, dpr,
     { x: 0, y: 0, width: 1400, height: 1800 },
     null, () => true, missingLoading, docId, pinnedLoading,
   );
-  const fullKey = `${docId}:${pl.sheet}:${fullRect.join(',')}:2400`;
+  const fullKey = `${docId}:${pl.sheet}:${fullRect.join(',')}:2160`;
   assert.equal(missingLoading.length, 4);
   assert.ok(pinnedLoading.has(fullKey), 'underlay must stay pinned while sub-tiles are missing');
 
@@ -172,7 +185,11 @@ test('full-page underlay stays pinned while sub-tiles load and unpins once sharp
   for (const m of missingLoading) {
     await tiles.fetchTile(m.sheet, m.rect, m.px, m.docId, 1);
   }
-  const pinnedReady = new Set();
+  const pinnedReady = new Set([
+    `${docId}:1:0,0,512,512:2048`,
+    `${docId}:2:0,0,512,512:2048`,
+    `${docId}:3:0,0,512,512:2048`,
+  ]);
   const missingReady = [];
   tiles.redrawTilesForPage(
     makeNoopCtx(), 'left', pageInfo, pl, vp, dpr,
@@ -184,7 +201,7 @@ test('full-page underlay stays pinned while sub-tiles load and unpins once sharp
 
   tiles.setVisibleTileKeys(pinnedReady);
   tiles.evictTileCache();
-  assert.equal(tiles.getTileCacheSize(), 4, 'only the 4 sharp visible sub-tiles should remain');
+  assert.equal(tiles.getTileCacheSize(), 7, 'unpinned underlay should evict while the 7 pinned sharp tiles remain');
 });
 
 test('lookahead requests are skipped when pinned visible tiles fill the budget', async () => {
@@ -200,18 +217,18 @@ test('lookahead requests are skipped when pinned visible tiles fill the budget',
     return null;
   };
 
-  // Fill >28 MiB with two pinned 2048x2048 tiles (32 MiB)
+  // Fill >64 MiB with five pinned 2048x2048 tiles (80 MiB)
   const docId = 'doc3';
-  const k1 = `${docId}:0:0,0,512,512:2048`;
-  const k2 = `${docId}:1:0,0,512,512:2048`;
-  tiles.setVisibleTileKeys([k1, k2]);
-  await tiles.fetchTile(0, [0, 0, 512, 512], 2048, docId, 1);
-  await tiles.fetchTile(1, [0, 0, 512, 512], 2048, docId, 1);
-  assert.equal(tiles.getTileCacheSize(), 2);
+  const keys = [0, 1, 2, 3, 4].map(s => `${docId}:${s}:0,0,512,512:2048`);
+  tiles.setVisibleTileKeys(keys);
+  for (let s = 0; s < 5; s++) {
+    await tiles.fetchTile(s, [0, 0, 512, 512], 2048, docId, 1);
+  }
+  assert.equal(tiles.getTileCacheSize(), 5);
 
   const countBefore = fetchCount;
   tiles.scheduleLookaheadPages(
-    [{ sheet: 2, width_pt: 595, height_pt: 842, zoom: 1.0, dpr: 2.0, docId }],
+    [{ sheet: 5, width_pt: 595, height_pt: 842, zoom: 1.0, dpr: 2.0, docId }],
     [],
   );
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -232,18 +249,18 @@ test('deep-zoom backend prefetch_page pauses when over budget and caps at 1 page
     return null;
   };
 
-  // Fill >28 MiB with two pinned 2048x2048 tiles (32 MiB)
+  // Fill >64 MiB with five pinned 2048x2048 tiles (80 MiB)
   const docId = 'doc4';
-  const k1 = `${docId}:0:0,0,512,512:2048`;
-  const k2 = `${docId}:1:0,0,512,512:2048`;
-  tiles.setVisibleTileKeys([k1, k2]);
-  await tiles.fetchTile(0, [0, 0, 512, 512], 2048, docId, 1);
-  await tiles.fetchTile(1, [0, 0, 512, 512], 2048, docId, 1);
+  const keys = [0, 1, 2, 3, 4].map(s => `${docId}:${s}:0,0,512,512:2048`);
+  tiles.setVisibleTileKeys(keys);
+  for (let s = 0; s < 5; s++) {
+    await tiles.fetchTile(s, [0, 0, 512, 512], 2048, docId, 1);
+  }
 
   tiles.scheduleLookaheadPages(
     [
-      { sheet: 2, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
-      { sheet: 3, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
+      { sheet: 5, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
+      { sheet: 6, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
     ],
     [],
   );
@@ -254,11 +271,48 @@ test('deep-zoom backend prefetch_page pauses when over budget and caps at 1 page
   tiles.clearTileCache();
   tiles.scheduleLookaheadPages(
     [
-      { sheet: 2, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
-      { sheet: 3, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
+      { sheet: 5, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
+      { sheet: 6, width_pt: 595, height_pt: 842, zoom: 2.02, dpr: 2.0, docId },
     ],
     [],
   );
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(prefetchCalls, 1, 'deep-zoom backend prefetch_page must cap at 1 adjacent page');
+});
+
+test('fast scroll defers heavy full-res tiles in favor of 512px previews and upgrades on settle', async () => {
+  tiles.clearTileCache();
+  closedBitmaps.length = 0;
+
+  const docId = 'doc5';
+  const pageInfo = { width_pt: 595, height_pt: 842 };
+  const pl = { sheet: 0, x: 0, y: 0, width: 595, height: 842 };
+  const vp = makeViewport(1.25);
+  const dpr = 2.0;
+
+  let settledCalled = false;
+  tiles.notifyScrollActivity(2400, () => { settledCalled = true; });
+  assert.equal(tiles.isFastScrolling(), true);
+
+  const missingFast = [];
+  tiles.redrawTilesForPage(
+    makeNoopCtx(), 'left', pageInfo, pl, vp, dpr,
+    { x: 0, y: 0, width: 1200, height: 1400 },
+    null, () => true, missingFast, docId, new Set(),
+  );
+  assert.equal(missingFast.length, 1, 'fast scroll should queue only the 512px preview on cold pages');
+  assert.equal(missingFast[0].px, tiles.PREVIEW_PX);
+
+  // Wait for settle timer (~132ms) and confirm full-res is now requested cleanly
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.equal(settledCalled, true, 'settle callback must fire once scroll motion stops');
+  assert.equal(tiles.isFastScrolling(), false);
+
+  const missingSettled = [];
+  tiles.redrawTilesForPage(
+    makeNoopCtx(), 'left', pageInfo, pl, vp, dpr,
+    { x: 0, y: 0, width: 1200, height: 1400 },
+    null, () => true, missingSettled, docId, new Set(),
+  );
+  assert.ok(missingSettled.some(m => m.px > tiles.PREVIEW_PX), 'settled frame must request full-res LOD');
 });

@@ -14,15 +14,15 @@ mod qa_bridge;
 
 use state::AppState;
 
-/// Tune glibc's `ptmalloc2` allocator on Linux before any worker threads or
-/// WebKitGTK child processes spawn:
-/// - Caps arenas to 2 (prevents Tokio `spawn_blocking` threads from accumulating
-///   dozens of 64 MiB anonymous arenas).
-/// - Fixes `M_MMAP_THRESHOLD` at 128 KiB (disables glibc's dynamic 32 MiB ratchet
-///   so large PDF buffers and rendered page bitmaps are `munmap`ped back to the OS
-///   immediately on `drop()`).
-/// - Propagates `MALLOC_ARENA_MAX=2` and `MALLOC_MMAP_THRESHOLD_=131072` to child
-///   `WebKitWebProcess` / `WebKitNetworkProcess` processes as well.
+/// Tune glibc's `ptmalloc2` allocator for the Rust host process on Linux:
+/// - Caps host arenas to 2 (prevents Tokio `spawn_blocking` threads from
+///   accumulating dozens of 64 MiB anonymous arenas).
+/// - Fixes host `M_MMAP_THRESHOLD` at 1 MiB so multi-megabyte PDF buffers and
+///   rendered page bitmaps (6–38 MiB) are `munmap`ped back to the OS immediately
+///   on `drop()`, while <1 MiB working buffers stay hot in heap.
+/// - Intentionally does NOT export `MALLOC_MMAP_THRESHOLD_` / `MALLOC_ARENA_MAX`
+///   to child `WebKitWebProcess` processes, where 128 KiB mmap/trim churn and
+///   2-arena contention cause frame-time stutter across Cairo/Mesa/WebKit threads.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn configure_linux_allocator() {
     extern "C" {
@@ -33,17 +33,8 @@ fn configure_linux_allocator() {
     const M_ARENA_MAX: std::os::raw::c_int = -8;
     unsafe {
         let _ = mallopt(M_ARENA_MAX, 2);
-        let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
-        let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
-    }
-    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-        std::env::set_var("MALLOC_ARENA_MAX", "2");
-    }
-    if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
-        std::env::set_var("MALLOC_MMAP_THRESHOLD_", "131072");
-    }
-    if std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_none() {
-        std::env::set_var("MALLOC_TRIM_THRESHOLD_", "131072");
+        let _ = mallopt(M_MMAP_THRESHOLD, 1024 * 1024);
+        let _ = mallopt(M_TRIM_THRESHOLD, 1024 * 1024);
     }
 }
 

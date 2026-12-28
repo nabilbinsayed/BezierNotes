@@ -44,6 +44,7 @@ function makeCanvas(w = 1200, h = 1600) {
 }
 
 const stageRect = { left: 0, top: 0, width: 600, height: 800 };
+let stageRectReads = 0;
 globalThis.window = /** @type {any} */ ({
   devicePixelRatio: 2.0,
   innerWidth: 600,
@@ -71,7 +72,12 @@ globalThis.global = globalThis;
 globalThis.document = /** @type {any} */ ({
   getElementById(id) {
     if (id === 'stage') {
-      return { getBoundingClientRect: () => stageRect };
+      return {
+        getBoundingClientRect: () => {
+          stageRectReads += 1;
+          return stageRect;
+        },
+      };
     }
     return null;
   },
@@ -175,11 +181,18 @@ test('two simultaneously visible annotated A4 pages at renderScale=3.0 (>32 MiB)
   assert.equal(rendersAfterCacheFill - rendersBeforeSettled, 2, 'both visible annotated pages should rasterize once');
   assert.equal(compositor.getDryPageCacheSize(), 2, 'both pinned pages (>32 MiB combined) must remain in _dryPageCache');
 
-  // Simulate 10 consecutive pan frames with both pages visible: zero extra rasterizations!
+  // Simulate 10 consecutive pan frames with both pages visible: zero extra rasterizations
+  // and ZERO forced DOM layout reflows (getBoundingClientRect)!
+  const rectReadsBeforePan = stageRectReads;
   for (let i = 0; i < 10; i++) {
     viewport.panY -= 12;
     compositor.redrawAll();
   }
+  assert.equal(
+    stageRectReads,
+    rectReadsBeforePan,
+    'steady-state scroll/pan frames must not call getBoundingClientRect() and force layout reflow',
+  );
   assert.equal(
     compositor.getDryPageRenderCount(),
     rendersAfterCacheFill,

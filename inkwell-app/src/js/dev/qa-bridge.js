@@ -10,6 +10,8 @@ import { getViewport } from '../app/viewport-ref.js';
 import { commands } from '../core/commands.js';
 import * as toolManager from '../tools/tool-manager.js';
 import * as compositor from '../render/compositor.js';
+import * as tiles from '../render/tiles.js';
+import * as documentOps from '../core/document.js';
 
 function tauriInvoke(cmd, args) {
   const inv =
@@ -209,6 +211,402 @@ async function dispatchQaMethod(method, params = {}) {
       const limit = Math.max(1, Math.min(200, Number(params.limit) || 50));
       const logs = window.__bezierQaLogs || [];
       return { logs: logs.slice(-limit), total: logs.length };
+    }
+
+    case 'bench_stress': {
+      const scenario = String(params.scenario || 'scroll_sweep');
+      const vp = getViewport();
+      if (!vp) throw new Error('Viewport unavailable');
+      const stageEl = document.getElementById('stage') || document.getElementById('wet');
+
+      const pct = (arr, p) => {
+        if (!arr.length) return 0;
+        const sorted = arr.slice().sort((a, b) => a - b);
+        const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
+        return Number(sorted[idx].toFixed(2));
+      };
+      const summarizeDeltas = (dts) => {
+        if (!dts.length) {
+          return { count: 0, p50: 0, p95: 0, p99: 0, max: 0, over20: 0, over33: 0, over50: 0 };
+        }
+        let over20 = 0;
+        let over33 = 0;
+        let over50 = 0;
+        for (let i = 0; i < dts.length; i++) {
+          if (dts[i] > 20) over20++;
+          if (dts[i] > 33.4) over33++;
+          if (dts[i] > 50) over50++;
+        }
+        return {
+          count: dts.length,
+          p50: pct(dts, 0.5),
+          p95: pct(dts, 0.95),
+          p99: pct(dts, 0.99),
+          max: pct(dts, 1.0),
+          over20,
+          over33,
+          over50,
+        };
+      };
+
+      // Instrument Element.prototype.getBoundingClientRect during the workload
+      // to catch any forced synchronous DOM layout reflow on scroll/pinch frames.
+      const origGbcr = Element.prototype.getBoundingClientRect;
+      let gbcrCalls = 0;
+      /** @type {Record<string, number>} */
+      const gbcrByEl = {};
+      Element.prototype.getBoundingClientRect = function (...args) {
+        gbcrCalls += 1;
+        const tag = this.id ? `#${this.id}` : (this.className ? `.${String(this.className).split(' ')[0]}` : this.tagName);
+        gbcrByEl[tag] = (gbcrByEl[tag] || 0) + 1;
+        return origGbcr.apply(this, args);
+      };
+
+      // Probe whether Wayland/display vsync is delivering rAF callbacks (monitor
+      // awake) or paused (DPMS sleep). When paused, fall back to a 60 Hz timer
+      // that executes redrawTiles() + redrawAll() synchronously so we still
+      // measure real WebKitGTK canvas draw, tile IPC/decode, and layout costs.
+      const rafAlive = await new Promise((resolve) => {
+        let settled = false;
+        requestAnimationFrame(() => { if (!settled) { settled = true; resolve(true); } });
+        setTimeout(() => { if (!settled) { settled = true; resolve(false); } }, 120);
+      });
+
+      const runRafLoop = (steps, stepFn) => new Promise((resolve) => {
+        /** @type {number[]} */
+        const dts = [];
+        /** @type {number[]} */
+        const workMs = [];
+        let lastT = performance.now();
+        let i = 0;
+        const tick = (now) => {
+          if (i > 0) dts.push(now - lastT);
+          lastT = now;
+          if (i >= steps) {
+            resolve({ dts, workMs, rafAlive });
+            return;
+          }
+          const t0 = performance.now();
+          stepFn(i);
+          if (!rafAlive) {
+            compositor.redrawTiles();
+            compositor.redrawAll();
+          }
+          workMs.push(performance.now() - t0);
+          i += 1;
+          if (rafAlive) {
+            requestAnimationFrame(tick);
+          } else {
+            setTimeout(() => tick(performance.now()), 16);
+          }
+        };
+        if (rafAlive) {
+          requestAnimationFrame(tick);
+        } else {
+          setTimeout(() => tick(performance.now()), 16);
+        }
+      });
+
+      try {
+        if (scenario === 'scroll_sweep') {
+          const zoom = Number(params.zoom) || 1.2;
+          const steps = Math.max(10, Math.min(300, Number(params.steps) || 90));
+          const deltaY = Number(params.deltaY) || 96;
+          const mode = String(params.mode || 'trackpad'); // 'trackpad' | 'notched'
+          vp.setZoom(zoom);
+          vp.setPan(vp.panX, 30, 'left');
+          compositor.redrawTiles();
+          await new Promise(r => setTimeout(r, 600));
+
+          gbcrCalls = 0;
+          for (const k of Object.keys(gbcrByEl)) delete gbcrByEl[k];
+          const epochStart = compositor.getTilesEpoch();
+          const dryStart = compositor.getDryPageRenderCount();
+
+          const { dts, workMs } = await runRafLoop(steps, (i) => {
+            const dir = i < steps / 2 ? 1 : -1;
+            const dy = dir * deltaY;
+            if (mode === 'notched' && stageEl) {
+              stageEl.dispatchEvent(new WheelEvent('wheel', {
+                bubbles: true,
+                cancelable: true,
+                deltaY: dy,
+                deltaMode: 0,
+                clientX: 400,
+                clientY: 400,
+              }));
+            } else {
+              vp.setPan(vp.panX, vp.panY - dy, 'left');
+            }
+          });
+          await new Promise(r => setTimeout(r, 250));
+          return {
+            scenario,
+            zoom,
+            mode,
+            steps,
+            dpr: state.dpr,
+            raf: summarizeDeltas(dts),
+            stepWork: summarizeDeltas(workMs),
+            gbcrCalls,
+            gbcrByEl,
+            tileCacheSize: tiles.getTileCacheSize(),
+            tileError: tiles.getLastTileError(),
+            tilesEpochs: compositor.getTilesEpoch() - epochStart,
+            dryRenders: compositor.getDryPageRenderCount() - dryStart,
+            dryCacheSize: compositor.getDryPageCacheSize(),
+            leftSheet: state.leftSheet,
+          };
+        }
+
+        if (scenario === 'deep_zoom_pan') {
+          const zoom = Number(params.zoom) || 2.02;
+          const steps = Math.max(10, Math.min(180, Number(params.steps) || 60));
+          vp.setZoom(zoom);
+          vp.setPan(vp.panX, -200, 'left');
+          compositor.redrawTiles();
+          await new Promise(r => setTimeout(r, 900));
+
+          // Idle stability check: tiles must NOT keep re-fetching when stationary!
+          const epochIdleStart = compositor.getTilesEpoch();
+          await new Promise(r => setTimeout(r, 700));
+          const idleEpochDelta = compositor.getTilesEpoch() - epochIdleStart;
+
+          gbcrCalls = 0;
+          for (const k of Object.keys(gbcrByEl)) delete gbcrByEl[k];
+          const { dts, workMs } = await runRafLoop(steps, (i) => {
+            const dx = Math.sin(i * 0.2) * 18;
+            const dy = i < steps / 2 ? 28 : -28;
+            vp.setPan(vp.panX - dx, vp.panY - dy, 'left');
+          });
+          await new Promise(r => setTimeout(r, 300));
+          return {
+            scenario,
+            zoom,
+            dpr: state.dpr,
+            idleEpochDelta,
+            raf: summarizeDeltas(dts),
+            stepWork: summarizeDeltas(workMs),
+            gbcrCalls,
+            gbcrByEl,
+            tileCacheSize: tiles.getTileCacheSize(),
+            tileError: tiles.getLastTileError(),
+          };
+        }
+
+        if (scenario === 'annotated_scroll') {
+          const pages = Math.min((state.pageInfos || []).length, Number(params.pages) || 6);
+          const strokesPerPage = Number(params.strokesPerPage) || 80;
+          const zoom = Number(params.zoom) || 1.5;
+          const existing = (state.strokes || []).length;
+          if (existing < pages * strokesPerPage) {
+            for (let p = 0; p < pages; p++) {
+              const pi = state.pageInfos[p] || { width_pt: 595, height_pt: 842 };
+              const w = pi.width_pt || 595;
+              const h = pi.height_pt || 842;
+              for (let s = 0; s < strokesPerPage; s++) {
+                const y0 = 30 + ((s * 9) % Math.max(100, h - 80));
+                const x0 = 30 + ((s * 37) % Math.max(100, w - 160));
+                documentOps.addStroke({
+                  id: `bench_s_${p}_${s}`,
+                  sheet: p,
+                  layer: 0,
+                  kind: 'pen',
+                  rgb: [0.1, 0.2, 0.55],
+                  base_width: 2.2,
+                  deleted: false,
+                  points: [
+                    { x: x0, y: y0, p: 0.5 },
+                    { x: x0 + 40, y: y0 + 12, p: 0.65 },
+                    { x: x0 + 80, y: y0 + 4, p: 0.55 },
+                    { x: x0 + 115, y: y0 + 18, p: 0.45 },
+                  ],
+                  bbox: [x0 - 2, y0 - 2, x0 + 117, y0 + 20],
+                }, { recordHistory: false });
+              }
+              // Alternate pages carry multiply highlighters to stress #highlights lifecycle.
+              if (p % 2 === 0) {
+                for (let hi = 0; hi < 4; hi++) {
+                  const hy = 90 + hi * 140;
+                  documentOps.addStroke({
+                    id: `bench_hl_${p}_${hi}`,
+                    sheet: p,
+                    layer: 0,
+                    kind: 'highlighter',
+                    rgb: [1.0, 0.9, 0.2],
+                    base_width: 16,
+                    deleted: false,
+                    points: [
+                      { x: 60, y: hy, p: 0.5 },
+                      { x: 320, y: hy, p: 0.5 },
+                    ],
+                    bbox: [50, hy - 10, 330, hy + 10],
+                  }, { recordHistory: false });
+                }
+              }
+            }
+          }
+
+          vp.setZoom(zoom);
+          vp.setPan(vp.panX, 30, 'left');
+          compositor.redrawTiles();
+          compositor.redrawAll();
+          await new Promise(r => setTimeout(r, 400));
+          compositor.redrawAll(); // settle dry cache
+          await new Promise(r => setTimeout(r, 150));
+
+          gbcrCalls = 0;
+          for (const k of Object.keys(gbcrByEl)) delete gbcrByEl[k];
+          const dryStart = compositor.getDryPageRenderCount();
+          const steps = 100;
+          const { dts, workMs } = await runRafLoop(steps, (i) => {
+            const dir = i < steps / 2 ? 1 : -1;
+            vp.setPan(vp.panX, vp.panY - dir * 64, 'left');
+          });
+          // Now straddle a page boundary between 2 annotated pages and pan 30 frames:
+          // dryRenderCount MUST stay flat (zero >32 MiB eviction ping-pong).
+          const pl1 = vp.getPageLayout(1);
+          if (pl1) {
+            vp.setPan(vp.panX, -(pl1.y * zoom) + 250, 'left');
+            compositor.redrawAll();
+            await new Promise(r => setTimeout(r, 60));
+          }
+          const straddleDryStart = compositor.getDryPageRenderCount();
+          const straddle = await runRafLoop(30, (i) => {
+            vp.setPan(vp.panX, vp.panY + (i % 2 === 0 ? -6 : 6), 'left');
+          });
+          return {
+            scenario,
+            zoom,
+            dpr: state.dpr,
+            totalStrokes: activeStrokes().length,
+            raf: summarizeDeltas(dts),
+            stepWork: summarizeDeltas(workMs),
+            straddleRaf: summarizeDeltas(straddle.dts),
+            dryRendersDuringSweep: compositor.getDryPageRenderCount() - dryStart,
+            straddleDryRenders: compositor.getDryPageRenderCount() - straddleDryStart,
+            dryCacheSize: compositor.getDryPageCacheSize(),
+            gbcrCalls,
+            gbcrByEl,
+          };
+        }
+
+        if (scenario === 'pinch_sweep') {
+          vp.setZoom(1.0);
+          vp.setPan(vp.panX, 30, 'left');
+          compositor.redrawAll();
+          await new Promise(r => setTimeout(r, 250));
+          compositor.redrawAll();
+
+          gbcrCalls = 0;
+          for (const k of Object.keys(gbcrByEl)) delete gbcrByEl[k];
+          const dryStart = compositor.getDryPageRenderCount();
+          vp.handleNativePinch({ phase: 'begin', scale: 1.0, x: 450, y: 400, fingers: 2 });
+          const steps = 50;
+          const { dts, workMs } = await runRafLoop(steps, (i) => {
+            const t = i / (steps - 1);
+            const scale = t < 0.5 ? (1.0 + t * 2.8) : (2.4 - (t - 0.5) * 2.8);
+            vp.handleNativePinch({ phase: 'update', scale, x: 450, y: 400, fingers: 2 });
+          });
+          vp.handleNativePinch({ phase: 'end', scale: 1.0, x: 450, y: 400, fingers: 2 });
+          await new Promise(r => setTimeout(r, 250));
+          return {
+            scenario,
+            dpr: state.dpr,
+            raf: summarizeDeltas(dts),
+            stepWork: summarizeDeltas(workMs),
+            dryRendersDuringPinch: compositor.getDryPageRenderCount() - dryStart,
+            gbcrCalls,
+            gbcrByEl,
+          };
+        }
+
+        if (scenario === 'split_and_facing') {
+          // 1. Facing Pages scroll sweep at 120% zoom
+          vp.setLayoutMode('facing');
+          vp.setZoom(1.2);
+          vp.setPan(vp.panX, 30, 'left');
+          compositor.redrawTiles();
+          compositor.redrawAll();
+          await new Promise(r => setTimeout(r, 500));
+          gbcrCalls = 0;
+          for (const k of Object.keys(gbcrByEl)) delete gbcrByEl[k];
+          const facingDryStart = compositor.getDryPageRenderCount();
+          const facing = await runRafLoop(60, (i) => {
+            vp.setPan(vp.panX, vp.panY - (i < 30 ? 80 : -80), 'left');
+          });
+          const facingResult = {
+            raf: summarizeDeltas(facing.dts),
+            work: summarizeDeltas(facing.workMs),
+            gbcrCalls,
+            dryRenders: compositor.getDryPageRenderCount() - facingDryStart,
+          };
+
+          // 2. Split View (left 120%, right 202% deep zoom)
+          vp.setLayoutMode('continuous');
+          if (!vp.splitMode) vp.toggleSplitMode();
+          vp.setZoom(1.2, null, 'left');
+          vp.setZoom(2.02, null, 'right');
+          compositor.redrawTiles();
+          compositor.redrawAll();
+          await new Promise(r => setTimeout(r, 700));
+          const splitIdleStart = compositor.getTilesEpoch();
+          await new Promise(r => setTimeout(r, 500));
+          const splitIdleDelta = compositor.getTilesEpoch() - splitIdleStart;
+          gbcrCalls = 0;
+          for (const k of Object.keys(gbcrByEl)) delete gbcrByEl[k];
+          const split = await runRafLoop(50, (i) => {
+            vp.setPan(vp.panX, vp.panY - (i < 25 ? 60 : -60), 'left');
+            vp.setPan(vp.rightPanX, vp.rightPanY - (i < 25 ? 24 : -24), 'right');
+          });
+          if (vp.splitMode) vp.toggleSplitMode();
+          vp.setZoom(1.0);
+          return {
+            scenario,
+            facing: facingResult,
+            split: {
+              raf: summarizeDeltas(split.dts),
+              work: summarizeDeltas(split.workMs),
+              idleEpochDelta: splitIdleDelta,
+              gbcrCalls,
+              tileCacheSize: tiles.getTileCacheSize(),
+            },
+          };
+        }
+
+        if (scenario === 'welcome_resize_return') {
+          const { showHomeView, hideHomeView } = await import('../app/document-loading.js');
+          showHomeView();
+          await nextFrame();
+          compositor.resize(); // simulates window resize while on Welcome -> releaseStageBuffers()
+          await nextFrame();
+          const tilesEl = /** @type {HTMLCanvasElement | null} */ (document.getElementById('tiles'));
+          const dryEl = /** @type {HTMLCanvasElement | null} */ (document.getElementById('dry'));
+          const wetEl = /** @type {HTMLCanvasElement | null} */ (document.getElementById('wet'));
+          const whileHome = {
+            tilesW: tilesEl ? tilesEl.width : -1,
+            dryW: dryEl ? dryEl.width : -1,
+            wetW: wetEl ? wetEl.width : -1,
+            tilesDisplay: tilesEl ? tilesEl.style.display : null,
+          };
+          hideHomeView();
+          await nextFrame();
+          await new Promise(r => setTimeout(r, 150));
+          const afterReturn = {
+            tilesW: tilesEl ? tilesEl.width : -1,
+            dryW: dryEl ? dryEl.width : -1,
+            wetW: wetEl ? wetEl.width : -1,
+            tilesDisplay: tilesEl ? tilesEl.style.display : null,
+            dryDisplay: dryEl ? dryEl.style.display : null,
+            wetDisplay: wetEl ? wetEl.style.display : null,
+          };
+          return { scenario, whileHome, afterReturn };
+        }
+
+        throw new Error(`Unknown bench_stress scenario: ${scenario}`);
+      } finally {
+        Element.prototype.getBoundingClientRect = origGbcr;
+      }
     }
 
     case 'quit':

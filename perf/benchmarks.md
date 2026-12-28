@@ -208,3 +208,45 @@ Follow-up hardening on top of Pass 3 eliminating cache-eviction thrash under dee
 | `9_closed_to_welcome` | — | — | **323.6 MiB** | — | 78.4 MiB | 221.7 MiB | 466.2 MiB |
 
 *(Peak Total PSS+Swap: **373.1 MiB**, **-60.9%** vs 955.0 MiB baseline; working-set growth from Welcome to peak: **+109.6 MiB**, down from +662.7 MiB baseline and +126.4 MiB Pass 3.)*
+
+---
+
+## Pass 4 — Live WebKitGTK Scroll/Pinch Smoothness & Zero-Stutter Stress Loop
+
+Iterative live profiling against the compiled Linux WebKitGTK 2.54 + PDFium release binary on a 3K HiDPI (`2960px` stage, `dpr = 2.0`) Intel UHD 620 display across 11 stress workloads (`scroll_100/125/150`, notched wheel, fast flick, deep zoom 202%/300%, annotated + alternating-highlighter scroll at `renderScale = 3.0`, native pinch sweep, Facing Pages, Split View 120%+202%, and Welcome-resize-return).
+
+### Key Smoothness & Further RAM Optimizations
+- **Zero forced DOM layout reflows on scroll/pan (`compositor.js`, `document-loading.js`)**: Made `ensureStageCanvasesSized()` and `ensureHighlightsCanvasSized()` O(1) boolean fast paths once active (eliminating 4–6× `getBoundingClientRect()` flushes per scroll frame; verified `gbcrCalls === 0` across all scroll workloads).
+- **Zero-dirty `#wet` canvas & debounced `#highlights` release (`compositor.js`)**: Tracked `_wetCanvasDirty` via `clearWetIfDirty()` so steady-state scroll frames skip full-viewport `clearRect()` on `#wet`, and deferred `#highlights` GPU surface release by 4s idle so crossing between highlighted and unhighlighted pages never triggers per-page GPU surface alloc/destroy or layer rebuilds.
+- **Host-only Linux allocator tuning (`main.rs`)**: Stopped exporting `MALLOC_MMAP_THRESHOLD_=131072` / `MALLOC_TRIM_THRESHOLD_=131072` / `MALLOC_ARENA_MAX=2` to `WebKitWebProcess` (eliminating per-frame 128 KiB `mmap`/`munmap`/TLB-shootdown churn and arena contention across Cairo/Mesa/WebKit threads while also cutting WebKit PSS by ~40–60 MiB), keeping host `mallopt` at 1 MiB / 2 arenas.
+- **Zero-overdraw shadows, viewport-cropped blits & 1:1 aligned `#dry` (`templates.js`, `tiles.js`, `compositor.js`)**: Replaced 3× full-page shadow interior fills with outer perimeter strips (~97% fewer shadow pixels), skipped white paper fills underneath cached opaque PDF tiles, source-cropped `drawImage` to visible viewport bounds, device-pixel-aligned settled 1:1 `#dry` blits, and tightened off-screen cull margins (`96px` tiles, `24px` dry/highlights).
+- **Right-sized tile cache & motion-aware LOD scheduling (`tiles.js`, `compositor.js`, `state.rs`, `pinch_linux.rs`)**: Raised `TILE_CACHE_MAX_BYTES` from `28 → 64 MiB` (`TILE_CACHE_MAX` `36 → 48`, Rust compact PNG cache `24 → 32`) so lookahead works at 100%–150% HiDPI; added finer `2160px` LOD step; deferred throwaway mid-pinch & fast-flick (`>= 1200 px/s`) heavy `>512px` decodes until motion settles (`110 ms`) while keeping instant `512px` previews flowing; and raised WebKitGTK's non-killing memory pressure safety net to `768 MiB` (`0.75` / `0.90`, `30s` poll).
+
+### Pass 4 Live Stress Telemetry (`Higher_Math_Bangla_chapter_3.pdf`, 2960px HiDPI stage)
+
+| Workload | Round 1 (`dt p99 / max / >33ms`) | Pass 4 Final (`dt p99 / max / >33ms`) | RAM (R1 → Pass 4) |
+|---|---:|---:|---:|
+| `scroll_100_trackpad` (90 frames) | 40 / 48 ms (`5` >33ms) | **24 / 30 ms (`0` >33ms)** | 317 → **313 MiB** |
+| `scroll_125_trackpad` (90 frames) | 49 / 54 ms (`7` >33ms) | **31 / 44 ms (`1` >33ms)** | 334 → **340 MiB** |
+| `scroll_150_trackpad` (90 frames) | 74 / 93 ms (`32` >33ms) | **21 / 21 ms (`0` >33ms)** | 425 → **312 MiB (-113 MiB)** |
+| `scroll_125_notched` (60 frames) | 66 / 78 ms (`7` >33ms) | **21 / 21 ms (`0` >33ms)** | 363 → **312 MiB (-51 MiB)** |
+| `scroll_fast_flick` (90 frames) | 45 / 58 ms (`17` >33ms) | **22 / 25 ms (`0` >33ms)** | 348 → **321 MiB (-27 MiB)** |
+| `annotated_scroll_150` (874 strokes + alternating highlighters) | 81 / 84 ms (`16` >33ms) | **38 / 43 ms (`2` >33ms, `0` straddle dry renders)** | 568 → **402 MiB (-166 MiB)** |
+| `pinch_sweep` (50 frames, 1.0→2.4→1.0×) | 77 / 92 ms (`13` >33ms) | **21 / 21 ms (`0` >33ms)** | 555 → **398 MiB (-157 MiB)** |
+| `facing_120` (60 frames) | — | **24 / 43 ms (`1` >33ms, `gbcr=0`)** | — |
+| `deep_zoom_202` / `split_120_202` | `idleEpochDelta=0` | **`p95 = 23–24 ms`, `idleEpochDelta = 0`, `gbcr = 0`** | 399 → **323 MiB (-76 MiB)** |
+
+### Pass 4 Live App Memory (`python3 tools/bench_memory.py`, `Higher_Math_Bangla_chapter_3.pdf` 9.2 MB)
+
+| Stage | Baseline PSS+Swap | Pass 3b PSS+Swap | Pass 4 PSS+Swap | vs. Baseline | Host | WebProcess | Total RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `1_startup_welcome` | 292.3 MiB | 263.5 MiB | **224.6 MiB** | **-23.2%** | 74.5 MiB | 132.7 MiB | 406.9 MiB |
+| `2_blank_note_pen_only` | 310.0 MiB | 278.8 MiB | **257.7 MiB** | **-16.9%** | 74.6 MiB | 163.0 MiB | 440.4 MiB |
+| `4_open_pdf_9mb` | 400.6 MiB | 337.6 MiB | **285.9 MiB** | **-28.6%** | 88.1 MiB | 177.2 MiB | 468.8 MiB |
+| `5_after_scroll_15p` | 668.7 MiB | 336.4 MiB | **284.1 MiB** | **-57.5%** | 90.1 MiB | 173.4 MiB | 467.3 MiB |
+| `6_zoom_ink_save` | 939.5 MiB | 369.6 MiB | **315.2 MiB** | **-66.5%** | 101.6 MiB | 190.9 MiB | 498.7 MiB |
+| `7_idle_after_save` | 939.5 MiB | 368.6 MiB | **315.2 MiB** | **-66.5%** | 101.6 MiB | 191.0 MiB | 498.7 MiB |
+| `8_open_second_pdf` | 955.0 MiB | 373.1 MiB | **302.0 MiB** | **-68.4%** | 87.9 MiB | 191.4 MiB | 485.5 MiB |
+| `9_closed_to_welcome` | — | 323.6 MiB | **298.7 MiB** | — | 85.6 MiB | 190.4 MiB | 482.2 MiB |
+
+*(Peak Total PSS+Swap: **315.2 MiB**, **-67.0%** vs 955.0 MiB baseline; working-set growth from Welcome to peak: **+90.6 MiB**, down **7.3×** from +662.7 MiB baseline.)*
