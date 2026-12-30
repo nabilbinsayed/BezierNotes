@@ -24,7 +24,7 @@ pub async fn open_pdf_dialog(
     if let Some(path) = file_option {
         let path_buf = path.into_path().map_err(|e| e.to_string())?;
         let path_str = path_buf.to_string_lossy().to_string();
-        match open_pdf(path_str.clone(), None, None, new_session, doc_id, app).await {
+        match open_pdf(path_str.clone(), None, None, new_session, doc_id, None, app).await {
             Ok(result) => Ok((path_str, result)),
             Err(e) if e == "PASSWORD_REQUIRED" => Err(format!("PASSWORD_REQUIRED:{path_str}")),
             Err(e) => Err(e),
@@ -41,12 +41,21 @@ pub async fn open_pdf(
     password: Option<String>,
     new_session: Option<bool>,
     doc_id: Option<String>,
+    is_recovered_blank: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<OpenPdfResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
-        open_pdf_blocking(path_str, restore_shelved, password, new_session, doc_id, state.inner())
+        open_pdf_blocking(
+            path_str,
+            restore_shelved,
+            password,
+            new_session,
+            doc_id,
+            is_recovered_blank.unwrap_or(false),
+            state.inner(),
+        )
     })
     .await
     .map_err(|e| format!("Open PDF task failed: {e}"))?
@@ -58,6 +67,7 @@ fn open_pdf_blocking(
     password: Option<String>,
     new_session: Option<bool>,
     doc_id: Option<String>,
+    is_recovered_blank: bool,
     state: &AppState,
 ) -> Result<OpenPdfResult, String> {
     let open_started = Instant::now();
@@ -170,13 +180,31 @@ fn open_pdf_blocking(
     let loaded_layers = extract_frontend_layers(&doc);
 
     sess.journal_seq_hi.store(0, std::sync::atomic::Ordering::Release);
-    sess.is_dirty.store(has_recovered, std::sync::atomic::Ordering::Release);
+    sess.is_dirty.store(has_recovered || is_recovered_blank, std::sync::atomic::Ordering::Release);
+    sess.is_blank_note.store(is_recovered_blank, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.display_title, "display_title") = Some(if is_recovered_blank {
+        "Untitled Note".to_string()
+    } else {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Document.pdf")
+            .to_string()
+    });
+    if is_recovered_blank {
+        if let Some(pi) = page_infos.get_mut(0) {
+            pi.blank = true;
+        }
+    }
     sess.set_ink_lock(locked_reason.as_ref().map(|r| (lock_kind.unwrap_or(InkLockKind::CorruptSidecar), r.clone())));
     sess.replace_imported_ink.store(loaded.replace_imported_ink, std::sync::atomic::Ordering::Release);
     sess.has_own_sidecar.store(loaded.has_own_sidecar, std::sync::atomic::Ordering::Release);
     sess.clear_password();
     *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
-    sess.set_owned_temp_path(None);
+    if is_recovered_blank {
+        sess.set_owned_temp_path(Some(path.clone()));
+    } else {
+        sess.set_owned_temp_path(None);
+    }
     *lock_or_recover(&sess.doc, "doc") = Some(doc);
     *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
     let prev_ptr = if let Some(new_bytes) = replayed.bytes {
@@ -194,7 +222,11 @@ fn open_pdf_blocking(
         super::super::render::evict_cached_doc(ptr);
     }
     sess.clear_page_caches();
-    sess.record_disk_stamp(&path);
+    if is_recovered_blank {
+        sess.clear_disk_stamp();
+    } else {
+        sess.record_disk_stamp(&path);
+    }
 
     if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.clear();
@@ -222,6 +254,7 @@ fn open_pdf_blocking(
     }
 
     eprintln!("[inkwell] Opened PDF: {:?} (session={}) — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", path, session_id, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
+    persist_recovery_manifest(state);
     Ok(OpenPdfResult {
         session_id,
         page_infos,

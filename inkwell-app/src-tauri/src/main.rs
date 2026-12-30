@@ -69,6 +69,7 @@ macro_rules! app_invoke_handler {
             commands::session::check_external_file_change,
             commands::session::set_active_session,
             commands::session::close_session,
+            commands::recovery::get_crash_recovery_sessions,
             commands::save::save_pdf,
             commands::save::save_reencrypted_pdf,
             commands::merge::find_conflict_siblings,
@@ -370,6 +371,7 @@ fn main() {
                         app_state.stop_stylus_stream();
                         app_state.close_wal_and_wait(std::time::Duration::from_millis(500));
                         app_state.cleanup_all_owned_temps();
+                        commands::mark_clean_exit();
                         window.app_handle().exit(0);
                     }
                 }
@@ -393,6 +395,7 @@ fn main() {
                 state.stop_stylus_stream();
                 state.close_wal_and_wait(std::time::Duration::from_millis(500));
                 state.cleanup_all_owned_temps();
+                commands::mark_clean_exit();
                 let _ = std::io::stdout().flush();
                 let _ = std::io::stderr().flush();
                 // Prebuilt Linux `libpdfium.so` (bundled libc++) registers
@@ -423,5 +426,6 @@ fn quit_without_saving(window: &tauri::Window) {
     state.stop_stylus_stream();
     state.shelve_all_wals_and_wait(std::time::Duration::from_secs(2));
     state.cleanup_all_owned_temps();
+    commands::mark_clean_exit();
     window.app_handle().exit(0);
 }

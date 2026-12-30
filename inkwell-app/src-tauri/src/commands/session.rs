@@ -37,6 +37,7 @@ pub fn check_external_file_change(
 #[tauri::command]
 pub fn set_active_session(doc_id: String, state: State<'_, AppState>) -> Result<String, String> {
     state.activate_session(&doc_id)?;
+    persist_recovery_manifest(state.inner());
     Ok(doc_id)
 }
 
@@ -49,6 +50,7 @@ pub fn close_session(doc_id: String, state: State<'_, AppState>) -> Result<Strin
         }
     }
     state.close_session(&doc_id, std::time::Duration::from_millis(500));
+    persist_recovery_manifest(state.inner());
     Ok(state.active_session_id())
 }
 

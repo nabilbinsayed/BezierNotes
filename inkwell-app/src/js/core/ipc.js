@@ -34,11 +34,21 @@ export async function invokeTauri(command, args = {}) {
 
 /**
  * @param {string} pathStr
- * @param {{restoreShelved?: boolean, password?: string | null, newSession?: boolean, docId?: string | null}} [options]
+ * @param {{restoreShelved?: boolean, password?: string | null, newSession?: boolean, docId?: string | null, isRecoveredBlank?: boolean}} [options]
  *   restoreShelved brings back the changes set aside by "Don't Save" on the last quit (Plan 090).
  */
-export async function openPdf(pathStr, { restoreShelved = false, password = null, newSession = false, docId = null } = {}) {
-  return await invokeTauri('open_pdf', { pathStr, restoreShelved, password, newSession, docId });
+export async function openPdf(pathStr, { restoreShelved = false, password = null, newSession = false, docId = null, isRecoveredBlank = false } = {}) {
+  return await invokeTauri('open_pdf', { pathStr, restoreShelved, password, newSession, docId, isRecoveredBlank });
+}
+
+/**
+ * Return sessions that should be automatically restored after an unexpected crash.
+ * @returns {Promise<Array<{session_id: string, path: string, title: string, is_blank: boolean, is_dirty: boolean, active: boolean, wal_path: string}>>}
+ */
+export async function getCrashRecoverySessions() {
+  if (!getInvoke()) return [];
+  const res = await invokeTauri('get_crash_recovery_sessions');
+  return Array.isArray(res) ? res : [];
 }
 
 // ---- Journal sequence numbers (Plan 090) ----

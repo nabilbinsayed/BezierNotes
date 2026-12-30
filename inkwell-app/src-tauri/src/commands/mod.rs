@@ -22,6 +22,9 @@ pub mod window;
 pub mod merge;
 pub mod forms;
 pub mod pdf_tools;
+pub mod recovery;
+
+pub use recovery::{mark_clean_exit, persist_recovery_manifest};
 
 // Helpers shared between sibling modules.
 use ink::{
@@ -112,6 +115,42 @@ pub(super) fn ensure_private_scratch_dir() -> Result<PathBuf, String> {
         }
     }
 
+    Ok(base)
+}
+
+/// Persistent per-user state root (survives crashes and reboots, stays outside
+/// cloud-synced folders — matching WAL storage).
+pub(super) fn persistent_state_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(std::env::temp_dir)
+            .join("BezierNotes")
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("inkwell")
+    }
+}
+
+/// Private (`0700` on Unix) persistent scratch directory for unsaved blank
+/// notes so they survive both crashes and reboots until saved or cleanly closed.
+pub(super) fn ensure_persistent_scratch_dir() -> Result<PathBuf, String> {
+    let base = persistent_state_dir().join("scratch");
+    std::fs::create_dir_all(&base)
+        .map_err(|e| format!("Failed to create persistent scratch dir {base:?}: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700));
+    }
     Ok(base)
 }
 

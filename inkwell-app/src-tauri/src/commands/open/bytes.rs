@@ -118,10 +118,11 @@ pub(super) fn open_pdf_bytes_inner(
         .map(|n| n.chars().filter(|c| c.is_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect::<String>())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "document.pdf".to_string());
-    let scratch_dir = ensure_private_scratch_dir()?;
     let (path, wal_anchor) = if unique_wal {
-        // Every new blank whiteboard must get a fresh WAL path rather than
-        // sharing one keyed by its identical blank-PDF bytes.
+        // Every new blank whiteboard gets a fresh WAL path AND lives in the
+        // persistent per-user scratch directory so it survives both crashes and
+        // reboots until saved or cleanly closed.
+        let scratch_dir = ensure_persistent_scratch_dir()?;
         let nonce = BLANK_WAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -136,6 +137,7 @@ pub(super) fn open_pdf_bytes_inner(
         ));
         (p.clone(), p)
     } else {
+        let scratch_dir = ensure_private_scratch_dir()?;
         // Derive a stable WAL anchor from the full-buffer 128-bit SHA-256 digest
         // so distinct PDFs sharing a filename and 8 KB header never collide,
         // while giving each live session its own scratch file so closing Tab 1
@@ -253,6 +255,12 @@ pub(super) fn open_pdf_bytes_inner(
     sess.clear_password();
     *lock_or_recover(&sess.pdf_password, "pdf_password") = password;
     sess.set_owned_temp_path(Some(path.clone()));
+    sess.is_blank_note.store(unique_wal, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.display_title, "display_title") = Some(if unique_wal {
+        "Untitled Note".to_string()
+    } else {
+        clean_name.clone()
+    });
     *lock_or_recover(&sess.doc, "doc") = Some(doc);
     *lock_or_recover(&sess.pdf_path, "pdf_path") = Some(path.clone());
     let prev_ptr = if let Some(new_bytes) = replayed.bytes {
@@ -301,6 +309,7 @@ pub(super) fn open_pdf_bytes_inner(
     }
 
     eprintln!("[inkwell] Opened PDF bytes: {:?} (session={}) — {} pages, {} loaded strokes, {} loaded images, {} loaded texts, {} outline nodes in {} ms", name, session_id, n_pages, loaded_strokes.len(), loaded_images.len(), loaded_texts.len(), outline.len(), open_started.elapsed().as_millis());
+    persist_recovery_manifest(state);
     Ok(OpenPdfResult {
         session_id,
         page_infos,

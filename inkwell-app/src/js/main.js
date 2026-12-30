@@ -45,10 +45,12 @@ import { registerCoreCommands } from './app/commands-registry.js';
 import {
   REOPEN_LAST_KEY,
   friendlyError,
+  handlePdfLoadResult,
   hideOpenProgress,
   loadRecentFiles,
   openPdfWithPasswordFlow,
   renderRecentFiles,
+  switchToTab,
 } from './app/document-loading.js';
 import { bindAllUIEvents, growCanvasForBounds, updatePaneHighlights } from './app/ui-bindings.js';
 import { attachKeyboardShortcuts } from './input/keyboard.js';
@@ -503,6 +505,61 @@ window.addEventListener('DOMContentLoaded', async () => {
     } catch (e) {
       hideOpenProgress();
       console.warn('[inkwell] Failed to check initial file:', e);
+    }
+
+    try {
+      const recoveryEntries = await ipc.getCrashRecoverySessions();
+      if (recoveryEntries.length > 0) {
+        let openedCount = 0;
+        let preferredTabId = null;
+        for (const entry of recoveryEntries) {
+          if (!entry || !entry.path) continue;
+          try {
+            if (entry.is_blank) {
+              const res = await ipc.openPdf(entry.path, {
+                newSession: openedCount > 0,
+                isRecoveredBlank: true,
+              });
+              if (res) {
+                handlePdfLoadResult(entry.title || 'Untitled Note', null, res);
+                state.isDirty = true;
+                const activeTab = sessions.getActiveTab();
+                if (activeTab) {
+                  activeTab.isDirty = true;
+                  if (entry.active) preferredTabId = activeTab.id;
+                }
+                toolbar.updateSaveStatusUI('dirty');
+                toolbar.syncDocumentChrome();
+                openedCount++;
+              }
+            } else {
+              const reopened = await openPdfWithPasswordFlow(entry.path, entry.title || null, { skipDirtyCheck: true });
+              if (reopened) {
+                const activeTab = sessions.getActiveTab();
+                if (activeTab && entry.active) preferredTabId = activeTab.id;
+                openedCount++;
+              }
+            }
+          } catch (entryErr) {
+            console.warn('[inkwell] Failed to recover session:', entry.path, entryErr);
+          }
+        }
+        if (openedCount > 0) {
+          if (preferredTabId && sessions.getActiveTab()?.id !== preferredTabId) {
+            await switchToTab(preferredTabId);
+          }
+          toast.showToast(
+            openedCount === 1
+              ? 'Recovered your note from the previous session'
+              : `Recovered ${openedCount} notes from the previous session`,
+            'info',
+          );
+          return;
+        }
+      }
+    } catch (e) {
+      hideOpenProgress();
+      console.warn('[inkwell] Crash recovery check failed:', e);
     }
 
     try {

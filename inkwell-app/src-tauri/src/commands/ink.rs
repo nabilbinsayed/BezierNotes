@@ -87,7 +87,9 @@ pub async fn commit_stroke(
     // Offload WAL append to background worker thread channel.
     journal(&sess, &state.journal_alarm, WalEntry::Added { sheet, stroke }, seq);
 
-    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    if !sess.is_dirty.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        persist_recovery_manifest(state.inner());
+    }
     Ok(client_id.unwrap_or_else(|| stroke_id.to_string()))
 }
 

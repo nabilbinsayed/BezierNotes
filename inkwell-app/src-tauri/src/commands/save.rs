@@ -269,6 +269,11 @@ pub(super) fn save_blocking_with_options(
 
     if is_save_as {
         sess.set_owned_temp_path(None);
+        sess.is_blank_note.store(false, Ordering::Release);
+        *lock_or_recover(&sess.display_title, "display_title") = target_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_string());
         let wp = wal_path_for(&target_path);
         let existing_tx = lock_or_recover(&sess.wal, "wal").clone();
         if let Some(tx) = existing_tx {
@@ -322,6 +327,7 @@ pub(super) fn save_blocking_with_options(
         }
     }
 
+    persist_recovery_manifest(state);
     Ok(SaveOutcome { path: target_path, repair_backup })
 }
 

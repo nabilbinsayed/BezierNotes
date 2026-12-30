@@ -229,6 +229,8 @@ pub async fn close_document(
     sess.has_own_sidecar.store(false, std::sync::atomic::Ordering::Release);
     sess.clear_password();
     sess.cleanup_owned_temp();
+    sess.is_blank_note.store(false, std::sync::atomic::Ordering::Release);
+    *lock_or_recover(&sess.display_title, "display_title") = None;
     *lock_or_recover(&sess.doc, "doc") = None;
     *lock_or_recover(&sess.pdf_path, "pdf_path") = None;
     if let Some(ptr) = sess.clear_pdf_bytes() {
@@ -239,5 +241,6 @@ pub async fn close_document(
     if let Ok(mut dim_guard) = sess.page_dimensions.lock() {
         dim_guard.clear();
     }
+    persist_recovery_manifest(state.inner());
     Ok(())
 }

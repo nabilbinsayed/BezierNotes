@@ -319,6 +319,12 @@ pub struct DocSession {
     pub doc: Mutex<Option<Document>>,
     pub pdf_path: Mutex<Option<PathBuf>>,
     pub owned_temp_path: Mutex<Option<PathBuf>>,
+    /// True when this session is an unsaved blank whiteboard note backed by a
+    /// persistent scratch PDF (so Save triggers Save As and crash recovery
+    /// restores it as an unsaved note).
+    pub is_blank_note: std::sync::atomic::AtomicBool,
+    /// Human-readable display title for crash-recovery restoration.
+    pub display_title: Mutex<Option<String>>,
     pub pdf_bytes: Mutex<Option<Arc<Vec<u8>>>>,
     /// Password used to unlock an encrypted PDF for the active view-only session.
     pub pdf_password: Mutex<Option<String>>,
@@ -386,6 +392,8 @@ impl Default for DocSession {
             doc: Mutex::new(None),
             pdf_path: Mutex::new(None),
             owned_temp_path: Mutex::new(None),
+            is_blank_note: std::sync::atomic::AtomicBool::new(false),
+            display_title: Mutex::new(None),
             pdf_bytes: Mutex::new(None),
             pdf_password: Mutex::new(None),
             original_pdf_bytes: Mutex::new(None),
