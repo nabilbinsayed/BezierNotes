@@ -248,6 +248,7 @@ interface Window {
   resetPressureDynamics: () => void;
   getLiveNativeTool: () => string;
   isNativeStylusDown: () => boolean;
+  isNativeStylusActive: () => boolean;
   onSettingsModalOpened?: () => void;
   updatePaneHighlights?: () => void;
   applyTextSelectionMarkup?: (kind: string) => void;

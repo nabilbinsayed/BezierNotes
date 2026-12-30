@@ -4,6 +4,8 @@
 // Reads raw absolute pressure, contact, and tool state directly from kernel evdev device nodes.
 
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 
 #[cfg(target_os = "linux")]
@@ -33,10 +35,6 @@ mod posix {
         pub fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
     }
 }
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
-#[cfg(target_os = "linux")]
-use std::sync::atomic::Ordering;
 #[cfg(target_os = "linux")]
 use std::thread;
 #[cfg(target_os = "linux")]
@@ -183,6 +181,21 @@ pub struct NativeStylusSample {
     pub x_norm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y_norm: Option<f64>,
+    /// Direct webview-local CSS pixel coordinates when delivered by GTK3/GDK3
+    /// (Wayland `zwp_tablet_v2` or X11 `XInput2`). Eliminates coordinate-scale
+    /// calibration warmup and honors compositor screen mapping/rotation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_y: Option<f64>,
+    /// Explicit stylus proximity flag (`false` on GDK proximity-out or switch
+    /// back to mouse, so the frontend drops pen state immediately).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_proximity: Option<bool>,
+    /// Backend identifier (`"gtk"` for zero-config Wayland/X11 GDK3, `"evdev"`
+    /// for direct `/dev/input` fallback).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub tilt_x: f32,
     pub tilt_y: f32,
     pub barrel_buttons: u8,
@@ -207,6 +220,8 @@ pub enum StylusMessage {
         x_max: i32,
         y_min: i32,
         y_max: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     #[serde(rename = "sample")]
     Sample(NativeStylusSample),
@@ -214,6 +229,188 @@ pub enum StylusMessage {
     PermissionDenied {
         hint: String,
     },
+}
+
+/// Shared delivery hub coordinating the zero-config GTK3/GDK3 compositor stylus
+/// bridge (Wayland `zwp_tablet_v2` / X11 `XInput2`) with the optional direct
+/// `/dev/input` evdev worker so both never duplicate or fight over one channel.
+#[derive(Default)]
+pub struct StylusHub {
+    channel: Mutex<Option<Channel<StylusMessage>>>,
+    channel_gen: AtomicU64,
+    gdk_attached: AtomicBool,
+    last_gdk_stylus_us: AtomicU64,
+    last_gdk_handshake: Mutex<Option<StylusMessage>>,
+}
+
+impl StylusHub {
+    /// Window during which active GTK3/GDK3 stylus events suppress raw evdev
+    /// duplicates (1.5 seconds).
+    pub(crate) const GDK_PRIORITY_WINDOW_US: u64 = 1_500_000;
+
+    pub fn set_channel(&self, channel: Channel<StylusMessage>) {
+        self.channel_gen.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut g) = self.channel.lock() {
+            *g = Some(channel.clone());
+        }
+        // Replay cached GTK3 stylus handshake so a frontend reload or late
+        // `start_stylus_stream` immediately knows the active compositor tablet.
+        let cached = self.last_gdk_handshake.lock().ok().and_then(|g| g.clone());
+        if let Some(hs) = cached {
+            let _ = channel.send(hs);
+        }
+    }
+
+    pub fn clear_channel(&self) {
+        if let Ok(mut g) = self.channel.lock() {
+            *g = None;
+        }
+    }
+
+    pub fn channel_generation(&self) -> u64 {
+        self.channel_gen.load(Ordering::Acquire)
+    }
+
+    pub fn send(&self, msg: StylusMessage) -> bool {
+        let ch = self.channel.lock().ok().and_then(|g| g.clone());
+        match ch {
+            Some(c) => c.send(msg).is_ok(),
+            None => false,
+        }
+    }
+
+    pub fn mark_gdk_attached(&self) {
+        self.gdk_attached.store(true, Ordering::Release);
+    }
+
+    pub fn is_gdk_attached(&self) -> bool {
+        self.gdk_attached.load(Ordering::Acquire)
+    }
+
+    pub fn record_gdk_stylus_activity(&self, ts_us: u64) {
+        self.last_gdk_stylus_us.store(ts_us, Ordering::Release);
+    }
+
+    pub fn is_gdk_stylus_recent(&self, now_us: u64) -> bool {
+        let last = self.last_gdk_stylus_us.load(Ordering::Acquire);
+        last > 0 && now_us.saturating_sub(last) < Self::GDK_PRIORITY_WINDOW_US
+    }
+
+    pub fn set_last_gdk_handshake(&self, msg: StylusMessage) {
+        if let Ok(mut g) = self.last_gdk_handshake.lock() {
+            *g = Some(msg);
+        }
+    }
+}
+
+/// Platform-agnostic mirror of GDK3 `GdkInputSource` for unit-testable device classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GdkDeviceSourceKind {
+    Mouse,
+    Pen,
+    Eraser,
+    Cursor,
+    Keyboard,
+    Touchscreen,
+    Touchpad,
+    Trackpoint,
+    TabletPad,
+    Other,
+}
+
+/// Platform-agnostic mirror of GDK3 `GdkDeviceToolType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GdkToolKind {
+    Unknown,
+    Pen,
+    Eraser,
+    Brush,
+    Pencil,
+    Airbrush,
+    Mouse,
+    Lens,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GdkStylusKind {
+    Pen,
+    Eraser,
+}
+
+/// Decide whether a GDK input event came from a real hardware stylus (pen or
+/// eraser) vs a mouse, touchpad, trackpoint, or finger touchscreen.
+pub(crate) fn classify_gdk_device(
+    source: GdkDeviceSourceKind,
+    tool: Option<GdkToolKind>,
+    device_name: &str,
+    has_pressure_axis: bool,
+) -> Option<GdkStylusKind> {
+    if let Some(t) = tool {
+        match t {
+            GdkToolKind::Eraser => return Some(GdkStylusKind::Eraser),
+            GdkToolKind::Pen
+            | GdkToolKind::Brush
+            | GdkToolKind::Pencil
+            | GdkToolKind::Airbrush => return Some(GdkStylusKind::Pen),
+            GdkToolKind::Mouse | GdkToolKind::Lens | GdkToolKind::Unknown => {}
+        }
+    }
+    match source {
+        GdkDeviceSourceKind::Eraser => Some(GdkStylusKind::Eraser),
+        GdkDeviceSourceKind::Pen => Some(GdkStylusKind::Pen),
+        GdkDeviceSourceKind::Touchpad
+        | GdkDeviceSourceKind::Trackpoint
+        | GdkDeviceSourceKind::Touchscreen
+        | GdkDeviceSourceKind::Keyboard
+        | GdkDeviceSourceKind::TabletPad => None,
+        GdkDeviceSourceKind::Mouse | GdkDeviceSourceKind::Cursor | GdkDeviceSourceKind::Other => {
+            if has_pressure_axis
+                && !is_non_stylus_device_name(device_name)
+                && score_device_name(device_name) >= 60
+            {
+                Some(GdkStylusKind::Pen)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Normalize a GDK `GDK_AXIS_PRESSURE` value (already `[0.0..1.0]` from Wayland
+/// `zwp_tablet_v2` or XInput2), applying a soft floor on initial tip-down when
+/// the compositor sends `GDK_BUTTON_PRESS` before the first non-zero pressure frame.
+pub(crate) fn normalize_gdk_pressure(
+    raw: Option<f64>,
+    tip_down: bool,
+    fallback_pressure: f32,
+) -> f32 {
+    if !tip_down {
+        return match raw {
+            Some(v) if v.is_finite() && v > 0.001 => (v as f32).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+    }
+    match raw {
+        Some(v) if v.is_finite() && v > 0.001 => (v as f32).clamp(0.0, 1.0),
+        Some(_) => 0.06,
+        None => fallback_pressure.clamp(0.06, 1.0),
+    }
+}
+
+/// Convert GDK `GDK_AXIS_XTILT` / `GDK_AXIS_YTILT` to degrees in `[-90, 90]`.
+/// GTK3 reports normalized `[-1.0, 1.0]` on XInput2 and Wayland `zwp_tablet_v2`
+/// (mapped symmetrically to `[-60, 60]` deg); pass through raw degree values if
+/// a driver reports `|v| > 1.01`.
+pub(crate) fn normalize_gdk_tilt_deg(raw: f64) -> f32 {
+    if !raw.is_finite() {
+        return 0.0;
+    }
+    let deg = if raw.abs() <= 1.01 {
+        (raw as f32) * 60.0
+    } else {
+        raw as f32
+    };
+    deg.clamp(-90.0, 90.0)
 }
 
 #[cfg(target_os = "linux")]
@@ -477,8 +674,480 @@ fn discover_best_tablet(has_permission_denied: &mut bool) -> Option<TargetDevice
     candidates.into_iter().next()
 }
 
+/// Attach the zero-config Linux GTK3/GDK3 stylus bridge to `window`'s
+/// `WebKitWebView` (and toplevel `GtkWindow` for Wayland `proximity_out`).
+///
+/// Why this exists:
+/// On Linux (Fedora KDE/KWin, GNOME/Mutter, Hyprland, Sway, X11, Flatpak,
+/// AppImage), WebKitGTK does NOT read `gdk_event_get_axis(GDK_AXIS_PRESSURE)`
+/// or `gdk_event_get_device_tool()`, so DOM `PointerEvent`s arrive as flat
+/// `pointerType: "mouse", pressure: 0.5`. Meanwhile `/dev/input/event*` is
+/// `root:input` (`0660`), which normal desktop users cannot read without
+/// manual system configuration.
+///
+/// GTK3 itself natively receives full hardware stylus pressure, tilt, tool
+/// type (pen vs eraser), barrel buttons, and compositor-mapped sub-pixel
+/// coordinates via Wayland `zwp_tablet_v2` and X11 `XInput2` with ZERO
+/// permissions or user setup. Hooking `WebKitWebView::connect_event` (always
+/// returning `glib::Propagation::Proceed`) captures full-rate stylus input
+/// without disturbing WebKitGTK's normal DOM dispatch.
 #[cfg(target_os = "linux")]
-pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<AtomicBool>) {
+pub fn attach_gdk_stylus(window: &tauri::WebviewWindow, hub: Arc<StylusHub>) {
+    use gtk::gdk;
+    use gtk::glib;
+    use gtk::prelude::{DeviceExt, ObjectExt, WidgetExt, WidgetExtManual};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct GdkStylusState {
+        in_proximity: bool,
+        tip_down: bool,
+        rubber_active: bool,
+        stylus1_active: bool,
+        stylus2_active: bool,
+        last_pressure: f32,
+        last_tilt_x: f32,
+        last_tilt_y: f32,
+        last_device_name: String,
+        handshake_gen: u64,
+        last_sent_pressure: f32,
+        last_sent_down: bool,
+        last_sent_tool: u8,
+        last_sent_barrel: u8,
+        last_sent_in_proximity: bool,
+        last_sent_x: f64,
+        last_sent_y: f64,
+        last_sent_time: std::time::Instant,
+        compression_disabled: bool,
+    }
+
+    impl Default for GdkStylusState {
+        fn default() -> Self {
+            Self {
+                in_proximity: false,
+                tip_down: false,
+                rubber_active: false,
+                stylus1_active: false,
+                stylus2_active: false,
+                last_pressure: 0.0,
+                last_tilt_x: 0.0,
+                last_tilt_y: 0.0,
+                last_device_name: String::new(),
+                handshake_gen: 0,
+                last_sent_pressure: -1.0,
+                last_sent_down: false,
+                last_sent_tool: 1,
+                last_sent_barrel: 0,
+                last_sent_in_proximity: false,
+                last_sent_x: f64::NAN,
+                last_sent_y: f64::NAN,
+                last_sent_time: std::time::Instant::now(),
+                compression_disabled: false,
+            }
+        }
+    }
+
+    fn map_input_source(src: gdk::InputSource) -> GdkDeviceSourceKind {
+        match src {
+            gdk::InputSource::Mouse => GdkDeviceSourceKind::Mouse,
+            gdk::InputSource::Pen => GdkDeviceSourceKind::Pen,
+            gdk::InputSource::Eraser => GdkDeviceSourceKind::Eraser,
+            gdk::InputSource::Cursor => GdkDeviceSourceKind::Cursor,
+            gdk::InputSource::Keyboard => GdkDeviceSourceKind::Keyboard,
+            gdk::InputSource::Touchscreen => GdkDeviceSourceKind::Touchscreen,
+            gdk::InputSource::Touchpad => GdkDeviceSourceKind::Touchpad,
+            gdk::InputSource::Trackpoint => GdkDeviceSourceKind::Trackpoint,
+            gdk::InputSource::TabletPad => GdkDeviceSourceKind::TabletPad,
+            _ => GdkDeviceSourceKind::Other,
+        }
+    }
+
+    fn map_tool_type(tool: gdk::DeviceToolType) -> GdkToolKind {
+        match tool {
+            gdk::DeviceToolType::Pen => GdkToolKind::Pen,
+            gdk::DeviceToolType::Eraser => GdkToolKind::Eraser,
+            gdk::DeviceToolType::Brush => GdkToolKind::Brush,
+            gdk::DeviceToolType::Pencil => GdkToolKind::Pencil,
+            gdk::DeviceToolType::Airbrush => GdkToolKind::Airbrush,
+            gdk::DeviceToolType::Mouse => GdkToolKind::Mouse,
+            gdk::DeviceToolType::Lens => GdkToolKind::Lens,
+            _ => GdkToolKind::Unknown,
+        }
+    }
+
+    fn detect_backend_label(widget: &impl WidgetExt) -> &'static str {
+        let disp = widget.display();
+        let ty = disp.type_().name();
+        if ty.contains("Wayland") {
+            "Wayland / GTK3"
+        } else if ty.contains("X11") {
+            "X11 / GTK3"
+        } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "Wayland / GTK3"
+        } else {
+            "GTK3"
+        }
+    }
+
+    fn set_event_compression_for_stylus(
+        widget: &impl WidgetExt,
+        st: &mut GdkStylusState,
+        disable_compression: bool,
+    ) {
+        if st.compression_disabled == disable_compression {
+            return;
+        }
+        if let Some(gdk_win) = widget.window() {
+            gdk_win.set_event_compression(!disable_compression);
+        }
+        if let Some(toplevel) = widget.toplevel() {
+            if let Some(top_win) = toplevel.window() {
+                top_win.set_event_compression(!disable_compression);
+            }
+        }
+        st.compression_disabled = disable_compression;
+    }
+
+    fn emit_proximity_leave(
+        st: &mut GdkStylusState,
+        hub: &StylusHub,
+        backend_label: &str,
+    ) {
+        if !st.in_proximity && !st.tip_down && !st.last_sent_in_proximity {
+            return;
+        }
+        st.in_proximity = false;
+        st.tip_down = false;
+        st.rubber_active = false;
+        st.stylus1_active = false;
+        st.stylus2_active = false;
+        st.last_pressure = 0.0;
+        st.last_sent_down = false;
+        st.last_sent_pressure = 0.0;
+        st.last_sent_tool = 1;
+        st.last_sent_barrel = 0;
+        st.last_sent_in_proximity = false;
+        let ts_us = get_kernel_monotonic_us();
+        let dev_name = if st.last_device_name.is_empty() {
+            "Stylus".to_string()
+        } else {
+            st.last_device_name.clone()
+        };
+        let _ = hub.send(StylusMessage::Sample(NativeStylusSample {
+            timestamp_us: ts_us,
+            event_us: ts_us,
+            kernel_to_emit_us: 0,
+            pressure: 0.0,
+            x: 0,
+            y: 0,
+            x_norm: None,
+            y_norm: None,
+            client_x: None,
+            client_y: None,
+            in_proximity: Some(false),
+            source: Some("gtk".to_string()),
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            barrel_buttons: 0,
+            down: false,
+            tool: 1,
+            device_name: dev_name,
+            device_path: backend_label.to_string(),
+        }));
+    }
+
+    let hub_for_wv = hub.clone();
+    if let Err(e) = window.with_webview(move |platform_webview| {
+        let wv = platform_webview.inner();
+        wv.add_events(
+            gdk::EventMask::POINTER_MOTION_MASK
+                | gdk::EventMask::BUTTON_PRESS_MASK
+                | gdk::EventMask::BUTTON_RELEASE_MASK
+                | gdk::EventMask::PROXIMITY_IN_MASK
+                | gdk::EventMask::PROXIMITY_OUT_MASK,
+        );
+
+        let shared_state = Rc::new(RefCell::new(GdkStylusState::default()));
+        let state_for_wv = shared_state.clone();
+        let hub_wv = hub_for_wv.clone();
+
+        // Wayland `zwp_tablet_tool_v2::proximity_out` carries no (x, y) coords,
+        // so GTK3 routes it to the toplevel `GtkWindow` rather than the child
+        // `WebKitWebView`. Listening for `ProximityOut` on the toplevel guarantees
+        // clean lift-off and event-compression restoration.
+        if let Some(top_win) = wv.toplevel() {
+            top_win.add_events(gdk::EventMask::PROXIMITY_IN_MASK | gdk::EventMask::PROXIMITY_OUT_MASK);
+            let state_top = shared_state.clone();
+            let hub_top = hub_for_wv.clone();
+            let wv_weak = wv.downgrade();
+            top_win.connect_event(move |widget, event| {
+                if event.event_type() == gdk::EventType::ProximityOut {
+                    let mut st = state_top.borrow_mut();
+                    if let Some(wv_ref) = wv_weak.upgrade() {
+                        set_event_compression_for_stylus(&wv_ref, &mut st, false);
+                    } else {
+                        set_event_compression_for_stylus(widget, &mut st, false);
+                    }
+                    let backend_label = detect_backend_label(widget);
+                    emit_proximity_leave(&mut st, &hub_top, backend_label);
+                }
+                glib::Propagation::Proceed
+            });
+        }
+
+        wv.connect_event(move |widget, event| {
+            let ev_type = event.event_type();
+            if !matches!(
+                ev_type,
+                gdk::EventType::MotionNotify
+                    | gdk::EventType::ButtonPress
+                    | gdk::EventType::ButtonRelease
+                    | gdk::EventType::ProximityIn
+                    | gdk::EventType::ProximityOut
+            ) {
+                return glib::Propagation::Proceed;
+            }
+
+            let src_dev = event.source_device().or_else(|| event.device());
+            let src_kind = src_dev
+                .as_ref()
+                .map(|d| map_input_source(d.source()))
+                .unwrap_or(GdkDeviceSourceKind::Other);
+            let dev_name = src_dev
+                .as_ref()
+                .and_then(|d| d.name())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let tool_kind = event.device_tool().map(|t| map_tool_type(t.tool_type()));
+            let raw_pressure = event.axis(gdk::AxisUse::Pressure);
+
+            let Some(stylus_kind) =
+                classify_gdk_device(src_kind, tool_kind, &dev_name, raw_pressure.is_some())
+            else {
+                // Explicit mouse / touchpad / trackpoint pointer: restore GTK
+                // motion compression and immediately clear pen proximity so
+                // mouse right-click and velocity pressure work cleanly.
+                // Never let palm/finger touchscreen events clear pen proximity.
+                if matches!(ev_type, gdk::EventType::MotionNotify | gdk::EventType::ButtonPress)
+                    && matches!(
+                        src_kind,
+                        GdkDeviceSourceKind::Mouse
+                            | GdkDeviceSourceKind::Touchpad
+                            | GdkDeviceSourceKind::Trackpoint
+                    )
+                {
+                    let mut st = state_for_wv.borrow_mut();
+                    set_event_compression_for_stylus(widget, &mut st, false);
+                    let backend_label = detect_backend_label(widget);
+                    emit_proximity_leave(&mut st, &hub_wv, backend_label);
+                }
+                return glib::Propagation::Proceed;
+            };
+
+            let backend_label = detect_backend_label(widget);
+            let mut st = state_for_wv.borrow_mut();
+
+            if ev_type == gdk::EventType::ProximityOut {
+                set_event_compression_for_stylus(widget, &mut st, false);
+                emit_proximity_leave(&mut st, &hub_wv, backend_label);
+                return glib::Propagation::Proceed;
+            }
+
+            // Active stylus event: disable GDK motion compression so 200-300 Hz
+            // Wayland `zwp_tablet_v2` / XInput2 frames arrive uncompressed.
+            set_event_compression_for_stylus(widget, &mut st, true);
+
+            let ts_us = get_kernel_monotonic_us();
+            hub_wv.record_gdk_stylus_activity(ts_us);
+
+            let clean_name = if dev_name.trim().is_empty() {
+                "Hardware Stylus".to_string()
+            } else {
+                dev_name.trim().to_string()
+            };
+            let cur_gen = hub_wv.channel_generation();
+            if st.last_device_name != clean_name || st.handshake_gen != cur_gen {
+                st.last_device_name = clean_name.clone();
+                st.handshake_gen = cur_gen;
+                let alloc = widget.allocation();
+                let hs = StylusMessage::Handshake {
+                    kernel_timestamp_us: ts_us,
+                    device_name: clean_name.clone(),
+                    device_path: backend_label.to_string(),
+                    pressure_min: 0,
+                    pressure_max: 65535,
+                    x_min: 0,
+                    x_max: alloc.width().max(1),
+                    y_min: 0,
+                    y_max: alloc.height().max(1),
+                    source: Some("gtk".to_string()),
+                };
+                hub_wv.set_last_gdk_handshake(hs.clone());
+                let _ = hub_wv.send(hs);
+                eprintln!(
+                    "[inkwell/stylus] Connected to compositor stylus: '{}' via {}",
+                    clean_name, backend_label
+                );
+            }
+
+            st.in_proximity = true;
+            st.rubber_active = matches!(stylus_kind, GdkStylusKind::Eraser);
+
+            match ev_type {
+                gdk::EventType::ProximityIn => {}
+                gdk::EventType::ButtonPress => {
+                    // GDK button state reflects BEFORE the press; update explicitly.
+                    match event.button().unwrap_or(1) {
+                        1 => st.tip_down = true,
+                        2 => st.stylus1_active = true,
+                        3 => st.stylus2_active = true,
+                        _ => {}
+                    }
+                }
+                gdk::EventType::ButtonRelease => {
+                    match event.button().unwrap_or(1) {
+                        1 => {
+                            st.tip_down = false;
+                            st.last_pressure = 0.0;
+                        }
+                        2 => st.stylus1_active = false,
+                        3 => st.stylus2_active = false,
+                        _ => {}
+                    }
+                }
+                gdk::EventType::MotionNotify => {
+                    if let Some(mask) = event.state() {
+                        let raw_p = raw_pressure.unwrap_or(0.0);
+                        st.tip_down = mask.contains(gdk::ModifierType::BUTTON1_MASK)
+                            || (raw_p.is_finite() && raw_p > 0.005);
+                        st.stylus1_active = mask.contains(gdk::ModifierType::BUTTON2_MASK);
+                        st.stylus2_active = mask.contains(gdk::ModifierType::BUTTON3_MASK);
+                    } else if let Some(raw_p) = raw_pressure {
+                        st.tip_down = raw_p.is_finite() && raw_p > 0.005;
+                    }
+                }
+                _ => {}
+            }
+
+            let norm_p = if ev_type == gdk::EventType::ButtonRelease && event.button() == Some(1) {
+                0.0
+            } else {
+                normalize_gdk_pressure(raw_pressure, st.tip_down, st.last_pressure)
+            };
+            st.last_pressure = norm_p;
+
+            let mut tilt_changed = false;
+            if let Some(tx_raw) = event.axis(gdk::AxisUse::Xtilt) {
+                let tx = normalize_gdk_tilt_deg(tx_raw);
+                if (tx - st.last_tilt_x).abs() >= 0.5 {
+                    st.last_tilt_x = tx;
+                    tilt_changed = true;
+                }
+            }
+            if let Some(ty_raw) = event.axis(gdk::AxisUse::Ytilt) {
+                let ty = normalize_gdk_tilt_deg(ty_raw);
+                if (ty - st.last_tilt_y).abs() >= 0.5 {
+                    st.last_tilt_y = ty;
+                    tilt_changed = true;
+                }
+            }
+
+            let coords = event.coords().filter(|(x, y)| x.is_finite() && y.is_finite());
+            let alloc = widget.allocation();
+            let (client_x, client_y, x_norm, y_norm, moved_px) = if let Some((cx, cy)) = coords {
+                let xn = if alloc.width() > 0 {
+                    Some((cx / alloc.width() as f64).clamp(0.0, 1.0))
+                } else {
+                    None
+                };
+                let yn = if alloc.height() > 0 {
+                    Some((cy / alloc.height() as f64).clamp(0.0, 1.0))
+                } else {
+                    None
+                };
+                let d = if st.last_sent_x.is_finite() && st.last_sent_y.is_finite() {
+                    (cx - st.last_sent_x).hypot(cy - st.last_sent_y)
+                } else {
+                    f64::INFINITY
+                };
+                (Some(cx), Some(cy), xn, yn, d)
+            } else {
+                (None, None, None, None, 0.0)
+            };
+
+            let cur_tool = resolve_stylus_tool(st.rubber_active, st.stylus1_active, st.stylus2_active);
+            let cur_barrel = barrel_button_mask(st.stylus1_active, st.stylus2_active);
+            let now_inst = std::time::Instant::now();
+            let elapsed = now_inst.saturating_duration_since(st.last_sent_time);
+
+            let down_changed = st.tip_down != st.last_sent_down;
+            let tool_changed = cur_tool != st.last_sent_tool;
+            let barrel_changed = cur_barrel != st.last_sent_barrel;
+            let prox_changed = st.in_proximity != st.last_sent_in_proximity;
+            let pressure_changed = (norm_p - st.last_sent_pressure).abs() >= 0.003;
+            let motion_due = st.tip_down && moved_px >= 0.35 && elapsed >= Duration::from_micros(2000);
+            let hover_due = !st.tip_down && elapsed >= Duration::from_millis(16);
+            let tilt_due = tilt_changed && elapsed >= Duration::from_millis(16);
+            let heartbeat_needed = st.tip_down && elapsed >= Duration::from_millis(16);
+
+            if down_changed
+                || tool_changed
+                || barrel_changed
+                || prox_changed
+                || pressure_changed
+                || motion_due
+                || hover_due
+                || tilt_due
+                || heartbeat_needed
+            {
+                let sample = NativeStylusSample {
+                    timestamp_us: ts_us,
+                    event_us: ts_us,
+                    kernel_to_emit_us: 0,
+                    pressure: norm_p,
+                    x: client_x.map(|v| v.round() as i32).unwrap_or(0),
+                    y: client_y.map(|v| v.round() as i32).unwrap_or(0),
+                    x_norm,
+                    y_norm,
+                    client_x,
+                    client_y,
+                    in_proximity: Some(true),
+                    source: Some("gtk".to_string()),
+                    tilt_x: st.last_tilt_x,
+                    tilt_y: st.last_tilt_y,
+                    barrel_buttons: cur_barrel,
+                    down: st.tip_down,
+                    tool: cur_tool,
+                    device_name: clean_name,
+                    device_path: backend_label.to_string(),
+                };
+                let _ = hub_wv.send(StylusMessage::Sample(sample));
+                st.last_sent_pressure = norm_p;
+                st.last_sent_down = st.tip_down;
+                st.last_sent_tool = cur_tool;
+                st.last_sent_barrel = cur_barrel;
+                st.last_sent_in_proximity = true;
+                if let (Some(cx), Some(cy)) = (client_x, client_y) {
+                    st.last_sent_x = cx;
+                    st.last_sent_y = cy;
+                }
+                st.last_sent_time = now_inst;
+            }
+
+            glib::Propagation::Proceed
+        });
+
+        hub_for_wv.mark_gdk_attached();
+    }) {
+        eprintln!("[inkwell/stylus] WARNING: could not attach GTK3 compositor stylus bridge: {e}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn attach_gdk_stylus(_window: &tauri::WebviewWindow, _hub: Arc<StylusHub>) {}
+
+#[cfg(target_os = "linux")]
+pub fn spawn_stylus_worker(hub: Arc<StylusHub>, is_running: Arc<AtomicBool>) {
     thread::Builder::new()
         .name("inkwell-evdev-stylus".into())
         .spawn(move || {
@@ -490,33 +1159,49 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                     let mut had_perm_denied = false;
                     active_device = discover_best_tablet(&mut had_perm_denied);
                     if let Some(ref dev) = active_device {
-                        eprintln!(
-                            "[inkwell/stylus] Connected to native tablet: '{}' at '{}' (pressure: {}..{})",
-                            dev.name, dev.path, dev.min_pressure, dev.max_pressure
-                        );
-                        let handshake = StylusMessage::Handshake {
-                            kernel_timestamp_us: get_kernel_monotonic_us(),
-                            device_name: dev.name.clone(),
-                            device_path: dev.path.clone(),
-                            pressure_min: dev.min_pressure,
-                            pressure_max: dev.max_pressure,
-                            x_min: dev.min_x,
-                            x_max: dev.max_x,
-                            y_min: dev.min_y,
-                            y_max: dev.max_y,
-                        };
-                        let _ = channel.send(handshake);
-                    } else {
-                        if had_perm_denied && !permission_warned {
+                        let ts_us = get_kernel_monotonic_us();
+                        if !hub.is_gdk_stylus_recent(ts_us) {
                             eprintln!(
-                                "[inkwell/stylus] Notice: Permission denied accessing /dev/input/event*. \
-                                Direct evdev stylus streaming is inactive (falling back to browser PointerEvents). \
-                                To enable native evdev streaming, add your user to the input group: 'sudo usermod -aG input $USER' and log back in."
+                                "[inkwell/stylus] Connected to native evdev tablet: '{}' at '{}' (pressure: {}..{})",
+                                dev.name, dev.path, dev.min_pressure, dev.max_pressure
                             );
-                            let _ = channel.send(StylusMessage::PermissionDenied {
-                                hint: "sudo usermod -aG input $USER".to_string(),
-                            });
-                            permission_warned = true;
+                            let handshake = StylusMessage::Handshake {
+                                kernel_timestamp_us: ts_us,
+                                device_name: dev.name.clone(),
+                                device_path: dev.path.clone(),
+                                pressure_min: dev.min_pressure,
+                                pressure_max: dev.max_pressure,
+                                x_min: dev.min_x,
+                                x_max: dev.max_x,
+                                y_min: dev.min_y,
+                                y_max: dev.max_y,
+                                source: Some("evdev".to_string()),
+                            };
+                            let _ = hub.send(handshake);
+                        }
+                    } else {
+                        if had_perm_denied {
+                            if hub.is_gdk_attached() {
+                                // Normal desktop session (e.g. Fedora KDE, Ubuntu, Flatpak):
+                                // zero-config GTK3 Wayland/X11 stylus bridge handles pressure
+                                // and tilt natively with no `/dev/input` permissions needed.
+                                eprintln!(
+                                    "[inkwell/stylus] /dev/input/event* not directly readable; \
+                                    using zero-config GTK3 compositor stylus bridge (Wayland/X11)."
+                                );
+                                return;
+                            }
+                            if !permission_warned {
+                                eprintln!(
+                                    "[inkwell/stylus] Notice: Permission denied accessing /dev/input/event*. \
+                                    Direct evdev stylus streaming is inactive (falling back to browser PointerEvents). \
+                                    To enable native evdev streaming, add your user to the input group: 'sudo usermod -aG input $USER' and log back in."
+                                );
+                                let _ = hub.send(StylusMessage::PermissionDenied {
+                                    hint: "sudo usermod -aG input $USER".to_string(),
+                                });
+                                permission_warned = true;
+                            }
                         }
                         let sleep_duration = if permission_warned {
                             Duration::from_secs(10)
@@ -537,13 +1222,16 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                     Ok(f) => f,
                     Err(err) => {
                         if err.kind() == std::io::ErrorKind::PermissionDenied {
+                            if hub.is_gdk_attached() {
+                                return;
+                            }
                             if !permission_warned {
                                 eprintln!(
                                     "[inkwell/stylus] Permission denied accessing device {}. \
                                     Run 'sudo usermod -aG input $USER' to grant access. Retrying in 10s...",
                                     dev.path
                                 );
-                                let _ = channel.send(StylusMessage::PermissionDenied {
+                                let _ = hub.send(StylusMessage::PermissionDenied {
                                     hint: "sudo usermod -aG input $USER".to_string(),
                                 });
                                 permission_warned = true;
@@ -731,6 +1419,14 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
 
                                             if down_changed || tool_changed || barrel_changed || pressure_changed || motion_due || tilt_due || heartbeat_needed {
                                                 let ts_us = get_kernel_monotonic_us();
+                                                // If the zero-config GTK3 Wayland/X11 stylus bridge is
+                                                // actively delivering compositor events for this stylus,
+                                                // suppress duplicate raw evdev samples.
+                                                if hub.is_gdk_stylus_recent(ts_us) {
+                                                    state_changed = false;
+                                                    pos_changed = false;
+                                                    continue;
+                                                }
                                                 let event_us = ev.tv_sec.saturating_mul(1_000_000).saturating_add(ev.tv_usec);
                                                 let kernel_to_emit_us = ts_us
                                                     .checked_sub(event_us)
@@ -746,6 +1442,10 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                                     y: cur_y,
                                                     x_norm: normalize_abs_coord(cur_x, dev.min_x, dev.max_x),
                                                     y_norm: normalize_abs_coord(cur_y, dev.min_y, dev.max_y),
+                                                    client_x: None,
+                                                    client_y: None,
+                                                    in_proximity: None,
+                                                    source: Some("evdev".to_string()),
                                                     tilt_x: normalize_tilt_deg(cur_tilt_x, dev.min_tilt_x, dev.max_tilt_x, dev.res_tilt_x),
                                                     tilt_y: normalize_tilt_deg(cur_tilt_y, dev.min_tilt_y, dev.max_tilt_y, dev.res_tilt_y),
                                                     barrel_buttons: cur_barrel,
@@ -755,7 +1455,7 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
                                                     device_path: dev.path.clone(),
                                                 };
 
-                                                if channel.send(StylusMessage::Sample(sample)).is_err() {
+                                                if !hub.send(StylusMessage::Sample(sample)) {
                                                     eprintln!("[inkwell/stylus] Channel closed by frontend. Exiting stream thread.");
                                                     return;
                                                 }
@@ -804,7 +1504,7 @@ pub fn spawn_stylus_worker(channel: Channel<StylusMessage>, is_running: Arc<Atom
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn spawn_stylus_worker(_channel: Channel<StylusMessage>, _is_running: Arc<AtomicBool>) {
+pub fn spawn_stylus_worker(_hub: Arc<StylusHub>, _is_running: Arc<AtomicBool>) {
     // No-op on Windows/macOS where PointerEvent pressure is natively supported.
 }
 
@@ -920,5 +1620,101 @@ mod tests {
         assert!(poll_revents_disconnected(0x0001 | 0x0010));
         assert!(!poll_revents_disconnected(0));
         assert!(!poll_revents_disconnected(0x0001));
+    }
+
+    #[test]
+    fn gdk_device_classification_accepts_styluses_and_rejects_mice_and_touchpads() {
+        // Wayland zwp_tablet_v2 / XInput2 pen & eraser tools
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Pen, Some(GdkToolKind::Pen), "Wacom Intuos S Pen", true),
+            Some(GdkStylusKind::Pen)
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Pen, Some(GdkToolKind::Eraser), "Wacom Intuos S Pen", true),
+            Some(GdkStylusKind::Eraser)
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Eraser, None, "Huion Tablet Eraser", true),
+            Some(GdkStylusKind::Eraser)
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Pen, Some(GdkToolKind::Brush), "Generic Pen", false),
+            Some(GdkStylusKind::Pen)
+        );
+        // Built-in touchscreen with active AES/MPP pen reports DeviceToolType::Pen
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Touchscreen, Some(GdkToolKind::Pen), "ELAN Stylus", true),
+            Some(GdkStylusKind::Pen)
+        );
+
+        // Plain mice, touchpads, trackpoints, and finger touchscreens MUST be rejected
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, None, "Logitech G502 Mouse", false),
+            None
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Touchpad, None, "SynPS/2 Synaptics TouchPad", true),
+            None
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Trackpoint, None, "TPPS/2 Elan TrackPoint", true),
+            None
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Touchscreen, None, "ELAN Touchscreen", true),
+            None
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::TabletPad, None, "Wacom Intuos Pad", false),
+            None
+        );
+
+        // Quirky XWayland/driver reporting Mouse source with real pressure axis & known tablet brand
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, None, "Wacom Cintiq 16 Pen", true),
+            Some(GdkStylusKind::Pen)
+        );
+        // Unknown mouse name with spurious pressure axis must still be rejected
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, None, "Virtual core pointer", true),
+            None
+        );
+    }
+
+    #[test]
+    fn gdk_pressure_and_tilt_normalization_handles_touchdown_and_units() {
+        // Hover with zero pressure stays 0
+        assert_eq!(normalize_gdk_pressure(Some(0.0), false, 0.5), 0.0);
+        assert_eq!(normalize_gdk_pressure(None, false, 0.5), 0.0);
+        // Initial tip-down with zero pressure gets gentle floor (0.06), never 0 or 0.5
+        assert!((normalize_gdk_pressure(Some(0.0), true, 0.0) - 0.06).abs() < 1e-6);
+        // Real pressure passes through linearly clamped to [0, 1]
+        assert!((normalize_gdk_pressure(Some(0.42), true, 0.1) - 0.42).abs() < 1e-6);
+        assert_eq!(normalize_gdk_pressure(Some(1.4), true, 0.1), 1.0);
+        // Missing axis mid-stroke keeps last pressure with 0.06 floor
+        assert!((normalize_gdk_pressure(None, true, 0.35) - 0.35).abs() < 1e-6);
+        assert!((normalize_gdk_pressure(None, true, 0.0) - 0.06).abs() < 1e-6);
+
+        // Tilt: normalized [-1, 1] scales to [-60, 60] deg; raw degrees pass through clamped to [-90, 90]
+        assert!((normalize_gdk_tilt_deg(0.5) - 30.0).abs() < 1e-5);
+        assert!((normalize_gdk_tilt_deg(-1.0) + 60.0).abs() < 1e-5);
+        assert!((normalize_gdk_tilt_deg(45.0) - 45.0).abs() < 1e-5);
+        assert_eq!(normalize_gdk_tilt_deg(120.0), 90.0);
+        assert_eq!(normalize_gdk_tilt_deg(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn stylus_hub_tracks_gdk_priority_window_and_attachment() {
+        let hub = StylusHub::default();
+        assert!(!hub.is_gdk_attached());
+        assert!(!hub.is_gdk_stylus_recent(1_000_000));
+
+        hub.mark_gdk_attached();
+        assert!(hub.is_gdk_attached());
+
+        hub.record_gdk_stylus_activity(10_000_000);
+        assert!(hub.is_gdk_stylus_recent(10_500_000));
+        assert!(hub.is_gdk_stylus_recent(11_499_999));
+        assert!(!hub.is_gdk_stylus_recent(11_500_000));
     }
 }

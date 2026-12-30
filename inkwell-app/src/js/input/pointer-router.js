@@ -123,9 +123,13 @@ export function attachPointerHandlers(wetCanvas) {
     }
   }
 
+  function isPenInput(e) {
+    return !!(e && (e.pointerType === 'pen' || (typeof toolManager.isNativeStylusActive === 'function' && toolManager.isNativeStylusActive())));
+  }
+
   function localXY(e, lockedPane = null, { focusPane = false } = {}) {
     const vp = getViewport();
-    const forceTabletLock = !!(state.tabletPaneLock && vp && vp.splitMode && e && e.pointerType === 'pen');
+    const forceTabletLock = !!(state.tabletPaneLock && vp && vp.splitMode && isPenInput(e));
     const pane = lockedPane || (forceTabletLock ? (state.drawingPane || state.activePane || 'left') : compositor.paneForEvent(e));
     if (focusPane && !lockedPane && !forceTabletLock) {
       ensureTabFocusedForPane(pane);
@@ -192,7 +196,7 @@ export function attachPointerHandlers(wetCanvas) {
       return;
     }
     e.preventDefault();
-    if (e.pointerType === 'pen' && (e.button === 2 || e.buttons === 2 || (e.buttons & 2) !== 0)) {
+    if (isPenInput(e) && (e.button === 2 || e.buttons === 2 || (e.buttons & 2) !== 0)) {
       return;
     }
     const { ptWorld, pane, screenPt } = localXY(e, null, { focusPane: true });
@@ -302,7 +306,7 @@ export function attachPointerHandlers(wetCanvas) {
       e.preventDefault();
       return;
     }
-    if (e.pointerType === 'pen') {
+    if (isPenInput(e)) {
       state.isStylusActive = true;
       state.lastStylusTime = Date.now();
     } else if (e.pointerType === 'touch') {
@@ -315,7 +319,7 @@ export function attachPointerHandlers(wetCanvas) {
       }
     }
 
-    const isBarrelButton = (e.pointerType === 'pen' && (e.button === 2 || e.buttons === 2 || (e.buttons & 2) !== 0));
+    const isBarrelButton = (isPenInput(e) && (e.button === 2 || e.buttons === 2 || (e.buttons & 2) !== 0));
     if (e.button === 2 && !isBarrelButton) {
       // Right-click: do not initiate drawing, erasing, or lasso drag
       return;
@@ -439,7 +443,7 @@ export function attachPointerHandlers(wetCanvas) {
     } else if (effectiveTool === 'pen' || effectiveTool === 'highlighter') {
       if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
       const nativeActive = typeof toolManager.isNativeStylusDown === 'function' && toolManager.isNativeStylusDown();
-      if (e.pointerType === 'pen' || nativeActive) {
+      if (isPenInput(e) || nativeActive) {
         const downT = typeof toolManager.bridgeTimestampMs === 'function'
           ? toolManager.bridgeTimestampMs(e)
           : (e.timeStamp || performance.now());
@@ -565,7 +569,7 @@ export function attachPointerHandlers(wetCanvas) {
         const curTMs = typeof toolManager.bridgeTimestampMs === 'function'
           ? toolManager.bridgeTimestampMs(subEvt)
           : (subEvt.timeStamp || performance.now());
-        const useNativeBridge = e.pointerType === 'pen' || nativeDown;
+        const useNativeBridge = isPenInput(e) || nativeDown;
         if (
           state.cur &&
           useNativeBridge &&
@@ -645,7 +649,7 @@ export function attachPointerHandlers(wetCanvas) {
   });
 
   wetCanvas.addEventListener('pointerup', e => {
-    if (e.pointerType === 'pen') {
+    if (e.pointerType === 'pen' || state.isStylusActive) {
       state.isStylusActive = false;
       state.lastStylusTime = Date.now();
     }

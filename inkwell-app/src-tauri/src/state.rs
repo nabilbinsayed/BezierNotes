@@ -594,6 +594,9 @@ pub struct AppState {
     /// Stop flag for the active Linux evdev stylus worker thread, so closing or
     /// restarting stops the previous worker cleanly (B8).
     pub stylus_stop: Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>,
+    /// Shared hub delivering both zero-config GTK3/GDK3 compositor stylus events
+    /// (Wayland `zwp_tablet_v2` / X11 `XInput2`) and optional evdev samples.
+    pub stylus_hub: Arc<crate::stylus_linux::StylusHub>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -658,6 +661,7 @@ impl Default for AppState {
             close_prompt_open: std::sync::atomic::AtomicBool::new(false),
             window_geometry: Mutex::new(None),
             stylus_stop: Mutex::new(None),
+            stylus_hub: Arc::new(crate::stylus_linux::StylusHub::default()),
         }
     }
 }
@@ -799,6 +803,7 @@ impl AppState {
 
     /// Signal any running Linux stylus worker thread to exit cleanly.
     pub fn stop_stylus_stream(&self) {
+        self.stylus_hub.clear_channel();
         if let Ok(mut g) = self.stylus_stop.lock() {
             if let Some(flag) = g.take() {
                 flag.store(false, std::sync::atomic::Ordering::Release);

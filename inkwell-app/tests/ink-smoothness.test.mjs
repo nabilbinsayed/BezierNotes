@@ -18,7 +18,14 @@ globalThis.requestAnimationFrame = globalThis.requestAnimationFrame || ((cb) => 
 // @ts-ignore — ink.js is a classic global script loaded for side effects
 await import('../src/js/ink.js');
 const { Ink } = /** @type {any} */ (globalThis);
-const { buildNativeBridgeSamples, bridgeTimestampMs, resolvePressure } = await import('../src/js/tools/tool-manager.js');
+const {
+  buildNativeBridgeSamples,
+  bridgeTimestampMs,
+  resolvePressure,
+  initStylusIntegration,
+  isNativeStylusActive,
+  isNativeStylusDown,
+} = await import('../src/js/tools/tool-manager.js');
 
 test('OneEuro preserves >= 90% amplitude on 8 Hz handwriting loop while damping 60 Hz tremor', () => {
   const fx = new Ink.OneEuro();
@@ -646,4 +653,125 @@ test('buildNativeBridgeSamples reports calibrated compositor lag via outMeta', (
   assert.ok(subs.length >= 2, `expected recovered sub-samples at 14ms lag, got ${subs.length}`);
   assert.equal(meta.matched, true);
   assert.ok(Math.abs(meta.lagMs - trueLag) <= 2, `expected meta.lagMs near ${trueLag}ms, got ${meta.lagMs}ms`);
+});
+
+test('buildNativeBridgeSamples supports zero-config GTK3 direct client coords with zero calibration warmup', () => {
+  const prev = { clientX: 200, clientY: 150, tMs: 100 };
+  const cur = { clientX: 224, clientY: 150, tMs: 116 };
+  const ring = [
+    { tMs: 100, clientX: 200, clientY: 150, pressure: 0.18, down: true },
+    { tMs: 104, clientX: 206, clientY: 157, pressure: 0.31, down: true },
+    { tMs: 108, clientX: 212, clientY: 160, pressure: 0.44, down: true },
+    { tMs: 112, clientX: 218, clientY: 157, pressure: 0.38, down: true },
+    { tMs: 116, clientX: 224, clientY: 150, pressure: 0.25, down: true },
+  ];
+
+  // Works on stroke #1 even with scale.count === 0 (no evdev calibration needed)
+  const subs = buildNativeBridgeSamples(ring, prev, cur, { scaleX: null, scaleY: null, count: 0, lagMs: 0 });
+  assert.equal(subs.length, 3);
+  assert.ok(Math.abs(subs[1].clientX - 212) < 0.5);
+  assert.ok(Math.abs(subs[1].clientY - 160) < 0.5);
+  assert.ok(Math.abs(subs[1].pressure - 0.44) < 1e-6);
+  assert.equal(subs[1]._nativeBridgedPressure, true);
+
+  // Still rejects out-of-phase huge residual spikes
+  assert.deepEqual(
+    buildNativeBridgeSamples(ring, prev, { ...cur, clientX: 300 }, { scaleX: null, scaleY: null, count: 0 }),
+    [],
+  );
+});
+
+test('GTK3 compositor stylus stream supplies real pressure under WebKitGTK pointerType=mouse and clears cleanly on proximity-out', () => {
+  let channelHandler = null;
+  const prevTauri = globalThis.window.__TAURI__;
+  try {
+    globalThis.window.__TAURI__ = {
+      core: {
+        Channel: class {
+          set onmessage(fn) { channelHandler = fn; }
+        },
+        invoke: async () => null,
+      },
+    };
+    initStylusIntegration();
+    assert.ok(typeof channelHandler === 'function', 'stylus channel handler must be registered');
+
+    // Handshake + pen-down from GTK3 Wayland zwp_tablet_v2
+    channelHandler({
+      type: 'handshake',
+      payload: {
+        device_name: 'Wacom Intuos S Pen',
+        device_path: 'Wayland / GTK3',
+        source: 'gtk',
+        pressure_min: 0,
+        pressure_max: 65535,
+      },
+    });
+    channelHandler({
+      type: 'sample',
+      payload: {
+        event_us: 1_000_000,
+        pressure: 0.22,
+        client_x: 320,
+        client_y: 240,
+        in_proximity: true,
+        source: 'gtk',
+        down: true,
+        tool: 1,
+        barrel_buttons: 0,
+        tilt_x: 12,
+        tilt_y: -8,
+        device_name: 'Wacom Intuos S Pen',
+        device_path: 'Wayland / GTK3',
+      },
+    });
+
+    assert.equal(isNativeStylusActive(), true);
+    assert.equal(isNativeStylusDown(), true);
+
+    // WebKitGTK delivers pointerType='mouse' with hardcoded pressure=0.5,
+    // yet resolvePressure MUST return the real hardware pressure (0.22).
+    const pLight = resolvePressure({ pointerType: 'mouse', pressure: 0.5, clientX: 320, clientY: 240, timeStamp: 100 });
+    assert.ok(Math.abs(pLight - 0.22) < 1e-6, `expected real GTK3 stylus pressure 0.22, got ${pLight}`);
+
+    // Pressing harder updates pressure dynamically
+    channelHandler({
+      type: 'sample',
+      payload: {
+        event_us: 1_016_000,
+        pressure: 0.87,
+        client_x: 332,
+        client_y: 245,
+        in_proximity: true,
+        source: 'gtk',
+        down: true,
+        tool: 1,
+        barrel_buttons: 0,
+        tilt_x: 14,
+        tilt_y: -6,
+        device_name: 'Wacom Intuos S Pen',
+        device_path: 'Wayland / GTK3',
+      },
+    });
+    const pHeavy = resolvePressure({ pointerType: 'mouse', pressure: 0.5, clientX: 332, clientY: 245, timeStamp: 116 });
+    assert.ok(Math.abs(pHeavy - 0.87) < 1e-6, `expected real GTK3 stylus pressure 0.87, got ${pHeavy}`);
+
+    // Proximity-out (or mouse switch) immediately clears native stylus state
+    channelHandler({
+      type: 'sample',
+      payload: {
+        event_us: 1_032_000,
+        pressure: 0.0,
+        in_proximity: false,
+        source: 'gtk',
+        down: false,
+        tool: 1,
+        barrel_buttons: 0,
+      },
+    });
+    assert.equal(isNativeStylusActive(), false);
+    assert.equal(isNativeStylusDown(), false);
+  } finally {
+    globalThis.window.__TAURI__ = prevTauri;
+  }
 });

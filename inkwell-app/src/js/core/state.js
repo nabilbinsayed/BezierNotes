@@ -311,6 +311,10 @@ export const state = {
   _strokesById: null,
   stylusTiltX: 0,
   stylusTiltY: 0,
+  /** @type {string | null} */
+  nativeStylusBackend: null,
+  /** @type {string} */
+  nativeStylusPath: '',
   /** @type {string} */
   annotAuthor: (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function')
     ? (localStorage.getItem('inkwell.annotAuthor') || '')

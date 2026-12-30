@@ -14,6 +14,8 @@ const _nativeRing = [];
 
 let liveNativePressure = 0.0;
 let liveNativeDown = false;
+let liveNativeInProximity = false;
+let liveNativeSource = 'evdev';
 let liveNativeTool = 'pen';
 let liveNativeBarrelButtons = 0;
 let liveNativeTiltX = 0;
@@ -74,7 +76,8 @@ export function mapNormalizedTabletToPane(xNorm, yNorm, paneBounds, stageRect = 
 }
 
 export function resolveLockedStylusPoint(e, targetPane, viewport, stageRect = null) {
-  if (!state.tabletPaneLock || !viewport || !viewport.splitMode || !e || e.pointerType !== 'pen') {
+  const isPen = !!(e && (e.pointerType === 'pen' || isNativeStylusActive()));
+  if (!state.tabletPaneLock || !viewport || !viewport.splitMode || !isPen) {
     return null;
   }
   if (!lastNativeCoord || (performance.now() - lastNativeCoord.t) > 120) {
@@ -141,6 +144,10 @@ export function getLiveNativeTool() {
 
 export function isNativeStylusDown() {
   return liveNativeDown && (performance.now() - lastNativeSampleTime) < 120;
+}
+
+export function isNativeStylusActive() {
+  return (liveNativeDown || liveNativeInProximity) && (performance.now() - lastNativeSampleTime) < 350;
 }
 
 function findNearestRingSample(tMs, maxDeltaMs = 35) {
@@ -281,12 +288,14 @@ export function recordBridgeAnchor(clientX, clientY, tMs) {
 }
 
 /**
- * Project native evdev ring samples falling strictly between `prev` and `cur`
+ * Project native stylus ring samples falling strictly between `prev` and `cur`
  * into browser client coordinates with endpoint-anchored residual correction.
+ * Supports both direct webview-local `(clientX, clientY)` samples (zero-config
+ * Linux GTK3 Wayland/X11 bridge, active from stroke #1 with no calibration)
+ * and normalized `(xNorm, yNorm)` hardware coordinates (raw evdev bridge).
  */
 export function buildNativeBridgeSamples(ring, prev, cur, scale, outMeta = null) {
-  if (!Array.isArray(ring) || !ring.length || !prev || !cur || !scale) return [];
-  if (!(scale.count >= 3) || !(scale.scaleX > 0) || !(scale.scaleY > 0)) return [];
+  if (!Array.isArray(ring) || !ring.length || !prev || !cur) return [];
 
   const dt = cur.tMs - prev.tMs;
   if (!Number.isFinite(dt) || dt < 6 || dt > 65) return [];
@@ -294,11 +303,140 @@ export function buildNativeBridgeSamples(ring, prev, cur, scale, outMeta = null)
   const actDx = cur.clientX - prev.clientX;
   const actDy = cur.clientY - prev.clientY;
   const segDist = Math.hypot(actDx, actDy);
-  // Strict geometric residual gate: if the evdev displacement disagrees with the
-  // DOM displacement by more than 25% of the step (or 3.5 px), the clocks/scales
-  // are out of phase — refuse to inject warped sawtooth sub-samples and let the
-  // spline curve subdividers refine the clean DOM trajectory instead.
+  // Strict geometric residual gate: if the native displacement disagrees with
+  // the DOM displacement by more than 25% of the step (or 3.5 px), refuse to
+  // inject warped sawtooth sub-samples and let spline subdividers refine cleanly.
   const maxRes = Math.max(3.5, segDist * 0.25);
+  const initialLag = (scale && typeof scale.lagMs === 'number' && Number.isFinite(scale.lagMs))
+    ? Math.max(0, Math.min(32, scale.lagMs))
+    : 0;
+
+  let hasDirectClient = false;
+  for (let i = ring.length - 1; i >= 0; i--) {
+    const s = ring[i];
+    if (s && typeof s.clientX === 'number' && typeof s.clientY === 'number') {
+      hasDirectClient = true;
+      break;
+    }
+  }
+
+  if (hasDirectClient) {
+    const sampleClientAt = (t) => {
+      let before = null;
+      let after = null;
+      let best = null;
+      let bestDt = 25;
+      for (let i = ring.length - 1; i >= 0; i--) {
+        const s = ring[i];
+        if (!s || typeof s.clientX !== 'number' || typeof s.clientY !== 'number') continue;
+        const d = Math.abs(s.tMs - t);
+        if (d <= bestDt) {
+          bestDt = d;
+          best = s;
+        }
+        if (s.tMs >= t) {
+          if (!after || s.tMs < after.tMs) after = s;
+        } else {
+          before = s;
+          break;
+        }
+      }
+      if (before && after && (after.tMs - before.tMs) > 0.05 && (after.tMs - before.tMs) <= 25) {
+        const u = Math.max(0, Math.min(1, (t - before.tMs) / (after.tMs - before.tMs)));
+        return {
+          x: before.clientX + (after.clientX - before.clientX) * u,
+          y: before.clientY + (after.clientY - before.clientY) * u,
+        };
+      }
+      return best ? { x: best.clientX, y: best.clientY } : null;
+    };
+
+    let bestLag = initialLag;
+    let bestPC = sampleClientAt(prev.tMs - initialLag);
+    let bestCC = sampleClientAt(cur.tMs - initialLag);
+    let bestResX = 0;
+    let bestResY = 0;
+    let bestRes = Infinity;
+
+    if (bestPC && bestCC) {
+      bestResX = actDx - (bestCC.x - bestPC.x);
+      bestResY = actDy - (bestCC.y - bestPC.y);
+      bestRes = Math.hypot(bestResX, bestResY);
+    }
+
+    if (bestRes > 1.0) {
+      for (let lag = 0; lag <= 32; lag += 2) {
+        const pC = sampleClientAt(prev.tMs - lag);
+        const cC = sampleClientAt(cur.tMs - lag);
+        if (!pC || !cC) continue;
+        const rx = actDx - (cC.x - pC.x);
+        const ry = actDy - (cC.y - pC.y);
+        const rl = Math.hypot(rx, ry);
+        if (rl + 0.03 < bestRes) {
+          bestRes = rl;
+          bestLag = lag;
+          bestPC = pC;
+          bestCC = cC;
+          bestResX = rx;
+          bestResY = ry;
+        }
+      }
+    }
+
+    if (!bestPC || !bestCC || bestRes > maxRes) return [];
+    if (outMeta && typeof outMeta === 'object') {
+      outMeta.matched = true;
+      outMeta.lagMs = bestLag;
+      outMeta.residual = bestRes;
+      outMeta.segDist = segDist;
+    }
+
+    const maxDev = Math.max(16, 1.25 * segDist);
+    const segLen2 = actDx * actDx + actDy * actDy;
+    const t0 = prev.tMs - bestLag;
+    const t1 = cur.tMs - bestLag;
+
+    const out = [];
+    let lastX = bestPC.x;
+    let lastY = bestPC.y;
+    for (let i = 0; i < ring.length; i++) {
+      const s = ring[i];
+      if (!s || !s.down || typeof s.clientX !== 'number' || typeof s.clientY !== 'number') continue;
+      if (s.tMs <= t0 + 1.5 || s.tMs >= t1 - 1.5) continue;
+
+      const movedPx = Math.hypot(s.clientX - lastX, s.clientY - lastY);
+      if (movedPx < 0.35) continue;
+      lastX = s.clientX;
+      lastY = s.clientY;
+
+      const u = (s.tMs - t0) / dt;
+      const x = prev.clientX + (s.clientX - bestPC.x) + u * bestResX;
+      const y = prev.clientY + (s.clientY - bestPC.y) + u * bestResY;
+
+      let distToSeg;
+      if (segLen2 < 1e-6) {
+        distToSeg = Math.hypot(x - prev.clientX, y - prev.clientY);
+      } else {
+        const proj = Math.max(0, Math.min(1, ((x - prev.clientX) * actDx + (y - prev.clientY) * actDy) / segLen2));
+        distToSeg = Math.hypot(x - (prev.clientX + proj * actDx), y - (prev.clientY + proj * actDy));
+      }
+      if (distToSeg > maxDev) return [];
+
+      const p = typeof s.pressure === 'number' ? Math.max(0.04, Math.min(1.0, s.pressure)) : 0.5;
+      out.push({
+        clientX: x,
+        clientY: y,
+        pressure: p,
+        _nativeBridgedPressure: true,
+        timeStamp: prev.tMs + (s.tMs - t0),
+        pointerType: 'pen',
+        buttons: 1,
+      });
+    }
+    return out;
+  }
+
+  if (!scale || !(scale.count >= 3) || !(scale.scaleX > 0) || !(scale.scaleY > 0)) return [];
 
   const sampleRingAt = (t) => {
     let before = null;
@@ -331,9 +469,6 @@ export function buildNativeBridgeSamples(ring, prev, cur, scale, outMeta = null)
   };
 
   // Start with the caller's tracked compositor lag (default 0) using explicit hydrated anchors when present.
-  const initialLag = (typeof scale.lagMs === 'number' && Number.isFinite(scale.lagMs))
-    ? Math.max(0, Math.min(32, scale.lagMs))
-    : 0;
   let bestLag = initialLag;
   let bestPN = (typeof prev.xNorm === 'number' && typeof prev.yNorm === 'number')
     ? { xNorm: prev.xNorm, yNorm: prev.yNorm }
@@ -517,8 +652,16 @@ export function initStylusIntegration() {
     if (type === 'handshake') {
       state.stylusPermissionHint = null;
       if (payload) {
+        const src = payload.source || 'evdev';
+        if (src !== liveNativeSource) {
+          _nativeRing.length = 0;
+          resetNativeBridge();
+          liveNativeSource = src;
+        }
+        state.nativeStylusBackend = src;
         activeStylusDevice.name = payload.device_name || 'Native Tablet';
         activeStylusDevice.path = payload.device_path || '';
+        state.nativeStylusPath = activeStylusDevice.path;
         activeStylusDevice.minPressure = payload.pressure_min || 0;
         activeStylusDevice.maxPressure = payload.pressure_max || 65535;
         if (typeof payload.x_min === 'number') activeStylusDevice.xMin = payload.x_min;
@@ -538,6 +681,29 @@ export function initStylusIntegration() {
     } else if (type === 'sample') {
       const s = payload;
       if (!s) return;
+      const src = s.source || liveNativeSource || 'evdev';
+      if (src !== liveNativeSource) {
+        _nativeRing.length = 0;
+        resetNativeBridge();
+        liveNativeSource = src;
+        state.nativeStylusBackend = src;
+      }
+      if (s.device_path) {
+        activeStylusDevice.path = s.device_path;
+        state.nativeStylusPath = s.device_path;
+      }
+      if (s.device_name) {
+        activeStylusDevice.name = s.device_name;
+      }
+      if (s.in_proximity === false) {
+        liveNativeInProximity = false;
+        liveNativeDown = false;
+        liveNativePressure = 0.0;
+        liveNativeBarrelButtons = 0;
+        liveNativeTool = 'pen';
+        lastNativeSampleTime = 0;
+        return;
+      }
       const nowMs = performance.now();
       let tMs = nowMs;
       if (typeof s.event_us === 'number' && s.event_us > 0) {
@@ -549,6 +715,7 @@ export function initStylusIntegration() {
         }
         tMs = s.event_us / 1000 + _clockOffsetMs;
       }
+      liveNativeInProximity = s.in_proximity !== false;
       liveNativePressure = typeof s.pressure === 'number' ? s.pressure : 0.0;
       liveNativeDown = !!s.down;
       liveNativeTool = s.tool === 2 ? 'eraser' : 'pen';
@@ -576,6 +743,8 @@ export function initStylusIntegration() {
         eventUs: typeof s.event_us === 'number' ? s.event_us : 0,
         xNorm: typeof s.x_norm === 'number' ? s.x_norm : null,
         yNorm: typeof s.y_norm === 'number' ? s.y_norm : null,
+        clientX: typeof s.client_x === 'number' ? s.client_x : null,
+        clientY: typeof s.client_y === 'number' ? s.client_y : null,
         pressure: liveNativePressure,
         down: liveNativeDown,
         tool: liveNativeTool,
@@ -618,11 +787,14 @@ export function resolvePressure(e) {
   const now = performance.now();
   const isNativeRecent = (now - lastNativeSampleTime) < 350;
 
-  // 1. Native Linux evdev hardware tablet stream. Only trust it for pen-like
-  // pointers (or a genuine tip-down contact) so a device that merely exposes
-  // ABS_PRESSURE — e.g. a Synaptics touchpad — can never hijack mouse pressure.
+  // 1. Native Linux stylus stream (zero-config GTK3 Wayland/X11 or raw evdev).
+  // Only trust it for pen-like pointers, genuine tip-down contact, or explicit
+  // GDK stylus proximity (which is cleared immediately on mouse motion/press).
   const pointerType = e && e.pointerType;
-  const nativeApplies = !pointerType || pointerType === 'pen' || liveNativeDown;
+  const nativeApplies = !pointerType
+    || pointerType === 'pen'
+    || liveNativeDown
+    || (liveNativeSource === 'gtk' && liveNativeInProximity);
   if (isNativeRecent && nativeApplies) {
     if (liveNativeDown || liveNativePressure > 0.001) {
       state.pressureSource = 'native';
@@ -637,6 +809,12 @@ export function resolvePressure(e) {
       const p = Math.max(0.04, Math.min(1.0, lastActiveNativePressure * 0.85));
       scheduleDiagnostics(liveNativeTool, 'native', p);
       return p;
+    }
+    if (liveNativeSource === 'gtk' && liveNativeInProximity) {
+      state.pressureSource = 'native';
+      state.lastPointerType = liveNativeTool;
+      scheduleDiagnostics(liveNativeTool, 'native', 0.08);
+      return 0.08;
     }
   }
 
@@ -711,6 +889,7 @@ if (typeof window !== 'undefined') {
   window.resetPressureDynamics = resetPressureDynamics;
   window.getLiveNativeTool = getLiveNativeTool;
   window.isNativeStylusDown = isNativeStylusDown;
+  window.isNativeStylusActive = isNativeStylusActive;
 }
 
 export function getActiveTool() {

@@ -8,11 +8,12 @@ pub async fn start_stylus_stream(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     state.stop_stylus_stream();
+    state.stylus_hub.set_channel(channel);
     let is_running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     if let Ok(mut g) = state.stylus_stop.lock() {
         *g = Some(is_running.clone());
     }
-    crate::stylus_linux::spawn_stylus_worker(channel, is_running);
+    crate::stylus_linux::spawn_stylus_worker(state.stylus_hub.clone(), is_running);
     Ok(())
 }
 

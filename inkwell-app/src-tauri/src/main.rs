@@ -200,8 +200,10 @@ fn main() {
             updates::init(app.handle());
             #[cfg(feature = "qa-bridge")]
             qa_bridge::start(app.handle().clone());
+            let state = app.state::<AppState>();
             if let Some(window) = app.get_webview_window("main") {
                 pinch_linux::attach(&window);
+                stylus_linux::attach_gdk_stylus(&window, state.stylus_hub.clone());
                 if let Some(path) = commands::window_state_path(app.handle()) {
                     if let Ok(bytes) = std::fs::read(&path) {
                         if let Ok(geom) = serde_json::from_slice::<state::WindowGeometry>(&bytes) {
@@ -218,7 +220,6 @@ fn main() {
                     }
                 }
             }
-            let state = app.state::<AppState>();
             state.journal_alarm.attach(app.handle().clone());
             match app.path().app_config_dir().map_err(|e| e.to_string()).and_then(|dir| device::load_or_create(&dir)) {
                 Ok(me) => *commands::lock_or_recover(&state.device, "device") = me,

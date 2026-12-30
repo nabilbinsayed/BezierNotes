@@ -31,7 +31,12 @@ export function updateHardwareDiagnosticsUI(diag) {
   }
   if (_diagElements.pressureSource) {
     if (diag.pressureSource === 'native') {
-      _diagElements.pressureSource.textContent = 'Native Linux (evdev)';
+      if (state.nativeStylusBackend === 'gtk') {
+        const backendPath = (diag.device && diag.device.path) || state.nativeStylusPath || 'GTK3';
+        _diagElements.pressureSource.textContent = `Native Linux (${backendPath})`;
+      } else {
+        _diagElements.pressureSource.textContent = 'Native Linux (evdev)';
+      }
       _diagElements.pressureSource.className = 'diag-badge green';
     } else if (diag.pressureSource === 'browser') {
       _diagElements.pressureSource.textContent = 'Browser (PointerEvent)';
