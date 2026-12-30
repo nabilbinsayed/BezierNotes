@@ -29,22 +29,63 @@ def run(h: SmokeHarness) -> None:
       const out = {};
 
       // 1. Large-doc thumbnails use separate thumbCache & do not pollute stage tileCache or queue all 80 pages
+      // Wait for initial stage/lookahead tile fetches (including the post-scroll
+      // quiet timer in tiles.js) to settle before snapshotting stageCacheBeforeThumbs.
       const pages80 = Array.from({ length: 80 }, (_, i) => ({ page_index: i, width_pt: 595, height_pt: 842 }));
-      loading.handlePdfLoadResult('big80.pdf', '/tmp/big80.pdf', {
-        page_infos: pages80,
-        loaded_strokes: [], loaded_images: [], outline: [], bookmarks: [], sidecar_state: 'absent',
-        loaded_texts: [
-          { id: 'n1', sheet: 0, x: 20, y: 20, text: 'Alpha Note Target', color: '#111', deleted: false },
-          { id: 'n2', sheet: 1, x: 20, y: 60, text: 'Beta Other Note', color: '#111', deleted: false },
-        ],
-      });
-      await new Promise(r => setTimeout(r, 120));
-      const stageCacheBeforeThumbs = tiles.getTileCacheSize();
-      drawers.openDrawer('thumbnails');
-      await new Promise(r => setTimeout(r, 350));
-      const renderedCount80 = document.querySelectorAll('#thumbnailGrid .thumb-card.thumb-rendered').length;
-      out.thumbsDoNotPolluteStageCache = tiles.getTileCacheSize() === stageCacheBeforeThumbs && renderedCount80 >= 1 && renderedCount80 < 30;
-      drawers.closeDrawer();
+      const stub = window.__inkwell_stub;
+      const origRenderTile = stub.render_tile;
+      let inflightTiles = 0;
+      let lastTileActivityAt = performance.now();
+      stub.render_tile = async (args) => {
+        inflightTiles += 1;
+        lastTileActivityAt = performance.now();
+        try {
+          return await origRenderTile(args);
+        } finally {
+          inflightTiles -= 1;
+          lastTileActivityAt = performance.now();
+        }
+      };
+      try {
+        loading.handlePdfLoadResult('big80.pdf', '/tmp/big80.pdf', {
+          page_infos: pages80,
+          loaded_strokes: [], loaded_images: [], outline: [], bookmarks: [], sidecar_state: 'absent',
+          loaded_texts: [
+            { id: 'n1', sheet: 0, x: 20, y: 20, text: 'Alpha Note Target', color: '#111', deleted: false },
+            { id: 'n2', sheet: 1, x: 20, y: 60, text: 'Beta Other Note', color: '#111', deleted: false },
+          ],
+        });
+        const settleDeadline = performance.now() + 2500;
+        let lastCacheSize = tiles.getTileCacheSize();
+        while (performance.now() < settleDeadline) {
+          await new Promise(r => setTimeout(r, 40));
+          const curCacheSize = tiles.getTileCacheSize();
+          if (curCacheSize !== lastCacheSize) {
+            lastCacheSize = curCacheSize;
+            lastTileActivityAt = performance.now();
+          }
+          if (
+            inflightTiles === 0 &&
+            !tiles.isScrollActive() &&
+            !tiles.isZoomActive() &&
+            (performance.now() - lastTileActivityAt) >= 200
+          ) {
+            break;
+          }
+        }
+        const stageCacheBeforeThumbs = tiles.getTileCacheSize();
+        drawers.openDrawer('thumbnails');
+        await new Promise(r => setTimeout(r, 350));
+        const stageCacheAfterThumbs = tiles.getTileCacheSize();
+        const renderedCount80 = document.querySelectorAll('#thumbnailGrid .thumb-card.thumb-rendered').length;
+        out.stageCacheBeforeThumbs = stageCacheBeforeThumbs;
+        out.stageCacheAfterThumbs = stageCacheAfterThumbs;
+        out.renderedCount80 = renderedCount80;
+        out.thumbsDoNotPolluteStageCache = stageCacheAfterThumbs === stageCacheBeforeThumbs && renderedCount80 >= 1 && renderedCount80 < 30;
+        drawers.closeDrawer();
+      } finally {
+        stub.render_tile = origRenderTile;
+      }
 
       // 2. Annotation review category filter + search combine cleanly
       drawers.openDrawer('annotations');
