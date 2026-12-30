@@ -11,10 +11,10 @@ import * as toast from '../ui/toast.js';
 import * as toolbar from '../ui/toolbar.js';
 import { friendlyError, openPdfWithPasswordFlow } from '../app/document-loading.js';
 
-export function prepareAllImagesForSave() {
+export function prepareAllImagesForSave(imagesList = state.images) {
   // Paper templates are now emitted directly as deduplicated vector Form XObjects
   // by inkwell-core from `pageInfos[i].template` (Plan 113 #1) — no 2x PNG rasterization.
-  return (state.images || []).filter(img => !img.deleted && (!img.id || (!img.id.startsWith('template_bg_') && !img.id.startsWith('img_template_bg_'))));
+  return (imagesList || []).filter(img => !img.deleted && (!img.id || (!img.id.startsWith('template_bg_') && !img.id.startsWith('img_template_bg_'))));
 }
 
 /**

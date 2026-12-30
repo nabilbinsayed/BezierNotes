@@ -143,6 +143,40 @@ export function registerCoreCommands() {
     }
   }
 
+  async function saveBackgroundSplitTab(tab) {
+    if (!tab || !tab.id || tab.inkLocked) return false;
+    if (!tab.isDirty && tab.path) return false;
+    try {
+      const imagesToSave = prepareAllImagesForSave(tab.images || []);
+      const savedPath = await ipc.savePdf(
+        tab.path || null,
+        tab.strokes || [],
+        imagesToSave,
+        tab.textObjects || [],
+        {
+          defaultName: tab.path ? null : (tab.title || 'Untitled.pdf'),
+          docId: tab.id,
+          sourceState: tab,
+        },
+      );
+      if (savedPath) {
+        tab.path = savedPath;
+        tab.title = savedPath.split(/[\\/]/).pop() || tab.title;
+        tab.isDirty = false;
+        recordRecentFile(savedPath, tab.title);
+        toolbar.syncDocumentChrome();
+        return true;
+      }
+      return false;
+    } catch (e) {
+      const msg = friendlyError(e);
+      if (msg && msg !== 'CANCELLED') {
+        toast.showToast(`Save failed (${tab.title || 'split pane'}): ` + msg, 'error');
+      }
+      return false;
+    }
+  }
+
   reg.register({
     id: 'file.save',
     title: 'Save Document',
@@ -150,14 +184,36 @@ export function registerCoreCommands() {
     shortcut: 'Ctrl+S',
     // opts.silent: autosave (no toast, never resolves the change-on-disk banner).
     // opts.saveAsCopyName: Save As with this name prefilled (banner "Save a copy").
-    execute: ({ silent = false, reason = 'manual', saveAsCopyName = null } = {}) =>
-      saveDocumentTarget({
+    execute: async ({ silent = false, reason = 'manual', saveAsCopyName = null } = {}) => {
+      const vp = getViewport();
+      const leftTab = (vp && vp.splitMode) ? sessions.getTabForPane('left') : null;
+      const rightTab = (vp && vp.splitMode) ? sessions.getTabForPane('right') : null;
+      const activeId = sessions.getActiveTabId();
+      const otherSplitTab = (!silent && !saveAsCopyName && leftTab && rightTab && leftTab.id !== rightTab.id)
+        ? (activeId === leftTab.id ? rightTab : leftTab)
+        : null;
+      const shouldSaveOther = !!(otherSplitTab && !otherSplitTab.inkLocked && (otherSplitTab.isDirty || !otherSplitTab.path));
+
+      const primarySaved = await saveDocumentTarget({
         targetPath: saveAsCopyName ? null : state.currentDocPath,
         defaultName: saveAsCopyName,
-        silent,
+        silent: silent || shouldSaveOther,
         reason,
         clearExternalBanner: !silent && !saveAsCopyName,
-      }),
+      });
+
+      if (!shouldSaveOther) return primarySaved;
+
+      const otherSaved = await saveBackgroundSplitTab(otherSplitTab);
+      if (!silent) {
+        if (primarySaved && otherSaved) {
+          toast.showToast('Saved both split-view documents', 'success');
+        } else if (primarySaved || otherSaved) {
+          toast.showToast('Document saved successfully', 'success');
+        }
+      }
+      return primarySaved || otherSaved;
+    },
   });
 
   reg.register({

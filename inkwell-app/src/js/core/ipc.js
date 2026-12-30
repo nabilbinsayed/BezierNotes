@@ -101,7 +101,8 @@ export async function getDocumentInfo(docId = null) {
   return await invokeTauri('get_document_info', { docId });
 }
 
-export function buildSavePayload(strokes, images, texts) {
+export function buildSavePayload(strokes, images, texts, sourceState = state) {
+  const src = sourceState || state;
   const all = strokes || [];
   const payload = {
     // Plan 095: shapes travel separately, as the backend's ShapeObjects
@@ -154,17 +155,17 @@ export function buildSavePayload(strokes, images, texts) {
       width: t.width || 120,
       height: t.height || 30,
     })),
-    bookmarks: (state.bookmarks || []).map(b => ({
+    bookmarks: (src.bookmarks || []).map(b => ({
       id: String(b.id),
       page: Number(b.page) || 0,
       label: String(b.label || ''),
       created_at: Number(b.createdAt || b.created_at || 0),
     })),
     layers: (() => {
-      const sheetCount = Math.max((state.pageInfos || []).length, 1);
+      const sheetCount = Math.max((src.pageInfos || []).length, 1);
       return Array.from({ length: sheetCount }, (_, i) => {
-        const list = (state.sheetLayers && Array.isArray(state.sheetLayers[i]) && state.sheetLayers[i].length > 0)
-          ? state.sheetLayers[i]
+        const list = (src.sheetLayers && Array.isArray(src.sheetLayers[i]) && src.sheetLayers[i].length > 0)
+          ? src.sheetLayers[i]
           : [{ name: 'Ink', visible: true, locked: false }];
         return list.map(l => ({
           name: String(l?.name || 'Ink'),
@@ -174,7 +175,7 @@ export function buildSavePayload(strokes, images, texts) {
       });
     })(),
     authorName: (state.annotAuthor && state.annotAuthor.trim()) ? state.annotAuthor.trim() : null,
-    pageTemplates: (state.pageInfos || []).map(pi =>
+    pageTemplates: (src.pageInfos || []).map(pi =>
       (pi && !pi.canvas && pi.template && pi.template !== 'blank') ? String(pi.template) : null
     ),
   };
@@ -185,8 +186,8 @@ export function buildSavePayload(strokes, images, texts) {
  * Save the session. `journalSeq` must be read when the payload is built
  * (it is, synchronously, below). `defaultName` prefills the Save As dialog.
  */
-export async function savePdf(pathStr, strokes, images, texts, { defaultName = null, docId = null } = {}) {
-  const payload = buildSavePayload(strokes, images, texts);
+export async function savePdf(pathStr, strokes, images, texts, { defaultName = null, docId = null, sourceState = state } = {}) {
+  const payload = buildSavePayload(strokes, images, texts, sourceState);
   payload.journalSeq = journalSeq;
   payload.docId = docId || state.activeSessionId || null;
   if (!pathStr) {
