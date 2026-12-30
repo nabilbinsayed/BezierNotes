@@ -318,19 +318,6 @@ pub(crate) enum GdkDeviceSourceKind {
     Other,
 }
 
-/// Platform-agnostic mirror of GDK3 `GdkDeviceToolType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GdkToolKind {
-    Unknown,
-    Pen,
-    Eraser,
-    Brush,
-    Pencil,
-    Airbrush,
-    Mouse,
-    Lens,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GdkStylusKind {
     Pen,
@@ -339,25 +326,23 @@ pub(crate) enum GdkStylusKind {
 
 /// Decide whether a GDK input event came from a real hardware stylus (pen or
 /// eraser) vs a mouse, touchpad, trackpoint, or finger touchscreen.
+/// Intentionally classifies strictly from `GdkInputSource`, device name, and
+/// pressure axis (never `gdk_event_get_device_tool`, whose raw pointer can
+/// dangle under GTK3/Wayland).
 pub(crate) fn classify_gdk_device(
     source: GdkDeviceSourceKind,
-    tool: Option<GdkToolKind>,
     device_name: &str,
     has_pressure_axis: bool,
 ) -> Option<GdkStylusKind> {
-    if let Some(t) = tool {
-        match t {
-            GdkToolKind::Eraser => return Some(GdkStylusKind::Eraser),
-            GdkToolKind::Pen
-            | GdkToolKind::Brush
-            | GdkToolKind::Pencil
-            | GdkToolKind::Airbrush => return Some(GdkStylusKind::Pen),
-            GdkToolKind::Mouse | GdkToolKind::Lens | GdkToolKind::Unknown => {}
-        }
-    }
     match source {
         GdkDeviceSourceKind::Eraser => Some(GdkStylusKind::Eraser),
-        GdkDeviceSourceKind::Pen => Some(GdkStylusKind::Pen),
+        GdkDeviceSourceKind::Pen => {
+            if device_name.to_lowercase().contains("eraser") {
+                Some(GdkStylusKind::Eraser)
+            } else {
+                Some(GdkStylusKind::Pen)
+            }
+        }
         GdkDeviceSourceKind::Touchpad
         | GdkDeviceSourceKind::Trackpoint
         | GdkDeviceSourceKind::Touchscreen
@@ -368,7 +353,11 @@ pub(crate) fn classify_gdk_device(
                 && !is_non_stylus_device_name(device_name)
                 && score_device_name(device_name) >= 60
             {
-                Some(GdkStylusKind::Pen)
+                if device_name.to_lowercase().contains("eraser") {
+                    Some(GdkStylusKind::Eraser)
+                } else {
+                    Some(GdkStylusKind::Pen)
+                }
             } else {
                 None
             }
@@ -762,19 +751,6 @@ pub fn attach_gdk_stylus(window: &tauri::WebviewWindow, hub: Arc<StylusHub>) {
         }
     }
 
-    fn map_tool_type(tool: gdk::DeviceToolType) -> GdkToolKind {
-        match tool {
-            gdk::DeviceToolType::Pen => GdkToolKind::Pen,
-            gdk::DeviceToolType::Eraser => GdkToolKind::Eraser,
-            gdk::DeviceToolType::Brush => GdkToolKind::Brush,
-            gdk::DeviceToolType::Pencil => GdkToolKind::Pencil,
-            gdk::DeviceToolType::Airbrush => GdkToolKind::Airbrush,
-            gdk::DeviceToolType::Mouse => GdkToolKind::Mouse,
-            gdk::DeviceToolType::Lens => GdkToolKind::Lens,
-            _ => GdkToolKind::Unknown,
-        }
-    }
-
     fn detect_backend_label(widget: &impl WidgetExt) -> &'static str {
         let disp = widget.display();
         let ty = disp.type_().name();
@@ -918,11 +894,16 @@ pub fn attach_gdk_stylus(window: &tauri::WebviewWindow, hub: Arc<StylusHub>) {
                 .and_then(|d| d.name())
                 .map(|s| s.to_string())
                 .unwrap_or_default();
-            let tool_kind = event.device_tool().map(|t| map_tool_type(t.tool_type()));
+            // SAFETY: Do NOT call `event.device_tool()` (`gdk_event_get_device_tool`).
+            // In GTK3 (`gdk/gdkevents.c`), `GdkEventPrivate->tool` is stored as an
+            // un-refcounted raw pointer that can dangle under Wayland `zwp_tablet_tool_v2`
+            // after tool removal/reset; `gdk-rs` calls `g_object_ref_sink` on the
+            // returned pointer, causing a use-after-free SIGSEGV. Classify strictly
+            // via `source_device` (`GdkInputSource`, device name) and pressure axis.
             let raw_pressure = event.axis(gdk::AxisUse::Pressure);
 
             let Some(stylus_kind) =
-                classify_gdk_device(src_kind, tool_kind, &dev_name, raw_pressure.is_some())
+                classify_gdk_device(src_kind, &dev_name, raw_pressure.is_some())
             else {
                 // Explicit mouse / touchpad / trackpoint pointer: restore GTK
                 // motion compression and immediately clear pen proximity so
@@ -1624,59 +1605,58 @@ mod tests {
 
     #[test]
     fn gdk_device_classification_accepts_styluses_and_rejects_mice_and_touchpads() {
-        // Wayland zwp_tablet_v2 / XInput2 pen & eraser tools
+        // Wayland zwp_tablet_v2 / XInput2 pen & eraser sources
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Pen, Some(GdkToolKind::Pen), "Wacom Intuos S Pen", true),
+            classify_gdk_device(GdkDeviceSourceKind::Pen, "Wacom Intuos S Pen", true),
             Some(GdkStylusKind::Pen)
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Pen, Some(GdkToolKind::Eraser), "Wacom Intuos S Pen", true),
+            classify_gdk_device(GdkDeviceSourceKind::Pen, "Wacom Intuos S Eraser", true),
             Some(GdkStylusKind::Eraser)
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Eraser, None, "Huion Tablet Eraser", true),
+            classify_gdk_device(GdkDeviceSourceKind::Eraser, "Huion Tablet Eraser", true),
             Some(GdkStylusKind::Eraser)
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Pen, Some(GdkToolKind::Brush), "Generic Pen", false),
-            Some(GdkStylusKind::Pen)
-        );
-        // Built-in touchscreen with active AES/MPP pen reports DeviceToolType::Pen
-        assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Touchscreen, Some(GdkToolKind::Pen), "ELAN Stylus", true),
+            classify_gdk_device(GdkDeviceSourceKind::Pen, "Generic Pen", false),
             Some(GdkStylusKind::Pen)
         );
 
         // Plain mice, touchpads, trackpoints, and finger touchscreens MUST be rejected
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Mouse, None, "Logitech G502 Mouse", false),
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, "Logitech G502 Mouse", false),
             None
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Touchpad, None, "SynPS/2 Synaptics TouchPad", true),
+            classify_gdk_device(GdkDeviceSourceKind::Touchpad, "SynPS/2 Synaptics TouchPad", true),
             None
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Trackpoint, None, "TPPS/2 Elan TrackPoint", true),
+            classify_gdk_device(GdkDeviceSourceKind::Trackpoint, "TPPS/2 Elan TrackPoint", true),
             None
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Touchscreen, None, "ELAN Touchscreen", true),
+            classify_gdk_device(GdkDeviceSourceKind::Touchscreen, "ELAN Touchscreen", true),
             None
         );
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::TabletPad, None, "Wacom Intuos Pad", false),
+            classify_gdk_device(GdkDeviceSourceKind::TabletPad, "Wacom Intuos Pad", false),
             None
         );
 
         // Quirky XWayland/driver reporting Mouse source with real pressure axis & known tablet brand
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Mouse, None, "Wacom Cintiq 16 Pen", true),
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, "Wacom Cintiq 16 Pen", true),
             Some(GdkStylusKind::Pen)
+        );
+        assert_eq!(
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, "Wacom Cintiq 16 Eraser", true),
+            Some(GdkStylusKind::Eraser)
         );
         // Unknown mouse name with spurious pressure axis must still be rejected
         assert_eq!(
-            classify_gdk_device(GdkDeviceSourceKind::Mouse, None, "Virtual core pointer", true),
+            classify_gdk_device(GdkDeviceSourceKind::Mouse, "Virtual core pointer", true),
             None
         );
     }
