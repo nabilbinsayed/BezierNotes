@@ -195,7 +195,7 @@ async function executeInsertPageWithSetup(setup, explicitPane = null) {
   try {
     const vp = getViewport();
     const targetPane = explicitPane || (vp && vp.splitMode ? (state.drawingPane || state.activePane || 'left') : 'left');
-    if (vp && vp.splitMode && explicitPane) {
+    if (vp && vp.splitMode) {
       await focusPaneAndSyncTab(targetPane);
     }
     if (setup.size === 'canvas') {
@@ -203,8 +203,20 @@ async function executeInsertPageWithSetup(setup, explicitPane = null) {
       return;
     }
 
-    const curSheet = vp ? vp.getActivePageInView(targetPane) : 0;
     const totalPages = state.pageInfos ? state.pageInfos.filter(p => !p.canvas).length : 0;
+    let curSheet = vp ? vp.getActivePageInView(targetPane) : 0;
+    // If the user recently drew on or navigated to a page that is still visible
+    // in this pane (e.g. the last landscape page sitting below the 35% probe
+    // line because clampPanY stopped at the document bottom), anchor insertion
+    // to that page instead of the page above it so Alt+N never inserts *before*
+    // the page the user was just writing on.
+    const lastInteracted = state.lastInteractedSheetByPane && state.lastInteractedSheetByPane[targetPane];
+    if (vp && Number.isInteger(lastInteracted) && lastInteracted >= 0 && lastInteracted < totalPages) {
+      const visible = typeof vp.getVisiblePages === 'function' ? vp.getVisiblePages(targetPane) : null;
+      if (Array.isArray(visible) && visible.some(pl => pl.sheet === lastInteracted)) {
+        curSheet = lastInteracted;
+      }
+    }
     const curPageInfo = (state.pageInfos && state.pageInfos[curSheet]) || { width_pt: 842.0, height_pt: 595.0 };
     const { width, height } = resolvePageDimensions(setup, curPageInfo);
     const templateSpec = setup.templateSpec || 'blank';
@@ -225,12 +237,13 @@ async function executeInsertPageWithSetup(setup, explicitPane = null) {
       width_pt: width,
       height_pt: height,
       template: templateSpec,
+      blank: true,
     };
     documentOps.insertPageAtIndex(targetIndex, newPageInfo);
-    if (vp) vp.updateDocumentLayout(state.pageInfos);
+    if (vp) sessions.updateActiveDocumentLayout(vp, state.pageInfos);
+    sessions.syncActiveTabFromState(vp);
     navigation.goToPage(targetIndex, vp && vp.splitMode ? targetPane : navigation.getTargetPane(vp), vp);
     drawers.renderThumbnails();
-    compositor.redrawAll();
 
     const styleDesc = templates.describeTemplateSpec(templateSpec);
     toast.showToast(`Inserted page ${targetIndex + 1} (${styleDesc})`, 'success');
@@ -1445,9 +1458,11 @@ export async function addCanvasPage() {
     const index = (state.pageInfos || []).length;
     const pageInfo = { ...info, page_index: index };
     documentOps.insertPageAtIndex(index, pageInfo, { recordHistory: true });
-    if (getViewport()) getViewport().updateDocumentLayout(state.pageInfos);
+    if (getViewport()) sessions.updateActiveDocumentLayout(getViewport(), state.pageInfos);
+    sessions.syncActiveTabFromState(getViewport());
     navigation.goToPage(index, navigation.getTargetPane(getViewport()), getViewport());
     drawers.renderThumbnails();
+    compositor.scheduleRedrawTiles();
     compositor.redrawAll();
     toast.showToast('Added a canvas page: it grows as you draw near its edges, and saves as ordinary pages any PDF reader shows.', 'success');
     return info;
@@ -1470,7 +1485,7 @@ export function growCanvasForBounds(sheet, bbox) {
   while (bbox[2] > pi.width_pt - margin) { pi.width_pt += 595; grew = true; }
   while (bbox[3] > pi.height_pt - margin) { pi.height_pt += 842; grew = true; }
   if (grew && getViewport()) {
-    getViewport().updateDocumentLayout(state.pageInfos);
+    sessions.updateActiveDocumentLayout(getViewport(), state.pageInfos);
     compositor.scheduleRedrawTiles();
     compositor.scheduleRedrawAll();
   }

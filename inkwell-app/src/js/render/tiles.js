@@ -30,6 +30,11 @@ const lookaheadPending = new Map();
 const thumbCache = new Map();
 const thumbPending = new Map();
 const _backendPrefetchedAt = new Map();
+/** Per-(docId, page) auto-detected dark PDF page flag (sampled once on decode). */
+const _pageDarkMap = new Map();
+let _darkSampleCanvas = null;
+let _darkSampleCtx = null;
+let _onPageDarkDetected = null;
 let tileRenderError = null;
 let _cacheGeneration = 0;
 let _visibleEpoch = 1;
@@ -224,8 +229,107 @@ export function evictTilesForDoc(docId) {
   for (const key of Array.from(_pinnedTileKeys)) {
     if (key.startsWith(prefix)) _pinnedTileKeys.delete(key);
   }
+  for (const key of Array.from(_pageDarkMap.keys())) {
+    if (key.startsWith(prefix)) _pageDarkMap.delete(key);
+  }
   _tileQueue = _tileQueue.filter(item => item && item.docId !== docId);
   _lookaheadQueue = _lookaheadQueue.filter(item => item && item.docId !== docId);
+}
+
+/**
+ * Evict cached tiles and thumbnails for a single document starting at
+ * `minPageIndex` (inclusive). Preserves all cached tiles for other open tabs
+ * (e.g. the opposite split pane) and all earlier pages (`< minPageIndex`),
+ * eliminating full-window flicker when inserting or editing pages.
+ */
+export function evictTilesForDocFromPage(docId, minPageIndex = 0) {
+  if (!docId) return;
+  const minPage = Number.isInteger(minPageIndex) && minPageIndex > 0 ? minPageIndex : 0;
+  const prefix = `${docId}:`;
+  const keyMatchesFrom = (key) => {
+    if (!key.startsWith(prefix)) return false;
+    if (minPage === 0) return true;
+    const rest = key.slice(prefix.length);
+    const sep = rest.indexOf(':');
+    const pageNum = parseInt(sep >= 0 ? rest.slice(0, sep) : rest, 10);
+    return !Number.isFinite(pageNum) || pageNum >= minPage;
+  };
+  for (const [key, val] of Array.from(tileCache.entries())) {
+    if (!keyMatchesFrom(key)) continue;
+    closeBitmap(val);
+    tileCache.delete(key);
+    const sz = tileByteSizes.get(key) || 0;
+    tileByteSizes.delete(key);
+    tileCacheBytes = Math.max(0, tileCacheBytes - sz);
+  }
+  for (const [key, val] of Array.from(thumbCache.entries())) {
+    if (!keyMatchesFrom(key)) continue;
+    closeBitmap(val);
+    thumbCache.delete(key);
+  }
+  for (const key of Array.from(tilesPending.keys())) {
+    if (keyMatchesFrom(key)) tilesPending.delete(key);
+  }
+  for (const key of Array.from(thumbPending.keys())) {
+    if (keyMatchesFrom(key)) thumbPending.delete(key);
+  }
+  for (const key of Array.from(_backendPrefetchedAt.keys())) {
+    if (keyMatchesFrom(key)) _backendPrefetchedAt.delete(key);
+  }
+  for (const key of Array.from(_pinnedTileKeys)) {
+    if (keyMatchesFrom(key)) _pinnedTileKeys.delete(key);
+  }
+  for (const key of Array.from(_pageDarkMap.keys())) {
+    if (keyMatchesFrom(key)) _pageDarkMap.delete(key);
+  }
+  _tileQueue = _tileQueue.filter(item => !(item && item.docId === docId && (item.sheet ?? 0) >= minPage));
+  _lookaheadQueue = _lookaheadQueue.filter(item => !(item && item.docId === docId && (item.sheet ?? 0) >= minPage));
+}
+
+export function setOnPageDarkDetected(cb) {
+  _onPageDarkDetected = typeof cb === 'function' ? cb : null;
+}
+
+export function isPageDetectedDark(docId, page) {
+  const key = `${docId || 'active'}:${page}`;
+  return _pageDarkMap.get(key) === true;
+}
+
+function detectDarkPageFromBitmap(docId, page, bitmap) {
+  if (!bitmap || typeof document === 'undefined') return;
+  const key = `${docId || 'active'}:${page}`;
+  if (_pageDarkMap.has(key)) return;
+  try {
+    if (!_darkSampleCanvas) {
+      _darkSampleCanvas = document.createElement('canvas');
+      _darkSampleCanvas.width = 16;
+      _darkSampleCanvas.height = 16;
+      _darkSampleCtx = _darkSampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!_darkSampleCtx) return;
+    _darkSampleCtx.clearRect(0, 0, 16, 16);
+    _darkSampleCtx.drawImage(bitmap, 0, 0, 16, 16);
+    const data = _darkSampleCtx.getImageData(0, 0, 16, 16).data;
+    let sumL = 0;
+    let darkCount = 0;
+    let opaqueCount = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 16) continue;
+      opaqueCount++;
+      const l = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      sumL += l;
+      if (l < 85) darkCount++;
+    }
+    if (opaqueCount === 0) return;
+    const avgL = sumL / opaqueCount;
+    const isDark = avgL < 96 || (darkCount / opaqueCount) >= 0.60;
+    _pageDarkMap.set(key, isDark);
+    if (isDark && _onPageDarkDetected) {
+      _onPageDarkDetected(docId || 'active', page);
+    }
+  } catch (_) {
+    // Headless / synthetic test bitmaps without pixel readback: skip silently.
+  }
 }
 
 export function clearTileCache() {
@@ -234,6 +338,7 @@ export function clearTileCache() {
   _lastVisibleSig = '';
   _currentEpochInflight = 0;
   _pinnedTileKeys.clear();
+  _pageDarkMap.clear();
   _tileQueue.length = 0;
   _lookaheadQueue.length = 0;
   clearBitmapMap(tileCache, tilesPending, true);
@@ -459,6 +564,7 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
       if (isStageTile) {
         tileByteSizes.set(key, expectedBytes);
         tileCacheBytes += expectedBytes;
+        detectDarkPageFromBitmap(docId, page, bitmap);
       }
       evictMapCache(cacheMap, maxEntries, isStageTile);
       tileRenderError = null;

@@ -333,6 +333,13 @@ export function attachPointerHandlers(wetCanvas) {
     _activeGesturePane = pane;
     _activeGesturePointerId = e.pointerId;
     state._lastPointerScreenPt = [e.clientX, e.clientY];
+    const vpDown = getViewport();
+    if (vpDown && typeof vpDown.worldToPage === 'function' && state.lastInteractedSheetByPane) {
+      const hit = vpDown.worldToPage(ptWorld[0], ptWorld[1], pane);
+      if (hit && Number.isInteger(hit.sheet) && hit.sheet >= 0) {
+        state.lastInteractedSheetByPane[pane] = hit.sheet;
+      }
+    }
     const tool = state.activeTool || 'pan';
 
     if (tool !== 'textSelect' && tool !== 'textselect' && tool !== 'pan') {

@@ -290,4 +290,43 @@ describe('core/sessions multi-PDF tabs & split view', () => {
     assert.equal(vp.rightPageLayouts.length, 1);
     assert.equal(vp.rightPageLayouts[0].width, 800);
   });
+
+  it('updateActiveDocumentLayout updates rightPageLayouts in separate-PDF split view without clobbering left pane', () => {
+    const vp = makeFakeViewport();
+    sessions.registerAndActivateTab({
+      id: 'tab-left',
+      title: 'Book.pdf',
+      path: '/tmp/Book.pdf',
+      pageInfos: [
+        { page_index: 0, width_pt: 595, height_pt: 842 },
+        { page_index: 1, width_pt: 595, height_pt: 842 },
+        { page_index: 2, width_pt: 595, height_pt: 842 },
+        { page_index: 3, width_pt: 595, height_pt: 842 },
+      ],
+    }, vp);
+    state.pageInfos = sessions.getActiveTab().pageInfos;
+    sessions.registerAndActivateTab({
+      id: 'tab-right',
+      title: 'crashed.pdf',
+      path: '/tmp/crashed.pdf',
+      pageInfos: [
+        { page_index: 0, width_pt: 842, height_pt: 595 },
+        { page_index: 1, width_pt: 842, height_pt: 595 },
+      ],
+    }, vp);
+    sessions.applyTabToState(sessions.getTab('tab-right'), vp);
+
+    vp.splitMode = true;
+    sessions.setSplitPaneTab('left', 'tab-left', vp);
+    sessions.setSplitPaneTab('right', 'tab-right', vp);
+    assert.equal(vp.pageLayouts.length, 4);
+    assert.equal(vp.rightPageLayouts.length, 2);
+
+    // Simulate Alt+N inserting page 3 into the right-pane active document
+    state.pageInfos.push({ page_index: 2, width_pt: 842, height_pt: 595, blank: true });
+    sessions.updateActiveDocumentLayout(vp, state.pageInfos);
+
+    assert.equal(vp.rightPageLayouts.length, 3, 'right pane layout must immediately include the inserted page');
+    assert.equal(vp.pageLayouts.length, 4, 'left pane layout must not be clobbered');
+  });
 });

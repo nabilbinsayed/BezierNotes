@@ -36,6 +36,13 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
   _dctx = makeCtx(_dryCanvas);
   _wctx = makeCtx(_wetCanvas);
 
+  if (typeof tiles.setOnPageDarkDetected === 'function') {
+    tiles.setOnPageDarkDetected((_docId, page) => {
+      invalidateDryPageCache(page);
+      scheduleRedrawAll();
+    });
+  }
+
   on('documentLoaded', (/** @type {{ pageInfos?: any[] }} */ { pageInfos } = {}) => {
     invalidateDryPageCache();
     _boundsMemo.clear();
@@ -104,7 +111,21 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
     // page bitmaps; pure pan/scroll/pinch frames reuse them untouched.
     invalidateDryPageCache();
     if (type && type.includes('page')) {
-      tiles.clearTileCache();
+      const activeDocId = state.activeSessionId || 'primary';
+      const minPage = (type === 'insert_page' && Number.isInteger(payload?.pageIndex))
+        ? payload.pageIndex
+        : (type === 'delete_page' && Number.isInteger(payload?.pageIndex))
+          ? payload.pageIndex
+          : (type === 'duplicate_page' && Number.isInteger(payload?.targetIndex))
+            ? payload.targetIndex
+            : (type === 'rotate_page' && Number.isInteger(payload?.pageIndex))
+              ? payload.pageIndex
+              : 0;
+      if (typeof tiles.evictTilesForDocFromPage === 'function') {
+        tiles.evictTilesForDocFromPage(activeDocId, minPage);
+      } else {
+        tiles.evictTilesForDoc(activeDocId);
+      }
       _lastLookaheadKey = '';
     }
   });
@@ -119,9 +140,13 @@ export function getContexts() {
   return { tctx: _tctx, hctx: _hctx, dctx: _dctx, wctx: _wctx };
 }
 
-export function isSheetDarkPaper(sheet = 0) {
-  const pi = state.pageInfos && state.pageInfos[sheet];
-  return !!(pi && templates.isDarkPaper(pi.template));
+export function isSheetDarkPaper(sheet = 0, docId = null, pi = null) {
+  const info = pi || (state.pageInfos && state.pageInfos[sheet]);
+  if (info && templates.isDarkPaper(info.template)) return true;
+  const resolvedDocId = docId || state.activeSessionId || 'primary';
+  return typeof tiles.isPageDetectedDark === 'function'
+    ? tiles.isPageDetectedDark(resolvedDocId, sheet)
+    : false;
 }
 
 export function makeCtx(canvas) {
@@ -907,7 +932,7 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all', opts = n
   const inBoundsOnly = filterMode === 'inBounds';
   const overflowOnly = filterMode === 'overflow';
   const drawMode = (opts && opts.drawMode) || 'all'; // 'all' | 'opaque' | 'highlights'
-  const isDarkPage = !!(pi && templates.isDarkPaper(pi.template));
+  const isDarkPage = isSheetDarkPaper(pl.sheet, model && model.docId, pi);
 
   // 0. Page template guidelines (always inside page bounds)
   if (drawMode !== 'highlights' && !overflowOnly && pi && pi.template && pi.template !== 'blank') {
@@ -1314,7 +1339,7 @@ export function redrawAll() {
       for (let i = 0; i < vis.length; i++) {
         const pl = vis[i];
         const pi = model.pageInfos && model.pageInfos[pl.sheet];
-        const isDarkPage = !!(pi && templates.isDarkPaper(pi.template));
+        const isDarkPage = isSheetDarkPaper(pl.sheet, model.docId, pi);
         if (pi && pi.template && pi.template !== 'blank') {
           anyDryContent = true;
         }
@@ -1429,7 +1454,7 @@ export function redrawAll() {
       clipToPane(_hctx, pane);
       for (const pl of visiblePages) {
         const pi = model.pageInfos && model.pageInfos[pl.sheet];
-        if (pi && templates.isDarkPaper(pi.template)) continue;
+        if (isSheetDarkPaper(pl.sheet, model.docId, pi)) continue;
         const [psx, psy] = _viewport.worldToScreen(pl.x, pl.y, pane);
         _hctx.save();
         _hctx.translate(psx, psy);

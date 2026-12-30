@@ -168,6 +168,9 @@ export function goToPage(pageIdx, pane = 'left', viewport = null, recordNav = tr
   } else {
     state.leftSheet = pageIdx;
   }
+  if (state.lastInteractedSheetByPane) {
+    state.lastInteractedSheetByPane[resolvedPane] = pageIdx;
+  }
 
   if (viewport) {
     viewport.scrollToPage(pageIdx, pane);

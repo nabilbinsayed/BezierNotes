@@ -3,6 +3,8 @@
  * backend WAL journal calls and post-mutation viewport/drawer sync.
  */
 
+import * as sessions from '../core/sessions.js';
+
 function commitStrokeEntry(ipc, journaled, s, type) {
   if (!s) return;
   journaled(
@@ -33,7 +35,7 @@ function journalBatchDelete(ipc, journaled, { strokes = [], images = [], textObj
 }
 
 function syncPageStructureViews({ viewport, drawers, compositor, state, includeBookmarks = false, includeTiles = false }) {
-  if (viewport) viewport.updateDocumentLayout(state.pageInfos);
+  if (viewport) sessions.updateActiveDocumentLayout(viewport, state.pageInfos);
   drawers.renderThumbnails();
   if (includeBookmarks) drawers.renderBookmarks();
   if (includeTiles) compositor.scheduleRedrawTiles();

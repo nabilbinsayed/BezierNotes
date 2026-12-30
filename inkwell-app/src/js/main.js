@@ -111,7 +111,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   compositor.resize();
 
   drawers.setGoToPageCallback((pageIdx, pane) => {
-    if (_viewport) _viewport.updateDocumentLayout(state.pageInfos);
+    if (_viewport) sessions.updateActiveDocumentLayout(_viewport, state.pageInfos);
     navigation.goToPage(pageIdx, pane, _viewport);
   });
   drawers.initDrawers();

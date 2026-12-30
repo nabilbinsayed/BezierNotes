@@ -155,6 +155,8 @@ export const state = {
   // Workspace, Panes & Sheets
   leftSheet: 0,          // active PDF page index for left pane
   rightSheet: 0,         // active PDF page index for right pane
+  /** Last page explicitly interacted with or navigated to per pane (used by Alt+N quick insert). */
+  lastInteractedSheetByPane: /** @type {{ left: number | null, right: number | null }} */ ({ left: null, right: null }),
   drawingPane: 'left',
   activePane: 'left',
   splitMode: false,

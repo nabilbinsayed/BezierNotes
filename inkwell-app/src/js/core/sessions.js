@@ -358,3 +358,28 @@ export function resetSessions() {
   _fallbackNonce = 1;
   state.activeSessionId = 'primary';
 }
+
+/**
+ * Recompute viewport page layouts for whichever pane displays the active
+ * document. In separate-PDF split view when the active tab is pinned to the
+ * right pane, updates `rightPageLayouts` without clobbering the left pane.
+ * @param {any} viewport
+ * @param {any[]} [pageInfos]
+ */
+export function updateActiveDocumentLayout(viewport, pageInfos = state.pageInfos) {
+  if (!viewport || !Array.isArray(pageInfos)) return;
+  const activeId = getActiveTabId();
+  const rightTab = viewport.splitMode ? getTabForPane('right') : null;
+  const leftTab = viewport.splitMode ? getTabForPane('left') : null;
+  const activeInSeparateRight = !!(
+    rightTab
+    && rightTab.id === activeId
+    && Array.isArray(viewport.rightPageLayouts)
+    && (!leftTab || leftTab.id !== rightTab.id)
+  );
+  if (activeInSeparateRight && typeof viewport.setRightDocumentLayout === 'function') {
+    viewport.setRightDocumentLayout(pageInfos);
+  } else if (typeof viewport.updateDocumentLayout === 'function') {
+    viewport.updateDocumentLayout(pageInfos);
+  }
+}
