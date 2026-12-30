@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const FALLBACK_VERSION = 'v0.7.0';
+  const FALLBACK_VERSION = 'v0.8.0';
   const RELEASES_URL = 'https://github.com/nabilbinsayed/BezierNotes/releases/latest';
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -364,8 +364,8 @@
   }
 
   const FALLBACK_PRIMARY_ASSETS = {
-    windows: 'https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_x64-setup.exe',
-    linux: 'https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.AppImage',
+    windows: 'https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/BezierNotes_0.8.0_x64-setup.exe',
+    linux: 'https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/BezierNotes_0.8.0_amd64.AppImage',
   };
 
   function applyReleaseInfo(version, url, assets) {

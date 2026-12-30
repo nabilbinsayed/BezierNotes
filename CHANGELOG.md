@@ -2,12 +2,70 @@
 
 All notable changes, generated from commit messages by `scripts/changelog.py`.
 
+## 0.8.0 (unreleased)
+
+### Features
+
+- **split-view:** save both visible PDFs on Ctrl+S in separate-PDF split view (6ba2354)
+- **recovery:** add atomic crash-recovery manifest and instant post-crash note restoration (9d7ef99)
+- **stylus:** add zero-configuration GTK3/GDK3 Linux stylus pressure bridge (5897e1c)
+- **website:** Plan 114 Ink & Cardstock visual reinvention and pinned study story (6d9bfc2)
+- **website:** add self-hosted Bricolage Grotesque display font and palette ink tokens (364df65)
+- **website:** student-first show-don't-tell redesign (aadd941)
+
+### Fixes
+
+- **split-view:** fix page insert layout, anchoring, flicker, and dark-PDF highlighting (6ec4b22)
+- **stylus:** eliminate GTK3/Wayland GdkDeviceTool use-after-free crash (3f9366b)
+- **ui:** upscale custom tool cursors to 24x24 with scale-invariant 0 0 hotspot (91142f7)
+- **perf:** prevent deep-zoom & dry-cache eviction thrash and decouple page caches (91a244d)
+
+### Performance
+
+- **scroll:** eliminate scroll/pinch stutter, DOM reflows, and allocator churn while cutting peak RAM to 315 MiB (f6a2d74)
+- cut peak RAM by 59% across Rust backend, allocator, WebKitGTK, and canvases (8eabeef)
+
+### Refactoring
+
+- **website:** streamline to 6 crisp sections and replace wireframe ergonomics (f52c8da)
+
+### Documentation
+
+- add agent install prompt to README and website (2da0c37)
+- add Linux installation guide to README and website (4fd1adf)
+
+### Other
+
+- website: update Open Graph preview image (5026288)
+- website: allow Cloudflare Web Analytics in CSP (1474011)
+- website: add robots.txt, sitemap.xml, and branded 404 page (93bd1a5)
+- website: point canonical, OG, and Twitter URLs to beziernotes.site (358d604)
+- website: add feedback email link to footer (8275a08)
+- website: publish Why BezierNotes essay on dedicated /why/ page (d1f9712)
+- website: align hero and meta subheader with OG image copy (4f56e2a)
+- website: add Why BezierNotes section and linked footer attribution (fc513ac)
+- website: add custom 1200x630 obsidian & gold Open Graph image (1d099db)
+- website: allow inline hero theme-swap script in CSP header (dca5aa5)
+- website: shift hero to 'built for students' and warm up personal first-person voice (4adb8ad)
+- website: tighten copy across every section and open up negative space (226a726)
+- website: overhaul narrative with open visual showcases, visible sync pillar, and first-person student copy (0985380)
+- website: eliminate arbitrary multi-color accents; unify around Royal Obsidian & Brushed Gold (a948054)
+- website: open up mobile negative space, centered CTA poise, and softer section dividers (961a733)
+- website: remove decorative header underlines and frame third-party apps as examples (982de91)
+- website: royal obsidian & brushed gold palette, hero copy update, and mobile layout optimization (7443dcc)
+- website: replace muddy dark-mode color-mix tints with crisp obsidian surfaces and cardstock top accents (aa94655)
+- website: fix responsive layout, touch targets, semantics, and dark-mode polish (fb92128)
+
 ## 0.7.0
 
 ### Features
 
 - **website:** highlight two-way PDF editing and prepare v0.7.0 downloads (5532a6c)
 - **pdf,app,ui:** strict native ISO 32000 PDFs, embedded templates, Smart Hand & split doc switcher (de22ce6)
+
+### Maintenance
+
+- **release:** prepare v0.7.0 (fcba86f)
 
 ## 0.6.0
 

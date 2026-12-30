@@ -132,7 +132,7 @@
         </div>
 
         <h2 id="choose">Which package should I download?</h2>
-        <p>Every Linux release bundles PDFium — no extra runtime like .NET is required. Commands below use <code>0.7.0</code>; substitute the version number if you download a newer release from <a class="author-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</p>
+        <p>Every Linux release bundles PDFium — no extra runtime like .NET is required. Commands below use <code>0.8.0</code>; substitute the version number if you download a newer release from <a class="author-link" href="https://github.com/nabilbinsayed/BezierNotes/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</p>
 
         <div class="release-table-wrap install-table-wrap">
           <table class="release-table">
@@ -149,31 +149,31 @@
                 <td>Any x86_64 Linux</td>
                 <td><code>.AppImage</code></td>
                 <td>In-app auto-update</td>
-                <td><a class="table-link" data-asset-match="amd64.AppImage" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.AppImage" rel="noopener">AppImage</a></td>
+                <td><a class="table-link" data-asset-match="amd64.AppImage" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/BezierNotes_0.8.0_amd64.AppImage" rel="noopener">AppImage</a></td>
               </tr>
               <tr>
                 <td>Ubuntu / Debian / Mint / Pop!_OS</td>
                 <td><code>.deb</code></td>
                 <td>Reinstall newer <code>.deb</code></td>
-                <td><a class="table-link" data-asset-match="amd64.deb" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.deb" rel="noopener">.deb</a></td>
+                <td><a class="table-link" data-asset-match="amd64.deb" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/BezierNotes_0.8.0_amd64.deb" rel="noopener">.deb</a></td>
               </tr>
               <tr>
                 <td>Fedora / RHEL / CentOS</td>
                 <td><code>.rpm</code></td>
                 <td>Reinstall newer <code>.rpm</code></td>
-                <td><a class="table-link" data-asset-match="x86_64.rpm" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes-0.7.0-1.x86_64.rpm" rel="noopener">.rpm</a></td>
+                <td><a class="table-link" data-asset-match="x86_64.rpm" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/BezierNotes-0.8.0-1.x86_64.rpm" rel="noopener">.rpm</a></td>
               </tr>
               <tr>
                 <td>Arch Linux / Omarchy</td>
                 <td><code>PKGBUILD</code></td>
                 <td>Rebuild updated <code>PKGBUILD</code></td>
-                <td><a class="table-link" data-asset-match="PKGBUILD" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/PKGBUILD" rel="noopener">PKGBUILD</a></td>
+                <td><a class="table-link" data-asset-match="PKGBUILD" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/PKGBUILD" rel="noopener">PKGBUILD</a></td>
               </tr>
               <tr>
                 <td>Portable (no install)</td>
                 <td><code>.tar.gz</code></td>
                 <td>Replace extracted folder</td>
-                <td><a class="table-link" data-asset-match="linux-x64-portable.tar.gz" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/inkwell-linux-x64-portable.tar.gz" rel="noopener">.tar.gz</a></td>
+                <td><a class="table-link" data-asset-match="linux-x64-portable.tar.gz" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/inkwell-linux-x64-portable.tar.gz" rel="noopener">.tar.gz</a></td>
               </tr>
             </tbody>
           </table>
@@ -190,8 +190,8 @@
             <span>Make executable &amp; run</span>
             <button type="button" class="copy-btn" data-copy-target="cmd-appimage">Copy</button>
           </div>
-          <pre class="terminal-pre"><code id="cmd-appimage">chmod +x BezierNotes_0.7.0_amd64.AppImage
-./BezierNotes_0.7.0_amd64.AppImage</code></pre>
+          <pre class="terminal-pre"><code id="cmd-appimage">chmod +x BezierNotes_0.8.0_amd64.AppImage
+./BezierNotes_0.8.0_amd64.AppImage</code></pre>
         </div>
 
         <p>If it refuses to launch because <strong>FUSE 2</strong> is missing on a newer distribution:</p>
@@ -221,7 +221,7 @@ sudo dnf install fuse-libs</code></pre>
             <span>Run without FUSE</span>
             <button type="button" class="copy-btn" data-copy-target="cmd-appimage-nofuse">Copy</button>
           </div>
-          <pre class="terminal-pre"><code id="cmd-appimage-nofuse">./BezierNotes_0.7.0_amd64.AppImage --appimage-extract-and-run</code></pre>
+          <pre class="terminal-pre"><code id="cmd-appimage-nofuse">./BezierNotes_0.8.0_amd64.AppImage --appimage-extract-and-run</code></pre>
         </div>
 
         <div class="install-note">
@@ -236,7 +236,7 @@ sudo dnf install fuse-libs</code></pre>
             <span>Install .deb package</span>
             <button type="button" class="copy-btn" data-copy-target="cmd-deb">Copy</button>
           </div>
-          <pre class="terminal-pre"><code id="cmd-deb">sudo apt install ./BezierNotes_0.7.0_amd64.deb</code></pre>
+          <pre class="terminal-pre"><code id="cmd-deb">sudo apt install ./BezierNotes_0.8.0_amd64.deb</code></pre>
         </div>
 
         <h2 id="rpm">3. Fedora / RHEL / CentOS (<code>.rpm</code>)</h2>
@@ -247,7 +247,7 @@ sudo dnf install fuse-libs</code></pre>
             <span>Install .rpm package</span>
             <button type="button" class="copy-btn" data-copy-target="cmd-rpm">Copy</button>
           </div>
-          <pre class="terminal-pre"><code id="cmd-rpm">sudo dnf install ./BezierNotes-0.7.0-1.x86_64.rpm</code></pre>
+          <pre class="terminal-pre"><code id="cmd-rpm">sudo dnf install ./BezierNotes-0.8.0-1.x86_64.rpm</code></pre>
         </div>
 
         <p>Prefer building locally on Fedora? Clone the repo and run <code>./build_fedora.sh</code> to compile and generate fresh <code>.rpm</code> and <code>.AppImage</code> bundles.</p>
@@ -281,7 +281,7 @@ cd inkwell-linux-x64-portable
         </div>
 
         <h2 id="verify">Verify your download</h2>
-        <p>Every release ships with <a class="author-link" data-asset-match="SHA256SUMS.txt" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/SHA256SUMS.txt" rel="noopener"><code>SHA256SUMS.txt</code></a>. Place it in the same directory as the file you downloaded and verify:</p>
+        <p>Every release ships with <a class="author-link" data-asset-match="SHA256SUMS.txt" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/SHA256SUMS.txt" rel="noopener"><code>SHA256SUMS.txt</code></a>. Place it in the same directory as the file you downloaded and verify:</p>
 
         <div class="install-code">
           <div class="install-code-head">
@@ -447,7 +447,7 @@ cargo run -p inkwell-app</code></pre>
         </ul>
 
         <div class="article-cta">
-          <a class="btn-primary" data-asset-match="amd64.AppImage" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.7.0/BezierNotes_0.7.0_amd64.AppImage" rel="noopener">Download AppImage (v0.7.0)</a>
+          <a class="btn-primary" data-asset-match="amd64.AppImage" href="https://github.com/nabilbinsayed/BezierNotes/releases/download/v0.8.0/BezierNotes_0.8.0_amd64.AppImage" rel="noopener">Download AppImage (v0.8.0)</a>
           <a class="article-secondary-link" href="https://github.com/nabilbinsayed/BezierNotes/issues" target="_blank" rel="noopener noreferrer">Report an issue on GitHub</a>
         </div>
       </div>

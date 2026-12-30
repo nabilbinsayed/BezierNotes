@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.7.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.7.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.8.0-C99A32?style=flat&labelColor=18181C" alt="Version 0.8.0" /></a>
   <a href="#downloads--releases"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-3A3A42?style=flat&labelColor=18181C" alt="Windows and Linux" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.75%2B-3A3A42?style=flat&labelColor=18181C&logo=rust&logoColor=D4D4D8" alt="Rust 1.75+" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-v2-3A3A42?style=flat&labelColor=18181C&logo=tauri&logoColor=D4D4D8" alt="Tauri v2" /></a>
@@ -196,15 +196,15 @@ Install the latest release of BezierNotes for my operating system from https://g
 
 > A formatted, copy-friendly version of this guide is also available on the product page at **[beziernotes.site/install/linux/](https://beziernotes.site/install/linux/)**.
 
-Download the package for your distribution from **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases/latest)** (all examples below use `0.7.0` — replace with the latest version if newer).
+Download the package for your distribution from **[GitHub Releases](https://github.com/nabilbinsayed/BezierNotes/releases/latest)** (all examples below use `0.8.0` — replace with the latest version if newer).
 
 #### 1. AppImage (Recommended — universal x86_64)
 
 Works on Ubuntu, Debian, Fedora, Arch, openSUSE, and most other x86_64 distributions, and is the **only Linux format that supports in-app auto-updates**.
 
 ```bash
-chmod +x BezierNotes_0.7.0_amd64.AppImage
-./BezierNotes_0.7.0_amd64.AppImage
+chmod +x BezierNotes_0.8.0_amd64.AppImage
+./BezierNotes_0.8.0_amd64.AppImage
 ```
 
 If it refuses to start because **FUSE 2** is not installed on a newer distribution:
@@ -226,7 +226,7 @@ sudo dnf install fuse-libs
 Or run the AppImage without installing FUSE:
 
 ```bash
-./BezierNotes_0.7.0_amd64.AppImage --appimage-extract-and-run
+./BezierNotes_0.8.0_amd64.AppImage --appimage-extract-and-run
 ```
 
 > **Tip:** To launch from your desktop menu with an icon and `.pdf` association, use a tool like [Gear Lever](https://github.com/mijorus/gearlever) or AppImageLauncher, or choose a native package (`.deb`, `.rpm`, or Arch `PKGBUILD`) below.
@@ -236,7 +236,7 @@ Or run the AppImage without installing FUSE:
 `apt` automatically installs the required runtime dependencies (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libayatana-appindicator3-1`, and `qpdf`) and registers the `.pdf` file association:
 
 ```bash
-sudo apt install ./BezierNotes_0.7.0_amd64.deb
+sudo apt install ./BezierNotes_0.8.0_amd64.deb
 ```
 
 #### 3. Fedora / RHEL / CentOS (`.rpm`)
@@ -244,7 +244,7 @@ sudo apt install ./BezierNotes_0.7.0_amd64.deb
 `dnf` automatically installs the required runtime dependencies (`webkit2gtk4.1`, `gtk3`, and `qpdf`) and registers the `.pdf` file association:
 
 ```bash
-sudo dnf install ./BezierNotes-0.7.0-1.x86_64.rpm
+sudo dnf install ./BezierNotes-0.8.0-1.x86_64.rpm
 ```
 
 To build `.rpm` and `.AppImage` packages locally on Fedora instead, run `./build_fedora.sh` from a clone of this repository.
@@ -422,7 +422,7 @@ Every user-facing action is a named command accessible from the **Command Palett
 
 ## Project Status & Roadmap
 
-**Current status: `v0.7.0` — public-ready daily-driver release with strict ISO 32000 native PDF annotations, non-deletable embedded paper templates, Smart Hand with built-in text selection, split-pane document switcher, updated onboarding tour, and true-color thumbnails/PNG export.**
+**Current status: `v0.8.0` — public-ready daily-driver release with 67% lower peak RAM (~315 MiB) and stutter-free scroll/pinch, zero-configuration Linux GTK3/Wayland stylus pressure, atomic crash-recovery auto-restore, split-view dual `Ctrl+S` save & dark-PDF highlighting, and 24×24 HiDPI tool cursors.**
 
 All core subsystems through Milestone M8 (Plans 001–113) are implemented and verified by automated Rust, PDF conformance, crash-torture, latency, and desktop smoke suites:
 
