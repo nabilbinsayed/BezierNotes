@@ -1166,7 +1166,7 @@ pub async fn prefetch_page(
     let px = px.clamp(64, 3072);
     let resolved_scale = scale
         .filter(|s| s.is_finite() && *s > 0.05 && *s <= 8.0)
-        .unwrap_or_else(|| (px as f64) / 512.0);
+        .unwrap_or((px as f64) / 512.0);
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         let state = app.state::<AppState>();
