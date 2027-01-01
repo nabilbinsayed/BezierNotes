@@ -659,30 +659,30 @@ def run(h: SmokeHarness) -> None:
       const tiles = document.getElementById('tiles');
       window.setReadingMode('normal');
       const normDark = tiles.classList.contains('reading-mode-dark');
-      const normSepia = tiles.classList.contains('reading-mode-sepia');
+      const normSys = tiles.classList.contains('reading-mode-system');
 
       window.commands.execute('view.cycleReadingMode'); // normal -> dark
       const darkDark = tiles.classList.contains('reading-mode-dark');
-      const darkSepia = tiles.classList.contains('reading-mode-sepia');
+      const darkSys = tiles.classList.contains('reading-mode-system');
 
-      window.commands.execute('view.cycleReadingMode'); // dark -> sepia
-      const sepiaDark = tiles.classList.contains('reading-mode-dark');
-      const sepiaSepia = tiles.classList.contains('reading-mode-sepia');
+      window.commands.execute('view.cycleReadingMode'); // dark -> system
+      const sysDark = tiles.classList.contains('reading-mode-dark');
+      const sysSys = tiles.classList.contains('reading-mode-system');
 
-      window.commands.execute('view.cycleReadingMode'); // sepia -> normal
+      window.commands.execute('view.cycleReadingMode'); // system -> normal
       const backDark = tiles.classList.contains('reading-mode-dark');
-      const backSepia = tiles.classList.contains('reading-mode-sepia');
+      const backSys = tiles.classList.contains('reading-mode-system');
 
       return {
-        normOk: !normDark && !normSepia,
-        darkOk: darkDark && !darkSepia,
-        sepiaOk: !sepiaDark && sepiaSepia,
-        backOk: !backDark && !backSepia
+        normOk: !normDark && !normSys,
+        darkOk: darkDark && !darkSys,
+        sysOk: !sysDark && sysSys,
+        backOk: !backDark && !backSys
       };
     })()
     """)
-    check("view.cycleReadingMode cycles #tiles between normal, reading-mode-dark, and reading-mode-sepia",
+    check("view.cycleReadingMode cycles #tiles between normal, reading-mode-dark, and reading-mode-system",
           reading_mode_res["normOk"] and reading_mode_res["darkOk"] and
-          reading_mode_res["sepiaOk"] and reading_mode_res["backOk"],
+          reading_mode_res["sysOk"] and reading_mode_res["backOk"],
           f"res={reading_mode_res}")
 

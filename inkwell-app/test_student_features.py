@@ -119,18 +119,33 @@ def run_tests() -> int:
         pg.locator("#themePopover [data-theme-pref='system']").click()
         pg.wait_for_timeout(100)
 
-        # Page Color popover has strictly 3 independent presets (no Match Theme option)
+        # Page Color popover has strictly 3 presets: Original, Dark, and System
         pg.locator("#btnRailReadingMode").click(force=True)
         pg.wait_for_timeout(120)
         h.check(
-            "Page Color popover has no 'theme' option (strictly Original / Warm / Night)",
-            pg.locator("#readingModePopover [data-reading-mode='theme']").count() == 0
+            "Page Color popover has strictly Original / Dark / System options",
+            pg.locator("#readingModePopover [data-reading-mode='normal']").is_visible()
+            and pg.locator("#readingModePopover [data-reading-mode='dark']").is_visible()
+            and pg.locator("#readingModePopover [data-reading-mode='system']").is_visible()
             and pg.locator("#readingModePopover .reading-mode-card").count() == 3,
         )
+        pg.locator("#readingModePopover [data-reading-mode='system']").click()
+        pg.wait_for_timeout(120)
+        sys_page = pg.evaluate("""() => ({
+            hasClass: document.getElementById('tiles').classList.contains('reading-mode-system'),
+            remap: document.getElementById('bezierSysRemap')?.getAttribute('values') || '',
+        })""")
+        h.check(
+            "Clicking Page Color -> System applies live GPU SVG palette filter",
+            sys_page["hasClass"] and len(sys_page["remap"].split()) == 20,
+            f"sys_page={sys_page}",
+        )
+        pg.locator("#btnRailReadingMode").click(force=True)
+        pg.wait_for_timeout(100)
         pg.locator("#readingModePopover [data-reading-mode='dark']").click()
         pg.wait_for_timeout(120)
         h.check(
-            "Explicitly clicking Page Color -> Night darkens page independently",
+            "Explicitly clicking Page Color -> Dark darkens page cleanly",
             pg.evaluate("() => document.getElementById('tiles').classList.contains('reading-mode-dark')"),
         )
         pg.locator("#btnRailReadingMode").click(force=True)

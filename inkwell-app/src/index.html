@@ -2493,8 +2493,8 @@
               <div class="setting-select-wrap" style="margin-top: 10px;">
                 <select id="selectReadingMode" class="custom-select settings-select">
                   <option value="normal" selected>Original (WYSIWYG PDF)</option>
-                  <option value="sepia">Warm Paper (Sepia)</option>
-                  <option value="dark">Night (Warm Charcoal)</option>
+                  <option value="dark">Dark (Neutral Dark)</option>
+                  <option value="system">System (Match Theme Palette)</option>
                 </select>
               </div>
             </div>
@@ -2721,6 +2721,16 @@
 <script src="js/ink.js"></script>
 <script src="js/viewport.js"></script>
 <script type="module" src="js/main.js"></script>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;">
+    <defs>
+      <filter id="bezierSystemPageFilter" color-interpolation-filters="sRGB">
+        <feColorMatrix id="bezierSysInvert" type="matrix" values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0" />
+        <feColorMatrix id="bezierSysHue" type="hueRotate" values="180" />
+        <feColorMatrix id="bezierSysRemap" type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0" />
+      </filter>
+    </defs>
+  </svg>
+
   <div id="readingModePopover" class="reading-mode-popover hidden" role="dialog" aria-label="Page color and reading mode">
     <div class="reading-mode-header">
       <span class="reading-mode-title">Page Color</span>
@@ -2732,15 +2742,15 @@
         <span class="rm-label">Original</span>
         <span class="rm-sub">WYSIWYG</span>
       </button>
-      <button type="button" class="reading-mode-card" data-reading-mode="sepia" role="radio" aria-checked="false">
-        <span class="rm-swatch rm-swatch-sepia" aria-hidden="true">Aa</span>
-        <span class="rm-label">Warm</span>
-        <span class="rm-sub">Soft sepia</span>
-      </button>
       <button type="button" class="reading-mode-card" data-reading-mode="dark" role="radio" aria-checked="false">
         <span class="rm-swatch rm-swatch-dark" aria-hidden="true">Aa</span>
-        <span class="rm-label">Night</span>
-        <span class="rm-sub">Charcoal</span>
+        <span class="rm-label">Dark</span>
+        <span class="rm-sub">Neutral dark</span>
+      </button>
+      <button type="button" class="reading-mode-card" data-reading-mode="system" role="radio" aria-checked="false">
+        <span class="rm-swatch rm-swatch-system-page" aria-hidden="true">Aa</span>
+        <span class="rm-label">System</span>
+        <span class="rm-sub">Match theme</span>
       </button>
     </div>
     <p class="reading-mode-note">Display only — saved PDFs stay unchanged.</p>
