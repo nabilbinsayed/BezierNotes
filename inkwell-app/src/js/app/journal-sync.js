@@ -280,6 +280,9 @@ export const JOURNAL_HANDLERS = {
   rotate_page: (_data, ctx) => {
     syncPageStructureViews({ ...ctx, includeTiles: true });
   },
+  expand_page_margin: (_data, ctx) => {
+    syncPageStructureViews({ ...ctx, includeTiles: true });
+  },
   undo_rotate_page: (data, ctx, type) => {
     ctx.journaled(ctx.ipc.rotatePage(data.pageIndex, data.clockwise), type);
     syncPageStructureViews({ ...ctx, includeTiles: true });

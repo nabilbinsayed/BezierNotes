@@ -651,6 +651,9 @@ fn duplicate_page_blocking(
             layer: img.layer,
             above_ink: img.above_ink,
             z_order: img.z_order,
+            latex: img.latex,
+            latex_color: img.latex_color,
+            vector_ap: img.vector_ap,
         }, seq);
     }
     for txt in cloned_texts {
@@ -793,6 +796,112 @@ pub async fn rotate_page(
     })
     .await
     .map_err(|e| format!("Rotate page task failed: {e}"))?
+}
+
+pub(crate) fn replay_expand_page_margin(
+    pdf_bytes: &[u8],
+    index: usize,
+    left_pt: f64,
+    right_pt: f64,
+) -> Result<(Vec<u8>, f64, f64), String> {
+    let mut pf = inkwell_core::pdf::PdfFile::open(pdf_bytes.to_vec())
+        .map_err(|e| format!("Could not open PDF for margin expansion: {e}"))?;
+    let (new_w, new_h) = pf
+        .expand_page_margin(index, left_pt, right_pt)
+        .map_err(|e| format!("Could not expand page margin: {e}"))?;
+    let out = pf.finish();
+    Ok((out, new_w, new_h))
+}
+
+fn expand_page_margin_blocking(
+    state: &AppState,
+    sess: &DocSession,
+    index: usize,
+    left_pt: f64,
+    right_pt: f64,
+    seq: u64,
+) -> Result<PageInfo, String> {
+    let _save_guard = lock_or_recover(&sess.save_lock, "save_lock");
+    refuse_canvas(sess, index, "margin-expanded")?;
+    refuse_if_ink_locked(sess)?;
+    sess.save_generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let orig_bytes_opt = sess.original_pdf_slice();
+    let pdf_bytes_opt = lock_or_recover(&sess.pdf_bytes, "pdf_bytes").clone();
+
+    let maybe_new_bytes = try_native_page_op(
+        orig_bytes_opt,
+        pdf_bytes_opt,
+        &state.pdfium,
+        |pf| pf.expand_page_margin(index, left_pt, right_pt),
+        |_pdfium, bytes| {
+            let (out, w, h) = replay_expand_page_margin(bytes, index, left_pt, right_pt)?;
+            Ok((out, (w, h)))
+        },
+    )?;
+
+    let (out_w, out_h) = if let Some((new_pdf, new_orig, (w, h))) = maybe_new_bytes {
+        commit_page_op_bytes(sess, new_pdf, new_orig);
+        (w, h)
+    } else {
+        (595.0 + left_pt + right_pt, 842.0)
+    };
+
+    let mut doc_guard = lock_or_recover(&sess.doc, "doc");
+    let tpl = if let Some(doc) = doc_guard.as_mut() {
+        if let Some(sheet) = doc.sheets.get_mut(index) {
+            if left_pt > 0.0 {
+                sheet.shift_contents_x(left_pt);
+            }
+            sheet.template.clone()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    drop(doc_guard);
+
+    sess.clear_page_caches();
+    if let Ok(mut dims) = sess.page_dimensions.lock() {
+        dims.clear();
+    }
+
+    journal(
+        sess,
+        &state.journal_alarm,
+        WalEntry::PageMarginExpanded { index, left_pt, right_pt },
+        seq,
+    );
+    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(PageInfo {
+        page_index: index,
+        width_pt: out_w,
+        height_pt: out_h,
+        template: tpl,
+        canvas: false,
+        blank: false,
+    })
+}
+
+#[tauri::command]
+pub async fn expand_page_margin(
+    index: usize,
+    left_pt: f64,
+    right_pt: f64,
+    seq: Option<u64>,
+    doc_id: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<PageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<AppState>();
+        let sess = state.existing_session(doc_id.as_deref())?;
+        let seq = journal_seq(&sess, seq);
+        expand_page_margin_blocking(state.inner(), &sess, index, left_pt, right_pt, seq)
+    })
+    .await
+    .map_err(|e| format!("Expand page margin task failed: {e}"))?
 }
 
 fn reorder_page_blocking(
@@ -1065,5 +1174,55 @@ mod tests {
         let orig_h = info_cw.width_pt;
         assert!((sh.points[0][0] - (orig_h - 200.0)).abs() < 1e-6);
         assert!((sh.points[0][1] - 100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn expand_page_margin_right_and_left_are_incremental_and_shift_left_contents() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../inkwell/fixtures/corpus/sample_multi_page.pdf"
+        );
+        let orig = std::fs::read(fixture).expect("read fixture");
+        let pf = inkwell_core::pdf::PdfFile::open(orig.clone()).expect("open");
+        let (orig_w, orig_h) = pf.page_size_displayed_at(0).expect("dims");
+        let start_pages = pf.page_count();
+        drop(pf);
+
+        let state = AppState::default();
+        let sess = state.active_session();
+        let mut doc = inkwell_core::doc::Document::for_pdf(start_pages);
+        doc.upsert_shape(0, inkwell_core::shape::ShapeObject {
+            id: "shp_margin_1".into(),
+            sheet: 0,
+            layer: 0,
+            z_order: None,
+            kind: inkwell_core::shape::ShapeKind::Rect,
+            points: vec![[50.0, 60.0], [100.0, 90.0]],
+            stroke_rgb: [0.0, 0.0, 0.0],
+            stroke_width: 2.0,
+            fill_rgb: None,
+            opacity: 1.0,
+            dash: None,
+            corner_radius: 0.0,
+            arrow_start: false,
+            arrow_end: false,
+        });
+        *sess.doc.lock().unwrap() = Some(doc);
+        *sess.original_pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
+        *sess.pdf_bytes.lock().unwrap() = Some(Arc::new(orig.clone()));
+
+        let info_r = expand_page_margin_blocking(&state, &sess, 0, 0.0, 200.0, 1).expect("expand right");
+        assert!((info_r.width_pt - (orig_w + 200.0)).abs() < 0.5);
+        assert!((info_r.height_pt - orig_h).abs() < 0.5);
+        // Right expansion does NOT shift existing coordinates
+        assert!((sess.doc.lock().unwrap().as_ref().unwrap().sheets[0].shapes[0].points[0][0] - 50.0).abs() < 1e-6);
+
+        let info_l = expand_page_margin_blocking(&state, &sess, 0, 150.0, 0.0, 2).expect("expand left");
+        assert!((info_l.width_pt - (orig_w + 350.0)).abs() < 0.5);
+        // Left expansion shifts existing coordinates by +150pt
+        assert!((sess.doc.lock().unwrap().as_ref().unwrap().sheets[0].shapes[0].points[0][0] - 200.0).abs() < 1e-6);
+        // Append-only incremental guarantee: original PDF prefix preserved verbatim
+        let final_bytes = sess.pdf_bytes.lock().unwrap().clone().unwrap();
+        assert!(final_bytes.starts_with(&orig));
     }
 }

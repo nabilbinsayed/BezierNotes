@@ -11,7 +11,7 @@
 
 export const SHAPE_KINDS = ['line', 'arrow', 'rect', 'ellipse', 'polygon', 'polyline'];
 
-export const LINEAR_SHAPE_KINDS = new Set(['line', 'ruler', 'dashedLine', 'arrow', 'doubleArrow']);
+export const LINEAR_SHAPE_KINDS = new Set(['line', 'ruler', 'dashedLine', 'arrow', 'doubleArrow', 'numberLine', 'resistor']);
 
 export const SHAPE_LABELS = {
   rect: 'Rectangle',
@@ -30,6 +30,11 @@ export const SHAPE_LABELS = {
   dashedLine: 'Dashed Line',
   arrow: 'Arrow',
   doubleArrow: 'Double Arrow',
+  axes: '2D XY Axes',
+  numberLine: 'Number Line',
+  benzene: 'Benzene Ring',
+  resistor: 'Circuit Resistor',
+  grid: 'Coordinate Grid',
 };
 
 /**
@@ -210,6 +215,132 @@ export function buildShapeGeometry(preset, x0, y0, x1, y1, width = 1.6) {
         arrowEnd: false,
       };
   }
+}
+
+/**
+ * Multi-primitive builder supporting both single shapes and grouped STEM
+ * presets (2D XY Axes, Number Line, Benzene Ring, Circuit Resistor, Coordinate
+ * Grid). Every emitted primitive maps onto the 6 existing backend `ShapeKind`
+ * values — zero PDF schema changes required.
+ * @param {string} preset
+ * @param {number} x0
+ * @param {number} y0
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} [width]
+ * @returns {Array<{ shapeKind: string, points: number[][], cornerRadius: number, dash: number[] | null, arrowStart: boolean, arrowEnd: boolean }>}
+ */
+export function buildShapePrimitives(preset, x0, y0, x1, y1, width = 1.6) {
+  const lx = Math.min(x0, x1);
+  const rx = Math.max(x0, x1);
+  const ty = Math.min(y0, y1);
+  const by = Math.max(y0, y1);
+  const w = rx - lx;
+  const h = by - ty;
+  const cx = (lx + rx) / 2;
+  const cy = (ty + by) / 2;
+
+  if (preset === 'axes') {
+    const out = [
+      // X-axis left -> right
+      { shapeKind: 'arrow', points: [[lx, cy], [rx, cy]], cornerRadius: 0, dash: null, arrowStart: true, arrowEnd: true },
+      // Y-axis bottom -> top
+      { shapeKind: 'arrow', points: [[cx, by], [cx, ty]], cornerRadius: 0, dash: null, arrowStart: true, arrowEnd: true },
+    ];
+    const tick = Math.max(3, Math.min(7, Math.min(w, h) * 0.045));
+    for (const frac of [0.2, 0.35, 0.65, 0.8]) {
+      const tx = lx + w * frac;
+      out.push({ shapeKind: 'line', points: [[tx, cy - tick], [tx, cy + tick]], cornerRadius: 0, dash: null, arrowStart: false, arrowEnd: false });
+      const tyPos = ty + h * frac;
+      out.push({ shapeKind: 'line', points: [[cx - tick, tyPos], [cx + tick, tyPos]], cornerRadius: 0, dash: null, arrowStart: false, arrowEnd: false });
+    }
+    return out;
+  }
+
+  if (preset === 'numberLine') {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const tick = Math.max(4, Math.min(10, len * 0.04));
+    const out = [
+      { shapeKind: 'arrow', points: [[x0, y0], [x1, y1]], cornerRadius: 0, dash: null, arrowStart: true, arrowEnd: true },
+    ];
+    for (let i = 1; i <= 7; i++) {
+      const t = i / 8;
+      const px = x0 + dx * t;
+      const py = y0 + dy * t;
+      const scale = i === 4 ? 1.45 : 1;
+      out.push({
+        shapeKind: 'line',
+        points: [[px - nx * tick * scale, py - ny * tick * scale], [px + nx * tick * scale, py + ny * tick * scale]],
+        cornerRadius: 0,
+        dash: null,
+        arrowStart: false,
+        arrowEnd: false,
+      });
+    }
+    return out;
+  }
+
+  if (preset === 'benzene') {
+    const rOuterX = w / 2;
+    const rOuterY = h / 2;
+    const hexPts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI * 2) / 6;
+      hexPts.push([cx + Math.cos(a) * rOuterX, cy + Math.sin(a) * rOuterY]);
+    }
+    return [
+      { shapeKind: 'polygon', points: hexPts, cornerRadius: 0, dash: null, arrowStart: false, arrowEnd: false },
+      { shapeKind: 'ellipse', points: [[cx, cy], [cx + rOuterX * 0.56, cy], [cx, cy + rOuterY * 0.56]], cornerRadius: 0, dash: null, arrowStart: false, arrowEnd: false },
+    ];
+  }
+
+  if (preset === 'resistor') {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = -uy;
+    const ny = ux;
+    const amp = Math.max(5, Math.min(20, len * 0.12));
+    const pts = [
+      [x0, y0],
+      [x0 + dx * 0.2, y0 + dy * 0.2],
+    ];
+    const peaks = 6;
+    for (let i = 0; i < peaks; i++) {
+      const t = 0.2 + ((i + 0.5) / peaks) * 0.6;
+      const sign = i % 2 === 0 ? 1 : -1;
+      pts.push([x0 + dx * t + nx * amp * sign, y0 + dy * t + ny * amp * sign]);
+    }
+    pts.push([x0 + dx * 0.8, y0 + dy * 0.8], [x1, y1]);
+    return [{ shapeKind: 'polyline', points: pts, cornerRadius: 0, dash: null, arrowStart: false, arrowEnd: false }];
+  }
+
+  if (preset === 'grid') {
+    const dash = [Math.max(3, width * 2.2), Math.max(2.5, width * 1.8)];
+    /** @type {Array<{ shapeKind: string, points: number[][], cornerRadius: number, dash: number[] | null, arrowStart: boolean, arrowEnd: boolean }>} */
+    const out = [
+      { shapeKind: 'rect', points: [[cx, cy], [cx + w / 2, cy], [cx, cy + h / 2]], cornerRadius: 0, dash: null, arrowStart: false, arrowEnd: false },
+    ];
+    const cols = 4;
+    const rows = 4;
+    for (let c = 1; c < cols; c++) {
+      const gx = lx + (w * c) / cols;
+      out.push({ shapeKind: 'line', points: [[gx, ty], [gx, by]], cornerRadius: 0, dash, arrowStart: false, arrowEnd: false });
+    }
+    for (let r = 1; r < rows; r++) {
+      const gy = ty + (h * r) / rows;
+      out.push({ shapeKind: 'line', points: [[lx, gy], [rx, gy]], cornerRadius: 0, dash, arrowStart: false, arrowEnd: false });
+    }
+    return out;
+  }
+
+  return [buildShapeGeometry(preset, x0, y0, x1, y1, width)];
 }
 
 export function isShape(s) {

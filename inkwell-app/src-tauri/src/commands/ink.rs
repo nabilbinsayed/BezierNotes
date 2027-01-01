@@ -243,6 +243,9 @@ pub async fn journal_image_mutation(
                     layer: img.layer,
                     above_ink: img.above_ink,
                     z_order: img.z_order,
+                    latex: img.latex.clone(),
+                    latex_color: img.latex_color.clone(),
+                    vector_ap: img.vector_ap.clone(),
                 });
             }
         } else if op == "remove" || op == "delete" {
@@ -264,6 +267,9 @@ pub async fn journal_image_mutation(
                 layer: img.layer,
                 above_ink: img.above_ink,
                 z_order: img.z_order,
+                latex: img.latex.clone(),
+                latex_color: img.latex_color.clone(),
+                vector_ap: img.vector_ap.clone(),
             }, seq);
         }
     } else if op == "remove" || op == "delete" {
@@ -454,6 +460,9 @@ pub(super) fn apply_frontend_payload_to_doc(
                 layer: img.layer,
                 above_ink: img.above_ink,
                 z_order: img.z_order,
+                latex: img.latex.clone(),
+                latex_color: img.latex_color.clone(),
+                vector_ap: img.vector_ap.clone(),
             });
         }
     }

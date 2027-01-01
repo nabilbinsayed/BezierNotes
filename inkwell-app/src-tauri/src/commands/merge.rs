@@ -465,6 +465,9 @@ pub(crate) fn apply_merge_locked(
                     layer: img.layer,
                     above_ink: img.above_ink,
                     z_order: img.z_order,
+                    latex: img.latex.clone(),
+                    latex_color: img.latex_color.clone(),
+                    vector_ap: img.vector_ap.clone(),
                 }, seq);
             }
         }

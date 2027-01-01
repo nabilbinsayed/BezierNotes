@@ -36,6 +36,18 @@ fn is_zero_usize(v: &usize) -> bool {
     *v == 0
 }
 
+/// Pure vector appearance stream for crisp infinite-zoom objects (e.g. typed
+/// LaTeX equations). Coordinates live in `[0..view_w] x [0..view_h]` PDF
+/// Y-up space; `cmds` contains only validated numeric path operators
+/// (`m`, `l`, `c`, `h`, `f`, `f*`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct VectorAppearance {
+    pub view_w: f64,
+    pub view_h: f64,
+    pub rgb: [f64; 3],
+    pub cmds: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ImageObject {
     pub id: String,
@@ -53,6 +65,15 @@ pub struct ImageObject {
     /// images, strokes, and parametric shapes (`None` = natural tier).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z_order: Option<i64>,
+    /// Optional raw LaTeX source for lossless double-click re-editing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latex: Option<String>,
+    /// Optional equation color hex (e.g. "#111111") preserved for re-editing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latex_color: Option<String>,
+    /// Optional pure vector PDF appearance (infinite-zoom vector paths).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_ap: Option<VectorAppearance>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -270,6 +291,37 @@ impl Sheet {
             let (x0, y0) = rot_pt(mk.rect[0], mk.rect[1]);
             let (x1, y1) = rot_pt(mk.rect[2], mk.rect[3]);
             mk.rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        }
+    }
+
+    /// Shift all canvas-space geometry on this sheet horizontally by `dx` points
+    /// (used when expanding the left page margin so existing annotations stay
+    /// aligned with the original PDF content).
+    pub fn shift_contents_x(&mut self, dx: f64) {
+        if !dx.is_finite() || dx.abs() < 1e-6 {
+            return;
+        }
+        for l in &mut self.layers {
+            for s in &mut l.strokes {
+                for sample in &mut s.samples {
+                    sample.x += dx;
+                }
+            }
+        }
+        for img in &mut self.images {
+            img.x += dx;
+        }
+        for txt in &mut self.text_objects {
+            txt.x += dx;
+        }
+        for sh in &mut self.shapes {
+            for pt in &mut sh.points {
+                pt[0] += dx;
+            }
+        }
+        for mk in self.stroke_markups.values_mut() {
+            mk.rect[0] += dx;
+            mk.rect[2] += dx;
         }
     }
     pub fn remove_shape(&mut self, id: &str) -> bool {
@@ -784,6 +836,12 @@ fn image_hash(page: u128, im: &ImageObject) -> u64 {
     h.word(im.layer as u64).word(im.above_ink as u64);
     if let Some(z) = im.z_order {
         h.word(1).word(z as u64);
+    }
+    if let Some(ref tex) = im.latex {
+        h.word(2).bytes(tex.as_bytes());
+    }
+    if let Some(ref col) = im.latex_color {
+        h.word(3).bytes(col.as_bytes());
     }
     h.finish()
 }

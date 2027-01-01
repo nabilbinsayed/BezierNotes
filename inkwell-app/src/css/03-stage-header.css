@@ -646,7 +646,7 @@ body[data-reading-mode="sepia"] .stage {
   left: 60px;
   bottom: 96px;
   z-index: var(--z-popover, 240);
-  width: 274px;
+  width: 288px;
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -681,7 +681,7 @@ body[data-reading-mode="sepia"] .stage {
 }
 .reading-mode-swatches {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 .reading-mode-card {
@@ -733,6 +733,14 @@ body[data-reading-mode="sepia"] .stage {
 .rm-swatch-dark {
   background: #151514;
   color: #d9d2c6;
+}
+.rm-swatch-theme {
+  background: var(--chrome);
+  color: var(--text-main);
+}
+body[data-reading-mode="theme"] .stage {
+  background-color: var(--desk);
+  transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .rm-label {
   font-size: 12px;

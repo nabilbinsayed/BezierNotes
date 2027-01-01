@@ -520,6 +520,9 @@ fn wal_replays_all_mutation_types_including_images_text_and_pages() {
         layer: 0,
         above_ink: false,
         z_order: None,
+        latex: None,
+        latex_color: None,
+        vector_ap: None,
     }).unwrap();
     w.append(&WalEntry::ImageRemoved { id: "img_test_1".to_string() }).unwrap();
     w.append(&WalEntry::TextUpsert {

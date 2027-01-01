@@ -10,6 +10,8 @@ import { getViewport } from '../app/viewport-ref.js';
 import * as documentOps from '../core/document.js';
 import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
+import * as signature from './signature.js';
+import * as toast from './toast.js';
 
 // worldToScreen() returns stage-local coordinates, but the popovers are
 // position: fixed, so placement needs the stage's viewport offset.
@@ -408,10 +410,67 @@ export function initLassoSelectionPopover() {
   $('btnLassoCopySvg') && $('btnLassoCopySvg').addEventListener('click', () => {
     commandsModule.commands.execute('edit.copySvg');
   });
+  $('btnLassoSaveStamp') && $('btnLassoSaveStamp').addEventListener('click', () => {
+    saveSelectionAsStamp();
+  });
   $('btnLassoDuplicate') && $('btnLassoDuplicate').addEventListener('click', () => {
     commandsModule.commands.execute('edit.duplicate');
   });
   $('btnLassoDelete') && $('btnLassoDelete').addEventListener('click', () => {
     commandsModule.commands.execute('edit.delete');
   });
+}
+
+function saveSelectionAsStamp() {
+  const strokes = (state.selectedStrokes || []).filter(s => s && !s.deleted);
+  if (!strokes.length) {
+    toast.showToast('Select ink or shapes first to save as a stamp', 'info');
+    return;
+  }
+  const Ink = /** @type {any} */ (window).Ink;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of strokes) {
+    const bb = s.bbox || (Ink && Ink.computeStrokeBbox ? Ink.computeStrokeBbox(s.points || [], s.base_width) : null);
+    if (bb && Number.isFinite(bb[0])) {
+      minX = Math.min(minX, bb[0]);
+      minY = Math.min(minY, bb[1]);
+      maxX = Math.max(maxX, bb[2]);
+      maxY = Math.max(maxY, bb[3]);
+    }
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return;
+  const pad = 8;
+  const wPt = Math.max(16, (maxX - minX) + pad * 2);
+  const hPt = Math.max(16, (maxY - minY) + pad * 2);
+  const scale = Math.min(3, Math.max(1.5, 480 / Math.max(wPt, hPt)));
+  const c = document.createElement('canvas');
+  c.width = Math.max(32, Math.round(wPt * scale));
+  c.height = Math.max(32, Math.round(hPt * scale));
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(scale, scale);
+  ctx.translate(-minX + pad, -minY + pad);
+  for (const s of strokes) {
+    const rgb = s.rgb || [0.08, 0.09, 0.14];
+    const css = `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
+    ctx.save();
+    if (s.shape && Ink && typeof Ink.drawShapeStroke === 'function') {
+      Ink.drawShapeStroke(ctx, s, css);
+    } else if (Ink && typeof Ink.getStrokePath2D === 'function') {
+      const path = Ink.getStrokePath2D(s);
+      if (path) {
+        ctx.fillStyle = css;
+        ctx.globalAlpha = s.kind === 'highlighter' ? 0.35 : 1;
+        ctx.fill(path);
+      }
+    }
+    ctx.restore();
+  }
+  const dataUrl = c.toDataURL('image/png');
+  const ok = signature.saveCustomStampFromDataUrl(dataUrl, 'Vector Stamp', wPt / hPt);
+  if (ok) {
+    toast.showToast('Saved selection to Signature & Stamp Studio (press I to reuse)', 'success');
+  } else {
+    toast.showToast('Selection is too large to save as a stamp', 'warning');
+  }
 }

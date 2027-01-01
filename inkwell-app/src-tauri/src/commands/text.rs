@@ -16,7 +16,7 @@ fn is_word_boundary(chars: &[char], idx_opt: Option<usize>) -> bool {
     }
 }
 
-fn search_page_text(
+pub(super) fn search_page_text(
     page_text: &str,
     query: &str,
     case_sensitive: bool,

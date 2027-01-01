@@ -40,6 +40,8 @@ import { exportOriginalPdfWithDialog, exportPdfWithDialog, prepareAllImagesForSa
 import { openInsertPageModal, openNewNoteModal } from '../ui/insert-page-modal.js';
 import { quickInsertPageWithPrefs } from './ui-bindings.js';
 import { cycleReadingMode } from '../ui/reading-mode.js';
+import { toggleStudyTapeMode } from '../ui/study-tape.js';
+import { openLatexModal } from '../ui/latex-modal.js';
 import { toggleTheme } from '../ui/theme.js';
 import { hideExternalChangeBanner } from '../ui/external-change.js';
 import { noteFlushed } from './autosave.js';
@@ -1090,6 +1092,60 @@ export function registerCoreCommands() {
     title: 'Toggle Light / Dark Theme',
     category: 'View',
     execute: () => toggleTheme(),
+  });
+
+  reg.register({
+    id: 'view.studyTape',
+    title: 'Study Tape (Active Recall Overlay)',
+    category: 'Study',
+    shortcut: 'Alt+T',
+    execute: () => toggleStudyTapeMode(),
+  });
+
+  reg.register({
+    id: 'insert.latexMath',
+    title: 'Insert LaTeX Equation',
+    category: 'Insert',
+    shortcut: 'Alt+M',
+    execute: () => openLatexModal(),
+  });
+
+  const expandCurrentPageMargin = async (side) => {
+    const pageIdx = state.leftSheet || 0;
+    const pi = state.pageInfos && state.pageInfos[pageIdx];
+    if (!pi || pi.canvas) {
+      toast.showToast('Margin expansion is available on PDF pages only.', 'info');
+      return;
+    }
+    if (state.inkLocked) {
+      toast.showToast(typeof state.inkLocked === 'string' ? state.inkLocked : 'Document is locked for editing.', 'error');
+      return;
+    }
+    const delta = Math.round(Math.max(120, Math.min(360, (pi.width_pt || 595) * 0.35)));
+    const leftPt = side === 'left' ? delta : 0;
+    const rightPt = side === 'right' ? delta : 0;
+    try {
+      const dims = await ipc.expandPageMargin(pageIdx, leftPt, rightPt);
+      const newW = Array.isArray(dims) && Number.isFinite(dims[0]) ? dims[0] : (pi.width_pt || 595) + delta;
+      documentOps.expandPageMarginAtIndex(pageIdx, leftPt, rightPt, newW);
+      toast.showToast(`Expanded ${side} margin on page ${pageIdx + 1}`, 'success');
+    } catch (e) {
+      toast.showToast('Could not expand margin: ' + friendlyError(e), 'error');
+    }
+  };
+
+  reg.register({
+    id: 'page.expandMarginRight',
+    title: 'Expand Page Right Margin (+Note Strip)',
+    category: 'Page',
+    execute: () => expandCurrentPageMargin('right'),
+  });
+
+  reg.register({
+    id: 'page.expandMarginLeft',
+    title: 'Expand Page Left Margin (+Note Strip)',
+    category: 'Page',
+    execute: () => expandCurrentPageMargin('left'),
   });
 
   // Modal commands

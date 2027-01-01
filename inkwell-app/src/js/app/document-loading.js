@@ -14,6 +14,7 @@ import * as tiles from '../render/tiles.js';
 import * as penTool from '../tools/pen.js';
 import * as navigation from '../workspace/navigation.js';
 import * as links from '../workspace/links.js';
+import * as library from '../ui/library.js';
 import * as scrollbar from '../workspace/scrollbar.js';
 import * as annotations from '../workspace/annotations.js';
 import * as toast from '../ui/toast.js';
@@ -360,6 +361,22 @@ export function renderRecentFiles() {
     });
     cover.appendChild(removeBtn);
 
+    const isFav = library.isFavoritePath(item.path);
+    const favBtn = document.createElement('button');
+    favBtn.type = 'button';
+    favBtn.className = 'library-fav-btn' + (isFav ? ' is-fav' : '');
+    favBtn.title = isFav ? 'Remove from Favorites' : 'Add to Favorites';
+    favBtn.setAttribute('aria-label', favBtn.title);
+    favBtn.textContent = isFav ? '★' : '☆';
+    favBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      const nowFav = library.toggleFavoritePath(item.path);
+      favBtn.classList.toggle('is-fav', nowFav);
+      favBtn.textContent = nowFav ? '★' : '☆';
+      favBtn.title = nowFav ? 'Remove from Favorites' : 'Add to Favorites';
+    });
+    cover.appendChild(favBtn);
+
     const cachedThumb = _recentThumbCache.get(String(item.path || ''));
     if (cachedThumb && cachedThumb.dataUrl) {
       applyCoverThumbnail(cover, cachedThumb);
@@ -415,14 +432,14 @@ export function renderRecentFiles() {
     };
     listEl.addEventListener('click', e => {
       const target = /** @type {HTMLElement | null} */ (e.target);
-      if (target && target.closest('.recent-file-remove-btn')) return;
+      if (target && (target.closest('.recent-file-remove-btn') || target.closest('.library-fav-btn'))) return;
       const item = target?.closest('.recent-file-item');
       if (item) activateItem(item);
     });
     listEl.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       const target = /** @type {HTMLElement | null} */ (e.target);
-      if (target && target.closest('.recent-file-remove-btn')) return;
+      if (target && (target.closest('.recent-file-remove-btn') || target.closest('.library-fav-btn'))) return;
       const item = target?.closest('.recent-file-item');
       if (item) {
         e.preventDefault();
@@ -1042,6 +1059,11 @@ export function handlePdfLoadResult(title, pathStr, res, { preserveAnnotations =
         above_ink: Boolean(im.aboveInk ?? im.above_ink),
         zOrder: zVal,
         z_order: zVal,
+        latex: im.latex || null,
+        latexColor: im.latexColor || im.latex_color || null,
+        latex_color: im.latexColor || im.latex_color || null,
+        vectorAp: im.vectorAp || im.vector_ap || null,
+        vector_ap: im.vectorAp || im.vector_ap || null,
       };
     })
     .filter(im => !!im.dataUrl);

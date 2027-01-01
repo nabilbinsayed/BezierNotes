@@ -55,6 +55,10 @@ export function renderPdfToolsDrawer() {
   const isCanvas = isActivePageCanvas();
   if (rotBtn) rotBtn.disabled = isCanvas;
   if (dupBtn) dupBtn.disabled = isCanvas;
+  const marginR = /** @type {HTMLButtonElement | null} */ ($('btnPdfToolMarginRight'));
+  const marginL = /** @type {HTMLButtonElement | null} */ ($('btnPdfToolMarginLeft'));
+  if (marginR) marginR.disabled = isCanvas;
+  if (marginL) marginL.disabled = isCanvas;
   if (canvasNote) {
     canvasNote.classList.toggle('hidden', !isCanvas);
   }
@@ -124,4 +128,32 @@ export function bindPdfToolsDrawerEvents() {
     const thumbBtn = $('btnRailThumbnails');
     if (thumbBtn) thumbBtn.click();
   });
+
+  const runExpandMargin = async (side) => {
+    if (!hasOpenPdf() || isActivePageCanvas()) return;
+    const idx = activePageIndex();
+    const pi = state.pageInfos && state.pageInfos[idx];
+    const baseW = (pi && (pi.width_pt || pi.width)) || 595.0;
+    const delta = Math.round(Math.max(120, Math.min(360, baseW * 0.35)));
+    const leftPt = side === 'left' ? delta : 0;
+    const rightPt = side === 'right' ? delta : 0;
+    try {
+      const updated = await ipc.expandPageMargin(idx, leftPt, rightPt);
+      documentOps.expandPageMarginAtIndex(idx, leftPt, rightPt, updated && updated.width_pt);
+      const goToPage = getGoToPageCallback();
+      if (typeof goToPage === 'function') goToPage(idx, getTargetNavPane());
+      renderThumbnails();
+      compositor.scheduleRedrawTiles();
+      compositor.redrawAll();
+      renderPdfToolsDrawer();
+      emit('toast', {
+        message: `Expanded page ${idx + 1} ${side} margin (+${delta} pt)`,
+        type: 'success',
+      });
+    } catch (err) {
+      emit('toast', { message: 'Failed to expand page margin: ' + err, type: 'error' });
+    }
+  };
+  $('btnPdfToolMarginRight') && $('btnPdfToolMarginRight').addEventListener('click', () => runExpandMargin('right'));
+  $('btnPdfToolMarginLeft') && $('btnPdfToolMarginLeft').addEventListener('click', () => runExpandMargin('left'));
 }

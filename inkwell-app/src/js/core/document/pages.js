@@ -515,3 +515,61 @@ export function rotatePageAtIndex(pageIndex, clockwise = true, { recordHistory =
   notifyMutation('rotate_page', { pageIndex, clockwise });
   return true;
 }
+
+/**
+ * Update local page dimensions and shift page-local annotations horizontally
+ * after an incremental left/right margin expansion.
+ * @param {number} pageIndex
+ * @param {number} leftPt
+ * @param {number} rightPt
+ * @param {number} [newWidthPt]
+ */
+export function expandPageMarginAtIndex(pageIndex, leftPt = 0, rightPt = 0, newWidthPt = undefined) {
+  if (!state.pageInfos || pageIndex < 0 || pageIndex >= state.pageInfos.length) {
+    return false;
+  }
+  const pi = state.pageInfos[pageIndex];
+  const origW = pi.width_pt || pi.width || 595.0;
+  const nextW = (typeof newWidthPt === 'number' && Number.isFinite(newWidthPt) && newWidthPt > 0)
+    ? newWidthPt
+    : (origW + Math.max(0, leftPt) + Math.max(0, rightPt));
+
+  pi.width_pt = nextW;
+  if (pi.width) pi.width = nextW;
+
+  if (leftPt > 0) {
+    for (const s of state.strokes || []) {
+      if (s.sheet === pageIndex && !s.deleted) {
+        for (const p of s.points || []) {
+          if (p.x !== undefined) p.x += leftPt;
+          else if (Array.isArray(p)) p[0] += leftPt;
+        }
+        const sAny = /** @type {any} */ (s);
+        const tm = sAny.textMarkup || sAny.text_markup;
+        if (tm && Array.isArray(tm.rect) && tm.rect.length >= 4) {
+          tm.rect = [tm.rect[0] + leftPt, tm.rect[1], tm.rect[2] + leftPt, tm.rect[3]];
+        }
+        if (typeof window !== 'undefined' && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
+          s.bbox = window.Ink.computeStrokeBbox(s.points || [], s.base_width || 1.6);
+        }
+        s._cachedPath2D = null;
+      }
+    }
+    for (const img of state.images || []) {
+      if (img.sheet === pageIndex && !img.deleted) img.x += leftPt;
+    }
+    for (const t of state.textObjects || []) {
+      if (t.sheet === pageIndex && !t.deleted) t.x += leftPt;
+    }
+  }
+
+  if (state.pageTextData) delete state.pageTextData[pageIndex];
+  if (state.pageTextSpans) delete state.pageTextSpans[pageIndex];
+  if (state.pageLinks) delete state.pageLinks[pageIndex];
+  if (state.pageTextLoading) delete state.pageTextLoading[pageIndex];
+  state.pageLayoutEpoch = (state.pageLayoutEpoch || 0) + 1;
+
+  rebuildStrokesBySheet();
+  notifyMutation('expand_page_margin', { pageIndex, leftPt, rightPt });
+  return true;
+}

@@ -239,7 +239,35 @@ pub(super) fn replay_entries(
                     sheet.rotate_contents(orig_w, orig_h, clockwise);
                 }
             }
-            WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url, layer, above_ink, z_order } => {
+            WalEntry::PageMarginExpanded { index, left_pt, right_pt } => {
+                let working = current.as_deref().unwrap_or(file_bytes);
+                let expanded_dims = if !working.is_empty() {
+                    match crate::commands::pages::replay_expand_page_margin(working, index, left_pt, right_pt) {
+                        Ok((new_bytes, new_w, new_h)) => {
+                            current = Some(new_bytes);
+                            Some((new_w, new_h))
+                        }
+                        Err(e) => {
+                            replayed.stopped = Some(format!(
+                                "Crash recovery stopped at PageMarginExpanded ({index}): {e}"
+                            ));
+                            break;
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(sheet) = doc.sheets.get_mut(index) {
+                    if left_pt > 0.0 {
+                        sheet.shift_contents_x(left_pt);
+                    }
+                }
+                if let (Some((new_w, new_h)), Some(pi)) = (expanded_dims, page_infos.get_mut(index)) {
+                    pi.width_pt = new_w;
+                    pi.height_pt = new_h;
+                }
+            }
+            WalEntry::ImageAdded { sheet, id, x, y, width, height, data_url, layer, above_ink, z_order, latex, latex_color, vector_ap } => {
                 doc.push_image(sheet, inkwell_core::doc::ImageObject {
                     id: id.clone(),
                     sheet,
@@ -251,8 +279,11 @@ pub(super) fn replay_entries(
                     layer,
                     above_ink,
                     z_order,
+                    latex: latex.clone(),
+                    latex_color: latex_color.clone(),
+                    vector_ap: vector_ap.clone(),
                 });
-                images_map.insert(id.clone(), FrontendImage { id, sheet, x, y, width, height, data_url, layer, above_ink, z_order });
+                images_map.insert(id.clone(), FrontendImage { id, sheet, x, y, width, height, data_url, layer, above_ink, z_order, latex, latex_color, vector_ap });
                 replayed.images += 1;
             }
             WalEntry::ImageRemoved { id } => {
@@ -318,6 +349,9 @@ pub(super) fn replay_entries(
             layer: img.layer,
             above_ink: img.above_ink,
             z_order: img.z_order,
+            latex: img.latex.clone(),
+            latex_color: img.latex_color.clone(),
+            vector_ap: img.vector_ap.clone(),
         })
     }).collect();
 

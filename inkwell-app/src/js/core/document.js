@@ -62,6 +62,7 @@ export {
   deletePageAtIndex,
   reorderPageAtIndex,
   rotatePageAtIndex,
+  expandPageMarginAtIndex,
 } from './document/pages.js';
 
 export {

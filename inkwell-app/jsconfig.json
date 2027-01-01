@@ -17,5 +17,8 @@
     "src/js/**/*.d.ts",
     "tests/**/*.mjs",
     "tests/**/*.d.ts"
+  ],
+  "exclude": [
+    "src/js/vendor/**"
   ]
 }

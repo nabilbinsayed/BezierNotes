@@ -94,28 +94,33 @@ export function onShapeUp(e, viewport) {
 
   const kind = state.shapeKind || 'rect';
   const width = state.baseWidth || 1.6;
-  // Plan 095: a parametric shape (control points, see ink.js), not a
-  // densely sampled stroke, so it stays editable as a shape and is saved as
-  // the matching native PDF annotation.
-  const geom = shapesModel.buildShapeGeometry(kind, px0, py0, px1, py1, width);
-  const stroke = shapesModel.makeShapeStroke({
+  const layer = documentOps.getActiveLayerIndex(activeSheet);
+  const rgb = state.color || [0.08, 0.09, 0.14];
+  const primitives = shapesModel.buildShapePrimitives(kind, px0, py0, px1, py1, width);
+  const strokes = primitives.map(geom => shapesModel.makeShapeStroke({
     kind: geom.shapeKind,
     sheet: activeSheet,
-    layer: documentOps.getActiveLayerIndex(activeSheet),
+    layer,
     points: geom.points,
-    rgb: state.color || [0.08, 0.09, 0.14],
+    rgb,
     width,
     cornerRadius: geom.cornerRadius,
     dash: geom.dash,
     arrowStart: geom.arrowStart,
     arrowEnd: geom.arrowEnd,
-  });
+  }));
 
-  documentOps.addStroke(stroke, { recordHistory: true });
-  ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(stroke)).catch(err => {
-    console.warn('[inkwell/shapes] shape journal error:', err);
-    warnDurability('Shape may not persist: ' + err);
-  });
+  if (strokes.length === 1) {
+    documentOps.addStroke(strokes[0], { recordHistory: true });
+  } else if (strokes.length > 1) {
+    documentOps.addObjectsBatch({ strokes }, { recordHistory: true });
+  }
+  for (const stroke of strokes) {
+    ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(stroke)).catch(err => {
+      console.warn('[inkwell/shapes] shape journal error:', err);
+      warnDurability('Shape may not persist: ' + err);
+    });
+  }
 
   compositor.clearWet();
   compositor.redrawAll();

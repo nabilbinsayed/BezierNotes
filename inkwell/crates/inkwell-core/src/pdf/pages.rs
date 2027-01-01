@@ -141,6 +141,113 @@ impl PdfFile {
         Ok((orig_w, orig_h))
     }
 
+    /// Expand page `index`'s displayed left and/or right margin incrementally by
+    /// updating `/MediaBox` (and `/CropBox` if present) without rewriting the
+    /// page's content stream. Returns the new displayed `(width, height)`.
+    pub fn expand_page_margin(&mut self, index: usize, left_pt: f64, right_pt: f64) -> Result<(f64, f64)> {
+        if !left_pt.is_finite()
+            || !right_pt.is_finite()
+            || left_pt < 0.0
+            || right_pt < 0.0
+            || (left_pt == 0.0 && right_pt == 0.0)
+            || left_pt > 4000.0
+            || right_pt > 4000.0
+        {
+            return Err(Error::Malformed("invalid margin expansion dimensions"));
+        }
+        let &page_num = self
+            .pages
+            .get(index)
+            .ok_or(Error::Malformed("page index out of bounds"))?;
+        let rot = self.page_rotate(page_num).rem_euclid(360);
+        let apply_delta = |mut b: [f64; 4]| -> [f64; 4] {
+            match rot {
+                90 => {
+                    b[1] -= left_pt;
+                    b[3] += right_pt;
+                }
+                180 => {
+                    b[2] += left_pt;
+                    b[0] -= right_pt;
+                }
+                270 => {
+                    b[3] += left_pt;
+                    b[1] -= right_pt;
+                }
+                _ => {
+                    b[0] -= left_pt;
+                    b[2] += right_pt;
+                }
+            }
+            b
+        };
+
+        let cur_box = self.page_box(page_num);
+        let norm_rect = |b: [f64; 4]| [b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3])];
+        let mut media_box_opt: Option<[f64; 4]> = None;
+        let mut has_crop = false;
+        let mut cur_obj = page_num;
+        for _ in 0..32 {
+            let Ok((buf, dict)) = self.latest_obj_dict(cur_obj) else { break };
+            if !has_crop && po::dict_get(buf, dict, "/CropBox").is_some() {
+                has_crop = true;
+            }
+            if media_box_opt.is_none() {
+                media_box_opt = po::dict_get(buf, dict, "/MediaBox")
+                    .and_then(|r| self.resolve_rectangle_in(buf, r))
+                    .map(norm_rect);
+            }
+            if media_box_opt.is_some() && has_crop {
+                break;
+            }
+            let Some(parent_ref) = po::dict_get(buf, dict, "/Parent") else { break };
+            let Some(parent_num) = po::as_ref_num(buf, parent_ref) else { break };
+            cur_obj = parent_num;
+        }
+        let media_box = media_box_opt.unwrap_or(cur_box);
+
+        let next_visible = apply_delta(cur_box);
+        let next_media = if has_crop {
+            [
+                media_box[0].min(next_visible[0]),
+                media_box[1].min(next_visible[1]),
+                media_box[2].max(next_visible[2]),
+                media_box[3].max(next_visible[3]),
+            ]
+        } else {
+            apply_delta(media_box)
+        };
+
+        let fmt_box = |b: [f64; 4]| {
+            format!(
+                "[{} {} {} {}]",
+                fmt_coord(b[0]),
+                fmt_coord(b[1]),
+                fmt_coord(b[2]),
+                fmt_coord(b[3])
+            )
+        };
+
+        let (buf, dict) = self.latest_obj_dict(page_num)?;
+        let mut body = b"<< ".to_vec();
+        body.extend_from_slice(&po::dict_without(buf, dict, &["/MediaBox", "/CropBox"]));
+        body.extend_from_slice(format!(" /MediaBox {}", fmt_box(next_media)).as_bytes());
+        if has_crop {
+            body.extend_from_slice(format!(" /CropBox {}", fmt_box(next_visible)).as_bytes());
+        }
+        body.extend_from_slice(b" >>");
+        self.replace(page_num, body);
+
+        let raw_w = (next_visible[2] - next_visible[0]).abs();
+        let raw_h = (next_visible[3] - next_visible[1]).abs();
+        let (disp_w, disp_h) = if rot == 90 || rot == 270 {
+            (raw_h, raw_w)
+        } else {
+            (raw_w, raw_h)
+        };
+        Ok((disp_w, disp_h))
+    }
+
     /// Reorder page `from_index` to `to_index` incrementally.
     pub fn reorder_pages(&mut self, from_index: usize, to_index: usize) -> Result<()> {
         if from_index >= self.pages.len() || to_index >= self.pages.len() {

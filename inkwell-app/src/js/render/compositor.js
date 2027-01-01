@@ -1568,10 +1568,11 @@ export function redrawAll() {
     return !paneTab || !activeTabId || paneTab.id === activeTabId;
   });
 
-  // 4. Persistent text selection and search highlights
+  // 4. Persistent text selection, search, merge highlights, and UI-only Study Tape
   overlays.drawPersistentTextSelectionHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
   overlays.drawSearchHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
   overlays.drawMergeHighlights(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
+  overlays.drawStudyTapes(_dctx, state, _viewport, state.dpr, activePanes, clipToPane);
 
   // Draw selection / lasso & hovered link overlays on wet layer (clipped per visible pane)
   const hasWetOverlays = !!(

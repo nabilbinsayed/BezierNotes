@@ -530,6 +530,13 @@ async function insertCurrent() {
 
 // ---- Open/close & wiring ------------------------------------------------
 
+export function saveCustomStampFromDataUrl(dataUrl, label = 'Custom Stamp', aspect = 2) {
+  if (!isSafeSignatureDataUrl(dataUrl)) return false;
+  if (!_recents.length) _recents = loadRecents();
+  saveRecentSignature(dataUrl, label, aspect);
+  return true;
+}
+
 export function openSignatureStudio(tab = 'draw') {
   const modal = $('signatureModal');
   if (!modal) return;

@@ -382,6 +382,50 @@ impl PdfFile {
 
         let annot_rect = canvas_rect_to_pdf([img.x, img.y, img.x + img.width, img.y + img.height], page_box, rotate);
 
+        // Pure vector appearance path (e.g. offline typed LaTeX math equations):
+        // emits crisp resolution-independent PDF vector outlines at 6400% zoom.
+        if let Some(ref vap) = img.vector_ap {
+            if vap.view_w.is_finite()
+                && vap.view_h.is_finite()
+                && vap.view_w > 0.0
+                && vap.view_h > 0.0
+            {
+                if let Some(sanitized_cmds) = sanitize_vector_ap_cmds(&vap.cmds) {
+                    let annot_w = img.width;
+                    let annot_h = img.height;
+                    let ([a, b, c, d, e, f], bbox_w, bbox_h) = upright_ap_matrix(annot_w, annot_h, rotate);
+                    let sx = annot_w / vap.view_w;
+                    let sy = annot_h / vap.view_h;
+                    let r = vap.rgb[0].clamp(0.0, 1.0);
+                    let g = vap.rgb[1].clamp(0.0, 1.0);
+                    let bl = vap.rgb[2].clamp(0.0, 1.0);
+                    let mut form_content = Vec::with_capacity(sanitized_cmds.len() + 128);
+                    let _ = writeln!(form_content, "q");
+                    if rotate.rem_euclid(360) != 0 {
+                        let _ = writeln!(
+                            form_content,
+                            "{} {} {} {} {} {} cm",
+                            fmt_coord(a), fmt_coord(b), fmt_coord(c), fmt_coord(d), fmt_coord(e), fmt_coord(f)
+                        );
+                    }
+                    let _ = writeln!(form_content, "{} 0 0 {} 0 0 cm", fmt_coord(sx), fmt_coord(sy));
+                    let _ = writeln!(form_content, "{:.3} {:.3} {:.3} rg", r, g, bl);
+                    form_content.extend_from_slice(sanitized_cmds.as_bytes());
+                    let _ = writeln!(form_content, "\nQ");
+                    let ap = self.add_stream(
+                        &format!(
+                            "/Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 {} {}] /Matrix [1 0 0 1 0 0] /Resources << >>",
+                            fmt_coord(bbox_w),
+                            fmt_coord(bbox_h)
+                        ),
+                        &form_content,
+                        true,
+                    );
+                    return Some((ap, annot_rect));
+                }
+            }
+        }
+
         let idx = img.data_url.find("base64,")?;
         let b64 = &img.data_url[idx + 7..];
         let raw_bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
@@ -511,10 +555,11 @@ impl PdfFile {
             sid.clone()
         };
         let meta = self.annot_meta_fields(preserved, "Inkwell");
+        let subj = if img.latex.is_some() { "Math Equation" } else { "Image" };
         let annot = self.add(
             format!(
                 "<< /Type /Annot /Subtype /Stamp /P {page_num} 0 R /F 4 /Rect [{}] \
-                 /Subj (Image) {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
+                 /Subj ({subj}) {meta} /NM ({nm}) /AP << /N {ap} 0 R >> /Inkw_Sid ({sid}) >>",
                 fmt_rect(&annot_rect)
             )
             .into_bytes(),
@@ -1009,4 +1054,93 @@ pub(super) fn escape_pdf_string(s: &str) -> String {
         }
     }
     out
+}
+
+/// Strict token-by-token sanitizer for pure vector appearance streams (used for
+/// offline typed LaTeX equations). Only finite numeric coordinates and the
+/// PDF path/fill operators `m`, `l`, `c`, `h`, `f`, `f*` are permitted —
+/// rejecting any other operator or malformed operand count.
+pub(crate) fn sanitize_vector_ap_cmds(raw: &str) -> Option<String> {
+    const MAX_CMDS_BYTES: usize = 2 * 1024 * 1024;
+    if raw.is_empty() || raw.len() > MAX_CMDS_BYTES {
+        return None;
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut nums: Vec<f64> = Vec::with_capacity(8);
+    let mut emitted_any = false;
+    for tok in raw.split_whitespace() {
+        match tok {
+            "m" | "l" => {
+                if nums.len() != 2 {
+                    return None;
+                }
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("{} {} {tok}\n", fmt_coord(nums[0]), fmt_coord(nums[1])),
+                );
+                nums.clear();
+                emitted_any = true;
+            }
+            "c" => {
+                if nums.len() != 6 {
+                    return None;
+                }
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!(
+                        "{} {} {} {} {} {} c\n",
+                        fmt_coord(nums[0]),
+                        fmt_coord(nums[1]),
+                        fmt_coord(nums[2]),
+                        fmt_coord(nums[3]),
+                        fmt_coord(nums[4]),
+                        fmt_coord(nums[5]),
+                    ),
+                );
+                nums.clear();
+                emitted_any = true;
+            }
+            "h" | "f" | "f*" => {
+                if !nums.is_empty() {
+                    return None;
+                }
+                out.push_str(tok);
+                out.push('\n');
+                emitted_any = true;
+            }
+            _ => {
+                if nums.len() >= 6 {
+                    return None;
+                }
+                let v: f64 = tok.parse().ok()?;
+                if !v.is_finite() {
+                    return None;
+                }
+                nums.push(v);
+            }
+        }
+    }
+    if !nums.is_empty() || !emitted_any {
+        return None;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod vector_ap_tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_vector_ap_accepts_valid_paths_and_rejects_injection() {
+        let valid = "0 0 m 10 0 l 10 10 l 0 10 l h f";
+        let clean = sanitize_vector_ap_cmds(valid).expect("valid vector cmds");
+        assert!(clean.contains("0 0 m\n"));
+        assert!(clean.contains("h\nf\n"));
+
+        // Rejects arbitrary PDF operators (e.g. /Im Do, BT/ET, JS)
+        assert!(sanitize_vector_ap_cmds("0 0 m /Im Do").is_none());
+        assert!(sanitize_vector_ap_cmds("1 2 3 m").is_none());
+        assert!(sanitize_vector_ap_cmds("NaN 0 m").is_none());
+        assert!(sanitize_vector_ap_cmds("").is_none());
+    }
 }

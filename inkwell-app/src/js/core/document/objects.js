@@ -259,6 +259,17 @@ export function upsertImage(imageObj, { recordHistory = true, isNew = false } = 
   imageObj.layer = typeof imageObj.layer === 'number' && Number.isFinite(imageObj.layer) ? imageObj.layer : 0;
   imageObj.aboveInk = Boolean(imageObj.aboveInk ?? imageObj.above_ink);
   imageObj.above_ink = imageObj.aboveInk;
+  if (imageObj.latex) {
+    imageObj.latex = String(imageObj.latex);
+    const lc = imageObj.latexColor || imageObj.latex_color || '#111111';
+    imageObj.latexColor = lc;
+    imageObj.latex_color = lc;
+  }
+  const vap = imageObj.vectorAp || imageObj.vector_ap || null;
+  if (vap) {
+    imageObj.vectorAp = vap;
+    imageObj.vector_ap = vap;
+  }
   ensureImageElement(imageObj);
 
   const existingIdx = state.images.findIndex(img => String(img.id) === String(imageObj.id));

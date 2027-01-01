@@ -398,6 +398,75 @@ textarea.form-text {
 }
 
 .floating-dock.tour-preview-dock,
+/* UI-only Active Recall Study Tape toolbar pill */
+.study-tape-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 62;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+}
+body[data-dock-position="top"] .study-tape-bar {
+  top: 76px;
+}
+.study-tape-bar.hidden {
+  display: none !important;
+}
+.study-tape-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.study-tape-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.study-tape-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.study-tape-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.study-tape-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.study-tape-btn.study-tape-close {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+}
+.study-tape-btn.study-tape-close:hover {
+  color: var(--text-main);
+  background: var(--hover);
+}
+body.welcome-mode #studyTapeBar,
+body.presentation-mode #studyTapeBar {
+  display: none !important;
+}
+
 body.welcome-mode #floatingDock.tour-preview-dock {
   display: flex !important;
   visibility: visible !important;
@@ -992,4 +1061,163 @@ body.welcome-mode #floatingDock.tour-preview-dock {
 
 .layer-action-btn[aria-pressed="true"] {
   color: var(--accent-ink);
+}
+
+/* Offline Vector LaTeX / Math Equation Modal */
+.latex-modal-card {
+  width: min(560px, calc(100vw - 32px));
+}
+.latex-modal-sub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+.latex-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.latex-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.latex-chip {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.latex-chip:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.latex-chip:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+.latex-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 76px;
+}
+.latex-textarea:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+  border-color: var(--accent-ink);
+}
+.latex-error-msg {
+  font-size: 12px;
+  color: var(--danger, #e5534b);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(229, 83, 75, 0.12);
+}
+.latex-error-msg.hidden { display: none !important; }
+.latex-preview-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.latex-preview-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.latex-preview-box {
+  min-height: 82px;
+  max-height: 200px;
+  overflow: auto;
+  padding: 16px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: #111111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.latex-preview-box.dark-preview-bg {
+  background: #181a1f;
+  color: #f5f5f5;
+}
+.latex-preview-box.is-empty {
+  color: #6b7280;
+  font-size: 13px;
+}
+.latex-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.latex-color-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.latex-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid var(--line-strong);
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+}
+.latex-swatch::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.latex-swatch.active {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent-ink);
+}
+.latex-swatch:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 3px;
+}
+.latex-size-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.latex-size-select {
+  min-height: 44px;
+  min-width: 96px;
+}
+.latex-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.latex-shortcut-hint {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.modal-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

@@ -121,6 +121,16 @@
         <span id="btnMoreReadingModeLabel">Reading Mode: Normal</span>
         <span class="more-shortcut">Ctrl+Shift+D</span>
       </button>
+      <button id="btnMoreStudyTape" class="more-menu-item" role="menuitem">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><line x1="8" y1="7" x2="5" y2="17"/><line x1="14" y1="7" x2="11" y2="17"/><line x1="20" y1="7" x2="17" y2="17"/></svg>
+        <span>Study Tape (Active Recall)</span>
+        <span class="more-shortcut">Alt+T</span>
+      </button>
+      <button id="btnMoreLatexMath" class="more-menu-item" role="menuitem">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 4H6l6 8-6 8h12"/></svg>
+        <span>Insert Math Equation (LaTeX)…</span>
+        <span class="more-shortcut">Alt+M</span>
+      </button>
       <div class="more-menu-divider"></div>
       <button id="btnMoreCompactPdf" class="more-menu-item" role="menuitem" style="min-height: 44px;" title="Compact PDF by stripping superseded revisions into a clean copy">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
@@ -436,6 +446,8 @@
           <button type="button" id="btnPdfToolRotatePage" class="pdf-tool-quick-btn">Rotate 90°</button>
           <button type="button" id="btnPdfToolDuplicatePage" class="pdf-tool-quick-btn">Duplicate</button>
           <button type="button" id="btnPdfToolOrganizePages" class="pdf-tool-quick-btn">Organize All</button>
+          <button type="button" id="btnPdfToolMarginRight" class="pdf-tool-quick-btn" title="Extend the right side of this page by +35% for inline margin notes">+ Right Margin</button>
+          <button type="button" id="btnPdfToolMarginLeft" class="pdf-tool-quick-btn" title="Extend the left side of this page by +35% for inline margin notes">+ Left Margin</button>
         </div>
         <div id="pdfToolsCanvasNote" class="pdf-tools-canvas-note hidden">Rotate &amp; duplicate apply to standard PDF pages (not infinite canvas sheets).</div>
       </div>
@@ -607,6 +619,59 @@
             <button id="btnFirstRunDone" type="button" class="btn-secondary-pill first-run-done">Got it</button>
           </section>
 
+          <nav id="libraryFolderBar" class="library-folder-bar" aria-label="Library folders">
+            <button id="btnLibTabRecent" type="button" class="library-folder-pill active" data-lib-tab="recent">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span>Recent</span>
+            </button>
+            <button id="btnLibTabFavorites" type="button" class="library-folder-pill hidden" data-lib-tab="favorites">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span>Favorites</span>
+            </button>
+            <div id="libraryPinnedFolderPills" class="library-pinned-pills"></div>
+            <button id="btnLibPinFolder" type="button" class="library-folder-pill library-pin-btn" title="Pin a course or notebook folder from disk (files stay in place)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Pin Folder</span>
+            </button>
+          </nav>
+
+          <section id="libraryFolderView" class="recent-files-section welcome-shelf-section library-folder-view hidden" aria-label="Pinned folder notebooks">
+            <div class="recent-files-header-row">
+              <div class="library-folder-heading-wrap">
+                <h4 id="libraryFolderHeading" class="recent-files-title">Folder</h4>
+                <span id="libraryFolderPathSub" class="library-folder-path-sub"></span>
+              </div>
+              <div class="recent-files-header-actions">
+                <button id="btnLibNewNotebook" type="button" class="btn-secondary-pill library-action-btn">+ New Notebook</button>
+                <button id="btnLibRefreshFolder" type="button" class="btn-clear-recents" title="Rescan folder">Refresh</button>
+              </div>
+            </div>
+            <form id="libraryNewNotebookForm" class="library-new-nb-form hidden" autocomplete="off">
+              <input id="inputLibNewNotebookName" type="text" class="welcome-search-input library-new-nb-input" placeholder="Notebook title (e.g. Lecture 05)…" aria-label="New notebook title" />
+              <select id="selectLibNewNotebookTpl" class="settings-select library-new-nb-select" aria-label="Paper template">
+                <option value="blank">Blank</option>
+                <option value="ruled">Ruled</option>
+                <option value="grid">Grid</option>
+                <option value="dot">Dot Grid</option>
+                <option value="dark">Dark</option>
+              </select>
+              <button type="submit" class="btn-primary-accent library-action-btn">Create</button>
+              <button id="btnLibNewNotebookCancel" type="button" class="btn-secondary-pill library-action-btn">Cancel</button>
+            </form>
+            <form id="libraryContentSearchForm" class="library-content-search-row" autocomplete="off">
+              <div class="welcome-search-wrap library-content-search-wrap">
+                <svg class="welcome-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="inputLibContentSearch" type="search" class="welcome-search-input library-content-search-input" placeholder="Search text inside all PDFs in this folder…" aria-label="Search text inside PDFs in this folder" />
+              </div>
+              <button id="btnLibContentSearchGo" type="submit" class="btn-secondary-pill library-action-btn">Search PDFs</button>
+              <button id="btnLibContentSearchClear" type="button" class="btn-clear-recents hidden">Clear</button>
+            </form>
+            <div id="librarySearchStatus" class="library-search-status hidden"></div>
+            <div id="librarySearchHits" class="library-search-hits hidden" role="list"></div>
+            <div id="libraryFolderGrid" class="recent-files-list library-folder-grid"></div>
+            <div id="libraryFolderEmpty" class="recent-files-empty hidden">No PDF files found in this folder.</div>
+          </section>
+
           <section id="recentFilesContainer" class="recent-files-section welcome-shelf-section" aria-label="Notebooks">
             <div class="recent-files-header-row">
               <h4 id="welcomeShelfHeading" class="recent-files-title">Recent Notebooks</h4>
@@ -776,6 +841,10 @@
         <button id="btnLassoCopySvg" class="sel-action-btn" title="Copy as SVG for Obsidian / LaTeX (Ctrl+Alt+C)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span>Copy as SVG</span>
+        </button>
+        <button id="btnLassoSaveStamp" class="sel-action-btn" title="Save selection as reusable Stamp">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M5 18h14v-2a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v2z"/><path d="M10 14V9.5a2.5 2.5 0 1 1 4 0V14"/></svg>
+          <span>Save Stamp</span>
         </button>
         <button id="btnLassoDuplicate" class="sel-action-btn" title="Duplicate (Ctrl+D)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h12"/></svg>
@@ -1080,6 +1149,13 @@
       <div id="splitPaneDocMenu" class="split-pane-doc-menu hidden" role="menu" aria-label="Choose document for pane"></div>
 
       <!-- 4. Floating Inking & Annotation Dock (Bottom / Top / Left / Right) -->
+      <div id="studyTapeBar" class="study-tape-bar hidden" role="toolbar" aria-label="Study Tape Active Recall Controls">
+        <span class="study-tape-badge">Study Tape · <strong id="studyTapeCount">0</strong></span>
+        <button type="button" id="btnStudyTapeDraw" class="study-tape-btn" aria-pressed="false" title="Drag over formulas or answers to mask them (UI-only, never saved to PDF)">+ Draw Tape</button>
+        <button type="button" id="btnStudyTapeRevealAll" class="study-tape-btn" title="Peek or cover all strips">Peek All</button>
+        <button type="button" id="btnStudyTapeClearPage" class="study-tape-btn" title="Remove all tape strips on this page">Clear Page</button>
+        <button type="button" id="btnStudyTapeDone" class="study-tape-btn study-tape-close" title="Exit tape draw mode" aria-label="Exit tape draw mode">Done</button>
+      </div>
       <div id="dockSnapPreview" class="dock-snap-preview hidden" aria-hidden="true"></div>
       <div id="floatingDock" class="floating-dock" data-dock-position="bottom" aria-label="Annotation Dock">
         <button id="btnDockDragHandle" type="button" class="dock-drag-handle" title="Drag anywhere (snaps to edges or center) · Double-click to cycle edges" aria-label="Move annotation toolbar">
@@ -1225,6 +1301,21 @@
             </button>
             <button type="button" class="btn-shape-select" data-shape="star" title="Star" aria-label="Star">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><polygon points="12 3 14.8 8.7 21 9.6 16.5 14 17.6 20.2 12 17.2 6.4 20.2 7.5 14 3 9.6 9.2 8.7"/></svg>
+            </button>
+            <button type="button" class="btn-shape-select" data-shape="axes" title="2D XY Axes (STEM)" aria-label="2D XY Axes">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="12" y1="3" x2="12" y2="21"/><polyline points="18 9 21 12 18 15"/><polyline points="9 6 12 3 15 6"/></svg>
+            </button>
+            <button type="button" class="btn-shape-select" data-shape="numberLine" title="Number Line (STEM)" aria-label="Number Line">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="6 9 3 12 6 15"/><polyline points="18 9 21 12 18 15"/><line x1="8" y1="9.5" x2="8" y2="14.5"/><line x1="12" y1="8.5" x2="12" y2="15.5"/><line x1="16" y1="9.5" x2="16" y2="14.5"/></svg>
+            </button>
+            <button type="button" class="btn-shape-select" data-shape="benzene" title="Benzene Ring (STEM)" aria-label="Benzene Ring">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5"/><circle cx="12" cy="12" r="4.5"/></svg>
+            </button>
+            <button type="button" class="btn-shape-select" data-shape="resistor" title="Circuit Resistor (STEM)" aria-label="Circuit Resistor">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 12 6 12 8 7 10.5 17 13.5 7 16 17 18 12 22 12"/></svg>
+            </button>
+            <button type="button" class="btn-shape-select" data-shape="grid" title="Coordinate Grid (STEM)" aria-label="Coordinate Grid">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
             </button>
           </div>
           <div class="shape-modifier-hint">Shift: lock proportion / 15° snap · Alt: from center</div>
@@ -2401,9 +2492,10 @@
               </div>
               <div class="setting-select-wrap" style="margin-top: 10px;">
                 <select id="selectReadingMode" class="custom-select settings-select">
-                  <option value="normal" selected>Original (As Saved)</option>
+                  <option value="normal" selected>Original (WYSIWYG PDF)</option>
                   <option value="sepia">Warm Paper (Sepia)</option>
                   <option value="dark">Night (Warm Charcoal)</option>
+                  <option value="theme">Match System Theme</option>
                 </select>
               </div>
             </div>
@@ -2509,6 +2601,71 @@
   </div>
 </div>
 
+<!-- Offline Vector LaTeX / Math Equation Modal -->
+<div id="latexModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="latexModalTitle">
+  <div class="modal-card latex-modal-card">
+    <div class="modal-header">
+      <div class="modal-title-group">
+        <h3 id="latexModalTitle" class="modal-title">Insert LaTeX Equation</h3>
+        <span class="latex-modal-sub">Offline vector math · sharp at 6400% zoom · double-click to edit</span>
+      </div>
+      <button id="btnLatexClose" type="button" class="btn-icon modal-close" aria-label="Close equation editor">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body latex-modal-body">
+      <div class="latex-chips-row" role="group" aria-label="Quick LaTeX symbols">
+        <button type="button" class="latex-chip" data-latex-snippet="\frac{a}{b}">a/b</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\sqrt{x}">√x</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\sum_{i=1}^{n}">Σ</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\int_{a}^{b}">∫</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\lim_{x \to 0}">lim</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\vec{v}">v⃗</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\begin{pmatrix} a &amp; b \\ c &amp; d \end{pmatrix}">Matrix</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\alpha">α</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\beta">β</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\theta">θ</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\pi">π</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\pm">±</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\leq">≤</button>
+        <button type="button" class="latex-chip" data-latex-snippet="\infty">∞</button>
+      </div>
+      <textarea id="inputLatexSource" class="latex-textarea" rows="3" spellcheck="false" placeholder="e.g. \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}" aria-label="LaTeX equation source"></textarea>
+      <div id="latexErrorMsg" class="latex-error-msg hidden" role="alert"></div>
+      <div class="latex-preview-shell">
+        <span class="latex-preview-label">Vector Preview</span>
+        <div id="latexPreviewBox" class="latex-preview-box is-empty" aria-live="polite">Type LaTeX above to preview…</div>
+      </div>
+      <div class="latex-controls-row">
+        <div class="latex-color-group" role="group" aria-label="Equation color">
+          <button type="button" class="latex-swatch active" data-latex-color="#111111" style="background:#111111" title="Ink Black" aria-label="Ink Black" aria-pressed="true"></button>
+          <button type="button" class="latex-swatch" data-latex-color="#f5f5f5" style="background:#f5f5f5" title="Chalk White" aria-label="Chalk White" aria-pressed="false"></button>
+          <button type="button" class="latex-swatch" data-latex-color="#1d4ed8" style="background:#1d4ed8" title="Cobalt Blue" aria-label="Cobalt Blue" aria-pressed="false"></button>
+          <button type="button" class="latex-swatch" data-latex-color="#dc2626" style="background:#dc2626" title="Crimson Red" aria-label="Crimson Red" aria-pressed="false"></button>
+          <button type="button" class="latex-swatch" data-latex-color="#15803d" style="background:#15803d" title="Emerald Green" aria-label="Emerald Green" aria-pressed="false"></button>
+          <button type="button" class="latex-swatch" data-latex-color="#b45309" style="background:#b45309" title="Amber Gold" aria-label="Amber Gold" aria-pressed="false"></button>
+        </div>
+        <label class="latex-size-label">
+          <span>Size</span>
+          <select id="selectLatexSize" class="settings-select latex-size-select">
+            <option value="14">14 pt</option>
+            <option value="20" selected>20 pt</option>
+            <option value="26">26 pt</option>
+            <option value="34">34 pt</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div class="modal-footer latex-modal-footer">
+      <span class="latex-shortcut-hint">Ctrl+Enter to insert</span>
+      <div class="modal-footer-actions">
+        <button id="btnLatexCancel" type="button" class="btn-secondary">Cancel</button>
+        <button id="btnLatexSubmit" type="button" class="btn-primary">Insert Equation</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Hidden compat elements for backward compatibility -->
 <div style="display:none;">
   <input type="range" id="widthSlider" min="0.5" max="16" step="0.1" value="3.0">
@@ -2574,7 +2731,7 @@
       <button type="button" class="reading-mode-card" data-reading-mode="normal" role="radio" aria-checked="true">
         <span class="rm-swatch rm-swatch-normal" aria-hidden="true">Aa</span>
         <span class="rm-label">Original</span>
-        <span class="rm-sub">White paper</span>
+        <span class="rm-sub">WYSIWYG</span>
       </button>
       <button type="button" class="reading-mode-card" data-reading-mode="sepia" role="radio" aria-checked="false">
         <span class="rm-swatch rm-swatch-sepia" aria-hidden="true">Aa</span>
@@ -2585,6 +2742,11 @@
         <span class="rm-swatch rm-swatch-dark" aria-hidden="true">Aa</span>
         <span class="rm-label">Night</span>
         <span class="rm-sub">Charcoal</span>
+      </button>
+      <button type="button" class="reading-mode-card" data-reading-mode="theme" role="radio" aria-checked="false">
+        <span class="rm-swatch rm-swatch-theme" aria-hidden="true">Aa</span>
+        <span class="rm-label">Match Theme</span>
+        <span class="rm-sub">Syncs w/ UI</span>
       </button>
     </div>
     <p class="reading-mode-note">Display only — saved PDFs stay unchanged.</p>

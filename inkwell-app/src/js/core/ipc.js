@@ -141,6 +141,9 @@ export function buildSavePayload(strokes, images, texts, sourceState = state) {
       z_order: typeof (img.zOrder ?? img.z_order) === 'number' && Number.isFinite(img.zOrder ?? img.z_order)
         ? Math.trunc(img.zOrder ?? img.z_order)
         : null,
+      latex: img.latex || null,
+      latex_color: img.latexColor || img.latex_color || null,
+      vector_ap: img.vectorAp || img.vector_ap || null,
     })),
     texts: (texts || []).filter(t => !t.deleted).map(t => ({
       id: String(t.id),
@@ -745,6 +748,9 @@ export function journalImageMutation(op, imgObj) {
         z_order: typeof (imgObj.zOrder ?? imgObj.z_order) === 'number' && Number.isFinite(imgObj.zOrder ?? imgObj.z_order)
           ? Math.trunc(imgObj.zOrder ?? imgObj.z_order)
           : null,
+        latex: imgObj.latex || null,
+        latex_color: imgObj.latexColor || imgObj.latex_color || null,
+        vector_ap: imgObj.vectorAp || imgObj.vector_ap || null,
       },
       imageId: null,
     }).catch(e => {
@@ -831,6 +837,17 @@ export async function duplicatePage(pageIndex) {
 export async function rotatePage(pageIndex, clockwise = true) {
   const docId = state.activeSessionId || null;
   return await invokeTauri('rotate_page', { index: pageIndex, clockwise, seq: nextJournalSeq(), docId });
+}
+
+export async function expandPageMargin(pageIndex, leftPt = 0, rightPt = 0) {
+  const docId = state.activeSessionId || null;
+  return await invokeTauri('expand_page_margin', {
+    index: pageIndex,
+    leftPt,
+    rightPt,
+    seq: nextJournalSeq(),
+    docId,
+  });
 }
 
 // ---- Native Stylus evdev Hardware Stream ----
@@ -970,5 +987,50 @@ export async function listenSystemThemeChanged(handler) {
     console.warn('[inkwell/ipc] listen system-theme-changed failed:', err);
     return null;
   }
+}
+
+/**
+ * Open the native folder picker for pinning a course/notebook OS folder.
+ * @returns {Promise<string>}
+ */
+export async function pickLibraryFolderDialog() {
+  return await invokeTauri('pick_library_folder_dialog', {});
+}
+
+/**
+ * Scan a pinned OS folder (up to depth 2) for PDF notebooks.
+ * @param {string} folderPath
+ * @returns {Promise<Array<{ path: string, name: string, relative_dir: string, size_bytes: number, modified_ms: number }>>}
+ */
+export async function scanLibraryFolder(folderPath) {
+  return await invokeTauri('scan_library_folder', { folderPath });
+}
+
+/**
+ * Cross-PDF full-text search across all PDFs inside a pinned OS folder.
+ * @param {string} folderPath
+ * @param {string} query
+ * @param {number} [maxResults]
+ * @returns {Promise<{ hits: Array<{ path: string, file_name: string, page_index: number, snippet: string, match_count: number }>, searched_files: number, truncated: boolean }>}
+ */
+export async function searchLibraryFolder(folderPath, query, maxResults = 60) {
+  return await invokeTauri('search_library_folder', { folderPath, query, maxResults });
+}
+
+/**
+ * Create a fresh standard PDF notebook directly inside a pinned OS folder.
+ * @param {string} folderPath
+ * @param {string} fileName
+ * @param {{ widthPt?: number, heightPt?: number, template?: string | null }} [opts]
+ * @returns {Promise<string>}
+ */
+export async function createNotebookInFolder(folderPath, fileName, { widthPt = 595.28, heightPt = 841.89, template = null } = {}) {
+  return await invokeTauri('create_notebook_in_folder', {
+    folderPath,
+    fileName,
+    widthPt,
+    heightPt,
+    template,
+  });
 }
 

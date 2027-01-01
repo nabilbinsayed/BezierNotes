@@ -5,7 +5,7 @@
  * ========================================================================== */
 
 import { selectionColor, selectionFill } from './theme-colors.js';
-import { buildShapeGeometry, LINEAR_SHAPE_KINDS } from '../core/shapes-model.js';
+import { buildShapePrimitives, LINEAR_SHAPE_KINDS } from '../core/shapes-model.js';
 
 export function getSelectionBounds(state, viewport, pane = undefined) {
   if (!state || !viewport) return null;
@@ -392,56 +392,57 @@ export function drawShapeOverlay(ctx, state, viewport, dpr, pane = 'left', clipP
 
   const kind = state.shapeKind || 'rect';
   const strokeW = (state.baseWidth || 1.6) * z;
-  const geom = buildShapeGeometry(kind, sx0, sy0, sx1, sy1, strokeW);
+  const primitives = buildShapePrimitives(kind, sx0, sy0, sx1, sy1, strokeW);
 
-  if (geom.dash) {
-    ctx.setLineDash(geom.dash);
-  } else {
+  const drawArrowHead = (tipX, tipY, fromX, fromY) => {
+    const angle = Math.atan2(tipY - fromY, tipX - fromX);
+    const arrowLen = Math.max(10, strokeW * 4.5);
+    const wingAngle = 28 * Math.PI / 180;
     ctx.setLineDash([]);
-  }
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX - arrowLen * Math.cos(angle - wingAngle), tipY - arrowLen * Math.sin(angle - wingAngle));
+    ctx.lineTo(tipX - arrowLen * Math.cos(angle + wingAngle), tipY - arrowLen * Math.sin(angle + wingAngle));
+    ctx.closePath();
+    ctx.fill();
+  };
 
-  if (geom.shapeKind === 'rect') {
-    const rx = Math.abs(sx1 - sx0);
-    const ry = Math.abs(sy1 - sy0);
-    const lx = Math.min(sx0, sx1);
-    const ly = Math.min(sy0, sy1);
-    if (geom.cornerRadius > 0 && ctx.roundRect) {
-      ctx.roundRect(lx, ly, rx, ry, geom.cornerRadius);
-    } else {
-      ctx.rect(lx, ly, rx, ry);
-    }
-    ctx.stroke();
-  } else if (geom.shapeKind === 'ellipse') {
-    ctx.ellipse((sx0 + sx1) / 2, (sy0 + sy1) / 2,
-                Math.abs(sx1 - sx0) / 2, Math.abs(sy1 - sy0) / 2, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (geom.shapeKind === 'polygon') {
-    const pts = geom.points;
-    if (pts.length >= 2) {
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-      ctx.closePath();
+  for (const geom of primitives) {
+    ctx.setLineDash(geom.dash ? geom.dash : []);
+    ctx.beginPath();
+    if (geom.shapeKind === 'rect') {
+      const [c, p1, p2] = geom.points;
+      const rw = Math.abs(p1[0] - c[0]) * 2;
+      const rh = Math.abs(p2[1] - c[1]) * 2;
+      const lx = c[0] - rw / 2;
+      const ly = c[1] - rh / 2;
+      if (geom.cornerRadius > 0 && ctx.roundRect) {
+        ctx.roundRect(lx, ly, rw, rh, geom.cornerRadius);
+      } else {
+        ctx.rect(lx, ly, rw, rh);
+      }
       ctx.stroke();
+    } else if (geom.shapeKind === 'ellipse') {
+      const [c, p1, p2] = geom.points;
+      ctx.ellipse(c[0], c[1], Math.abs(p1[0] - c[0]), Math.abs(p2[1] - c[1]), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (geom.shapeKind === 'polygon' || geom.shapeKind === 'polyline') {
+      const pts = geom.points;
+      if (pts.length >= 2) {
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        if (geom.shapeKind === 'polygon') ctx.closePath();
+        ctx.stroke();
+      }
+    } else {
+      const a = geom.points[0] || [sx0, sy0];
+      const b = geom.points[1] || [sx1, sy1];
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.stroke();
+      if (geom.arrowEnd) drawArrowHead(b[0], b[1], a[0], a[1]);
+      if (geom.arrowStart) drawArrowHead(a[0], a[1], b[0], b[1]);
     }
-  } else {
-    ctx.moveTo(sx0, sy0);
-    ctx.lineTo(sx1, sy1);
-    ctx.stroke();
-
-    const drawArrowHead = (tipX, tipY, fromX, fromY) => {
-      const angle = Math.atan2(tipY - fromY, tipX - fromX);
-      const arrowLen = Math.max(10, strokeW * 4.5);
-      const wingAngle = 28 * Math.PI / 180;
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(tipX, tipY);
-      ctx.lineTo(tipX - arrowLen * Math.cos(angle - wingAngle), tipY - arrowLen * Math.sin(angle - wingAngle));
-      ctx.lineTo(tipX - arrowLen * Math.cos(angle + wingAngle), tipY - arrowLen * Math.sin(angle + wingAngle));
-      ctx.closePath();
-      ctx.fill();
-    };
-    if (geom.arrowEnd) drawArrowHead(sx1, sy1, sx0, sy0);
-    if (geom.arrowStart) drawArrowHead(sx0, sy0, sx1, sy1);
   }
 
   // Draw crisp angle and length pill HUD for straightedge/ruler/arrow/line
@@ -642,4 +643,87 @@ export function drawHoveredLinkOverlay(ctx, state, viewport, dpr, pane = 'left',
   ctx.fill();
   ctx.stroke();
   ctx.restore();
+}
+
+/**
+ * Render UI-only Active Recall Study Tape strips (never written into the PDF).
+ * Covered strips show a crisp matte-gold cardstock mask; peeked/revealed strips
+ * fade to a faint dashed frame so the underlying content is crystal clear.
+ */
+export function drawStudyTapes(ctx, state, viewport, dpr, panes, clipPaneFn) {
+  const list = Array.isArray(state && state.studyTapes) ? state.studyTapes : [];
+  const draft = state && state.studyTapeDraft;
+  if (!ctx || !viewport || (!list.length && !draft)) return;
+  const paneList = panes || ['left'];
+  for (const pane of paneList) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.scale(dpr, dpr);
+    if (typeof clipPaneFn === 'function') clipPaneFn(ctx, pane);
+
+    const drawRect = (sheet, x, y, w, h, revealed, isDraft) => {
+      const pl = viewport.getPageLayout(sheet || 0, pane);
+      if (!pl) return;
+      const [sx0, sy0] = viewport.worldToScreen(pl.x + x, pl.y + y, pane);
+      const [sx1, sy1] = viewport.worldToScreen(pl.x + x + w, pl.y + y + h, pane);
+      const rw = sx1 - sx0;
+      const rh = sy1 - sy0;
+      if (rw < 2 || rh < 2) return;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(sx0, sy0, rw, rh, 4);
+      else ctx.rect(sx0, sy0, rw, rh);
+      if (isDraft) {
+        ctx.fillStyle = 'rgba(217, 178, 83, 0.35)';
+        ctx.strokeStyle = 'rgba(158, 115, 24, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (revealed) {
+        ctx.fillStyle = 'rgba(217, 178, 83, 0.08)';
+        ctx.strokeStyle = 'rgba(158, 115, 24, 0.55)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 3]);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        ctx.fillStyle = '#e5cf94';
+        ctx.strokeStyle = '#a47d24';
+        ctx.lineWidth = 1.25;
+        ctx.fill();
+        ctx.stroke();
+        // Subtle diagonal hatch texture so tape looks unmistakable from real PDF boxes
+        ctx.save();
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(115, 80, 11, 0.14)';
+        ctx.lineWidth = 1;
+        const step = 10;
+        for (let d = -rh; d < rw + rh; d += step) {
+          ctx.beginPath();
+          ctx.moveTo(sx0 + d, sy0);
+          ctx.lineTo(sx0 + d - rh, sy1);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    };
+
+    for (const t of list) {
+      drawRect(t.sheet, t.x, t.y, t.w, t.h, Boolean(t.revealed), false);
+    }
+    if (draft) {
+      drawRect(
+        draft.sheet,
+        Math.min(draft.x0, draft.x1),
+        Math.min(draft.y0, draft.y1),
+        Math.abs(draft.x1 - draft.x0),
+        Math.abs(draft.y1 - draft.y0),
+        false,
+        true,
+      );
+    }
+    ctx.restore();
+  }
 }

@@ -19,6 +19,8 @@ import * as textSelection from '../workspace/text-selection.js';
 import * as links from '../workspace/links.js';
 import * as toolbar from '../ui/toolbar.js';
 import * as contextMenu from '../ui/context-menu.js';
+import * as studyTape from '../ui/study-tape.js';
+import { openLatexModal } from '../ui/latex-modal.js';
 import { getViewport } from '../app/viewport-ref.js';
 import { updateLassoSelectionPopover, updateTextSelectionPopover } from '../ui/popovers.js';
 
@@ -316,7 +318,7 @@ export function attachPointerHandlers(wetCanvas) {
     stage.addEventListener('pointerdown', e => {
       const tgt = e.target;
       if (tgt instanceof Element && tgt.closest(
-        '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .pane-nav-subcluster, .external-change-banner'
+        '#propPopover, #floatingDock, #studyTapeBar, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .pane-nav-subcluster, .external-change-banner'
       )) {
         return;
       }
@@ -396,6 +398,23 @@ export function attachPointerHandlers(wetCanvas) {
     _activeGestureTool = effectiveTool;
 
     _panState.clickedLink = null;
+    if (e.button === 0 && state.studyTapeMode && !isStylusOverride && getViewport()) {
+      const pc = getViewport().worldToPage(ptWorld[0], ptWorld[1], pane);
+      if (pc && pc.sheet >= 0) {
+        const hitTape = studyTape.findStudyTapeAtPageCoord(pc.sheet, pc.px, pc.py);
+        if (e.altKey && hitTape) {
+          studyTape.deleteStudyTape(hitTape.id);
+          _activeGesturePane = null;
+          _activeGesturePointerId = null;
+          try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
+        _activeGestureTool = 'studyTape';
+        state.studyTapeDraft = { sheet: pc.sheet, x0: pc.px, y0: pc.py, x1: pc.px, y1: pc.py, hitId: hitTape ? hitTape.id : null };
+        compositor.redrawAll();
+        return;
+      }
+    }
     if (e.button === 0 && (e.ctrlKey || e.metaKey) && !isStylusOverride) {
       const ctrlLink = links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport());
       if (ctrlLink && links.activateLink(ctrlLink, pane, getViewport())) {
@@ -412,6 +431,18 @@ export function attachPointerHandlers(wetCanvas) {
     if (effectiveTool === 'pan') {
       state.spaceDidPan = false;
       const isRight = (pane === 'right' && getViewport() && getViewport().splitMode);
+      if (e.button === 0 && !state.isSpacePressed && getViewport() && Array.isArray(state.studyTapes) && state.studyTapes.length) {
+        const pc = getViewport().worldToPage(ptWorld[0], ptWorld[1], pane);
+        const hitTape = pc && pc.sheet >= 0 ? studyTape.findStudyTapeAtPageCoord(pc.sheet, pc.px, pc.py) : null;
+        if (hitTape) {
+          if (e.altKey) studyTape.deleteStudyTape(hitTape.id);
+          else studyTape.toggleStudyTapeReveal(hitTape.id);
+          _activeGesturePane = null;
+          _activeGesturePointerId = null;
+          try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
+      }
       const hitLink = (e.button === 0) ? links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport(), pane) : null;
 
       // Smart Hand: clicking/dragging directly on PDF text selects text
@@ -643,6 +674,13 @@ export function attachPointerHandlers(wetCanvas) {
           const handle = overlays.getSelectionHandleAt(screenPt[0], screenPt[1], state, getViewport(), pane);
           wetCanvas.style.cursor = handle ? handle.cursor : '';
         }
+      } else if (tool === 'studyTape' && state.studyTapeDraft && getViewport()) {
+        const pc = getViewport().worldToPage(ptWorld[0], ptWorld[1], pane);
+        if (pc && pc.sheet === state.studyTapeDraft.sheet) {
+          state.studyTapeDraft.x1 = pc.px;
+          state.studyTapeDraft.y1 = pc.py;
+          compositor.redrawAll();
+        }
       } else if (tool === 'rect' || tool === 'ellipse' || tool === 'ruler' || tool === 'line') {
         shapesTool.onShapeMove(subEvt, ptWorld, pane, getViewport());
       } else if (tool === 'laser') {
@@ -752,6 +790,17 @@ export function attachPointerHandlers(wetCanvas) {
     } else if (tool === 'lasso') {
       lassoTool.onLassoUp(e, getViewport());
       updateLassoSelectionPopover();
+    } else if (tool === 'studyTape') {
+      const draft = state.studyTapeDraft;
+      state.studyTapeDraft = null;
+      if (draft) {
+        const added = studyTape.addStudyTape(draft.sheet, draft.x0, draft.y0, draft.x1, draft.y1);
+        if (!added && draft.hitId) {
+          studyTape.toggleStudyTapeReveal(draft.hitId);
+        } else if (!added) {
+          compositor.redrawAll();
+        }
+      }
     } else if (tool === 'rect' || tool === 'ellipse' || tool === 'ruler' || tool === 'line') {
       shapesTool.onShapeUp(e, getViewport());
     } else if (tool === 'laser') {
@@ -796,6 +845,29 @@ export function attachPointerHandlers(wetCanvas) {
   wetCanvas.addEventListener('pointercancel', e => {
     cancelPendingTouchStroke();
     try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  // Double-click any typed LaTeX equation box to reopen the editor losslessly.
+  wetCanvas.addEventListener('dblclick', e => {
+    if (state.isWelcomeMode || state.inkLocked || state.studyTapeMode) return;
+    const tool = state.activeTool || 'pan';
+    if (tool !== 'pan' && tool !== 'lasso') return;
+    const vp = getViewport();
+    if (!vp) return;
+    const { ptWorld, pane } = localXY(e);
+    const hit = vp.worldToPage ? vp.worldToPage(ptWorld.x, ptWorld.y, pane) : null;
+    if (!hit || hit.sheet == null) return;
+    const imgs = state.images || [];
+    for (let i = imgs.length - 1; i >= 0; i--) {
+      const im = imgs[i];
+      if (!im || im.deleted || !im.latex || (im.sheet || 0) !== hit.sheet) continue;
+      if (hit.x >= im.x && hit.x <= im.x + im.width && hit.y >= im.y && hit.y <= im.y + im.height) {
+        e.preventDefault();
+        e.stopPropagation();
+        openLatexModal({ editImageObj: im });
+        return;
+      }
+    }
   });
 
   window.addEventListener('pointermove', e => {

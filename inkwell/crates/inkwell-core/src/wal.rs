@@ -46,6 +46,7 @@ const KIND_CANVAS_INSERTED: u8 = 17;
 const KIND_PAGE_DUPLICATE: u8 = 18;
 const KIND_ADD_V2: u8 = 19;
 const KIND_SHEET_LAYERS: u8 = 20;
+const KIND_PAGE_MARGIN: u8 = 21;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WalEntry {
@@ -70,6 +71,11 @@ pub enum WalEntry {
         index: usize,
         clockwise: bool,
     },
+    PageMarginExpanded {
+        index: usize,
+        left_pt: f64,
+        right_pt: f64,
+    },
     ImageAdded {
         sheet: usize,
         id: String,
@@ -84,6 +90,12 @@ pub enum WalEntry {
         above_ink: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         z_order: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latex: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latex_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vector_ap: Option<crate::doc::VectorAppearance>,
     },
     ImageRemoved {
         id: String,
@@ -287,7 +299,8 @@ impl Wal {
             | WalEntry::CanvasInserted { .. }
             | WalEntry::PageDuplicated { .. }
             | WalEntry::AddedV2 { .. }
-            | WalEntry::SheetLayersSet { .. } => {
+            | WalEntry::SheetLayersSet { .. }
+            | WalEntry::PageMarginExpanded { .. } => {
                 let kind = match entry {
                     WalEntry::ImageAdded { .. } => KIND_IMAGE_ADD,
                     WalEntry::ImageRemoved { .. } => KIND_IMAGE_REMOVE,
@@ -302,6 +315,7 @@ impl Wal {
                     WalEntry::PageDuplicated { .. } => KIND_PAGE_DUPLICATE,
                     WalEntry::AddedV2 { .. } => KIND_ADD_V2,
                     WalEntry::SheetLayersSet { .. } => KIND_SHEET_LAYERS,
+                    WalEntry::PageMarginExpanded { .. } => KIND_PAGE_MARGIN,
                     _ => unreachable!(),
                 };
                 let json_bytes = serde_json::to_vec(entry)
@@ -417,7 +431,8 @@ impl Wal {
                 | KIND_CANVAS_INSERTED
                 | KIND_PAGE_DUPLICATE
                 | KIND_ADD_V2
-                | KIND_SHEET_LAYERS => {
+                | KIND_SHEET_LAYERS
+                | KIND_PAGE_MARGIN => {
                     match serde_json::from_slice::<WalEntry>(payload) {
                         Ok(entry) => out.push(entry),
                         Err(_) => break,

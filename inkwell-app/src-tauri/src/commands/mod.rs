@@ -21,6 +21,7 @@ pub mod session;
 pub mod window;
 pub mod merge;
 pub mod forms;
+pub mod library;
 pub mod pdf_tools;
 pub mod recovery;
 
@@ -669,6 +670,12 @@ pub struct FrontendImage {
     pub above_ink: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", alias = "zOrder")]
     pub z_order: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latex: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "latexColor")]
+    pub latex_color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "vectorAp")]
+    pub vector_ap: Option<inkwell_core::doc::VectorAppearance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -811,6 +818,9 @@ fn extract_frontend_images(doc: &Document) -> Vec<FrontendImage> {
                 layer: img.layer,
                 above_ink: img.above_ink,
                 z_order: img.z_order,
+                latex: img.latex.clone(),
+                latex_color: img.latex_color.clone(),
+                vector_ap: img.vector_ap.clone(),
             });
         }
     }

@@ -59,6 +59,9 @@ import { exportPdfWithDialog, exportWithSelectedOptions, parsePageRangeSpec } fr
 import { checkForExternalChanges, hideExternalChangeBanner, reloadExternalPdf, showExternalChangeBanner } from './ui/external-change.js';
 import { updateLassoSelectionPopover, updateTextSelectionPopover } from './ui/popovers.js';
 import { cycleReadingMode, initReadingMode, setReadingMode } from './ui/reading-mode.js';
+import { initStudyTape } from './ui/study-tape.js';
+import { initLatexModal } from './ui/latex-modal.js';
+import { initLibraryFolders } from './ui/library.js';
 import { renderShortcutsEditor } from './ui/shortcuts-editor.js';
 import { getViewport, setViewport } from './app/viewport-ref.js';
 import { initAutosave } from './app/autosave.js';
@@ -154,6 +157,16 @@ window.addEventListener('DOMContentLoaded', async () => {
   initCustomSelects();
   bindAllUIEvents();
   initReadingMode();
+  initStudyTape();
+  initLatexModal();
+  initLibraryFolders({
+    onOpenFile: async (pathStr, pageIndex = null) => {
+      await openPdfWithPasswordFlow(pathStr);
+      if (typeof pageIndex === 'number' && Number.isFinite(pageIndex) && pageIndex >= 0 && _viewport) {
+        navigation.goToPage(pageIndex, 'left', _viewport);
+      }
+    },
+  });
   on('settingsModalOpened', () => renderShortcutsEditor());
   on('requestExportSelected', () => exportWithSelectedOptions());
   window.onSettingsModalOpened = () => renderShortcutsEditor();

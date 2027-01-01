@@ -1,19 +1,27 @@
 /**
- * Smooth PDF reading modes: 'normal' | 'sepia' | 'dark'.
+ * Smooth PDF reading modes: 'normal' | 'sepia' | 'dark' | 'theme'.
+ * - 'normal' (default): true WYSIWYG PDF colors regardless of app theme.
+ * - 'sepia': warm archival paper tint.
+ * - 'dark': warm charcoal night paper.
+ * - 'theme': opt-in sync with active app/system theme (original paper in light,
+ *   smoothly inverted night paper in dark).
  * Display-only CSS filter recoloring — never alters saved PDF bytes.
  */
 
 import { state, $ } from '../core/state.js';
 import * as toast from '../ui/toast.js';
+import { resolvedTheme } from './theme.js';
 
-const VALID_MODES = ['normal', 'sepia', 'dark'];
+const VALID_MODES = ['normal', 'sepia', 'dark', 'theme'];
 const LABELS = {
   normal: 'Original',
   sepia: 'Warm Paper',
   dark: 'Night',
+  theme: 'Match Theme',
 };
 
 let _transitionTimer = null;
+let _themeListenerBound = false;
 
 function clearTransitionClass() {
   for (const id of ['tiles', 'dry', 'wet']) {
@@ -22,9 +30,17 @@ function clearTransitionClass() {
   }
 }
 
+function effectiveVisualMode(mode) {
+  if (mode === 'theme') {
+    return resolvedTheme() === 'dark' ? 'dark' : 'normal';
+  }
+  return mode;
+}
+
 export function setReadingMode(mode, { animate = true } = {}) {
   const effectiveMode = VALID_MODES.includes(mode) ? mode : 'normal';
-  const prevMode = state.readingMode || 'normal';
+  const prevVisual = effectiveVisualMode(state.readingMode || 'normal');
+  const nextVisual = effectiveVisualMode(effectiveMode);
   state.readingMode = effectiveMode;
   try {
     localStorage.setItem('inkwell.readingMode', effectiveMode);
@@ -34,7 +50,7 @@ export function setReadingMode(mode, { animate = true } = {}) {
     document.body.dataset.readingMode = effectiveMode;
   }
 
-  const shouldAnimate = animate && prevMode !== effectiveMode && typeof window !== 'undefined';
+  const shouldAnimate = animate && prevVisual !== nextVisual && typeof window !== 'undefined';
   if (_transitionTimer) {
     clearTimeout(_transitionTimer);
     _transitionTimer = null;
@@ -44,13 +60,12 @@ export function setReadingMode(mode, { animate = true } = {}) {
       const el = $(id);
       if (el) el.classList.add('reading-mode-transitioning');
     }
-    // Force style flush so the identity filter transitions smoothly to/from the target.
     const tilesEl = $('tiles');
     if (tilesEl) void tilesEl.offsetWidth;
   }
 
-  const isDark = effectiveMode === 'dark';
-  const isSepia = effectiveMode === 'sepia';
+  const isDark = nextVisual === 'dark';
+  const isSepia = nextVisual === 'sepia';
   for (const id of ['tiles', 'highlights', 'dry', 'wet']) {
     const el = $(id);
     if (!el) continue;
@@ -92,7 +107,7 @@ export function setReadingMode(mode, { animate = true } = {}) {
 
 export function cycleReadingMode() {
   const current = state.readingMode || 'normal';
-  const cycleMap = { normal: 'dark', dark: 'sepia', sepia: 'normal' };
+  const cycleMap = { normal: 'dark', dark: 'sepia', sepia: 'theme', theme: 'normal' };
   const next = cycleMap[current] || 'normal';
   setReadingMode(next, { animate: true });
   toast.showToast(`Page Color: ${LABELS[next]}`, 'info');
@@ -117,7 +132,7 @@ export function toggleReadingModePopover() {
   const rect = btn.getBoundingClientRect();
   pop.classList.remove('hidden');
   btn.setAttribute('aria-expanded', 'true');
-  const popH = pop.offsetHeight || 180;
+  const popH = pop.offsetHeight || 200;
   const maxBottom = Math.max(12, window.innerHeight - popH - 12);
   const top = Math.max(12, Math.min(maxBottom, rect.bottom - popH));
   pop.style.top = `${Math.round(top)}px`;
@@ -131,6 +146,15 @@ export function initReadingMode() {
     stored = localStorage.getItem('inkwell.readingMode') || 'normal';
   } catch (_) {}
   setReadingMode(stored, { animate: false });
+
+  if (!_themeListenerBound && typeof window !== 'undefined') {
+    _themeListenerBound = true;
+    window.addEventListener('bezier:themechange', () => {
+      if (state.readingMode === 'theme') {
+        setReadingMode('theme', { animate: true });
+      }
+    });
+  }
 
   const btn = $('btnRailReadingMode');
   const pop = $('readingModePopover');
