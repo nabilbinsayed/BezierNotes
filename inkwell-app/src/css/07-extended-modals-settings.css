@@ -132,8 +132,19 @@
 }
 
 .bn-select-wrap.popover-layer-select {
-  min-width: 96px;
-  max-width: 140px;
+  min-width: 84px;
+  max-width: 132px;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+
+.bn-select-wrap.popover-layer-select .bn-select-trigger {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 7px 0 9px;
+  font-size: 11.5px;
 }
 
 .export-range-row .bn-select-wrap {

@@ -213,7 +213,7 @@ export function attachPointerHandlers(wetCanvas) {
     // Never open the canvas object menu over floating UI chrome. Inputs keep
     // their native context menu; everything else in the stage is canvas-owned.
     const uiChrome = e.target && e.target.closest && e.target.closest(
-      '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #presentationHud, #presentationBlank, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .modal-overlay, .welcome-dropzone'
+      '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #lassoColorPopover, #inlineTextEditor, #presentationHud, #presentationBlank, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .modal-overlay, .welcome-dropzone'
     );
     if (uiChrome) {
       if (uiChrome.matches && uiChrome.matches('input, textarea, [contenteditable="true"]')) return;
@@ -318,7 +318,7 @@ export function attachPointerHandlers(wetCanvas) {
     stage.addEventListener('pointerdown', e => {
       const tgt = e.target;
       if (tgt instanceof Element && tgt.closest(
-        '#propPopover, #floatingDock, #studyTapeBar, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .pane-nav-subcluster, .external-change-banner'
+        '#propPopover, #floatingDock, #studyTapeBar, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #lassoColorPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .pane-nav-subcluster, .external-change-banner'
       )) {
         return;
       }

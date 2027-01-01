@@ -8,7 +8,7 @@ const SPREAD_GAP = 20.0; // gap in points between facing pages side-by-side
 const NON_STAGE_UI_SELECTOR =
   '.drawer-body, .left-drawer, .icon-rail, .settings-modal-body, .cmd-palette-list, .zoom-menu-options, .recent-files-list, ' +
   '#outlineList, #searchResultList, #bookmarksList, #propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, ' +
-  '#textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, #splitPaneDocMenu, ' +
+  '#textSelectionPopover, #lassoSelectionPopover, #lassoColorPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, #splitPaneDocMenu, ' +
   '.modal-overlay, .welcome-dropzone, .toast, input, textarea, select, [contenteditable="true"]';
 
 /**
@@ -1143,7 +1143,7 @@ class ViewportManager {
       const inStage = !element || !e.target || (e.target.nodeType === 1 && element.contains(e.target));
       const onUiOverlay = e.target && e.target.closest && e.target.closest(
         '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, ' +
-        '#lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
+        '#lassoSelectionPopover, #lassoColorPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, ' +
         '.modal-overlay, .welcome-dropzone, .left-drawer, .icon-rail'
       );
       if (inStage && !onUiOverlay) {

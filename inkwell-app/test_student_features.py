@@ -297,6 +297,81 @@ def run_tests() -> int:
                 f"cmdLen={math_img['cmdLen']}",
             )
 
+        # 6. Lasso Copy/Duplicate + Recolor selected strokes + clean layer dropdown (no double border)
+        lasso_color_res = pg.evaluate("""async () => {
+            const { state } = await import('./js/core/state.js');
+            const documentOps = await import('./js/core/document.js');
+            const clipboard = await import('./js/core/clipboard.js');
+            const toolManager = await import('./js/tools/tool-manager.js');
+            const popovers = await import('./js/ui/popovers.js');
+            const origStroke = documentOps.addStroke({
+                id: 'lasso_orig_1',
+                sheet: 0,
+                kind: 'pen',
+                rgb: [1, 1, 1],
+                base_width: 3,
+                points: [
+                    { x: 120, y: 120, w: 3, p: 0.7, t: 0 },
+                    { x: 220, y: 160, w: 3, p: 0.7, t: 16 },
+                ],
+            }, { recordHistory: true });
+            toolManager.setTool('lasso');
+            state.selectedStrokes = [origStroke];
+            state.selectedImages = [];
+            state.selectedTextObjects = [];
+            clipboard.duplicateSelection(0, 24);
+            popovers.updateLassoSelectionPopover();
+            const copiedStroke = state.selectedStrokes[0];
+            const btnColor = document.getElementById('btnLassoColor');
+            const layerWrap = document.querySelector('#lassoImageLayerControls .bn-select-wrap.popover-layer-select');
+            const wrapBorder = layerWrap ? getComputedStyle(layerWrap).borderTopWidth : '0px';
+            return {
+                copiedDistinct: !!copiedStroke && copiedStroke.id !== origStroke.id,
+                btnVisible: !!btnColor && !btnColor.classList.contains('hidden'),
+                wrapBorder,
+                origRgbBefore: [...origStroke.rgb],
+                copiedRgbBefore: copiedStroke ? [...copiedStroke.rgb] : null,
+                copiedId: copiedStroke ? copiedStroke.id : null,
+            };
+        }""")
+        h.check("Lasso Duplicate creates independent stroke copy", lasso_color_res["copiedDistinct"])
+        h.check("Lasso Color button is visible for selected ink strokes", lasso_color_res["btnVisible"])
+        h.check(
+            "Lasso layer select wrapper has no double border",
+            lasso_color_res["wrapBorder"] == "0px",
+            f"wrapBorder={lasso_color_res['wrapBorder']}",
+        )
+        pg.locator("#btnLassoColor").click()
+        pg.wait_for_timeout(120)
+        h.check("Clicking Lasso Color opens color palette popover", pg.locator("#lassoColorPopover").is_visible())
+        pg.locator("#lassoColorPopover [data-lasso-color='#dc2626']").click()
+        pg.wait_for_timeout(120)
+        after_recolor = pg.evaluate("""async (copiedId) => {
+            const { state } = await import('./js/core/state.js');
+            const documentOps = await import('./js/core/document.js');
+            const orig = state.strokes.find(s => s.id === 'lasso_orig_1');
+            const copy = state.strokes.find(s => s.id === copiedId);
+            const after = {
+                origStayedWhite: orig && orig.rgb[0] === 1 && orig.rgb[1] === 1 && orig.rgb[2] === 1,
+                copyIsRed: copy && copy.rgb[0] > 0.85 && copy.rgb[1] < 0.2 && copy.rgb[2] < 0.2,
+                popHidden: document.getElementById('lassoColorPopover').classList.contains('hidden'),
+            };
+            documentOps.performUndo();
+            after.undoRestoredWhite = copy && copy.rgb[0] === 1 && copy.rgb[1] === 1 && copy.rgb[2] === 1;
+            documentOps.performRedo();
+            after.redoRestoredRed = copy && copy.rgb[0] > 0.85 && copy.rgb[1] < 0.2 && copy.rgb[2] < 0.2;
+            return after;
+        }""", lasso_color_res["copiedId"])
+        h.check(
+            "Recoloring copied stroke turns copy red while original stays white, with undo/redo",
+            after_recolor["origStayedWhite"]
+            and after_recolor["copyIsRed"]
+            and after_recolor["popHidden"]
+            and after_recolor["undoRestoredWhite"]
+            and after_recolor["redoRestoredRed"],
+            f"res={after_recolor}",
+        )
+
         h.check("Zero external network requests", len(external_requests) == 0, f"reqs={external_requests}")
         h.check("Zero page/console errors", len(h.errors) == 0, f"errors={h.errors}")
 

@@ -228,6 +228,81 @@ test('documentOps: layer CRUD, visibility, lock, reorder, delete, and page shift
   assert.equal(documentOps.deleteLayer(0, 0), false); // cannot delete last layer
 });
 
+test('documentOps: recolorSelection recolors strokes, shapes, and text as one undoable step and clears cssColor', () => {
+  documentOps.setDocument({
+    pageInfos: [{ page_index: 0, width_pt: 595, height_pt: 842 }],
+    strokes: [],
+    images: [],
+    textObjects: [],
+  });
+  const s1 = { id: 'rc1', sheet: 0, kind: 'pen', rgb: [1, 1, 1], cssColor: 'rgb(255,255,255)', base_width: 2, points: [] };
+  const s2 = {
+    id: 'rc2',
+    sheet: 0,
+    kind: 'pen',
+    rgb: [0, 0, 0],
+    cssColor: 'rgb(0,0,0)',
+    base_width: 2,
+    points: [{ x: 10, y: 10, sk: 'line' }, { x: 40, y: 40, sk: 'line' }],
+    shape: { kind: 'line', arrowEnd: false },
+  };
+  const t1 = { id: 'rt1', sheet: 0, x: 10, y: 10, text: 'hi', fontSize: 16, color: '#ffffff' };
+  documentOps.addStroke(s1, { recordHistory: false });
+  documentOps.addStroke(s2, { recordHistory: false });
+  documentOps.upsertTextObject(t1, { recordHistory: false });
+
+  const red = [0.8627, 0.149, 0.149];
+  const changed = documentOps.recolorSelection([s1, s2], /** @type {[number, number, number]} */ (red), { textObjects: [t1] });
+  assert.equal(changed, 3);
+  assert.deepEqual(s1.rgb, red);
+  assert.equal(s1.cssColor, null);
+  assert.deepEqual(s2.rgb, red);
+  assert.equal(s2.cssColor, null);
+  assert.equal(t1.color, '#dc2626');
+
+  // Calling again with same color is a no-op.
+  assert.equal(documentOps.recolorSelection([s1, s2], /** @type {[number, number, number]} */ (red), { textObjects: [t1] }), 0);
+
+  // Undo restores all three in one step.
+  assert.equal(documentOps.performUndo(), true);
+  assert.deepEqual(s1.rgb, [1, 1, 1]);
+  assert.equal(s1.cssColor, null);
+  assert.deepEqual(s2.rgb, [0, 0, 0]);
+  assert.equal(t1.color, '#ffffff');
+
+  // Redo re-applies all three in one step.
+  assert.equal(documentOps.performRedo(), true);
+  assert.deepEqual(s1.rgb, red);
+  assert.deepEqual(s2.rgb, red);
+  assert.equal(t1.color, '#dc2626');
+
+  // Journal-sync dispatches commitStroke, journalShapeMutation, and journalTextMutation + cache invalidation.
+  const calls = [];
+  const ok = journalDocumentChange(
+    { type: 'recolor_strokes', payload: { strokes: [s1, s2], textObjects: [t1] } },
+    {
+      ipc: {
+        commitStroke: (...a) => { calls.push(['commitStroke', a[5]]); return Promise.resolve(); },
+        journalShapeMutation: (op, sh) => { calls.push(['shape', op, sh.id]); return Promise.resolve(); },
+        journalTextMutation: (op, t) => { calls.push(['text', op, t.id]); return Promise.resolve(); },
+      },
+      journaled: (p) => p,
+      compositor: {
+        invalidateDryPageCache: (sh) => calls.push(['invalidate', sh]),
+        scheduleRedrawAll: () => calls.push(['redraw']),
+      },
+    },
+  );
+  assert.equal(ok, true);
+  assert.deepEqual(calls, [
+    ['commitStroke', 'rc1'],
+    ['shape', 'upsert', 'rc2'],
+    ['text', 'upsert', 'rt1'],
+    ['invalidate', 0],
+    ['redraw'],
+  ]);
+});
+
 test('clipboard: pasteImageDataUrl rejects SVG and non-raster data URLs', async () => {
   assert.equal(clipboard.isSafeRasterImageDataUrl('data:image/png;base64,iVBORw0KGgo='), true);
   assert.equal(clipboard.isSafeRasterImageDataUrl('data:image/svg+xml;base64,PHN2Zy8+'), false);

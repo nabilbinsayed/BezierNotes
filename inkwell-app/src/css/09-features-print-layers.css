@@ -180,6 +180,114 @@
   color: var(--accent-ink);
 }
 
+/* ---- Lasso selection recolor button & popover ---- */
+#btnLassoColor.hidden {
+  display: none !important;
+}
+
+.lasso-color-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: currentColor;
+  border: 1px solid rgba(var(--fg-rgb), 0.35);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  flex-shrink: 0;
+}
+
+.lasso-color-popover {
+  position: fixed;
+  z-index: calc(var(--z-popover, 200) + 2);
+  width: 224px;
+  padding: 10px;
+  background: rgba(var(--panel-rgb), 0.96);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--shadow-color) 55%, transparent), 0 0 0 1px rgba(var(--fg-rgb), 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: popoverFadeIn 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lasso-color-popover.hidden {
+  display: none !important;
+}
+
+.lasso-color-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 7px;
+}
+
+.lasso-color-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(var(--fg-rgb), 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.lasso-color-swatch::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.lasso-color-swatch.lasso-swatch-light {
+  border-color: rgba(15, 23, 42, 0.35);
+}
+
+.lasso-color-swatch:hover {
+  transform: scale(1.1);
+}
+
+.lasso-color-swatch.active {
+  box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--accent);
+}
+
+.lasso-color-swatch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lasso-color-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.lasso-color-pen-btn {
+  font-size: 11.5px;
+  padding: 4px 8px;
+  min-height: 30px;
+}
+
+.lasso-color-custom-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.lasso-color-custom-wrap .shape-color-input {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid rgba(var(--fg-rgb), 0.25);
+  border-radius: var(--r-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
 /* ---- PDF form filling (Plan 096) ---- */
 .form-layer {
   position: absolute;

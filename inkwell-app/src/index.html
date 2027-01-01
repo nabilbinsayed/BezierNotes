@@ -850,6 +850,10 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h12"/></svg>
           <span>Duplicate</span>
         </button>
+        <button id="btnLassoColor" type="button" class="sel-action-btn hidden" title="Change color of selected ink, shapes, or text" aria-label="Change selection color" aria-haspopup="dialog" aria-expanded="false" aria-controls="lassoColorPopover">
+          <span id="lassoColorDot" class="lasso-color-dot" aria-hidden="true"></span>
+          <span>Color</span>
+        </button>
         <div id="lassoShapeStyle" class="lasso-shape-style hidden" role="group" aria-label="Shape style">
           <div class="popover-divider"></div>
           <input id="inputShapeStrokeColor" type="color" class="shape-color-input" title="Stroke colour" aria-label="Shape stroke colour" />
@@ -872,6 +876,31 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           <span>Delete</span>
         </button>
+      </div>
+
+      <!-- Floating Color Picker Popover for Lasso Selection -->
+      <div id="lassoColorPopover" class="lasso-color-popover hidden" role="dialog" aria-label="Selection color">
+        <div class="lasso-color-grid" role="group" aria-label="Color presets">
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#000000" style="background:#000000" title="Pitch Black" aria-label="Pitch Black"></button>
+          <button type="button" class="lasso-color-swatch lasso-swatch-light" data-lasso-color="#ffffff" style="background:#ffffff" title="Pure White" aria-label="Pure White"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#475569" style="background:#475569" title="Slate Gray" aria-label="Slate Gray"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#dc2626" style="background:#dc2626" title="Crimson Red" aria-label="Crimson Red"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#ea580c" style="background:#ea580c" title="Coral Orange" aria-label="Coral Orange"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#d97706" style="background:#d97706" title="Amber Gold" aria-label="Amber Gold"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#1e40af" style="background:#1e40af" title="Oxford Blue" aria-label="Oxford Blue"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#0d9488" style="background:#0d9488" title="Teal Cyan" aria-label="Teal Cyan"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#16a34a" style="background:#16a34a" title="Emerald Green" aria-label="Emerald Green"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#7c3aed" style="background:#7c3aed" title="Royal Purple" aria-label="Royal Purple"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#e11d48" style="background:#e11d48" title="Rose Pink" aria-label="Rose Pink"></button>
+          <button type="button" class="lasso-color-swatch" data-lasso-color="#c026d3" style="background:#c026d3" title="Fuchsia Magenta" aria-label="Fuchsia Magenta"></button>
+        </div>
+        <div class="lasso-color-actions">
+          <button id="btnLassoUsePenColor" type="button" class="sel-action-btn lasso-color-pen-btn" title="Match active pen color">Use pen color</button>
+          <label class="lasso-color-custom-wrap" title="Pick a custom color">
+            <span>Custom</span>
+            <input id="inputLassoCustomColor" type="color" class="shape-color-input" aria-label="Custom selection color" />
+          </label>
+        </div>
       </div>
 
       <!-- Direct In-Place Text Editor Overlay -->

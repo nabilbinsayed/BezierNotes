@@ -17,6 +17,7 @@ export {
   replaceStrokeWithFragments,
   clearPageInk,
   restyleShapes,
+  recolorSelection,
   convertStrokesToShapes,
   setStrokesLayer,
   reorderStrokes,

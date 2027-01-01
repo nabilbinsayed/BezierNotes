@@ -111,6 +111,7 @@ export function updateLassoSelectionPopover() {
     }
 
     updateShapeStyleControls();
+    updateLassoColorControls();
     updateImageLayerControls();
     pop.classList.remove('hidden');
     // Leave generous clearance above the 26 px top rotation stalk + 6 px knob
@@ -118,6 +119,7 @@ export function updateLassoSelectionPopover() {
     placePopover(pop, sx, syTop, syBottom, 160, { topGap: 46, bottomGap: 32 });
     _lassoPopVisible = true;
   } else {
+    hideLassoColorPopover();
     pop.classList.add('hidden');
     _lassoPopVisible = false;
   }
@@ -230,6 +232,92 @@ function selectedImagesList() {
 
 function selectedStrokesList() {
   return (state.selectedStrokes || []).filter(s => s && !s.deleted);
+}
+
+function selectedTextObjectsList() {
+  return (state.selectedTextObjects || []).filter(t => t && !t.deleted);
+}
+
+function selectionPrimaryHex() {
+  const strokes = selectedStrokesList();
+  if (strokes.length > 0 && Array.isArray(strokes[0].rgb)) {
+    return rgbToHex(strokes[0].rgb);
+  }
+  const texts = selectedTextObjectsList();
+  if (texts.length > 0 && typeof texts[0].color === 'string') {
+    return texts[0].color;
+  }
+  return rgbToHex(state.color);
+}
+
+export function hideLassoColorPopover() {
+  const pop = $('lassoColorPopover');
+  const btn = $('btnLassoColor');
+  if (pop) pop.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+export function updateLassoColorControls() {
+  const btn = $('btnLassoColor');
+  if (!btn) return;
+  const strokes = selectedStrokesList();
+  const texts = selectedTextObjectsList();
+  const show = strokes.length > 0 || texts.length > 0;
+  btn.classList.toggle('hidden', !show);
+  if (!show) {
+    hideLassoColorPopover();
+    return;
+  }
+  const hex = selectionPrimaryHex();
+  const dot = $('lassoColorDot');
+  if (dot) dot.style.backgroundColor = hex;
+  const customInp = /** @type {HTMLInputElement | null} */ ($('inputLassoCustomColor'));
+  if (customInp && /^#[0-9a-f]{6}$/i.test(hex)) customInp.value = hex;
+  const colorPop = $('lassoColorPopover');
+  if (colorPop) {
+    colorPop.querySelectorAll('.lasso-color-swatch').forEach(sw => {
+      const swColor = (sw.getAttribute('data-lasso-color') || '').toLowerCase();
+      sw.classList.toggle('active', swColor === hex.toLowerCase());
+    });
+  }
+}
+
+export function applyColorToSelection(rgb) {
+  if (!Array.isArray(rgb) || rgb.length < 3) return 0;
+  const strokes = selectedStrokesList();
+  const texts = selectedTextObjectsList();
+  const count = documentOps.recolorSelection(strokes, /** @type {[number, number, number]} */ (rgb), {
+    textObjects: texts,
+    recordHistory: true,
+  });
+  if (count > 0) {
+    updateLassoColorControls();
+    updateShapeStyleControls();
+  }
+  return count;
+}
+
+function toggleLassoColorPopover() {
+  const pop = $('lassoColorPopover');
+  const btn = $('btnLassoColor');
+  if (!pop || !btn) return;
+  const opening = pop.classList.contains('hidden');
+  if (!opening) {
+    hideLassoColorPopover();
+    return;
+  }
+  updateLassoColorControls();
+  pop.classList.remove('hidden');
+  btn.setAttribute('aria-expanded', 'true');
+  const rect = btn.getBoundingClientRect();
+  const popW = pop.offsetWidth || 224;
+  const popH = pop.offsetHeight || 116;
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left + rect.width / 2 - popW / 2));
+  const top = rect.bottom + 8 + popH <= window.innerHeight - 12
+    ? rect.bottom + 8
+    : Math.max(12, rect.top - popH - 8);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
 }
 
 export function updateImageLayerControls() {
@@ -404,6 +492,52 @@ export function initLassoSelectionPopover() {
       restyle(st.closed, style => { style.shape.fill = rgb; });
     });
   }
+  $('btnLassoColor') && $('btnLassoColor').addEventListener('click', e => {
+    e.stopPropagation();
+    toggleLassoColorPopover();
+  });
+  const lassoColorPop = $('lassoColorPopover');
+  if (lassoColorPop) {
+    lassoColorPop.querySelectorAll('.lasso-color-swatch').forEach(sw => {
+      sw.addEventListener('click', () => {
+        const rgb = hexToRgb(sw.getAttribute('data-lasso-color'));
+        if (rgb) applyColorToSelection(/** @type {[number, number, number]} */ (rgb));
+        hideLassoColorPopover();
+      });
+    });
+    const usePenBtn = $('btnLassoUsePenColor');
+    if (usePenBtn) {
+      usePenBtn.addEventListener('click', () => {
+        if (Array.isArray(state.color) && state.color.length >= 3) {
+          applyColorToSelection(/** @type {[number, number, number]} */ (state.color));
+        }
+        hideLassoColorPopover();
+      });
+    }
+    const customInp = /** @type {HTMLInputElement | null} */ ($('inputLassoCustomColor'));
+    if (customInp) {
+      customInp.addEventListener('change', () => {
+        const rgb = hexToRgb(customInp.value);
+        if (rgb) applyColorToSelection(/** @type {[number, number, number]} */ (rgb));
+        hideLassoColorPopover();
+      });
+    }
+    document.addEventListener('click', e => {
+      if (lassoColorPop.classList.contains('hidden')) return;
+      const target = /** @type {Node | null} */ (e.target);
+      const btn = $('btnLassoColor');
+      if (target && (lassoColorPop.contains(target) || (btn && btn.contains(target)))) return;
+      hideLassoColorPopover();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !lassoColorPop.classList.contains('hidden')) {
+        hideLassoColorPopover();
+      }
+    });
+  }
+  on('selectionCleared', () => hideLassoColorPopover());
+  on('toolChanged', () => hideLassoColorPopover());
+
   $('btnLassoCopy') && $('btnLassoCopy').addEventListener('click', () => {
     commandsModule.commands.execute('edit.copy');
   });

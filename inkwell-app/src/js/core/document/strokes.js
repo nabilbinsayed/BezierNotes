@@ -130,6 +130,7 @@ function shapeStyleOf(s) {
 
 export function applyShapeStyle(s, style) {
   s.rgb = [...style.rgb];
+  s.cssColor = null;
   s.base_width = style.base_width;
   s.shape = JSON.parse(JSON.stringify(style.shape));
   for (const p of s.points || []) {
@@ -140,6 +141,67 @@ export function applyShapeStyle(s, style) {
     s.bbox = window.Ink.computeStrokeBbox(s.points, s.base_width);
   }
   s._cachedPath2D = null;
+}
+
+function rgbArrayEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < 3 || b.length < 3) return false;
+  return Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
+}
+
+function rgbUnitToHex(rgb) {
+  if (!Array.isArray(rgb) || rgb.length < 3) return '#141724';
+  return '#' + rgb.slice(0, 3)
+    .map(v => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function applyStrokeColor(s, rgb) {
+  s.rgb = [...rgb];
+  s.cssColor = null;
+}
+
+/**
+ * Recolor any selection of freehand ink strokes, highlighters, parametric
+ * shapes, and/or text objects as a single undoable transaction.
+ * @param {any[]} strokes
+ * @param {[number, number, number]} rgb
+ * @param {{ textObjects?: any[], recordHistory?: boolean }} [opts]
+ * @returns {number} count of objects whose color changed
+ */
+export function recolorSelection(strokes, rgb, { textObjects = [], recordHistory = true } = {}) {
+  if (!Array.isArray(rgb) || rgb.length < 3) return 0;
+  const nextRgb = [
+    Math.max(0, Math.min(1, Number(rgb[0]))),
+    Math.max(0, Math.min(1, Number(rgb[1]))),
+    Math.max(0, Math.min(1, Number(rgb[2]))),
+  ];
+  const nextHex = rgbUnitToHex(nextRgb);
+  const strokeItems = [];
+  for (const s of (strokes || [])) {
+    if (!s || s.deleted) continue;
+    const beforeRgb = Array.isArray(s.rgb) ? [...s.rgb] : [0.08, 0.09, 0.14];
+    if (rgbArrayEqual(beforeRgb, nextRgb)) continue;
+    applyStrokeColor(s, nextRgb);
+    strokeItems.push({ id: s.id, stroke: s, beforeRgb, afterRgb: [...nextRgb] });
+  }
+  const textItems = [];
+  for (const t of (textObjects || [])) {
+    if (!t || t.deleted) continue;
+    const beforeColor = String(t.color || '#141724');
+    if (beforeColor.toLowerCase() === nextHex.toLowerCase()) continue;
+    t.color = nextHex;
+    textItems.push({ id: t.id, textObj: t, beforeColor, afterColor: nextHex });
+  }
+  const total = strokeItems.length + textItems.length;
+  if (!total) return 0;
+  if (recordHistory) {
+    history.pushTransaction({ type: 'recolor_strokes', strokeItems, textItems });
+  }
+  notifyMutation('recolor_strokes', {
+    strokes: strokeItems.map(i => i.stroke),
+    textObjects: textItems.map(i => i.textObj),
+  });
+  return total;
 }
 
 /**

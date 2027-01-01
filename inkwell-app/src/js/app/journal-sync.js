@@ -130,10 +130,34 @@ export const JOURNAL_HANDLERS = {
   },
   restyle_shapes: (data, ctx, type) => {
     for (const s of (data.strokes || [])) commitStrokeEntry(ctx.ipc, ctx.journaled, s, type);
+    ctx.compositor.invalidateDryPageCache();
     ctx.compositor.scheduleRedrawAll();
   },
   undo_restyle_shapes: (data, ctx, type) => JOURNAL_HANDLERS.restyle_shapes(data, ctx, type),
   redo_restyle_shapes: (data, ctx, type) => JOURNAL_HANDLERS.restyle_shapes(data, ctx, type),
+  recolor_strokes: (data, ctx, type) => {
+    const sheets = new Set();
+    for (const s of (data.strokes || [])) {
+      if (!s) continue;
+      commitStrokeEntry(ctx.ipc, ctx.journaled, s, type);
+      sheets.add(s.sheet ?? 0);
+    }
+    for (const t of (data.textObjects || [])) {
+      if (!t) continue;
+      const p = ctx.ipc.journalTextMutation('upsert', t);
+      ctx.journaled(p, type);
+      sheets.add(t.sheet ?? 0);
+    }
+    if (sheets.size === 1) {
+      const [onlySheet] = sheets;
+      ctx.compositor.invalidateDryPageCache(onlySheet);
+    } else if (sheets.size > 1) {
+      ctx.compositor.invalidateDryPageCache();
+    }
+    ctx.compositor.scheduleRedrawAll();
+  },
+  undo_recolor_strokes: (data, ctx, type) => JOURNAL_HANDLERS.recolor_strokes(data, ctx, type),
+  redo_recolor_strokes: (data, ctx, type) => JOURNAL_HANDLERS.recolor_strokes(data, ctx, type),
   convert_to_shape: (data, ctx, type) => {
     for (const p of (data.pairs || [])) {
       if (p.before?.id) ctx.journaled(ctx.ipc.deleteStroke(p.before.id), type);
