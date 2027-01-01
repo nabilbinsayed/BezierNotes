@@ -2,10 +2,8 @@
 // the wrong theme. Classic script (loaded in <head>); ui/theme.js owns changes.
 (function () {
   var pref = 'system';
-  var syncOmarchy = true;
   try {
     pref = localStorage.getItem('bezier.theme') || 'system';
-    syncOmarchy = localStorage.getItem('bezier.syncOmarchyTheme') !== '0';
   } catch (_) { /* storage blocked: follow the OS */ }
 
   var cached = null;
@@ -24,7 +22,7 @@
   root.setAttribute('data-theme', dark ? 'dark' : 'light');
   root.setAttribute('data-stock', 'none');
 
-  if (pref === 'system' && syncOmarchy && cached && cached.vars && typeof cached.vars === 'object') {
+  if (pref === 'system' && cached && cached.vars && typeof cached.vars === 'object') {
     var keys = Object.keys(cached.vars);
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
@@ -32,6 +30,8 @@
         root.style.setProperty(k, cached.vars[k]);
       }
     }
-    root.setAttribute('data-theme-source', 'omarchy');
+    if (typeof cached.source === 'string' && cached.source) {
+      root.setAttribute('data-theme-source', cached.source);
+    }
   }
 })();

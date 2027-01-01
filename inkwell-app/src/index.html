@@ -2306,16 +2306,26 @@
                   <option value="dark">Dark</option>
                 </select>
               </div>
-              <label id="omarchyThemeRow" class="setting-toggle-row hidden" for="cSyncOmarchyTheme" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);">
+              <label id="systemPaletteRow" class="setting-toggle-row hidden" for="cSyncSystemPalette" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);">
                 <div class="toggle-text">
-                  <span class="setting-title">Sync Omarchy palette</span>
-                  <span id="omarchyThemeStatus" class="setting-desc">Match your active Omarchy colors live when Theme is set to Match system</span>
+                  <span class="setting-title">Match desktop colors</span>
+                  <span id="systemPaletteStatus" class="setting-desc">Follow your desktop palette live when Theme is set to Match system</span>
                 </div>
                 <span class="toggle-switch">
-                  <input id="cSyncOmarchyTheme" type="checkbox" checked aria-label="Sync Omarchy palette">
+                  <input id="cSyncSystemPalette" type="checkbox" checked aria-label="Match desktop colors">
                   <span class="toggle-slider"></span>
                 </span>
               </label>
+              <div id="accentColorRow" class="setting-header-row hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); gap: 12px;">
+                <div class="toggle-text">
+                  <span class="setting-title">Accent color</span>
+                  <span class="setting-desc">Keep BezierNotes Gold or follow your system accent</span>
+                </div>
+                <select id="selectAccentColor" class="custom-select settings-select" style="width: auto; min-width: 158px;" aria-label="Accent color">
+                  <option value="gold" selected>BezierNotes Gold</option>
+                  <option value="system">Match system</option>
+                </select>
+              </div>
             </div>
             <div class="settings-card">
               <div class="setting-header-row">

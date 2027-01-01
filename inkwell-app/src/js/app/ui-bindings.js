@@ -433,12 +433,22 @@ export function bindAllUIEvents() {
     hideHomeView();
   });
 
-  // Theme (Settings dropdown + optional Omarchy palette sync + one-click rail toggle)
+  // Theme (Settings card: mode + optional desktop palette + optional system accent)
   const selectTheme = $select('selectTheme');
   const btnRailTheme = $('btnRailTheme');
-  const omarchyThemeRow = $('omarchyThemeRow');
-  const cSyncOmarchyTheme = /** @type {HTMLInputElement | null} */ ($('cSyncOmarchyTheme'));
-  const omarchyThemeStatus = $('omarchyThemeStatus');
+  const systemPaletteRow = $('systemPaletteRow');
+  const cSyncSystemPalette = /** @type {HTMLInputElement | null} */ ($('cSyncSystemPalette'));
+  const systemPaletteStatus = $('systemPaletteStatus');
+  const accentColorRow = $('accentColorRow');
+  const selectAccentColor = $select('selectAccentColor');
+  const SOURCE_LABELS = {
+    omarchy: 'Omarchy',
+    kde: 'KDE Plasma',
+    pywal: 'pywal',
+    gsettings: 'GNOME',
+    windows: 'Windows',
+    macos: 'macOS',
+  };
   const syncThemeControls = () => {
     const isDark = theme.resolvedTheme() === 'dark';
     const pref = theme.getThemePreference();
@@ -449,18 +459,24 @@ export function bindAllUIEvents() {
       btnRailTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
       btnRailTheme.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
     }
-    if (omarchyThemeRow) {
-      const hasOmarchy = sysInfo?.source === 'omarchy';
-      omarchyThemeRow.classList.toggle('hidden', !hasOmarchy);
-      if (hasOmarchy && omarchyThemeStatus) {
-        const themeName = sysInfo.name ? ` (${sysInfo.name})` : '';
-        omarchyThemeStatus.textContent = pref === 'system'
-          ? `Following active Omarchy theme${themeName} live`
-          : `Switch Theme to "Match system" to follow Omarchy${themeName}`;
+    if (systemPaletteRow) {
+      const hasPalette = Boolean(sysInfo?.palette && ['omarchy', 'kde', 'pywal'].includes(sysInfo.source));
+      systemPaletteRow.classList.toggle('hidden', !hasPalette);
+      if (hasPalette && systemPaletteStatus && sysInfo) {
+        const srcLabel = SOURCE_LABELS[sysInfo.source] || sysInfo.source;
+        const themeName = sysInfo.name ? ` · ${sysInfo.name}` : '';
+        systemPaletteStatus.textContent = pref === 'system'
+          ? `Following ${srcLabel}${themeName} live`
+          : `Set Theme to "Match system" to follow ${srcLabel}${themeName}`;
       }
     }
-    if (cSyncOmarchyTheme) {
-      cSyncOmarchyTheme.checked = theme.getSyncOmarchyPalette();
+    if (cSyncSystemPalette) {
+      cSyncSystemPalette.checked = theme.getSyncSystemPalette();
+    }
+    if (accentColorRow && selectAccentColor) {
+      const hasAccent = Boolean(sysInfo?.accent || sysInfo?.palette?.accent);
+      accentColorRow.classList.toggle('hidden', !hasAccent);
+      selectAccentColor.value = theme.getAccentPreference();
     }
   };
   if (selectTheme) {
@@ -468,9 +484,14 @@ export function bindAllUIEvents() {
       theme.setThemePreference(/** @type {'system' | 'light' | 'dark'} */ (selectTheme.value));
     });
   }
-  if (cSyncOmarchyTheme) {
-    cSyncOmarchyTheme.addEventListener('change', () => {
-      theme.setSyncOmarchyPalette(cSyncOmarchyTheme.checked);
+  if (cSyncSystemPalette) {
+    cSyncSystemPalette.addEventListener('change', () => {
+      theme.setSyncSystemPalette(cSyncSystemPalette.checked);
+    });
+  }
+  if (selectAccentColor) {
+    selectAccentColor.addEventListener('change', () => {
+      theme.setAccentPreference(/** @type {'gold' | 'system'} */ (selectAccentColor.value));
     });
   }
   if (btnRailTheme) {

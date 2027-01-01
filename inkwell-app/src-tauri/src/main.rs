@@ -267,9 +267,11 @@ fn main() {
                         _ => "dark",
                     };
                     let mut info = theme::detect_system_theme();
-                    if info.source != "omarchy" {
+                    if !matches!(info.source.as_str(), "omarchy" | "kde" | "pywal") {
                         info.mode = mode.to_string();
-                        info.source = "os".to_string();
+                        if info.source == "none" {
+                            info.source = "os".to_string();
+                        }
                     }
                     let _ = window.emit("system-theme-changed", info);
                 }

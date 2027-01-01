@@ -15,9 +15,7 @@ const rootStyle = {
   setProperty(k, v) { styleMap.set(k, v); },
   removeProperty(k) { styleMap.delete(k); },
   get length() { return styleMap.size; },
-  [Symbol.iterator]() { return styleMap.keys(); },
 };
-// Support index lookup matching CSSStyleDeclaration
 const rootStyleProxy = new Proxy(rootStyle, {
   get(target, prop) {
     if (typeof prop === 'string' && /^\d+$/.test(prop)) {
@@ -51,6 +49,7 @@ const OLD_BONE = {
   source: 'omarchy',
   mode: 'dark',
   name: 'old-bone',
+  accent: '#e6dac2',
   palette: {
     background: '#14120f',
     darkBackground: '#0e0c0a',
@@ -67,10 +66,11 @@ const OLD_BONE = {
   },
 };
 
-const LIGHT_THEME = {
-  source: 'omarchy',
+const LIGHT_KDE = {
+  source: 'kde',
   mode: 'light',
-  name: 'paper-day',
+  name: 'BreezeLight',
+  accent: '#2338d6',
   palette: {
     background: '#f8f6f1',
     foreground: '#17171b',
@@ -78,30 +78,32 @@ const LIGHT_THEME = {
   },
 };
 
-test('buildOmarchyCssVars maps dark old-bone palette with dark ink on light accent', () => {
-  const vars = theme.buildOmarchyCssVars(OLD_BONE);
+test('buildSystemCssVars keeps BezierNotes Gold untouched by default and maps surfaces cleanly', () => {
+  const vars = theme.buildSystemCssVars(OLD_BONE);
   assert.ok(vars);
   assert.equal(vars['--chrome'], '#14120f');
   assert.equal(vars['--shelf-bg'], '#0e0c0a');
   assert.equal(vars['--desk'], '#090807');
   assert.equal(vars['--hover'], '#26231e');
   assert.equal(vars['--text-main'], '#e6dac2');
-  assert.equal(vars['--accent'], '#e6dac2');
-  assert.equal(vars['--on-fill'], '#14120f');
-  assert.equal(vars['--accent-rgb'], '230, 218, 194');
-  assert.equal(vars['--selected'], '#46302a');
+  assert.equal(vars['--accent'], undefined);
   assert.equal(vars['--paper'], undefined);
 });
 
-test('buildOmarchyCssVars handles light themes with light ink on dark accent', () => {
-  const vars = theme.buildOmarchyCssVars(LIGHT_THEME);
-  assert.ok(vars);
-  assert.equal(vars['--chrome'], '#f8f6f1');
-  assert.equal(vars['--on-fill'], '#faf6ec');
-  assert.equal(vars['--accent'], '#2338d6');
+test('buildSystemCssVars includes contrast-safe accent only when opted in', () => {
+  const darkVars = theme.buildSystemCssVars(OLD_BONE, { includeAccent: true });
+  assert.ok(darkVars);
+  assert.equal(darkVars['--accent'], '#e6dac2');
+  assert.equal(darkVars['--on-fill'], '#14120f');
+  assert.equal(darkVars['--selected'], '#46302a');
+
+  const lightVars = theme.buildSystemCssVars(LIGHT_KDE, { includeAccent: true });
+  assert.ok(lightVars);
+  assert.equal(lightVars['--on-fill'], '#faf6ec');
+  assert.equal(lightVars['--accent'], '#2338d6');
 });
 
-test('applySystemThemeInfo syncs live, respects Omarchy toggle, and clears on forced light/dark', () => {
+test('applySystemThemeInfo syncs live surfaces, defaults to gold accent, and supports accent-only OSes', () => {
   store.clear();
   styleMap.clear();
   attrs.clear();
@@ -110,30 +112,35 @@ test('applySystemThemeInfo syncs live, respects Omarchy toggle, and clears on fo
   assert.equal(attrs.get('data-theme'), 'dark');
   assert.equal(attrs.get('data-theme-source'), 'omarchy');
   assert.equal(styleMap.get('--chrome'), '#14120f');
+  assert.equal(styleMap.get('--accent'), undefined);
 
-  // Switch live to a light Omarchy theme
-  theme.applySystemThemeInfo(LIGHT_THEME);
+  // Opt in to system accent -> applies Omarchy accent immediately
+  theme.setAccentPreference('system');
+  assert.equal(styleMap.get('--accent'), '#e6dac2');
+
+  // Switch live to light KDE theme
+  theme.applySystemThemeInfo(LIGHT_KDE);
   assert.equal(attrs.get('data-theme'), 'light');
+  assert.equal(attrs.get('data-theme-source'), 'kde');
   assert.equal(styleMap.get('--chrome'), '#f8f6f1');
+  assert.equal(styleMap.get('--accent'), '#2338d6');
 
-  // Disable Omarchy palette sync -> still matches light/dark, clears palette vars
-  theme.setSyncOmarchyPalette(false);
-  assert.equal(attrs.get('data-theme'), 'light');
-  assert.equal(attrs.get('data-theme-source'), undefined);
+  // Turn off surface palette sync while keeping system accent -> only accent stays
+  theme.setSyncSystemPalette(false);
+  assert.equal(styleMap.get('--chrome'), undefined);
+  assert.equal(styleMap.get('--accent'), '#2338d6');
+  assert.equal(attrs.get('data-theme-source'), 'system-accent');
+
+  // Restore brand gold accent -> all custom vars cleared
+  theme.setAccentPreference('gold');
   assert.equal(styleMap.size, 0);
+  assert.equal(attrs.get('data-theme-source'), undefined);
 
-  // Re-enable palette sync, then force dark mode manually -> clears Omarchy vars
-  theme.setSyncOmarchyPalette(true);
-  assert.equal(styleMap.get('--chrome'), '#f8f6f1');
-  theme.setThemePreference('dark');
+  // Accent-only OS (e.g. Windows / GNOME 47+ / macOS)
+  theme.applySystemThemeInfo({ source: 'windows', mode: 'dark', name: null, accent: '#0078d4', palette: null });
   assert.equal(attrs.get('data-theme'), 'dark');
-  assert.equal(attrs.get('data-theme-source'), undefined);
   assert.equal(styleMap.size, 0);
-
-  // Back to system with non-Omarchy OS event (e.g. Windows/macOS)
-  theme.setThemePreference('system');
-  theme.applySystemThemeInfo({ source: 'os', mode: 'dark', name: null, palette: null });
-  assert.equal(attrs.get('data-theme'), 'dark');
-  assert.equal(attrs.get('data-theme-source'), undefined);
-  assert.equal(styleMap.size, 0);
+  theme.setAccentPreference('system');
+  assert.equal(styleMap.get('--accent'), '#0078d4');
+  assert.equal(styleMap.get('--chrome'), undefined);
 });

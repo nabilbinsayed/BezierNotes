@@ -1,17 +1,22 @@
-// Colour theme preference: 'system' follows the OS (and Omarchy's active palette
-// on Linux when enabled), or force 'light' / 'dark'.
-// js/theme-boot.js applies the cached choice before first paint.
+// Colour theme preference: 'system' follows the OS (and desktop surface palettes
+// from Omarchy / KDE Plasma / pywal when available), or force 'light' / 'dark'.
+// Brand accent stays BezierNotes Gold by default; users may opt into 'system'
+// accent color separately in Settings -> Appearance.
 
 import { getSystemTheme, listenSystemThemeChanged } from '../core/ipc.js';
 
 const STORAGE_KEY = 'bezier.theme';
-const OMARCHY_SYNC_KEY = 'bezier.syncOmarchyTheme';
+const SYSTEM_PALETTE_KEY = 'bezier.syncSystemPalette';
+const LEGACY_OMARCHY_KEY = 'bezier.syncOmarchyTheme';
+const ACCENT_KEY = 'bezier.accentSource';
 const CACHE_KEY = 'bezier.themeCache';
+
+const PALETTE_SOURCES = new Set(['omarchy', 'kde', 'pywal']);
 const media = typeof window !== 'undefined' && window.matchMedia
   ? window.matchMedia('(prefers-color-scheme: dark)')
   : null;
 
-/** @typedef {{ source: string, mode: string, name?: string | null, palette?: Record<string, string | null> | null }} SystemThemeInfo */
+/** @typedef {{ source: string, mode: string, name?: string | null, accent?: string | null, palette?: Record<string, string | null> | null }} SystemThemeInfo */
 
 /** @type {SystemThemeInfo | null} */
 let _systemInfo = null;
@@ -66,61 +71,19 @@ function contrastRatio(a, b) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-/**
- * Derive contrast-safe BezierNotes CSS custom properties from an Omarchy
- * `colors.toml` payload. Returns `null` if the payload is not an Omarchy theme
- * or lacks required colors.
- * @param {SystemThemeInfo | null | undefined} info
- * @returns {Record<string, string> | null}
- */
-export function buildOmarchyCssVars(info) {
-  if (!info || info.source !== 'omarchy' || !info.palette) return null;
-  const p = info.palette;
-  const bg = parseHex(p.background);
-  const fg = parseHex(p.foreground);
-  if (!bg || !fg) return null;
-
-  const isDark = info.mode !== 'light';
-  const darkBg = parseHex(p.darkBackground || p.dark_background) || mixRgb(bg, [0, 0, 0], isDark ? 0.28 : 0.04);
-  const darkerBg = parseHex(p.darkerBackground || p.darker_background) || mixRgb(bg, [0, 0, 0], isDark ? 0.44 : 0.08);
-  const lighterBg = parseHex(p.lighterBackground || p.lighter_background) || mixRgb(bg, fg, isDark ? 0.1 : 0.05);
-  const raised = isDark ? mixRgb(bg, lighterBg, 0.72) : mixRgb(bg, [255, 255, 255], 0.78);
-  const pressed = isDark ? mixRgb(lighterBg, fg, 0.12) : mixRgb(bg, fg, 0.11);
-  const line = mixRgb(bg, fg, isDark ? 0.15 : 0.12);
-  const lineStrong = mixRgb(bg, fg, isDark ? 0.26 : 0.22);
-
-  const secondaryRaw = parseHex(p.darkForeground || p.dark_foreground) || mixRgb(fg, bg, 0.24);
-  const secondary = contrastRatio(secondaryRaw, bg) >= 4.5 ? secondaryRaw : mixRgb(fg, bg, 0.22);
-  const dim = mixRgb(fg, bg, 0.34);
-  const faint = mixRgb(fg, bg, 0.40);
-
-  const accent = parseHex(p.accent) || fg;
-  const selection = parseHex(p.selection) || mixRgb(bg, accent, isDark ? 0.20 : 0.14);
+/** @param {string} accentHex @param {'light' | 'dark'} mode @param {[number, number, number]} bg @param {[number, number, number] | null} [selectionRgb] */
+function buildAccentVars(accentHex, mode, bg, selectionRgb = null) {
+  const accent = parseHex(accentHex);
+  if (!accent) return {};
+  const isDark = mode !== 'light';
   const darkInk = /** @type {[number, number, number]} */ ([20, 18, 15]);
   const lightInk = /** @type {[number, number, number]} */ ([250, 246, 236]);
   const onFill = contrastRatio(accent, darkInk) >= contrastRatio(accent, lightInk) ? darkInk : lightInk;
   const accentInk = contrastRatio(accent, bg) >= 4.0
     ? accent
     : mixRgb(accent, isDark ? [255, 255, 255] : [0, 0, 0], 0.35);
-
-  const danger = parseHex(p.red) || /** @type {[number, number, number]} */ (isDark ? [229, 87, 75] : [184, 50, 42]);
-  const success = parseHex(p.green) || /** @type {[number, number, number]} */ (isDark ? [79, 181, 125] : [44, 132, 85]);
-  const warning = parseHex(p.yellow) || /** @type {[number, number, number]} */ (isDark ? [217, 162, 58] : [183, 121, 31]);
-
+  const selection = selectionRgb || mixRgb(bg, accent, isDark ? 0.20 : 0.14);
   return {
-    '--shelf-bg': toHex(darkBg),
-    '--desk': toHex(isDark ? darkerBg : mixRgb(bg, fg, 0.06)),
-    '--chrome': toHex(bg),
-    '--raised': toHex(raised),
-    '--sunken': toHex(darkBg),
-    '--hover': toHex(lighterBg),
-    '--pressed': toHex(pressed),
-    '--line': toHex(line),
-    '--line-strong': toHex(lineStrong),
-    '--text-main': toHex(fg),
-    '--text-secondary': toHex(secondary),
-    '--text-dim': toHex(dim),
-    '--text-faint': toHex(faint),
     '--fill': toHex(accent),
     '--fill-hover': toHex(mixRgb(accent, onFill, 0.12)),
     '--on-fill': toHex(onFill),
@@ -130,19 +93,92 @@ export function buildOmarchyCssVars(info) {
     '--selected': toHex(selection),
     '--accent-ink': toHex(accentInk),
     '--accent-fill': toHex(accent),
-    '--danger': toHex(danger),
-    '--danger-text': toHex(mixRgb(danger, fg, 0.2)),
-    '--danger-rgb': rgbTriplet(danger),
-    '--success': toHex(success),
-    '--success-text': toHex(mixRgb(success, fg, 0.2)),
-    '--success-rgb': rgbTriplet(success),
-    '--warning': toHex(warning),
-    '--warning-text': toHex(mixRgb(warning, fg, 0.2)),
-    '--warning-rgb': rgbTriplet(warning),
-    '--fg-rgb': rgbTriplet(fg),
-    '--panel-rgb': rgbTriplet(raised),
-    '--muted-rgb': rgbTriplet(dim),
   };
+}
+
+/**
+ * Derive contrast-safe BezierNotes CSS custom properties from a system palette
+ * (Omarchy, KDE Plasma, or pywal). Accent overrides are only included when
+ * `includeAccent` is true so BezierNotes Gold remains the default brand mark.
+ * @param {SystemThemeInfo | null | undefined} info
+ * @param {{ includeAccent?: boolean }} [opts]
+ * @returns {Record<string, string> | null}
+ */
+export function buildSystemCssVars(info, { includeAccent = false } = {}) {
+  if (!info) return null;
+  const isDark = info.mode !== 'light';
+  const mode = isDark ? 'dark' : 'light';
+  /** @type {Record<string, string>} */
+  const vars = {};
+
+  if (info.palette && PALETTE_SOURCES.has(info.source)) {
+    const p = info.palette;
+    const bg = parseHex(p.background);
+    const fg = parseHex(p.foreground);
+    if (bg && fg) {
+      const darkBg = parseHex(p.darkBackground || p.dark_background) || mixRgb(bg, [0, 0, 0], isDark ? 0.28 : 0.04);
+      const darkerBg = parseHex(p.darkerBackground || p.darker_background) || mixRgb(bg, [0, 0, 0], isDark ? 0.44 : 0.08);
+      const lighterBg = parseHex(p.lighterBackground || p.lighter_background) || mixRgb(bg, fg, isDark ? 0.1 : 0.05);
+      const raised = isDark ? mixRgb(bg, lighterBg, 0.72) : mixRgb(bg, [255, 255, 255], 0.78);
+      const pressed = isDark ? mixRgb(lighterBg, fg, 0.12) : mixRgb(bg, fg, 0.11);
+      const line = mixRgb(bg, fg, isDark ? 0.15 : 0.12);
+      const lineStrong = mixRgb(bg, fg, isDark ? 0.26 : 0.22);
+
+      const secondaryRaw = parseHex(p.darkForeground || p.dark_foreground) || mixRgb(fg, bg, 0.24);
+      const secondary = contrastRatio(secondaryRaw, bg) >= 4.5 ? secondaryRaw : mixRgb(fg, bg, 0.22);
+      const dim = mixRgb(fg, bg, 0.34);
+      const faint = mixRgb(fg, bg, 0.40);
+
+      const danger = parseHex(p.red) || /** @type {[number, number, number]} */ (isDark ? [229, 87, 75] : [184, 50, 42]);
+      const success = parseHex(p.green) || /** @type {[number, number, number]} */ (isDark ? [79, 181, 125] : [44, 132, 85]);
+      const warning = parseHex(p.yellow) || /** @type {[number, number, number]} */ (isDark ? [217, 162, 58] : [183, 121, 31]);
+
+      Object.assign(vars, {
+        '--shelf-bg': toHex(darkBg),
+        '--desk': toHex(isDark ? darkerBg : mixRgb(bg, fg, 0.06)),
+        '--chrome': toHex(bg),
+        '--raised': toHex(raised),
+        '--sunken': toHex(darkBg),
+        '--hover': toHex(lighterBg),
+        '--pressed': toHex(pressed),
+        '--line': toHex(line),
+        '--line-strong': toHex(lineStrong),
+        '--text-main': toHex(fg),
+        '--text-secondary': toHex(secondary),
+        '--text-dim': toHex(dim),
+        '--text-faint': toHex(faint),
+        '--danger': toHex(danger),
+        '--danger-text': toHex(mixRgb(danger, fg, 0.2)),
+        '--danger-rgb': rgbTriplet(danger),
+        '--success': toHex(success),
+        '--success-text': toHex(mixRgb(success, fg, 0.2)),
+        '--success-rgb': rgbTriplet(success),
+        '--warning': toHex(warning),
+        '--warning-text': toHex(mixRgb(warning, fg, 0.2)),
+        '--warning-rgb': rgbTriplet(warning),
+        '--fg-rgb': rgbTriplet(fg),
+        '--panel-rgb': rgbTriplet(raised),
+        '--muted-rgb': rgbTriplet(dim),
+      });
+
+      if (includeAccent) {
+        const accentHex = p.accent || info.accent;
+        if (accentHex) {
+          Object.assign(vars, buildAccentVars(accentHex, mode, bg, parseHex(p.selection)));
+        }
+      }
+    }
+  } else if (includeAccent && info.accent) {
+    const defaultBg = /** @type {[number, number, number]} */ (isDark ? [24, 24, 28] : [251, 250, 248]);
+    Object.assign(vars, buildAccentVars(info.accent, mode, defaultBg));
+  }
+
+  return Object.keys(vars).length > 0 ? vars : null;
+}
+
+/** Backwards-compatible alias. */
+export function buildOmarchyCssVars(info, opts = { includeAccent: true }) {
+  return buildSystemCssVars(info, opts);
 }
 
 /** @returns {'system' | 'light' | 'dark'} */
@@ -153,16 +189,47 @@ export function getThemePreference() {
 }
 
 /** @returns {boolean} */
-export function getSyncOmarchyPalette() {
-  try { return localStorage.getItem(OMARCHY_SYNC_KEY) !== '0'; } catch (_) { return true; }
+export function getSyncSystemPalette() {
+  try {
+    const v = localStorage.getItem(SYSTEM_PALETTE_KEY);
+    if (v !== null) return v !== '0';
+    return localStorage.getItem(LEGACY_OMARCHY_KEY) !== '0';
+  } catch (_) {
+    return true;
+  }
 }
 
 /** @param {boolean} enabled */
-export function setSyncOmarchyPalette(enabled) {
+export function setSyncSystemPalette(enabled) {
   try {
-    localStorage.setItem(OMARCHY_SYNC_KEY, enabled ? '1' : '0');
+    localStorage.setItem(SYSTEM_PALETTE_KEY, enabled ? '1' : '0');
   } catch (e) {
-    console.warn('[inkwell/theme] could not persist Omarchy sync setting:', e);
+    console.warn('[inkwell/theme] could not persist system palette setting:', e);
+  }
+  apply();
+}
+
+/** Backwards-compatible aliases. */
+export const getSyncOmarchyPalette = getSyncSystemPalette;
+export const setSyncOmarchyPalette = setSyncSystemPalette;
+
+/** @returns {'gold' | 'system'} */
+export function getAccentPreference() {
+  try {
+    return localStorage.getItem(ACCENT_KEY) === 'system' ? 'system' : 'gold';
+  } catch (_) {
+    return 'gold';
+  }
+}
+
+/** @param {'gold' | 'system'} pref */
+export function setAccentPreference(pref) {
+  const normalized = pref === 'system' ? 'system' : 'gold';
+  try {
+    if (normalized === 'gold') localStorage.removeItem(ACCENT_KEY);
+    else localStorage.setItem(ACCENT_KEY, 'system');
+  } catch (e) {
+    console.warn('[inkwell/theme] could not persist accent preference:', e);
   }
   apply();
 }
@@ -186,7 +253,6 @@ function clearAppliedVars(root) {
   for (const key of _appliedVarKeys) {
     root.style.removeProperty(key);
   }
-  // Also clear any vars applied synchronously by theme-boot.js before init.
   if (root.style && typeof root.style.length === 'number') {
     const toRemove = [];
     for (let i = 0; i < root.style.length; i++) {
@@ -198,10 +264,11 @@ function clearAppliedVars(root) {
   _appliedVarKeys = [];
 }
 
-function persistThemeCache(mode, vars) {
+function persistThemeCache(mode, vars, source) {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       mode,
+      source: source || null,
       name: _systemInfo?.name || null,
       vars: vars || null,
     }));
@@ -215,25 +282,30 @@ function apply() {
   root.setAttribute('data-theme', mode);
 
   clearAppliedVars(root);
+  const useSystemPalette = pref === 'system' && getSyncSystemPalette() && _systemInfo && PALETTE_SOURCES.has(_systemInfo.source);
+  const useSystemAccent = getAccentPreference() === 'system' && Boolean(_systemInfo?.accent || _systemInfo?.palette?.accent);
+
   /** @type {Record<string, string> | null} */
-  let omarchyVars = null;
-  if (pref === 'system' && getSyncOmarchyPalette() && _systemInfo?.source === 'omarchy') {
-    omarchyVars = buildOmarchyCssVars(_systemInfo);
-    if (omarchyVars) {
-      for (const [k, v] of Object.entries(omarchyVars)) {
-        root.style.setProperty(k, v);
-      }
-      _appliedVarKeys = Object.keys(omarchyVars);
-      root.setAttribute('data-theme-source', 'omarchy');
-    } else {
-      root.removeAttribute('data-theme-source');
+  let appliedVars = null;
+  if (useSystemPalette) {
+    appliedVars = buildSystemCssVars(_systemInfo, { includeAccent: useSystemAccent });
+  } else if (useSystemAccent && _systemInfo) {
+    const accentInfo = { ..._systemInfo, mode, palette: null };
+    appliedVars = buildSystemCssVars(accentInfo, { includeAccent: true });
+  }
+
+  if (appliedVars) {
+    for (const [k, v] of Object.entries(appliedVars)) {
+      root.style.setProperty(k, v);
     }
+    _appliedVarKeys = Object.keys(appliedVars);
+    root.setAttribute('data-theme-source', useSystemPalette && _systemInfo ? _systemInfo.source : 'system-accent');
   } else {
     root.removeAttribute('data-theme-source');
   }
 
   if (pref === 'system') {
-    persistThemeCache(mode, omarchyVars);
+    persistThemeCache(mode, appliedVars, useSystemPalette && _systemInfo ? _systemInfo.source : null);
   }
   window.dispatchEvent(new CustomEvent('bezier:themechange'));
 }
@@ -242,8 +314,7 @@ function apply() {
 export function applySystemThemeInfo(info) {
   if (!info || typeof info !== 'object') return;
   _systemInfo = info;
-  if (getThemePreference() === 'system') apply();
-  else window.dispatchEvent(new CustomEvent('bezier:themechange'));
+  apply();
 }
 
 /** @param {'system' | 'light' | 'dark'} pref */
@@ -271,13 +342,12 @@ export function initTheme() {
 
   if (media) {
     media.addEventListener('change', () => {
-      if (getThemePreference() === 'system' && (!_systemInfo || _systemInfo.source !== 'omarchy')) {
+      if (getThemePreference() === 'system' && (!_systemInfo || !PALETTE_SOURCES.has(_systemInfo.source))) {
         apply();
       }
     });
   }
 
-  // Pull live OS / Omarchy theme from the Rust backend and subscribe to updates.
   void getSystemTheme().then((info) => {
     if (info) applySystemThemeInfo(info);
   });
