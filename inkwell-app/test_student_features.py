@@ -28,26 +28,113 @@ def run_tests() -> int:
         pg.goto(h.url)
         pg.wait_for_timeout(500)
 
-        # 1. Library Pinned Folder Bar visible on welcome view
+        # 1. Library Pinned Folder Bar visible & folder card grid geometry stays compact (never giant strip!)
         h.check("Library folder bar visible on Welcome shelf", pg.locator("#libraryFolderBar").is_visible())
         h.check("Pin Folder button visible on Welcome shelf", pg.locator("#btnLibPinFolder").is_visible())
+        card_geom = pg.evaluate("""async () => {
+            const orig = window.__TAURI__.core.invoke;
+            window.__TAURI__.core.invoke = async (cmd, args) => {
+                if (cmd === 'scan_library_folder') {
+                    return [{
+                        path: '/tmp/course/Vectors.pdf',
+                        name: 'Vectors.pdf',
+                        relative_dir: '',
+                        size_bytes: 204800,
+                        modified_ms: Date.now() - 60000,
+                    }];
+                }
+                if (cmd === 'get_recent_pdf_thumbnails') {
+                    const c = document.createElement('canvas');
+                    c.width = 200; c.height = 280;
+                    const ctx = c.getContext('2d');
+                    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 200, 280);
+                    return [{ path: '/tmp/course/Vectors.pdf', page_count: 10, thumbnail_data_url: c.toDataURL('image/png') }];
+                }
+                return orig(cmd, args);
+            };
+            localStorage.setItem('bezier.libraryFolders.v1', JSON.stringify([
+                { path: '/tmp/course', label: 'Vectors Course', pinnedAt: Date.now() }
+            ]));
+            const { initLibraryFolders } = await import('./js/ui/library.js');
+            initLibraryFolders({ onOpenFile: async () => {} });
+            const pill = document.querySelector('#libraryPinnedFolderPills .library-folder-pill');
+            if (pill) pill.click();
+            await new Promise(r => setTimeout(r, 200));
+            const card = document.querySelector('#libraryFolderGrid .recent-file-item');
+            const cover = card ? card.querySelector('.recent-file-cover') : null;
+            const thumb = card ? card.querySelector('.recent-cover-thumb-wrap') : null;
+            const res = {
+                cardW: card ? Math.round(card.getBoundingClientRect().width) : 0,
+                coverW: cover ? Math.round(cover.getBoundingClientRect().width) : 0,
+                coverH: cover ? Math.round(cover.getBoundingClientRect().height) : 0,
+                thumbW: thumb ? Math.round(thumb.getBoundingClientRect().width) : 0,
+                thumbH: thumb ? Math.round(thumb.getBoundingClientRect().height) : 0,
+            };
+            const back = document.getElementById('btnLibTabRecent');
+            if (back) back.click();
+            return res;
+        }""")
+        h.check(
+            "Pinned folder card has compact shelf width (160..280px, never full-row strip)",
+            160 <= card_geom["cardW"] <= 280,
+            f"geom={card_geom}",
+        )
+        h.check(
+            "Pinned folder card cover has portrait shelf height (170..320px)",
+            170 <= card_geom["coverH"] <= 320,
+            f"geom={card_geom}",
+        )
 
         # Open a blank whiteboard cleanly through the real UI
         h.ensure_whiteboard_ready()
 
-        # 2. Page Color defaults to 'normal' (WYSIWYG) and supports 'theme' (Match Theme)
+        # 2. App Theme popover owns System/Light/Dark and NEVER shifts PDF Page Color
         cur_rm = pg.evaluate("() => document.body.dataset.readingMode || 'normal'")
         h.check("Page Color defaults to WYSIWYG 'normal'", cur_rm == "normal", f"got '{cur_rm}'")
+        pg.locator("#btnRailTheme").click(force=True)
+        pg.wait_for_timeout(120)
+        h.check("App Theme popover opens from #btnRailTheme", pg.locator("#themePopover").is_visible())
+        h.check(
+            "App Theme popover contains System, Light, and Dark options",
+            pg.locator("#themePopover [data-theme-pref='system']").is_visible()
+            and pg.locator("#themePopover [data-theme-pref='light']").is_visible()
+            and pg.locator("#themePopover [data-theme-pref='dark']").is_visible(),
+        )
+        pg.locator("#themePopover [data-theme-pref='dark']").click()
+        pg.wait_for_timeout(120)
+        after_dark_theme = pg.evaluate("""() => ({
+            uiTheme: document.documentElement.getAttribute('data-theme'),
+            readingMode: document.body.dataset.readingMode,
+            tilesDark: document.getElementById('tiles').classList.contains('reading-mode-dark'),
+        })""")
+        h.check(
+            "Switching App Theme to Dark keeps PDF page WYSIWYG (never inverts page)",
+            after_dark_theme["uiTheme"] == "dark"
+            and after_dark_theme["readingMode"] == "normal"
+            and not after_dark_theme["tilesDark"],
+            f"state={after_dark_theme}",
+        )
+        pg.locator("#btnRailTheme").click(force=True)
+        pg.wait_for_timeout(100)
+        pg.locator("#themePopover [data-theme-pref='system']").click()
+        pg.wait_for_timeout(100)
+
+        # Page Color popover has strictly 3 independent presets (no Match Theme option)
         pg.locator("#btnRailReadingMode").click(force=True)
         pg.wait_for_timeout(120)
-        theme_swatch = pg.locator("#readingModePopover [data-reading-mode='theme']")
-        h.check("Match Theme swatch visible in Page Color popover", theme_swatch.is_visible())
-        theme_swatch.click()
+        h.check(
+            "Page Color popover has no 'theme' option (strictly Original / Warm / Night)",
+            pg.locator("#readingModePopover [data-reading-mode='theme']").count() == 0
+            and pg.locator("#readingModePopover .reading-mode-card").count() == 3,
+        )
+        pg.locator("#readingModePopover [data-reading-mode='dark']").click()
         pg.wait_for_timeout(120)
-        after_rm = pg.evaluate("() => document.body.dataset.readingMode")
-        h.check("Clicking Match Theme sets readingMode='theme'", after_rm == "theme", f"got '{after_rm}'")
+        h.check(
+            "Explicitly clicking Page Color -> Night darkens page independently",
+            pg.evaluate("() => document.getElementById('tiles').classList.contains('reading-mode-dark')"),
+        )
         pg.locator("#btnRailReadingMode").click(force=True)
-        pg.wait_for_timeout(120)
+        pg.wait_for_timeout(100)
         pg.locator("#readingModePopover [data-reading-mode='normal']").click()
         pg.wait_for_timeout(80)
 

@@ -549,6 +549,7 @@ body.presentation-mode #moreOptionsMenu,
 body.presentation-mode #newDocMenu,
 body.presentation-mode #dockSnapPreview,
 body.presentation-mode #readingModePopover,
+body.presentation-mode #themePopover,
 body.presentation-mode #formChip,
 body.presentation-mode .external-change-banner {
   display: none !important;

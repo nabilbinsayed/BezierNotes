@@ -454,17 +454,36 @@ export function bindAllUIEvents() {
     const pref = theme.getThemePreference();
     const sysInfo = theme.getSystemThemeInfo();
     if (selectTheme) selectTheme.value = pref;
+    const srcLabel = sysInfo ? (SOURCE_LABELS[sysInfo.source] || sysInfo.source) : '';
+    const themeName = sysInfo?.name ? ` · ${sysInfo.name}` : '';
     if (btnRailTheme) {
-      btnRailTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-      btnRailTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
-      btnRailTheme.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+      const prefLabel = pref === 'system'
+        ? `Match System (${isDark ? 'Dark' : 'Light'}${themeName})`
+        : (pref === 'dark' ? 'Dark' : 'Light');
+      btnRailTheme.title = `App Theme: ${prefLabel}`;
+      btnRailTheme.setAttribute('aria-label', `App theme: ${prefLabel}`);
+    }
+    const themePop = $('themePopover');
+    if (themePop) {
+      themePop.querySelectorAll('[data-theme-pref]').forEach(card => {
+        const isSelected = card.getAttribute('data-theme-pref') === pref;
+        card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+      });
+      const badge = $('themePopoverLiveBadge');
+      if (badge) {
+        badge.textContent = pref === 'system'
+          ? (sysInfo?.name || srcLabel || 'Auto')
+          : (pref === 'dark' ? 'Dark' : 'Light');
+      }
+      const sub = $('themePopoverSystemSub');
+      if (sub) {
+        sub.textContent = sysInfo?.name ? sysInfo.name : (srcLabel || 'Live sync');
+      }
     }
     if (systemPaletteRow) {
       const hasPalette = Boolean(sysInfo?.palette && ['omarchy', 'kde', 'pywal'].includes(sysInfo.source));
       systemPaletteRow.classList.toggle('hidden', !hasPalette);
       if (hasPalette && systemPaletteStatus && sysInfo) {
-        const srcLabel = SOURCE_LABELS[sysInfo.source] || sysInfo.source;
-        const themeName = sysInfo.name ? ` · ${sysInfo.name}` : '';
         systemPaletteStatus.textContent = pref === 'system'
           ? `Following ${srcLabel}${themeName} live`
           : `Set Theme to "Match system" to follow ${srcLabel}${themeName}`;
@@ -494,14 +513,59 @@ export function bindAllUIEvents() {
       theme.setAccentPreference(/** @type {'gold' | 'system'} */ (selectAccentColor.value));
     });
   }
-  if (btnRailTheme) {
+  const themePop = $('themePopover');
+  const hideThemePopover = () => {
+    if (themePop) themePop.classList.add('hidden');
+    if (btnRailTheme) btnRailTheme.setAttribute('aria-expanded', 'false');
+  };
+  if (btnRailTheme && themePop) {
+    btnRailTheme.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const opening = themePop.classList.contains('hidden');
+      if (!opening) {
+        hideThemePopover();
+        return;
+      }
+      const rmPop = $('readingModePopover');
+      if (rmPop) rmPop.classList.add('hidden');
+      const rmBtn = $('btnRailReadingMode');
+      if (rmBtn) rmBtn.setAttribute('aria-expanded', 'false');
+
+      const rect = btnRailTheme.getBoundingClientRect();
+      themePop.classList.remove('hidden');
+      btnRailTheme.setAttribute('aria-expanded', 'true');
+      const popH = themePop.offsetHeight || 175;
+      const maxBottom = Math.max(12, window.innerHeight - popH - 12);
+      const top = Math.max(12, Math.min(maxBottom, rect.bottom - popH));
+      themePop.style.top = `${Math.round(top)}px`;
+      themePop.style.bottom = 'auto';
+      themePop.style.left = `${Math.round(rect.right + 10)}px`;
+    });
+    themePop.querySelectorAll('[data-theme-pref]').forEach(card => {
+      card.addEventListener('click', () => {
+        const nextPref = /** @type {'system' | 'light' | 'dark'} */ (card.getAttribute('data-theme-pref') || 'system');
+        theme.setThemePreference(nextPref);
+        const label = nextPref === 'system' ? 'Match System' : (nextPref === 'dark' ? 'Dark' : 'Light');
+        toast.showToast(`App Theme: ${label}`, 'info');
+        hideThemePopover();
+      });
+    });
+    document.addEventListener('click', (e) => {
+      if (themePop.classList.contains('hidden')) return;
+      const target = /** @type {Node | null} */ (e.target);
+      if (target && (themePop.contains(target) || btnRailTheme.contains(target))) return;
+      hideThemePopover();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !themePop.classList.contains('hidden')) {
+        hideThemePopover();
+      }
+    });
+  } else if (btnRailTheme) {
     btnRailTheme.addEventListener('click', () => {
       const next = theme.toggleTheme();
       const label = next === 'dark' ? 'Dark' : 'Light';
-      const note = theme.getThemePreference() === 'system'
-        ? 'temporary — follows next system theme change'
-        : 'manual';
-      toast.showToast(`Theme: ${label} (${note})`, 'info');
+      toast.showToast(`App Theme: ${label}`, 'info');
     });
   }
   window.addEventListener('bezier:themechange', syncThemeControls);

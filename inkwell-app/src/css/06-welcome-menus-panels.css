@@ -323,8 +323,9 @@
 }
 .library-folder-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 26px 20px;
+  align-items: start;
 }
 .library-fav-btn {
   position: absolute;

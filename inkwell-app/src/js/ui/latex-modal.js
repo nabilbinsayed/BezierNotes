@@ -242,8 +242,7 @@ export function openLatexModal({ editImageObj = null } = {}) {
     if (!input.value.trim()) {
       input.value = '\\int_{0}^{\\infty} e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}';
     }
-    const isDarkPage = document.body.dataset.readingMode === 'night' || document.body.dataset.readingMode === 'theme';
-    _selectedColor = isDarkPage ? '#111111' : '#111111';
+    _selectedColor = '#111111';
     if (titleEl) titleEl.textContent = 'Insert LaTeX Equation';
     if (submitBtn) submitBtn.textContent = 'Insert Equation';
   }

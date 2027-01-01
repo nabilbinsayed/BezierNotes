@@ -225,6 +225,17 @@ function buildLibraryCard(file) {
   const cover = document.createElement('div');
   cover.className = 'recent-file-cover';
 
+  // Crisp archival paper sheet placeholder underneath thumbnail (matches Recent shelf)
+  const paper = document.createElement('div');
+  paper.className = 'recent-cover-page';
+  paper.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i++) {
+    const ln = document.createElement('span');
+    ln.className = 'recent-cover-line' + (i === 0 ? ' title' : i === 3 ? ' short' : '');
+    paper.appendChild(ln);
+  }
+  cover.appendChild(paper);
+
   const favBtn = document.createElement('button');
   favBtn.type = 'button';
   favBtn.className = 'library-fav-btn' + (_favorites.has(file.path) ? ' is-fav' : '');
