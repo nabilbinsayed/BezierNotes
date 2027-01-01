@@ -3,7 +3,7 @@
 (function () {
   var pref = 'system';
   try {
-    if (localStorage.getItem('bezier.themeSyncV2') === '1') {
+    if (localStorage.getItem('bezier.themeSyncV3') === '1') {
       pref = localStorage.getItem('bezier.theme') || 'system';
     }
   } catch (_) { /* storage blocked: follow the OS */ }

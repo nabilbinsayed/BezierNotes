@@ -10,7 +10,7 @@ const SYSTEM_PALETTE_KEY = 'bezier.syncSystemPalette';
 const LEGACY_OMARCHY_KEY = 'bezier.syncOmarchyTheme';
 const ACCENT_KEY = 'bezier.accentSource';
 const CACHE_KEY = 'bezier.themeCache';
-const MIGRATION_KEY = 'bezier.themeSyncV2';
+const MIGRATION_KEY = 'bezier.themeSyncV3';
 
 const PALETTE_SOURCES = new Set(['omarchy', 'kde', 'pywal']);
 const media = typeof window !== 'undefined' && window.matchMedia
@@ -388,10 +388,21 @@ export function initTheme() {
     });
   }
 
-  void getSystemTheme().then((info) => {
-    if (info) applySystemThemeInfo(info);
-  });
+  const refreshFromSystem = () => {
+    void getSystemTheme().then((info) => {
+      if (info) applySystemThemeInfo(info);
+    });
+  };
+  refreshFromSystem();
   void listenSystemThemeChanged((info) => {
     if (info) applySystemThemeInfo(info);
   });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', refreshFromSystem);
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refreshFromSystem();
+    });
+  }
 }

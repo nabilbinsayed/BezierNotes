@@ -149,11 +149,35 @@ test('initTheme clears legacy manual theme override once so syncing becomes auto
   store.clear();
   styleMap.clear();
   attrs.clear();
-  store.set('bezier.theme', 'dark');
+  store.set('bezier.theme', 'light');
+  store.set('bezier.themeSyncV2', '1');
   theme.initTheme();
   assert.equal(store.get('bezier.theme'), undefined);
-  assert.equal(store.get('bezier.themeSyncV2'), '1');
+  assert.equal(store.get('bezier.themeSyncV3'), '1');
   assert.equal(theme.getThemePreference(), 'system');
+
+  // Verify vantablack pure-black Omarchy palette applies cleanly
+  theme.applySystemThemeInfo({
+    source: 'omarchy',
+    mode: 'dark',
+    name: 'vantablack',
+    accent: '#8d8d8d',
+    palette: {
+      background: '#000000',
+      darkBackground: '#090909',
+      darkerBackground: '#070707',
+      lighterBackground: '#1a1a1a',
+      foreground: '#ffffff',
+      muted: '#7a7a7a',
+      accent: '#8d8d8d',
+      selection: '#1a1a1a',
+    },
+  });
+  assert.equal(attrs.get('data-theme'), 'dark');
+  assert.equal(attrs.get('data-theme-source'), 'omarchy');
+  assert.equal(styleMap.get('--chrome'), '#000000');
+  assert.equal(styleMap.get('--shelf-bg'), '#090909');
+  assert.equal(styleMap.get('--text-main'), '#ffffff');
 });
 
 test('toggleTheme is temporary in system mode and yields immediately when OS/Omarchy theme changes', () => {

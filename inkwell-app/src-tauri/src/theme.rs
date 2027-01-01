@@ -504,18 +504,23 @@ pub fn get_system_theme() -> SystemThemeInfo {
 }
 
 #[cfg(target_os = "linux")]
-fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
     let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+    Some((meta.modified().ok()?, meta.len(), meta.ino()))
 }
 
-/// Start a low-overhead watcher for live Linux theme file changes (stat() every 1.5 s).
+/// Start a low-overhead watcher for live Linux theme file changes (stat() every 250 ms).
 #[cfg(target_os = "linux")]
 pub fn start_theme_watcher(app: tauri::AppHandle) {
     use tauri::Emitter;
     let mut watched: Vec<PathBuf> = omarchy_current_dirs()
         .into_iter()
-        .flat_map(|d| [d.join("theme.generation"), d.join("theme").join("colors.toml")])
+        .flat_map(|d| [
+            d.join("theme.generation"),
+            d.join("theme.name"),
+            d.join("theme").join("colors.toml"),
+        ])
         .collect();
     if let Some(kde) = kdeglobals_path() {
         watched.push(kde);
@@ -529,11 +534,15 @@ pub fn start_theme_watcher(app: tauri::AppHandle) {
     std::thread::Builder::new()
         .name("system-theme-watcher".into())
         .spawn(move || {
-            let snapshot = || -> Vec<Option<(std::time::SystemTime, u64)>> {
+            let snapshot = || -> Vec<Option<(std::time::SystemTime, u64, u64)>> {
                 watched.iter().map(|p| file_stamp(p)).collect()
             };
             let mut last_stamp = snapshot();
             let mut last_info = detect_system_theme();
+            eprintln!(
+                "[inkwell/theme] watcher started: source={} mode={} name={:?}",
+                last_info.source, last_info.mode, last_info.name
+            );
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 let cur_stamp = snapshot();
@@ -543,6 +552,10 @@ pub fn start_theme_watcher(app: tauri::AppHandle) {
                 last_stamp = cur_stamp;
                 let info = detect_system_theme();
                 if info != last_info {
+                    eprintln!(
+                        "[inkwell/theme] live change: source={} mode={} name={:?}",
+                        info.source, info.mode, info.name
+                    );
                     last_info = info.clone();
                     let _ = app.emit("system-theme-changed", info);
                 }
