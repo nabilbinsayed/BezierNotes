@@ -1094,6 +1094,8 @@
       <canvas id="highlights" draggable="false"></canvas>
       <canvas id="dry" draggable="false"></canvas>
       <canvas id="wet" class="tool-pan" draggable="false"></canvas>
+      <div id="systemPageTintA" class="system-page-tint hidden" aria-hidden="true"></div>
+      <div id="systemPageTintB" class="system-page-tint hidden" aria-hidden="true"></div>
       <div id="splitDivider" class="split-divider hidden" draggable="false" role="separator" aria-orientation="vertical" aria-label="Resize split panes" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0"></div>
       <div id="paneHighlightLeft" class="pane-highlight hidden"></div>
       <div id="paneHighlightRight" class="pane-highlight hidden"></div>
@@ -2721,16 +2723,6 @@
 <script src="js/ink.js"></script>
 <script src="js/viewport.js"></script>
 <script type="module" src="js/main.js"></script>
-  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;">
-    <defs>
-      <filter id="bezierSystemPageFilter" color-interpolation-filters="sRGB">
-        <feColorMatrix id="bezierSysInvert" type="matrix" values="-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0" />
-        <feColorMatrix id="bezierSysHue" type="hueRotate" values="180" />
-        <feColorMatrix id="bezierSysRemap" type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0" />
-      </filter>
-    </defs>
-  </svg>
-
   <div id="readingModePopover" class="reading-mode-popover hidden" role="dialog" aria-label="Page color and reading mode">
     <div class="reading-mode-header">
       <span class="reading-mode-title">Page Color</span>

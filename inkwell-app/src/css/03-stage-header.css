@@ -603,22 +603,40 @@ body.split-resizing * {
 #wet.reading-mode-transitioning {
   transition: filter 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-#tiles.reading-mode-transitioning:not(.reading-mode-dark):not(.reading-mode-sepia),
-#dry.reading-mode-transitioning:not(.reading-mode-dark),
-#wet.reading-mode-transitioning:not(.reading-mode-dark) {
+#tiles.reading-mode-transitioning:not(.reading-mode-dark):not(.reading-mode-sepia):not(.reading-mode-system-dark),
+#dry.reading-mode-transitioning:not(.reading-mode-dark):not(.reading-mode-system-dark),
+#wet.reading-mode-transitioning:not(.reading-mode-dark):not(.reading-mode-system-dark) {
   filter: invert(0) hue-rotate(0deg) sepia(0) brightness(1) contrast(1);
 }
 /* Clean neutral dark paper (#141416 bg / #e6e6ea ink — no brownish tint) */
 #tiles.reading-mode-dark:not([data-native-dark="true"]),
 #dry.reading-mode-dark:not([data-native-dark="true"]),
 #wet.reading-mode-dark:not([data-native-dark="true"]) {
-  filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(1.02);
+  filter: invert(0.92) hue-rotate(180deg) sepia(0) brightness(0.95) contrast(1.02);
 }
-/* Live system/desktop palette recolor via GPU SVG feColorMatrix */
-#tiles.reading-mode-system:not([data-native-dark="true"]),
-#dry.reading-mode-system:not([data-native-dark="true"]),
-#wet.reading-mode-system:not([data-native-dark="true"]) {
-  filter: url(#bezierSystemPageFilter);
+/* Live system/desktop palette recolor (100% pure CSS filter + multiply/screen blend;
+ * avoids SVG url(#...) filters which WebKitGTK drops on GPU-composited canvases). */
+#tiles.reading-mode-system-dark:not([data-native-dark="true"]),
+#dry.reading-mode-system-dark:not([data-native-dark="true"]),
+#wet.reading-mode-system-dark:not([data-native-dark="true"]) {
+  filter: invert(1) hue-rotate(180deg) sepia(0) brightness(1) contrast(1);
+}
+.stage {
+  isolation: isolate;
+}
+.system-page-tint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+#systemPageTintB {
+  z-index: 6;
+}
+.system-page-tint.hidden,
+body.welcome-mode .system-page-tint,
+#stage[data-native-dark="true"] .system-page-tint {
+  display: none !important;
 }
 #highlights.reading-mode-dark:not([data-native-dark="true"]),
 #wet.tool-highlighter.reading-mode-dark:not([data-native-dark="true"]),

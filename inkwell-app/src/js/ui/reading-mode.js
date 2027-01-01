@@ -2,10 +2,11 @@
  * Smooth PDF Page Color modes: 'normal' | 'dark' | 'system'.
  * - 'normal' (default): true WYSIWYG PDF paper regardless of app theme.
  * - 'dark': clean neutral dark inverted paper (#141416 bg / #e6e6ea text).
- * - 'system': opt-in GPU SVG feColorMatrix recolor mapping white paper -> exact
- *   active system/Omarchy background and black text -> exact system foreground
- *   while preserving hues of colored links, diagrams, and annotations.
- * Display-only filter recoloring — never alters saved PDF bytes.
+ * - 'system': opt-in exact system/Omarchy palette recolor using 100% standard
+ *   CSS `invert(1) hue-rotate(180deg)` + `multiply`/`screen` blend layers
+ *   (no SVG `url(#...)` filters, so WebKitGTK, Safari, and Chromium/WebView2
+ *   render identically at GPU speed while preserving hues).
+ * Display-only recoloring — never alters saved PDF bytes.
  */
 
 import { state, $ } from '../core/state.js';
@@ -52,6 +53,12 @@ function parseCssColor(raw) {
   return null;
 }
 
+/** @param {number} r @param {number} g @param {number} b */
+function unitToRgbCss(r, g, b) {
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  return `rgb(${c(r)}, ${c(g)}, ${c(b)})`;
+}
+
 function resolveSystemPageEndpoints() {
   const sysInfo = getSystemThemeInfo();
   const rootStyle = typeof window !== 'undefined' && document.documentElement
@@ -80,43 +87,60 @@ function resolveSystemPageEndpoints() {
 }
 
 /**
- * Update the GPU SVG `<filter id="bezierSystemPageFilter">` so white PDF paper
- * maps exactly to the active system/app background (`--chrome`) and black text
- * maps exactly to `--text-main`, while preserving hues of colored content.
+ * Configure the two pure-CSS `multiply` / `screen` blend layers so white PDF
+ * paper maps to exact active theme `bg` (`--chrome`) and black text maps to
+ * exact `fg` (`--text-main`). For pure `#000000`/`#ffffff` (e.g. vantablack)
+ * or `#ffffff`/`#000000`, both layers are no-ops and stay hidden.
+ * @param {boolean} active
  * @returns {boolean} whether the resolved system palette is dark
  */
-export function syncSystemPageFilter() {
-  const { bg, fg, isDark } = resolveSystemPageEndpoints();
-  const invEl = $('bezierSysInvert');
-  const hueEl = $('bezierSysHue');
-  const remapEl = $('bezierSysRemap');
-  if (!invEl || !hueEl || !remapEl) return isDark;
+export function syncSystemPageTints(active) {
+  const tintA = $('systemPageTintA');
+  const tintB = $('systemPageTintB');
+  if (!active) {
+    if (tintA) tintA.classList.add('hidden');
+    if (tintB) tintB.classList.add('hidden');
+    return false;
+  }
 
-  const f = (n) => Number(n).toFixed(4);
+  const { bg, fg, isDark } = resolveSystemPageEndpoints();
+  if (!tintA || !tintB) return isDark;
+
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
   if (isDark) {
-    // 1) Luminance-preserving invert + 180deg hue rotate:
-    //    white (1,1,1) -> (0,0,0), black (0,0,0) -> (1,1,1), colors keep hue.
-    // 2) Affine map [0..1] -> [bg..fg].
-    invEl.setAttribute('values', '-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0');
-    hueEl.setAttribute('values', '180');
-    const sr = fg[0] - bg[0];
-    const sg = fg[1] - bg[1];
-    const sb = fg[2] - bg[2];
-    remapEl.setAttribute(
-      'values',
-      `${f(sr)} 0 0 0 ${f(bg[0])}  0 ${f(sg)} 0 0 ${f(bg[1])}  0 0 ${f(sb)} 0 ${f(bg[2])}  0 0 0 1 0`,
-    );
+    // After CSS `invert(1) hue-rotate(180deg)`: paper=0, text=1.
+    // Multiply by m = (fg - bg) / (1 - bg), then screen with bg:
+    //   p=0 -> bg, p=1 -> fg (exact affine remap, hue preserved).
+    const mr = clamp01((fg[0] - bg[0]) / Math.max(0.001, 1 - bg[0]));
+    const mg = clamp01((fg[1] - bg[1]) / Math.max(0.001, 1 - bg[1]));
+    const mb = clamp01((fg[2] - bg[2]) / Math.max(0.001, 1 - bg[2]));
+    const needMul = mr < 0.996 || mg < 0.996 || mb < 0.996;
+    const needScreen = bg[0] > 0.004 || bg[1] > 0.004 || bg[2] > 0.004;
+
+    tintA.style.mixBlendMode = 'multiply';
+    tintA.style.backgroundColor = unitToRgbCss(mr, mg, mb);
+    tintA.classList.toggle('hidden', !needMul);
+
+    tintB.style.mixBlendMode = 'screen';
+    tintB.style.backgroundColor = unitToRgbCss(bg[0], bg[1], bg[2]);
+    tintB.classList.toggle('hidden', !needScreen);
   } else {
-    // Light palette: no inversion; directly map black -> fg and white -> bg.
-    invEl.setAttribute('values', '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0');
-    hueEl.setAttribute('values', '0');
-    const sr = bg[0] - fg[0];
-    const sg = bg[1] - fg[1];
-    const sb = bg[2] - fg[2];
-    remapEl.setAttribute(
-      'values',
-      `${f(sr)} 0 0 0 ${f(fg[0])}  0 ${f(sg)} 0 0 ${f(fg[1])}  0 0 ${f(sb)} 0 ${f(fg[2])}  0 0 0 1 0`,
-    );
+    // Light theme (no invert): paper=1, text=0.
+    // Screen with s = fg / bg, then multiply with bg:
+    //   p=1 -> bg, p=0 -> fg (exact affine remap, hue preserved).
+    const sr = clamp01(fg[0] / Math.max(0.001, bg[0]));
+    const sg = clamp01(fg[1] / Math.max(0.001, bg[1]));
+    const sb = clamp01(fg[2] / Math.max(0.001, bg[2]));
+    const needScreen = sr > 0.004 || sg > 0.004 || sb > 0.004;
+    const needMul = bg[0] < 0.996 || bg[1] < 0.996 || bg[2] < 0.996;
+
+    tintA.style.mixBlendMode = 'screen';
+    tintA.style.backgroundColor = unitToRgbCss(sr, sg, sb);
+    tintA.classList.toggle('hidden', !needScreen);
+
+    tintB.style.mixBlendMode = 'multiply';
+    tintB.style.backgroundColor = unitToRgbCss(bg[0], bg[1], bg[2]);
+    tintB.classList.toggle('hidden', !needMul);
   }
   return isDark;
 }
@@ -133,9 +157,10 @@ export function setReadingMode(mode, { animate = true } = {}) {
     document.body.dataset.readingMode = effectiveMode;
   }
 
-  const sysIsDark = effectiveMode === 'system' ? syncSystemPageFilter() : false;
+  const isSystem = effectiveMode === 'system';
+  const sysIsDark = syncSystemPageTints(isSystem);
 
-  const shouldAnimate = animate && prevMode !== effectiveMode && effectiveMode !== 'system' && prevMode !== 'system' && typeof window !== 'undefined';
+  const shouldAnimate = animate && prevMode !== effectiveMode && typeof window !== 'undefined';
   if (_transitionTimer) {
     clearTimeout(_transitionTimer);
     _transitionTimer = null;
@@ -150,7 +175,6 @@ export function setReadingMode(mode, { animate = true } = {}) {
   }
 
   const isDark = effectiveMode === 'dark';
-  const isSystem = effectiveMode === 'system';
   for (const id of ['tiles', 'highlights', 'dry', 'wet']) {
     const el = $(id);
     if (!el) continue;
@@ -243,7 +267,7 @@ export function initReadingMode() {
   } catch (_) {}
   setReadingMode(stored, { animate: false });
 
-  // Only re-sync the GPU SVG filter when the user explicitly chose Page Color: System.
+  // Only re-sync tints when the user explicitly chose Page Color: System.
   // In Original (WYSIWYG) and Dark modes, app/system theme switches NEVER touch page color.
   if (!_themeListenerBound && typeof window !== 'undefined') {
     _themeListenerBound = true;

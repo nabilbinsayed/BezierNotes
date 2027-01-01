@@ -600,7 +600,8 @@ export function redrawTiles() {
   const nativeDark = sawAnyPage && allVisibleDarkTemplate ? 'true' : 'false';
   if (nativeDark !== _lastNativeDark) {
     _lastNativeDark = nativeDark;
-    for (const c of [_tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas]) {
+    const stageEl = typeof document !== 'undefined' ? document.getElementById('stage') : null;
+    for (const c of [_tilesCanvas, _highlightsCanvas, _dryCanvas, _wetCanvas, stageEl]) {
       if (c && c.dataset) {
         if (nativeDark === 'true') c.dataset.nativeDark = 'true';
         else delete c.dataset.nativeDark;

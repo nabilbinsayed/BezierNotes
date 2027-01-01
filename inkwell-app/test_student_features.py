@@ -119,6 +119,12 @@ def run_tests() -> int:
         pg.locator("#themePopover [data-theme-pref='system']").click()
         pg.wait_for_timeout(100)
 
+        # Keep App Theme in Dark while verifying Page Color -> System dark-theme inversion + multiply/screen blend
+        pg.locator("#btnRailTheme").click(force=True)
+        pg.wait_for_timeout(100)
+        pg.locator("#themePopover [data-theme-pref='dark']").click()
+        pg.wait_for_timeout(100)
+
         # Page Color popover has strictly 3 presets: Original, Dark, and System
         pg.locator("#btnRailReadingMode").click(force=True)
         pg.wait_for_timeout(120)
@@ -131,15 +137,34 @@ def run_tests() -> int:
         )
         pg.locator("#readingModePopover [data-reading-mode='system']").click()
         pg.wait_for_timeout(120)
-        sys_page = pg.evaluate("""() => ({
-            hasClass: document.getElementById('tiles').classList.contains('reading-mode-system'),
-            remap: document.getElementById('bezierSysRemap')?.getAttribute('values') || '',
-        })""")
+        sys_page = pg.evaluate("""() => {
+            const tiles = document.getElementById('tiles');
+            const filter = getComputedStyle(tiles).filter || '';
+            const tintA = document.getElementById('systemPageTintA');
+            const tintB = document.getElementById('systemPageTintB');
+            return {
+                hasClass: tiles.classList.contains('reading-mode-system'),
+                hasDarkInvert: tiles.classList.contains('reading-mode-system-dark'),
+                filter,
+                noSvgUrl: !filter.includes('url('),
+                tintAMode: tintA ? tintA.style.mixBlendMode : '',
+                tintBMode: tintB ? tintB.style.mixBlendMode : '',
+            };
+        }""")
         h.check(
-            "Clicking Page Color -> System applies live GPU SVG palette filter",
-            sys_page["hasClass"] and len(sys_page["remap"].split()) == 20,
+            "Clicking Page Color -> System applies pure CSS invert + multiply/screen blend (no SVG url filter)",
+            sys_page["hasClass"]
+            and sys_page["hasDarkInvert"]
+            and sys_page["noSvgUrl"]
+            and "invert" in sys_page["filter"]
+            and sys_page["tintAMode"] == "multiply"
+            and sys_page["tintBMode"] == "screen",
             f"sys_page={sys_page}",
         )
+        pg.locator("#btnRailTheme").click(force=True)
+        pg.wait_for_timeout(100)
+        pg.locator("#themePopover [data-theme-pref='system']").click()
+        pg.wait_for_timeout(100)
         pg.locator("#btnRailReadingMode").click(force=True)
         pg.wait_for_timeout(100)
         pg.locator("#readingModePopover [data-reading-mode='dark']").click()
