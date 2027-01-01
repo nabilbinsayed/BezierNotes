@@ -2,7 +2,30 @@
 
 All notable changes, generated from commit messages by `scripts/changelog.py`.
 
-## 0.8.0 (unreleased)
+## 0.9.0
+
+### Features
+
+- **lasso:** recolor selected strokes, shapes, and text with undo/WAL + fix layer select double border (6e3c3e1)
+- **ui:** Page Color popover with Original (WYSIWYG), Neutral Dark, and live System palette recolor (WebKitGTK-compatible CSS invert + multiply/screen blend) (fe1c975, 2340c6f)
+- **student:** STEM shape presets, lasso-to-stamp, incremental left/right page margin expansion, UI-only active-recall Study Tape, pinned OS folders Library with cross-PDF search, and offline vector LaTeX math equations (19337c8)
+- **theme:** automatic system theme sync with live Omarchy, KDE Plasma, pywal, GNOME, Windows, and macOS support while keeping BezierNotes Gold as the default accent (d19cd0c, 416e6a6)
+- **dock:** snapping free-drag annotation toolbar with true right-middle centering (e31e3f0)
+- **app:** reliable in-app updater, About tab, and removed distracting yellow annotation badge (e31e3f0, 17ce1a2)
+
+### Fixes
+
+- **ink & render:** prevent double-inverting native dark pages and pre-invert strokes/shapes on dark pages during mixed CSS-invert frames; harmonize dark paper shades with active system theme (dc9a748, b2c3a9c)
+- **theme:** auto-clear stale manual theme locks, watch inode/`theme.name`, refresh on focus, and theme dark shelf cards (5e9803b, 6f2d60f)
+- **ui:** fix pinned folder shelf grid layout and decouple App Theme popover from Page Color (dd29d7a)
+- **app,core:** audit fixes and temporary rail theme toggle (e31e3f0, 5e9803b)
+
+### Maintenance
+
+- ignore local `promo/` assets (b858070)
+- **release:** bundle `qpdf`, add AUR `.SRCINFO`, Microsoft Store MSIX packaging, and privacy policy page (8867635)
+
+## 0.8.0
 
 ### Features
 
@@ -15,6 +38,7 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 ### Fixes
 
+- **clippy:** replace unnecessary unwrap_or_else in render.rs for Rust 1.101 (2b9eec5)
 - **split-view:** fix page insert layout, anchoring, flicker, and dark-PDF highlighting (6ec4b22)
 - **stylus:** eliminate GTK3/Wayland GdkDeviceTool use-after-free crash (3f9366b)
 - **ui:** upscale custom tool cursors to 24x24 with scale-invariant 0 0 hotspot (91142f7)
@@ -29,10 +53,19 @@ All notable changes, generated from commit messages by `scripts/changelog.py`.
 
 - **website:** streamline to 6 crisp sections and replace wireframe ergonomics (f52c8da)
 
+### Tests
+
+- **smoke:** wait for stage/lookahead settle before T41 thumbnail cache check (112479e)
+
 ### Documentation
 
 - add agent install prompt to README and website (2da0c37)
 - add Linux installation guide to README and website (4fd1adf)
+
+### Maintenance
+
+- **release:** update Cargo.lock for v0.8.0 (7983c09)
+- **release:** prepare v0.8.0 (e963413)
 
 ### Other
 
