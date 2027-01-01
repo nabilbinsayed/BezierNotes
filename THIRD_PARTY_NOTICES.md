@@ -6,4 +6,5 @@ This repository includes or bundles the following third-party components under t
 
 - **Precompiled PDFium binaries and build scripts** by Benoit Blanchon (MIT License, see `licenses/pdfium-binaries.txt`).
 - **Google PDFium and its subcomponents** (Abseil, FreeType, ICU, libjpeg-turbo, libpng, zlib, etc., see `licenses/`).
+- **qpdf** by Jay Berkenbilt and contributors (Apache License 2.0; license text bundled under `licenses/` alongside the release binary), used for saving password-protected PDFs and optional stream repacking.
 - **Inter, Caveat, and Noto Sans Bengali fonts**, used for UI and text notes (SIL Open Font License 1.1; license texts beside the fonts in `inkwell/crates/inkwell-core/fonts/`, `inkwell-app/src/fonts/`, and `website/fonts/`).

@@ -1,0 +1,6 @@
+# qpdf build bundled into BezierNotes release packages. Update tag and hashes together.
+# Source: https://github.com/qpdf/qpdf/releases (Apache-2.0)
+TAG=v12.4.4
+VERSION=12.4.4
+SHA256_linux_x64=97a6a97d983827e9e89694b02936c41bd832af0646a7dd0058825cb4f6da4f04
+SHA256_win_x64=d169daa7986b9da34e336e6f8be10b873f65ae39cf280658f16e168230c00f7f

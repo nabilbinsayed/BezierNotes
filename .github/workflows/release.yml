@@ -154,6 +154,10 @@ jobs:
         shell: bash
         run: scripts/fetch_pdfium.sh win-x64 .
 
+      - name: Fetch Windows qpdf Runtime
+        shell: bash
+        run: scripts/fetch_qpdf.sh win-x64 .
+
       - name: Stage Windows PDFium Binary
         shell: pwsh
         run: |
@@ -193,6 +197,9 @@ jobs:
           Copy-Item "target/release/beziernotes.exe" -Destination "$dist/beziernotes.exe"
           Copy-Item "bin/pdfium.dll" -Destination "$dist/"
           Copy-Item "bin/pdfium.dll" -Destination "$dist/bin/"
+          foreach ($f in @("qpdf.exe", "qpdf30.dll", "libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll")) {
+            Copy-Item "bin/$f" -Destination "$dist/bin/$f" -Force
+          }
           Copy-Item "Launch BezierNotes.bat" -Destination "$dist/"
           Copy-Item "README.md" -Destination "$dist/"
           Copy-Item "LICENSE" -Destination "$dist/"
@@ -210,6 +217,63 @@ jobs:
             inkwell-windows-x64-portable.zip
             target/release/bundle/nsis/*.exe
             target/release/bundle/nsis/*.sig
+
+  build-windows-msix:
+    name: Build Windows Microsoft Store MSIX
+    needs: [verify]
+    if: vars.MS_STORE_PUBLISHER != ''
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Fetch Windows PDFium & qpdf
+        shell: bash
+        run: |
+          scripts/fetch_pdfium.sh win-x64 .
+          scripts/fetch_qpdf.sh win-x64 .
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Build Store Binary (in-app updater disabled)
+        working-directory: inkwell-app
+        shell: bash
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          npm ci
+          npx @tauri-apps/cli build --no-bundle --features store
+
+      - name: Pack MSIX
+        shell: pwsh
+        env:
+          MS_STORE_IDENTITY_NAME: ${{ vars.MS_STORE_IDENTITY_NAME }}
+          MS_STORE_PUBLISHER: ${{ vars.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $version = (Get-Content -Raw VERSION).Trim()
+          .\scripts\build_msix.ps1 `
+            -Version $version `
+            -IdentityName $env:MS_STORE_IDENTITY_NAME `
+            -Publisher $env:MS_STORE_PUBLISHER `
+            -PublisherDisplayName $env:MS_STORE_PUBLISHER_DISPLAY_NAME `
+            -OutPath "BezierNotes_${version}_x64.msix"
+
+      - name: Upload MSIX Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-windows-msix
+          path: "*.msix"
 
   build-linux:
     name: Build Linux Release (AppImage & DEB)
@@ -259,6 +323,12 @@ jobs:
           sudo ldconfig || true
           rm -rf lib include args.gn
 
+      - name: Fetch Linux qpdf Runtime
+        run: |
+          mkdir -p qpdf-bundle
+          scripts/fetch_qpdf.sh linux-x64 qpdf-bundle
+          cp qpdf-bundle/licenses/qpdf-LICENSE.txt licenses/qpdf-LICENSE.txt
+
       - name: Build Linux App & Bundles
         working-directory: inkwell-app
         env:
@@ -273,10 +343,12 @@ jobs:
       - name: Package Linux Portable Tarball
         run: |
           DIST="inkwell-linux-x64-portable"
-          mkdir -p "$DIST/bin" "$DIST/licenses"
+          mkdir -p "$DIST/bin" "$DIST/lib" "$DIST/licenses"
           cp target/release/beziernotes "$DIST/beziernotes"
           cp bin/libpdfium.so "$DIST/"
           cp bin/libpdfium.so "$DIST/bin/"
+          cp -a qpdf-bundle/bin/qpdf "$DIST/bin/qpdf"
+          cp -a qpdf-bundle/lib/. "$DIST/lib/"
           cp "Launch BezierNotes.sh" "$DIST/"
           cp README.md "$DIST/"
           cp LICENSE "$DIST/"
@@ -419,6 +491,7 @@ jobs:
           cp inkwell-app/src-tauri/icons/128x128.png release-assets/beziernotes.png
           ICON_SHA="$(sha256sum "release-assets/beziernotes.png" | cut -d' ' -f1)"
           sed -e "s/@VERSION@/$VERSION/" -e "s/@APPIMAGE@/$APPIMAGE/" -e "s/@SHA256@/$SHA/" -e "s/@ICON_SHA256@/$ICON_SHA/" packaging/aur/PKGBUILD.in > release-assets/PKGBUILD
+          python3 scripts/make_aur_srcinfo.py release-assets/PKGBUILD release-assets/.SRCINFO
           cd release-assets && sha256sum $(ls | grep -v SHA256SUMS) > SHA256SUMS.txt
 
       - name: Publish to GitHub Releases
@@ -445,9 +518,9 @@ jobs:
             - **Ubuntu / Debian / Mint / Pop!_OS**: `BezierNotes_<version>_amd64.deb` (`sudo apt install ./BezierNotes_*.deb` — includes `qpdf` dependency for password-protected PDFs)
             - **Fedora / RHEL / CentOS**: `BezierNotes-<version>-1.x86_64.rpm` (`sudo dnf install ./BezierNotes-*.rpm` — includes `qpdf` dependency for password-protected PDFs)
             - **Portable**: `inkwell-linux-x64-portable.tar.gz` — Extract and run `./Launch BezierNotes.sh`.
-            - **Arch / Omarchy**: the attached `PKGBUILD` (`beziernotes-bin`) installs the AppImage.
+            - **Arch / Omarchy**: the attached `PKGBUILD` + `.SRCINFO` (`beziernotes-bin`) install the AppImage.
 
-            *Note: For saving password-protected PDFs on Windows or Linux AppImage/Portable, install `qpdf` on your `PATH` (automatically installed by `.deb` and `.rpm` packages).*
+            *`qpdf` is now bundled in Windows, Linux AppImage, and Portable builds (and listed as a dependency for `.deb`/`.rpm`), so saving password-protected PDFs works out of the box everywhere.*
 
             ---
             *Verify download integrity using the included `SHA256SUMS.txt`.*

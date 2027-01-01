@@ -50,25 +50,58 @@ With those set, `scripts/release_overrides.py` turns on `createUpdaterArtifacts`
 
 The app checks once a day and offers "Restart to install" in a toast. It never restarts by itself, and saves unsaved work first. Without a public key the updater isn't started at all, and Help → Check for Updates says so.
 
-### Windows code signing
+### Windows code signing (direct `.exe`)
 
 Unsigned installers trigger SmartScreen's "unrecognized app" warning. The workflow signs with **Azure Trusted Signing** through `trusted-signing-cli` (`bundle.windows.signCommand`). Add these secrets:
 - `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`;
 - `TRUSTED_SIGNING_ACCOUNT`, `TRUSTED_SIGNING_PROFILE`, `TRUSTED_SIGNING_ENDPOINT`.
 
-If the cost is a blocker, SignPath's free programme for open-source projects is the fallback (replace the sign command).
+If the cost is a blocker, **Microsoft Store MSIX** (below) signs the package for free, or SignPath's free programme for open-source projects can replace the sign command.
 
-### AUR
+### Microsoft Store (MSIX)
 
-Each release attaches a `PKGBUILD` for `beziernotes-bin`, generated from `packaging/aur/PKGBUILD.in` with the AppImage's checksum. Publish it to the AUR repository by hand (or add an AUR deploy key and automate it later).
+MSIX builds use `--features store` so the in-app updater stays off (the Microsoft Store handles updates and signs the package for free). The privacy policy lives at `https://beziernotes.site/privacy/` (`website/privacy/index.html`).
 
-## Updating PDFium
+One-time setup:
+1. Create a free developer account at the Microsoft Store Developer Portal and reserve the name **BezierNotes**.
+2. Copy the assigned **Package/Identity/Name**, **Package/Identity/Publisher**, and **Package/Properties/PublisherDisplayName** from Partner Center into GitHub repository variables:
+   - `MS_STORE_IDENTITY_NAME`
+   - `MS_STORE_PUBLISHER`
+   - `MS_STORE_PUBLISHER_DISPLAY_NAME`
+3. Once `MS_STORE_PUBLISHER` is set, every release tag automatically runs the `build-windows-msix` job (`packaging/msix/AppxManifest.xml.in` + `scripts/build_msix.ps1`) and uploads `BezierNotes_<version>_x64.msix` as a workflow artifact ready for Partner Center upload.
 
-The bundled PDFium build is pinned by release tag and SHA-256 checksums in `tools/pdfium.lock` (fetched via `scripts/fetch_pdfium.sh`). When bumping PDFium:
+### AUR (`beziernotes-bin`)
+
+Each release attaches both `PKGBUILD` and `.SRCINFO` for `beziernotes-bin`, generated from `packaging/aur/PKGBUILD.in` and `scripts/make_aur_srcinfo.py` with the AppImage's SHA-256 checksum.
+
+One-time setup (Arch User Repository):
+1. Create an account on [aur.archlinux.org](https://aur.archlinux.org) and upload your SSH public key.
+2. Clone the empty AUR package repo once:
+   ```bash
+   git clone ssh://aur@aur.archlinux.org/beziernotes-bin.git
+   ```
+3. For each release, download `PKGBUILD` and `.SRCINFO` from the GitHub Release into that clone, review them, and push:
+   ```bash
+   git add PKGBUILD .SRCINFO
+   git commit -m "beziernotes-bin X.Y.Z-1"
+   git push
+   ```
+   *(Later, you can automate this push in `release.yml` by adding an AUR deploy SSH key as a repository secret.)*
+
+## Updating PDFium & qpdf
+
+The bundled PDFium and qpdf builds are pinned by release tag and SHA-256 checksums in `tools/pdfium.lock` (`scripts/fetch_pdfium.sh`) and `tools/qpdf.lock` (`scripts/fetch_qpdf.sh`).
+
+When bumping PDFium:
 
 1. Update `TAG`, `SHA256_linux_x64`, and `SHA256_win_x64` in `tools/pdfium.lock` together.
 2. Fetch the updated binary and run `cd inkwell && BEZIER_CONFORMANCE_STRICT=1 cargo test -p inkwell-pdf --test conformance --test render_diff --locked -- --test-threads=1`.
 3. Inspect any changes in rendered output against existing baselines before committing.
+
+When bumping qpdf:
+
+1. Update `TAG`, `VERSION`, `SHA256_linux_x64`, and `SHA256_win_x64` in `tools/qpdf.lock` from `https://github.com/qpdf/qpdf/releases`.
+2. Smoke-test `scripts/fetch_qpdf.sh linux-x64 /tmp/qpdf-test && /tmp/qpdf-test/bin/qpdf --version`.
 
 ## Release checklist
 
