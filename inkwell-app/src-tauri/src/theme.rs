@@ -143,7 +143,7 @@ pub fn parse_omarchy_colors_toml(content: &str, name: Option<String>) -> Option<
             dark_foreground: get_hex("dark_foreground"),
             muted: get_hex("muted"),
             accent,
-            selection: get_hex("selection"),
+            selection: get_hex("selection").or_else(|| get_hex("selection_background")),
             red: get_hex("red"),
             green: get_hex("green"),
             yellow: get_hex("yellow"),
@@ -590,13 +590,15 @@ yellow = "#e3cb97"
     #[test]
     fn infers_light_mode_from_bright_background() {
         let toml = r##"
-background = "#f8f6f1"
-foreground = "#17171b"
-accent = "#2338d6"
+background = "#F5E6D3"
+foreground = "#35302a"
+accent = "#76634c"
+selection_background = "#c68d95"
 "##;
-        let info = parse_omarchy_colors_toml(toml, Some("paper".into())).unwrap();
+        let info = parse_omarchy_colors_toml(toml, Some("roseofdune".into())).unwrap();
         assert_eq!(info.mode, "light");
-        assert_eq!(info.accent.as_deref(), Some("#2338d6"));
+        assert_eq!(info.accent.as_deref(), Some("#76634c"));
+        assert_eq!(info.palette.unwrap().selection.as_deref(), Some("#c68d95"));
     }
 
     #[test]

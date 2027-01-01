@@ -10,6 +10,7 @@ const SYSTEM_PALETTE_KEY = 'bezier.syncSystemPalette';
 const LEGACY_OMARCHY_KEY = 'bezier.syncOmarchyTheme';
 const ACCENT_KEY = 'bezier.accentSource';
 const CACHE_KEY = 'bezier.themeCache';
+const MIGRATION_KEY = 'bezier.themeSyncV2';
 
 const PALETTE_SOURCES = new Set(['omarchy', 'kde', 'pywal']);
 const media = typeof window !== 'undefined' && window.matchMedia
@@ -181,6 +182,16 @@ export function buildOmarchyCssVars(info, opts = { includeAccent: true }) {
   return buildSystemCssVars(info, opts);
 }
 
+function migrateLegacyThemeOverride() {
+  try {
+    if (localStorage.getItem(MIGRATION_KEY) === '1') return;
+    // Clear legacy manual 'light'/'dark' overrides written before system theme
+    // syncing existed so upgraded installs automatically follow OS / Omarchy.
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.setItem(MIGRATION_KEY, '1');
+  } catch (_) {}
+}
+
 /** @returns {'system' | 'light' | 'dark'} */
 export function getThemePreference() {
   let v = null;
@@ -336,6 +347,7 @@ export function toggleTheme() {
 }
 
 export function initTheme() {
+  migrateLegacyThemeOverride();
   apply();
   if (_initialized) return;
   _initialized = true;

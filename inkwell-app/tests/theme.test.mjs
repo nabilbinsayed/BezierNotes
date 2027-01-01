@@ -144,3 +144,14 @@ test('applySystemThemeInfo syncs live surfaces, defaults to gold accent, and sup
   assert.equal(styleMap.get('--accent'), '#0078d4');
   assert.equal(styleMap.get('--chrome'), undefined);
 });
+
+test('initTheme clears legacy manual theme override once so syncing becomes automatic', () => {
+  store.clear();
+  styleMap.clear();
+  attrs.clear();
+  store.set('bezier.theme', 'dark');
+  theme.initTheme();
+  assert.equal(store.get('bezier.theme'), undefined);
+  assert.equal(store.get('bezier.themeSyncV2'), '1');
+  assert.equal(theme.getThemePreference(), 'system');
+});

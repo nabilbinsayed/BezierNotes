@@ -496,7 +496,9 @@ export function bindAllUIEvents() {
   }
   if (btnRailTheme) {
     btnRailTheme.addEventListener('click', () => {
-      theme.toggleTheme();
+      const next = theme.toggleTheme();
+      const label = next === 'dark' ? 'Dark' : 'Light';
+      toast.showToast(`Theme: ${label} (manual) — Settings → Appearance & View to match system`, 'info');
     });
   }
   window.addEventListener('bezier:themechange', syncThemeControls);
