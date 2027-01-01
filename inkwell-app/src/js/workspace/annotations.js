@@ -241,12 +241,17 @@ export function annotationCount() {
 // ---- Badges & refresh scheduling -------------------------------------------
 
 export function updateAnnotationBadge() {
-  const badge = $('badgeAnnotations');
-  if (!badge) return;
+  const btn = $('btnRailAnnotations');
+  if (!btn) return;
   const n = annotationCount();
-  badge.textContent = n > 999 ? '999+' : String(n);
-  badge.classList.toggle('hidden', n === 0);
-  badge.classList.toggle('green', false);
+  if (n > 0) {
+    const label = n === 1 ? '1 annotation' : `${n > 999 ? '999+' : n} annotations`;
+    btn.title = `Annotations & Review (${label}) — Ctrl+Shift+A`;
+    btn.setAttribute('aria-label', `Annotations and review drawer (${label})`);
+  } else {
+    btn.title = 'Annotations & Review (Ctrl+Shift+A)';
+    btn.setAttribute('aria-label', 'Annotations and review drawer');
+  }
 }
 
 export function resetAnnotationsView() {

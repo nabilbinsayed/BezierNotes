@@ -1,16 +1,6 @@
 /* ============================================================================
  * Annotation Review Panel (dark glass drawer)
  * ========================================================================== */
-.rail-badge.annotation-badge {
-  background: var(--accent-fill);
-  color: var(--on-fill);
-  box-shadow: none;
-  font-size: 11px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: var(--r-md);
-}
 
 #drawerAnnotations {
   display: flex;
@@ -558,6 +548,7 @@ body.presentation-mode #splitPaneDocMenu,
 body.presentation-mode #moreOptionsMenu,
 body.presentation-mode #newDocMenu,
 body.presentation-mode #dockSnapPreview,
+body.presentation-mode #readingModePopover,
 body.presentation-mode #formChip,
 body.presentation-mode .external-change-banner {
   display: none !important;

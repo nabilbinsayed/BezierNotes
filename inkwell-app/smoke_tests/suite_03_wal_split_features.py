@@ -742,10 +742,11 @@ def run(h: SmokeHarness) -> None:
     pg.evaluate("window.drawers.openDrawer('annotations')")
     pg.wait_for_timeout(300)
     drawer_cards = pg.locator("#annotationList .annotation-card").count()
-    badge_text = pg.inner_text("#badgeAnnotations")
-    check("annotation review lists every annotation and keeps the rail badge in sync",
-          drawer_cards == total_annotations and badge_text == str(total_annotations),
-          f"cards={drawer_cards} total={total_annotations} badge={badge_text}")
+    badge_count = pg.locator("#badgeAnnotations").count()
+    aria_label = pg.get_attribute("#btnRailAnnotations", "aria-label") or ""
+    check("annotation review lists every annotation and reflects the count in its aria-label (no badge pill)",
+          drawer_cards == total_annotations and badge_count == 0 and f"({total_annotations} annotation" in aria_label,
+          f"cards={drawer_cards} total={total_annotations} badge_count={badge_count} aria={aria_label!r}")
 
     pg.locator('#annotationFilterChips .annotation-filter-chip[data-filter="note"]').click()
     pg.wait_for_timeout(150)

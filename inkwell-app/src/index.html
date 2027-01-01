@@ -53,7 +53,6 @@
       <!-- Annotation Review drawer -->
       <button id="btnRailAnnotations" class="rail-btn" title="Annotations &amp; Review (Ctrl+Shift+A)" aria-label="Annotations and review drawer">
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>
-        <span id="badgeAnnotations" class="rail-badge annotation-badge hidden">0</span>
       </button>
 
       <!-- Layers drawer -->
@@ -132,6 +131,10 @@
     <div class="rail-spacer"></div>
 
     <div class="rail-bottom">
+      <button id="btnRailReadingMode" class="rail-btn" title="Page Color / Reading Mode (Ctrl+Shift+D)" aria-label="Page color and reading mode" aria-haspopup="dialog" aria-expanded="false" aria-controls="readingModePopover">
+        <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><path d="M12 2v20" opacity="0.5"/><path d="M12 2h2.5L20 7.5V20a2 2 0 0 1-2 2h-6z" fill="currentColor" opacity="0.28"/></svg>
+      </button>
+
       <button id="btnRailTheme" class="rail-btn" title="Switch to Dark Mode" aria-label="Switch to dark mode" aria-pressed="false">
         <svg class="rail-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         <svg class="rail-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-14.07 7.07-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -2378,9 +2381,9 @@
               </div>
               <div class="setting-select-wrap" style="margin-top: 10px;">
                 <select id="selectReadingMode" class="custom-select settings-select">
-                  <option value="normal" selected>Normal (Original PDF)</option>
-                  <option value="dark">Dark Paper (Inverted Night Mode)</option>
-                  <option value="sepia">Sepia Paper (Warm Eye Comfort)</option>
+                  <option value="normal" selected>Original (As Saved)</option>
+                  <option value="sepia">Warm Paper (Sepia)</option>
+                  <option value="dark">Night (Zathura Charcoal)</option>
                 </select>
               </div>
             </div>
@@ -2542,5 +2545,30 @@
 <script src="js/ink.js"></script>
 <script src="js/viewport.js"></script>
 <script type="module" src="js/main.js"></script>
+  <div id="readingModePopover" class="reading-mode-popover hidden" role="dialog" aria-label="Page color and reading mode">
+    <div class="reading-mode-header">
+      <span class="reading-mode-title">Page Color</span>
+      <kbd class="reading-mode-kbd">Ctrl+Shift+D</kbd>
+    </div>
+    <div class="reading-mode-swatches" role="radiogroup" aria-label="PDF page color presets">
+      <button type="button" class="reading-mode-card" data-reading-mode="normal" role="radio" aria-checked="true">
+        <span class="rm-swatch rm-swatch-normal" aria-hidden="true">Aa</span>
+        <span class="rm-label">Original</span>
+        <span class="rm-sub">White paper</span>
+      </button>
+      <button type="button" class="reading-mode-card" data-reading-mode="sepia" role="radio" aria-checked="false">
+        <span class="rm-swatch rm-swatch-sepia" aria-hidden="true">Aa</span>
+        <span class="rm-label">Warm</span>
+        <span class="rm-sub">Soft sepia</span>
+      </button>
+      <button type="button" class="reading-mode-card" data-reading-mode="dark" role="radio" aria-checked="false">
+        <span class="rm-swatch rm-swatch-dark" aria-hidden="true">Aa</span>
+        <span class="rm-label">Night</span>
+        <span class="rm-sub">Charcoal</span>
+      </button>
+    </div>
+    <p class="reading-mode-note">Display only — saved PDFs stay unchanged.</p>
+  </div>
+
 </body>
 </html>

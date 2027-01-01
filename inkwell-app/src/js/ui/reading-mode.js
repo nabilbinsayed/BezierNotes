@@ -1,20 +1,53 @@
 /**
- * Dark / sepia / normal PDF reading modes.
- * (Split out of main.js by Plan 093; behaviour unchanged.)
+ * Zathura-style smooth PDF reading modes: 'normal' | 'sepia' | 'dark'.
+ * Display-only CSS filter recoloring — never alters saved PDF bytes.
  */
 
 import { state, $ } from '../core/state.js';
-import * as tiles from '../render/tiles.js';
 import * as toast from '../ui/toast.js';
 
-// Reading Mode: 'normal' | 'dark' | 'sepia'
-export function setReadingMode(mode) {
-  const validModes = ['normal', 'dark', 'sepia'];
-  const effectiveMode = validModes.includes(mode) ? mode : 'normal';
+const VALID_MODES = ['normal', 'sepia', 'dark'];
+const LABELS = {
+  normal: 'Original',
+  sepia: 'Warm Paper',
+  dark: 'Night (Zathura)',
+};
+
+let _transitionTimer = null;
+
+function clearTransitionClass() {
+  for (const id of ['tiles', 'dry', 'wet']) {
+    const el = $(id);
+    if (el) el.classList.remove('reading-mode-transitioning');
+  }
+}
+
+export function setReadingMode(mode, { animate = true } = {}) {
+  const effectiveMode = VALID_MODES.includes(mode) ? mode : 'normal';
+  const prevMode = state.readingMode || 'normal';
   state.readingMode = effectiveMode;
   try {
     localStorage.setItem('inkwell.readingMode', effectiveMode);
   } catch (_) {}
+
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.dataset.readingMode = effectiveMode;
+  }
+
+  const shouldAnimate = animate && prevMode !== effectiveMode && typeof window !== 'undefined';
+  if (_transitionTimer) {
+    clearTimeout(_transitionTimer);
+    _transitionTimer = null;
+  }
+  if (shouldAnimate) {
+    for (const id of ['tiles', 'dry', 'wet']) {
+      const el = $(id);
+      if (el) el.classList.add('reading-mode-transitioning');
+    }
+    // Force style flush so the identity filter transitions smoothly to/from the target.
+    const tilesEl = $('tiles');
+    if (tilesEl) void tilesEl.offsetWidth;
+  }
 
   const isDark = effectiveMode === 'dark';
   const isSepia = effectiveMode === 'sepia';
@@ -27,23 +60,69 @@ export function setReadingMode(mode) {
     }
   }
 
+  if (shouldAnimate) {
+    _transitionTimer = setTimeout(() => {
+      _transitionTimer = null;
+      clearTransitionClass();
+    }, 320);
+  } else {
+    clearTransitionClass();
+  }
+
   const select = /** @type {HTMLSelectElement | null} */ ($('selectReadingMode'));
   if (select) select.value = effectiveMode;
 
   const btnLabel = $('btnMoreReadingModeLabel');
   if (btnLabel) {
-    const labelMap = { normal: 'Normal', dark: 'Dark Paper', sepia: 'Sepia Paper' };
-    btnLabel.textContent = `Reading Mode: ${labelMap[effectiveMode] || 'Normal'}`;
+    btnLabel.textContent = `Reading Mode: ${LABELS[effectiveMode] || 'Original'}`;
   }
+
+  const railBtn = $('btnRailReadingMode');
+  if (railBtn) {
+    const active = effectiveMode !== 'normal';
+    railBtn.classList.toggle('active', active);
+    railBtn.title = `Page Color: ${LABELS[effectiveMode] || 'Original'} (Ctrl+Shift+D)`;
+  }
+
+  document.querySelectorAll('#readingModePopover .reading-mode-card').forEach(card => {
+    const isSelected = card.getAttribute('data-reading-mode') === effectiveMode;
+    card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+  });
 }
 
 export function cycleReadingMode() {
   const current = state.readingMode || 'normal';
   const cycleMap = { normal: 'dark', dark: 'sepia', sepia: 'normal' };
   const next = cycleMap[current] || 'normal';
-  setReadingMode(next);
-  const labelMap = { normal: 'Normal Paper', dark: 'Dark Paper (Night)', sepia: 'Sepia Paper (Comfort)' };
-  toast.showToast(`Reading Mode: ${labelMap[next]}`, 'info');
+  setReadingMode(next, { animate: true });
+  toast.showToast(`Page Color: ${LABELS[next]}`, 'info');
+}
+
+export function hideReadingModePopover() {
+  const pop = $('readingModePopover');
+  const btn = $('btnRailReadingMode');
+  if (pop) pop.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+export function toggleReadingModePopover() {
+  const pop = $('readingModePopover');
+  const btn = $('btnRailReadingMode');
+  if (!pop || !btn) return;
+  const opening = pop.classList.contains('hidden');
+  if (!opening) {
+    hideReadingModePopover();
+    return;
+  }
+  const rect = btn.getBoundingClientRect();
+  pop.classList.remove('hidden');
+  btn.setAttribute('aria-expanded', 'true');
+  const popH = pop.offsetHeight || 180;
+  const maxBottom = Math.max(12, window.innerHeight - popH - 12);
+  const top = Math.max(12, Math.min(maxBottom, rect.bottom - popH));
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.bottom = 'auto';
+  pop.style.left = `${Math.round(rect.right + 10)}px`;
 }
 
 export function initReadingMode() {
@@ -51,5 +130,33 @@ export function initReadingMode() {
   try {
     stored = localStorage.getItem('inkwell.readingMode') || 'normal';
   } catch (_) {}
-  setReadingMode(stored);
+  setReadingMode(stored, { animate: false });
+
+  const btn = $('btnRailReadingMode');
+  const pop = $('readingModePopover');
+  if (btn && pop) {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      toggleReadingModePopover();
+    });
+    pop.querySelectorAll('.reading-mode-card').forEach(card => {
+      card.addEventListener('click', () => {
+        const mode = card.getAttribute('data-reading-mode') || 'normal';
+        setReadingMode(mode, { animate: true });
+        toast.showToast(`Page Color: ${LABELS[mode] || 'Original'}`, 'info');
+        hideReadingModePopover();
+      });
+    });
+    document.addEventListener('click', e => {
+      if (pop.classList.contains('hidden')) return;
+      const target = /** @type {Node | null} */ (e.target);
+      if (target && (pop.contains(target) || btn.contains(target))) return;
+      hideReadingModePopover();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !pop.classList.contains('hidden')) {
+        hideReadingModePopover();
+      }
+    });
+  }
 }

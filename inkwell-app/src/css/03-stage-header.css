@@ -596,19 +596,158 @@ body.split-resizing * {
   mix-blend-mode: multiply;
   pointer-events: none;
 }
+/* Smooth Zathura-style page recoloring. All states use the exact same filter
+ * function order so CSS interpolates colors smoothly instead of snapping. */
+#tiles.reading-mode-transitioning,
+#dry.reading-mode-transitioning,
+#wet.reading-mode-transitioning {
+  transition: filter 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#tiles.reading-mode-transitioning:not(.reading-mode-dark):not(.reading-mode-sepia),
+#dry.reading-mode-transitioning:not(.reading-mode-dark),
+#wet.reading-mode-transitioning:not(.reading-mode-dark) {
+  filter: invert(0) hue-rotate(0deg) sepia(0) brightness(1) contrast(1);
+}
+/* Warm charcoal + soft parchment palette matching Zathura (#151514 bg / #d9d2c6 ink) */
 #tiles.reading-mode-dark:not([data-native-dark="true"]),
 #dry.reading-mode-dark:not([data-native-dark="true"]),
 #wet.reading-mode-dark:not([data-native-dark="true"]) {
-  filter: invert(0.92) hue-rotate(180deg);
+  filter: invert(0.93) hue-rotate(180deg) sepia(0.24) brightness(0.86) contrast(0.96);
 }
 #highlights.reading-mode-dark:not([data-native-dark="true"]),
 #wet.tool-highlighter.reading-mode-dark:not([data-native-dark="true"]) {
   mix-blend-mode: screen;
-  opacity: 0.55;
+  opacity: 0.52;
   filter: none;
 }
 #tiles.reading-mode-sepia {
-  filter: sepia(0.38) brightness(0.95) contrast(0.96);
+  filter: invert(0) hue-rotate(0deg) sepia(0.36) brightness(0.95) contrast(0.96);
+}
+body[data-reading-mode="dark"] .stage {
+  background-color: #161513;
+  transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+body[data-reading-mode="normal"] .stage,
+body[data-reading-mode="sepia"] .stage {
+  transition: background-color 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  #tiles.reading-mode-transitioning,
+  #dry.reading-mode-transitioning,
+  #wet.reading-mode-transitioning,
+  body[data-reading-mode] .stage {
+    transition: none !important;
+  }
+}
+
+/* Compact Page Color / Reading Mode popover anchored to #btnRailReadingMode */
+.reading-mode-popover {
+  position: fixed;
+  left: 60px;
+  bottom: 96px;
+  z-index: var(--z-popover, 240);
+  width: 274px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 12px;
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reading-mode-popover.hidden {
+  display: none !important;
+}
+.reading-mode-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.reading-mode-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+.reading-mode-kbd {
+  font-size: 10px;
+  font-family: inherit;
+  color: var(--text-dim);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 2px 5px;
+}
+.reading-mode-swatches {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.reading-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px 6px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.reading-mode-card:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.reading-mode-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.reading-mode-card[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.rm-swatch {
+  width: 48px;
+  height: 30px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: Georgia, serif;
+}
+.rm-swatch-normal {
+  background: #ffffff;
+  color: #161616;
+}
+.rm-swatch-sepia {
+  background: #efe3c8;
+  color: #3d3121;
+}
+.rm-swatch-dark {
+  background: #151514;
+  color: #d9d2c6;
+}
+.rm-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+.rm-sub {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.reading-mode-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.35;
 }
 #dry   { z-index: 3; }
 #wet   { z-index: 4; }
