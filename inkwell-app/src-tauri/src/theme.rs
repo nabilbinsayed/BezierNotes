@@ -535,7 +535,7 @@ pub fn start_theme_watcher(app: tauri::AppHandle) {
             let mut last_stamp = snapshot();
             let mut last_info = detect_system_theme();
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(1500));
+                std::thread::sleep(std::time::Duration::from_millis(250));
                 let cur_stamp = snapshot();
                 if cur_stamp == last_stamp {
                     continue;

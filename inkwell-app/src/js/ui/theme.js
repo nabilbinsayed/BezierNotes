@@ -25,6 +25,8 @@ let _systemInfo = null;
 let _appliedVarKeys = [];
 /** @type {boolean} */
 let _initialized = false;
+/** @type {'light' | 'dark' | null} */
+let _sessionOverride = null;
 
 /** @param {string | null | undefined} hex @returns {[number, number, number] | null} */
 function parseHex(hex) {
@@ -119,7 +121,11 @@ export function buildSystemCssVars(info, { includeAccent = false } = {}) {
     if (bg && fg) {
       const darkBg = parseHex(p.darkBackground || p.dark_background) || mixRgb(bg, [0, 0, 0], isDark ? 0.28 : 0.04);
       const darkerBg = parseHex(p.darkerBackground || p.darker_background) || mixRgb(bg, [0, 0, 0], isDark ? 0.44 : 0.08);
-      const lighterBg = parseHex(p.lighterBackground || p.lighter_background) || mixRgb(bg, fg, isDark ? 0.1 : 0.05);
+      const rawLighterBg = parseHex(p.lighterBackground || p.lighter_background);
+      // Guard light themes whose `lighter_background` is actually a mid-gray (e.g. #c0c0c0 on #ffffff)
+      const lighterBg = !isDark && rawLighterBg && luminance(rawLighterBg) < luminance(bg) - 0.16
+        ? mixRgb(bg, fg, 0.06)
+        : (rawLighterBg || mixRgb(bg, fg, isDark ? 0.1 : 0.05));
       const raised = isDark ? mixRgb(bg, lighterBg, 0.72) : mixRgb(bg, [255, 255, 255], 0.78);
       const pressed = isDark ? mixRgb(lighterBg, fg, 0.12) : mixRgb(bg, fg, 0.11);
       const line = mixRgb(bg, fg, isDark ? 0.15 : 0.12);
@@ -252,6 +258,7 @@ export function getSystemThemeInfo() {
 
 /** @returns {'light' | 'dark'} */
 export function resolvedTheme() {
+  if (_sessionOverride) return _sessionOverride;
   const pref = getThemePreference();
   if (pref !== 'system') return pref;
   if (_systemInfo && (_systemInfo.mode === 'light' || _systemInfo.mode === 'dark') && _systemInfo.source !== 'none') {
@@ -293,7 +300,7 @@ function apply() {
   root.setAttribute('data-theme', mode);
 
   clearAppliedVars(root);
-  const useSystemPalette = pref === 'system' && getSyncSystemPalette() && _systemInfo && PALETTE_SOURCES.has(_systemInfo.source);
+  const useSystemPalette = !_sessionOverride && pref === 'system' && getSyncSystemPalette() && _systemInfo && PALETTE_SOURCES.has(_systemInfo.source);
   const useSystemAccent = getAccentPreference() === 'system' && Boolean(_systemInfo?.accent || _systemInfo?.palette?.accent);
 
   /** @type {Record<string, string> | null} */
@@ -324,12 +331,24 @@ function apply() {
 /** @param {SystemThemeInfo | null | undefined} info */
 export function applySystemThemeInfo(info) {
   if (!info || typeof info !== 'object') return;
+  const changed = !_systemInfo
+    || _systemInfo.source !== info.source
+    || _systemInfo.mode !== info.mode
+    || _systemInfo.name !== info.name
+    || _systemInfo.accent !== info.accent
+    || JSON.stringify(_systemInfo.palette) !== JSON.stringify(info.palette);
   _systemInfo = info;
+  // When the OS/Omarchy theme actually changes, clear any temporary rail flip
+  // so automatic system syncing takes effect immediately.
+  if (changed && _sessionOverride) {
+    _sessionOverride = null;
+  }
   apply();
 }
 
 /** @param {'system' | 'light' | 'dark'} pref */
 export function setThemePreference(pref) {
+  _sessionOverride = null;
   try {
     if (pref === 'system') localStorage.removeItem(STORAGE_KEY);
     else localStorage.setItem(STORAGE_KEY, pref);
@@ -339,10 +358,19 @@ export function setThemePreference(pref) {
   apply();
 }
 
-/** @returns {'light' | 'dark'} */
+/**
+ * Quick rail toggle: flips light/dark temporarily for this session without
+ * permanently locking out automatic OS/Omarchy theme syncing.
+ * @returns {'light' | 'dark'}
+ */
 export function toggleTheme() {
   const next = resolvedTheme() === 'dark' ? 'light' : 'dark';
-  setThemePreference(next);
+  if (getThemePreference() === 'system') {
+    _sessionOverride = next;
+    apply();
+  } else {
+    setThemePreference(next);
+  }
   return next;
 }
 

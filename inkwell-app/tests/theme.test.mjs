@@ -155,3 +155,30 @@ test('initTheme clears legacy manual theme override once so syncing becomes auto
   assert.equal(store.get('bezier.themeSyncV2'), '1');
   assert.equal(theme.getThemePreference(), 'system');
 });
+
+test('toggleTheme is temporary in system mode and yields immediately when OS/Omarchy theme changes', () => {
+  store.clear();
+  styleMap.clear();
+  attrs.clear();
+  theme.applySystemThemeInfo(OLD_BONE);
+  assert.equal(attrs.get('data-theme'), 'dark');
+
+  // Quick rail flip -> light temporarily, without writing a permanent lock
+  theme.toggleTheme();
+  assert.equal(attrs.get('data-theme'), 'light');
+  assert.equal(theme.getThemePreference(), 'system');
+  assert.equal(store.get('bezier.theme'), undefined);
+
+  // OS/Omarchy switches theme -> automatic syncing resumes immediately
+  theme.applySystemThemeInfo({
+    source: 'omarchy',
+    mode: 'light',
+    name: 'white',
+    accent: '#6e6e6e',
+    palette: { background: '#ffffff', lighterBackground: '#c0c0c0', foreground: '#000000' },
+  });
+  assert.equal(attrs.get('data-theme'), 'light');
+  assert.equal(attrs.get('data-theme-source'), 'omarchy');
+  // Light-theme hover guard prevents harsh #c0c0c0 hover on #ffffff
+  assert.notEqual(styleMap.get('--hover'), '#c0c0c0');
+});

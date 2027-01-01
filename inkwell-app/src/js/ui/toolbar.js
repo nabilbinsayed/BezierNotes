@@ -770,10 +770,13 @@ export function syncLayoutModeUI() {
   const mode = (state && ['continuous', 'single', 'facing'].includes(state.layoutMode))
     ? state.layoutMode
     : 'continuous';
+  const splitActive = Boolean(_viewport && _viewport.splitMode);
   const labels = {
     continuous: 'Page Layout: Continuous Scroll (Click to cycle)',
     single: 'Page Layout: Single Page Focus (Click to cycle)',
-    facing: 'Page Layout: Two-Page Spread (Click to cycle)',
+    facing: splitActive
+      ? 'Book Spread (2 Pages) — paused while Dual-Pane Split View is active'
+      : 'Page Layout: Book Spread (2 Facing Pages · Click to cycle)',
   };
   const icons = {
     // Vertically stacked pages (continuous vertical flow)
@@ -786,7 +789,8 @@ export function syncLayoutModeUI() {
   const btn = $('btnHeaderLayout');
   if (btn) {
     btn.setAttribute('data-layout-mode', mode);
-    btn.classList.toggle('active', mode !== 'continuous');
+    btn.classList.toggle('active', mode !== 'continuous' && !(mode === 'facing' && splitActive));
+    btn.style.opacity = (mode === 'facing' && splitActive) ? '0.55' : '';
     btn.title = labels[mode];
     btn.setAttribute('aria-label', labels[mode]);
     btn.innerHTML = icons[mode];
