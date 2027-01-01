@@ -2469,9 +2469,48 @@ function buildStrokeRecord(points, rgb, baseWidth, sheet = 0, kind = 'pen') {
   return stroke;
 }
 
+/**
+ * Luminance-preserving invert + 180° hue-rotate matching W3C CSS
+ * `invert(1) hue-rotate(180deg)`. Used when a native dark page is drawn onto
+ * a canvas whose CSS invert filter is active (mixed white + dark pages on
+ * screen) so the CSS filter restores the stroke's exact original color.
+ */
+function invertRgbForCssFilter(rgb) {
+  const r1 = 1 - Math.max(0, Math.min(1, rgb[0]));
+  const g1 = 1 - Math.max(0, Math.min(1, rgb[1]));
+  const b1 = 1 - Math.max(0, Math.min(1, rgb[2]));
+  const r = Math.max(0, Math.min(1, -0.574 * r1 + 1.430 * g1 + 0.144 * b1));
+  const g = Math.max(0, Math.min(1,  0.426 * r1 + 0.430 * g1 + 0.144 * b1));
+  const b = Math.max(0, Math.min(1,  0.426 * r1 + 1.430 * g1 - 0.856 * b1));
+  return [r, g, b];
+}
+
+function parseColorToUnitRgb(color) {
+  if (typeof color !== 'string') return [0.08, 0.09, 0.14];
+  const s = color.trim();
+  const hex = s.match(/^#([0-9a-fA-F]{6})$/);
+  if (hex) {
+    const h = hex[1];
+    return [
+      parseInt(h.slice(0, 2), 16) / 255,
+      parseInt(h.slice(2, 4), 16) / 255,
+      parseInt(h.slice(4, 6), 16) / 255,
+    ];
+  }
+  const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+  if (m) {
+    return [
+      Math.max(0, Math.min(255, Number(m[1]))) / 255,
+      Math.max(0, Math.min(255, Number(m[2]))) / 255,
+      Math.max(0, Math.min(255, Number(m[3]))) / 255,
+    ];
+  }
+  return [0.08, 0.09, 0.14];
+}
+
 function drawStroke(ctx, stroke, opts = null) {
   if (stroke.shape) {
-    drawShape(ctx, stroke);
+    drawShape(ctx, stroke, opts);
     return;
   }
   const rawPts = stroke.points || stroke._pts;
@@ -2480,6 +2519,7 @@ function drawStroke(ctx, stroke, opts = null) {
 
   const isHighlighter = stroke.kind === 'highlighter';
   const darkPaper = !!(opts && opts.darkPaper);
+  const preInvert = !!(opts && opts.preInvertForCssFilter);
   if (isHighlighter) {
     ctx.save();
     if (darkPaper) {
@@ -2496,7 +2536,12 @@ function drawStroke(ctx, stroke, opts = null) {
       ? `rgb(${Math.round(stroke.rgb[0] * 255)},${Math.round(stroke.rgb[1] * 255)},${Math.round(stroke.rgb[2] * 255)})`
       : (stroke.color || '#141724');
   }
-  ctx.fillStyle = stroke.cssColor;
+  if (preInvert && !isHighlighter) {
+    const srcRgb = Array.isArray(stroke.rgb) ? stroke.rgb : parseColorToUnitRgb(stroke.cssColor);
+    ctx.fillStyle = rgbCss(invertRgbForCssFilter(srcRgb));
+  } else {
+    ctx.fillStyle = stroke.cssColor;
+  }
 
   if ((!stroke._cachedPath2D || !(stroke._cachedPath2D instanceof Path2D)) && typeof Path2D !== 'undefined') {
     stroke._cachedPath2D = getPath2D(stroke);
@@ -2680,10 +2725,12 @@ function shapePath2D(s) {
 const rgbCss = rgb => `rgb(${rgb.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255)).join(',')})`;
 
 /** Draw a shape stroke as the PDF `/AP` does (pdf.rs `emit_shape_annot`). */
-function drawShape(ctx, stroke) {
+function drawShape(ctx, stroke, opts = null) {
   const s = shapeOf(stroke);
   const d = stroke.shape || {};
-  const rgb = Array.isArray(stroke.rgb) ? stroke.rgb : [0.08, 0.09, 0.14];
+  const preInvert = !!(opts && opts.preInvertForCssFilter);
+  const rawRgb = Array.isArray(stroke.rgb) ? stroke.rgb : [0.08, 0.09, 0.14];
+  const rgb = preInvert ? invertRgbForCssFilter(rawRgb) : rawRgb;
   const closed = s.kind === 'rect' || s.kind === 'ellipse' || s.kind === 'polygon';
   const dash = Array.isArray(d.dash) && d.dash.length ? d.dash : null;
   ctx.save();
@@ -2696,7 +2743,8 @@ function drawShape(ctx, stroke) {
   ctx.strokeStyle = rgbCss(rgb);
   const path = shapePath2D(s);
   if (closed && Array.isArray(d.fill)) {
-    ctx.fillStyle = rgbCss(d.fill);
+    const fillRgb = preInvert ? invertRgbForCssFilter(d.fill) : d.fill;
+    ctx.fillStyle = rgbCss(fillRgb);
     ctx.fill(path);
   }
   ctx.stroke(path);

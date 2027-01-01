@@ -124,7 +124,7 @@ interface InkModule {
   polishStrokePoints: (pts: InkPoint[], opts?: any) => InkPoint[];
   drawSegment: (ctx: CanvasRenderingContext2D, p0: InkPoint, p1: InkPoint, rgb?: number[]) => void;
   drawDot: (ctx: CanvasRenderingContext2D, p: InkPoint, rgb?: number[]) => void;
-  drawStroke: (ctx: CanvasRenderingContext2D, stroke: StrokeRecord, opts?: number | { darkPaper?: boolean } | null) => void;
+  drawStroke: (ctx: CanvasRenderingContext2D, stroke: StrokeRecord, opts?: number | { darkPaper?: boolean, preInvertForCssFilter?: boolean } | null) => void;
   openPolylineToCubics: (pts: InkPoint[]) => any[];
   cubicAt: (c: any, t: number) => InkPoint;
   chaikinSubdivide: (pts: InkPoint[], iters?: number) => InkPoint[];

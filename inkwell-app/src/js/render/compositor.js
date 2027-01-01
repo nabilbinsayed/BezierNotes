@@ -859,6 +859,8 @@ function paintStrokeIntoDryCache(stroke) {
   if (!fitsInPage) return true;
 
   const docId = state.activeSessionId || 'primary';
+  const nativeDarkPage = isSheetDarkPaper(sheet, docId);
+  const preInvertForCssFilter = isCanvasCssInvertActive() && nativeDarkPage;
   const darkPaper = effectiveStrokeDarkPaper(sheet, docId);
   const prefix = `${docId}:${sheet}:`;
   for (const [key, entry] of _dryPageCache) {
@@ -869,7 +871,7 @@ function paintStrokeIntoDryCache(stroke) {
     offCtx.scale(entry.scale, entry.scale);
     offCtx.globalCompositeOperation = 'source-over';
     offCtx.globalAlpha = 1.0;
-    window.Ink.drawStroke(offCtx, stroke, { darkPaper });
+    window.Ink.drawStroke(offCtx, stroke, { darkPaper, preInvertForCssFilter });
     offCtx.restore();
     entry.lastUsed = performance.now();
   }
@@ -1091,7 +1093,7 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all', opts = n
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1.0;
     }
-    window.Ink.drawStroke(ctx, s, { darkPaper: isDarkPage });
+    window.Ink.drawStroke(ctx, s, { darkPaper: isDarkPage, preInvertForCssFilter: preInvertGuidelines });
   };
 
   // Render strictly layer-by-layer (Layer 0 at bottom -> higher layers on top).
@@ -1678,7 +1680,11 @@ export function drawCommittedStroke(stroke) {
     targetCtx.translate(psx, psy);
     targetCtx.scale(z, z);
     if (window.Ink && typeof window.Ink.drawStroke === 'function') {
-      window.Ink.drawStroke(targetCtx, stroke, { darkPaper: effectiveStrokeDarkPaper(sheet, activeTabId) });
+      const preInv = isCanvasCssInvertActive() && isSheetDarkPaper(sheet, activeTabId);
+      window.Ink.drawStroke(targetCtx, stroke, {
+        darkPaper: effectiveStrokeDarkPaper(sheet, activeTabId),
+        preInvertForCssFilter: preInv,
+      });
     }
     targetCtx.restore();
   }
