@@ -50,6 +50,53 @@ function relativeLuminance(hex) {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
+function parseCssColorRgb255(raw) {
+  const s = String(raw || '').trim();
+  const hex = normalizeHex(s);
+  if (hex) return hexToRgb255(hex);
+  const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+  if (m) {
+    return [
+      Math.max(0, Math.min(255, Math.round(Number(m[1])))),
+      Math.max(0, Math.min(255, Math.round(Number(m[2])))),
+      Math.max(0, Math.min(255, Math.round(Number(m[3])))),
+    ];
+  }
+  return null;
+}
+
+function rgb255ToHex(r, g, b) {
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+function resolvePaperFillHex(parsed, readingMode) {
+  if (parsed.isDark && readingMode === 'system' && typeof window !== 'undefined' && document.documentElement) {
+    const chromeRaw = window.getComputedStyle(document.documentElement).getPropertyValue('--chrome');
+    const sysRgb = parseCssColorRgb255(chromeRaw);
+    if (sysRgb) {
+      const sysLum = (0.2126 * sysRgb[0] + 0.7152 * sysRgb[1] + 0.0722 * sysRgb[2]) / 255;
+      if (sysLum < 0.35) {
+        // Harmonize native dark paper subtly with the active dark system palette
+        // (e.g. Obsidian #141418 on vantablack #000000 -> sleek #09090b; on navy -> deep navy-slate).
+        const paperRgb = hexToRgb255(parsed.paperHex);
+        const t = 0.45;
+        return rgb255ToHex(
+          sysRgb[0] + (paperRgb[0] - sysRgb[0]) * t,
+          sysRgb[1] + (paperRgb[1] - sysRgb[1]) * t,
+          sysRgb[2] + (paperRgb[2] - sysRgb[2]) * t,
+        );
+      }
+    }
+  }
+  return parsed.paperHex;
+}
+
+function invertHexColor(hex) {
+  const [r, g, b] = hexToRgb255(hex);
+  return rgb255ToHex(255 - r, 255 - g, 255 - b);
+}
+
 const DEFAULT_BLANK_SPEC = Object.freeze({
   pattern: 'blank',
   paperId: 'white',
@@ -178,6 +225,10 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left', op
 
   const parsed = parseTemplateSpec(pi && pi.template);
   const skipOpaquePaperFill = !!(opts && opts.skipOpaquePaperFill && parsed.isPlainWhite && !pi?.blank && !pi?.canvas);
+  const readingMode = (opts && opts.readingMode) || 'normal';
+  const preInvert = Boolean(opts && opts.preInvertForCssFilter && parsed.isDark);
+  const baseFillHex = resolvePaperFillHex(parsed, readingMode);
+  const fillHex = preInvert ? invertHexColor(baseFillHex) : baseFillHex;
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -202,12 +253,14 @@ export function drawPageBackground(ctx, pl, viewport, pi, dpr, pane = 'left', op
   // Page paper surface (skipped when an opaque full-page PDF tile is cached
   // and about to paint the exact same rectangle immediately afterward).
   if (!skipOpaquePaperFill) {
-    ctx.fillStyle = parsed.paperHex;
+    ctx.fillStyle = fillHex;
     ctx.fillRect(sx0, sy0, w, h);
   }
 
   // Subtle page border
-  ctx.strokeStyle = parsed.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';
+  ctx.strokeStyle = parsed.isDark
+    ? (preInvert ? 'rgba(0, 0, 0, 0.14)' : 'rgba(255, 255, 255, 0.12)')
+    : 'rgba(15, 23, 42, 0.12)';
   ctx.lineWidth = 1;
   ctx.strokeRect(sx0, sy0, w, h);
 
@@ -346,11 +399,11 @@ function getCachedGuidelinePaths(pattern, gap, width, height) {
   return entry;
 }
 
-export function drawPageTemplateGuidelines(ctx, template, width, height) {
+export function drawPageTemplateGuidelines(ctx, template, width, height, opts = null) {
   if (!template || !ctx) return;
   const parsed = parseTemplateSpec(template);
   if (parsed.pattern === 'blank') return;
-  const isDark = parsed.isDark;
+  const isDark = parsed.isDark && !(opts && opts.preInvertForCssFilter);
   const gap = parsed.spacing;
 
   const strokeMain = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(100, 116, 139, 0.32)';

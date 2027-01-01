@@ -165,6 +165,50 @@ def run_tests() -> int:
         pg.wait_for_timeout(100)
         pg.locator("#themePopover [data-theme-pref='system']").click()
         pg.wait_for_timeout(100)
+
+        # Verify dark template page inserted after a white page NEVER double-inverts to white
+        dark_page_res = pg.evaluate("""async () => {
+            const theme = await import('./js/ui/theme.js');
+            const compositor = await import('./js/render/compositor.js');
+            const { state } = await import('./js/core/state.js');
+            const { getViewport } = await import('./js/app/viewport-ref.js');
+            const vp = getViewport();
+            theme.setThemePreference('system');
+            theme.applySystemThemeInfo({
+                source: 'omarchy', mode: 'dark', name: 'vantablack',
+                palette: { background: '#000000', darkBackground: '#090909', darkerBackground: '#070707', lighterBackground: '#1a1a1a', foreground: '#ffffff' }
+            });
+            const origInfos = state.pageInfos.slice();
+            state.pageInfos = [
+                { page_index: 0, width_pt: 842, height_pt: 595, blank: true, template: null },
+                { page_index: 1, width_pt: 842, height_pt: 595, blank: true, template: 'blank@obsidian' },
+            ];
+            let soloNativeDark = null;
+            let mixedNativeDark = null;
+            if (vp) {
+                vp.updateDocumentLayout(state.pageInfos);
+                // Scroll straight to Page 2 (Obsidian dark) while Page 1 sits just above inside 96px overscan
+                const pl2 = vp.getPageLayout(1, 'left');
+                vp.panY = -(pl2.y * vp.zoom) + 20;
+                compositor.redrawTiles();
+                soloNativeDark = document.getElementById('tiles').dataset.nativeDark || null;
+                // Now scroll halfway between Page 1 (white) and Page 2 (Obsidian) -> mixed mode
+                vp.panY = -(pl2.y * vp.zoom) + 320;
+                compositor.redrawTiles();
+                mixedNativeDark = document.getElementById('tiles').dataset.nativeDark || null;
+                // Restore original page infos
+                state.pageInfos = origInfos;
+                vp.updateDocumentLayout(state.pageInfos);
+                vp.panY = 20;
+                compositor.redrawTiles();
+            }
+            return { soloNativeDark, mixedNativeDark };
+        }""")
+        h.check(
+            "Dark template page after white page sets nativeDark=true (no 96px overscan bleed / double-invert)",
+            dark_page_res["soloNativeDark"] == "true" and dark_page_res["mixedNativeDark"] is None,
+            f"res={dark_page_res}",
+        )
         pg.locator("#btnRailReadingMode").click(force=True)
         pg.wait_for_timeout(100)
         pg.locator("#readingModePopover [data-reading-mode='dark']").click()

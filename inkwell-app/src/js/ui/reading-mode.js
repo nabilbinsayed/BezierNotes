@@ -11,6 +11,7 @@
 
 import { state, $ } from '../core/state.js';
 import * as toast from '../ui/toast.js';
+import * as compositor from '../render/compositor.js';
 import { getSystemThemeInfo, resolvedTheme } from './theme.js';
 
 const VALID_MODES = ['normal', 'dark', 'system'];
@@ -214,6 +215,13 @@ export function setReadingMode(mode, { animate = true } = {}) {
     const isSelected = card.getAttribute('data-reading-mode') === effectiveMode;
     card.setAttribute('aria-checked', isSelected ? 'true' : 'false');
   });
+
+  if (typeof compositor.invalidateDryPageCache === 'function') {
+    compositor.invalidateDryPageCache();
+  }
+  if (typeof compositor.scheduleFrame === 'function') {
+    compositor.scheduleFrame({ tiles: true, dry: true });
+  }
 }
 
 export function cycleReadingMode() {

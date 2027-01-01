@@ -163,6 +163,19 @@ export function isSheetDarkPaper(sheet = 0, docId = null, pi = null) {
     : false;
 }
 
+function isCanvasCssInvertActive() {
+  if (!_tilesCanvas || !_tilesCanvas.classList || _lastNativeDark === 'true') return false;
+  return _tilesCanvas.classList.contains('reading-mode-dark')
+    || _tilesCanvas.classList.contains('reading-mode-system-dark');
+}
+
+function effectiveStrokeDarkPaper(sheet = 0, docId = null, pi = null) {
+  // When canvas-wide CSS invert is active (mixed white + dark pages on screen),
+  // keep black strokes un-inverted so CSS invert(1) flips them ONCE to crisp
+  // light ink instead of double-inverting back to black.
+  return isSheetDarkPaper(sheet, docId, pi) && !isCanvasCssInvertActive();
+}
+
 export function makeCtx(canvas) {
   if (!canvas) return null;
   return canvas.getContext('2d', { desynchronized: true, alpha: true });
@@ -569,8 +582,12 @@ export function redrawTiles() {
   const panes = visiblePanes();
   const models = {};
   const visibleByPane = {};
-  let allVisibleDarkTemplate = panes.length > 0;
-  let sawAnyPage = false;
+  let allOnScreenDarkTemplate = panes.length > 0;
+  let sawOnScreenPage = false;
+
+  // Pass 1: inspect ONLY pages actually intersecting the viewport (zero 96px
+  // overscan bleed) so scrolling onto a dark page immediately disables the
+  // canvas-wide CSS invert filter instead of double-inverting it to white.
   for (const pane of panes) {
     const model = paneModel(pane);
     models[pane] = model;
@@ -580,24 +597,17 @@ export function redrawTiles() {
     const visiblePages = _viewport.getVisiblePages(pane, 96);
     visibleByPane[pane] = visiblePages;
     const bounds = paneBounds(pane);
-    const z = (pane === 'right' && _viewport.splitMode) ? _viewport.rightZoom : _viewport.zoom;
-    _tctx.save();
-    _tctx.setTransform(1, 0, 0, 1, 0, 0);
-    _tctx.scale(state.dpr, state.dpr);
-    clipToPane(_tctx, pane);
     for (const pl of visiblePages) {
-      sawAnyPage = true;
-      const pi = model.pageInfos && model.pageInfos[pl.sheet];
-      if (!isSheetDarkPaper(pl.sheet, model.docId, pi)) allVisibleDarkTemplate = false;
       const [, sy0] = _viewport.worldToScreen(pl.x, pl.y, pane);
       const [, sy1] = _viewport.worldToScreen(pl.x, pl.y + pl.height, pane);
-      if (sy1 < bounds.y - 24 || sy0 > bounds.y + bounds.height + 24) continue;
-      const skipOpaquePaperFill = tiles.hasCachedFullPageTile(pl.sheet, pi, z, state.dpr, model.docId);
-      templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane, { skipOpaquePaperFill });
+      if (sy1 <= bounds.y || sy0 >= bounds.y + bounds.height) continue;
+      sawOnScreenPage = true;
+      const pi = model.pageInfos && model.pageInfos[pl.sheet];
+      if (!isSheetDarkPaper(pl.sheet, model.docId, pi)) allOnScreenDarkTemplate = false;
     }
-    _tctx.restore();
   }
-  const nativeDark = sawAnyPage && allVisibleDarkTemplate ? 'true' : 'false';
+
+  const nativeDark = sawOnScreenPage && allOnScreenDarkTemplate ? 'true' : 'false';
   if (nativeDark !== _lastNativeDark) {
     _lastNativeDark = nativeDark;
     const stageEl = typeof document !== 'undefined' ? document.getElementById('stage') : null;
@@ -607,6 +617,43 @@ export function redrawTiles() {
         else delete c.dataset.nativeDark;
       }
     }
+    if (
+      _tilesCanvas
+      && (_tilesCanvas.classList.contains('reading-mode-dark') || _tilesCanvas.classList.contains('reading-mode-system-dark'))
+    ) {
+      invalidateDryPageCache();
+      scheduleFrame({ dry: true });
+    }
+  }
+
+  // Pass 2: paint page paper backgrounds; if mixed light + dark pages are on
+  // screen while CSS invert is active, pre-invert dark template pages so CSS
+  // invert(1) restores their harmonized dark shade without double-inverting.
+  const cssInvertActive = isCanvasCssInvertActive();
+  const curReadingMode = state.readingMode || 'normal';
+  for (const pane of panes) {
+    const model = models[pane];
+    const visiblePages = visibleByPane[pane] || [];
+    const bounds = paneBounds(pane);
+    const z = (pane === 'right' && _viewport.splitMode) ? _viewport.rightZoom : _viewport.zoom;
+    _tctx.save();
+    _tctx.setTransform(1, 0, 0, 1, 0, 0);
+    _tctx.scale(state.dpr, state.dpr);
+    clipToPane(_tctx, pane);
+    for (const pl of visiblePages) {
+      const pi = model.pageInfos && model.pageInfos[pl.sheet];
+      const [, sy0] = _viewport.worldToScreen(pl.x, pl.y, pane);
+      const [, sy1] = _viewport.worldToScreen(pl.x, pl.y + pl.height, pane);
+      if (sy1 < bounds.y - 24 || sy0 > bounds.y + bounds.height + 24) continue;
+      const skipOpaquePaperFill = tiles.hasCachedFullPageTile(pl.sheet, pi, z, state.dpr, model.docId);
+      const pageIsDark = isSheetDarkPaper(pl.sheet, model.docId, pi);
+      templates.drawPageBackground(_tctx, pl, _viewport, pi, state.dpr, pane, {
+        skipOpaquePaperFill,
+        readingMode: curReadingMode,
+        preInvertForCssFilter: cssInvertActive && pageIsDark,
+      });
+    }
+    _tctx.restore();
   }
 
   const isCurrentEpoch = () => drawEpoch === _redrawTilesEpoch;
@@ -812,7 +859,7 @@ function paintStrokeIntoDryCache(stroke) {
   if (!fitsInPage) return true;
 
   const docId = state.activeSessionId || 'primary';
-  const darkPaper = isSheetDarkPaper(sheet, docId);
+  const darkPaper = effectiveStrokeDarkPaper(sheet, docId);
   const prefix = `${docId}:${sheet}:`;
   for (const [key, entry] of _dryPageCache) {
     if (!key.startsWith(prefix) || !entry || !entry.ctx) continue;
@@ -836,7 +883,8 @@ function paintStrokeIntoDryCache(stroke) {
  */
 function findCachedDryPageFallback(docId, sheet, pi) {
   const prefix = `${docId || 'primary'}:${sheet}:`;
-  const expectedVerPrefix = `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${(pi && pi.template) ? pi.template : 'blank'}:`;
+  const invTag = isCanvasCssInvertActive() ? 'inv' : 'std';
+  const expectedVerPrefix = `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${(pi && pi.template) ? pi.template : 'blank'}:${invTag}:`;
   let best = null;
   for (const [key, entry] of _dryPageCache) {
     if (!key.startsWith(prefix) || !entry || !entry.canvas) continue;
@@ -929,7 +977,8 @@ function evictDryPageCache() {
 
 function dryCacheVersionKey(docId, sheet, pi, targetW, targetH) {
   const template = (pi && pi.template) ? pi.template : 'blank';
-  return `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${template}:${targetW}x${targetH}`;
+  const invTag = isCanvasCssInvertActive() ? 'inv' : 'std';
+  return `${docId || 'primary'}:${_dryGlobalVersion}:${_drySheetVersions.get(sheet) || 0}:${template}:${invTag}:${targetW}x${targetH}`;
 }
 
 function itemWithinPage(x0, y0, x1, y1, w, h) {
@@ -964,11 +1013,13 @@ function drawPageContent(ctx, pl, pi, model = null, filterMode = 'all', opts = n
   const inBoundsOnly = filterMode === 'inBounds';
   const overflowOnly = filterMode === 'overflow';
   const drawMode = (opts && opts.drawMode) || 'all'; // 'all' | 'opaque' | 'highlights'
-  const isDarkPage = isSheetDarkPaper(pl.sheet, model && model.docId, pi);
+  const nativeDarkPage = isSheetDarkPaper(pl.sheet, model && model.docId, pi);
+  const preInvertGuidelines = isCanvasCssInvertActive() && nativeDarkPage;
+  const isDarkPage = nativeDarkPage && !isCanvasCssInvertActive();
 
   // 0. Page template guidelines (always inside page bounds)
   if (drawMode !== 'highlights' && !overflowOnly && pi && pi.template && pi.template !== 'blank') {
-    templates.drawPageTemplateGuidelines(ctx, pi.template, pageW, pageH);
+    templates.drawPageTemplateGuidelines(ctx, pi.template, pageW, pageH, { preInvertForCssFilter: preInvertGuidelines });
   }
 
   const sheetStrokes = (window.Ink && typeof window.Ink.drawStroke === 'function')
@@ -1627,7 +1678,7 @@ export function drawCommittedStroke(stroke) {
     targetCtx.translate(psx, psy);
     targetCtx.scale(z, z);
     if (window.Ink && typeof window.Ink.drawStroke === 'function') {
-      window.Ink.drawStroke(targetCtx, stroke, { darkPaper: isDarkPage });
+      window.Ink.drawStroke(targetCtx, stroke, { darkPaper: effectiveStrokeDarkPaper(sheet, activeTabId) });
     }
     targetCtx.restore();
   }
