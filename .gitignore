@@ -54,3 +54,6 @@ PDFiumConfig.cmake
 
 # Cloudflare Wrangler local cache
 .wrangler/
+
+# Private local promo videos & marketing assets (not for public repo)
+promo/
