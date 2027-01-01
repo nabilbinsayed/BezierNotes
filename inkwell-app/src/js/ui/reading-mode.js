@@ -1,5 +1,5 @@
 /**
- * Zathura-style smooth PDF reading modes: 'normal' | 'sepia' | 'dark'.
+ * Smooth PDF reading modes: 'normal' | 'sepia' | 'dark'.
  * Display-only CSS filter recoloring — never alters saved PDF bytes.
  */
 
@@ -10,7 +10,7 @@ const VALID_MODES = ['normal', 'sepia', 'dark'];
 const LABELS = {
   normal: 'Original',
   sepia: 'Warm Paper',
-  dark: 'Night (Zathura)',
+  dark: 'Night',
 };
 
 let _transitionTimer = null;

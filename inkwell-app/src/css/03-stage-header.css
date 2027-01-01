@@ -596,7 +596,7 @@ body.split-resizing * {
   mix-blend-mode: multiply;
   pointer-events: none;
 }
-/* Smooth Zathura-style page recoloring. All states use the exact same filter
+/* Smooth page recoloring. All states use the exact same filter
  * function order so CSS interpolates colors smoothly instead of snapping. */
 #tiles.reading-mode-transitioning,
 #dry.reading-mode-transitioning,
@@ -608,7 +608,7 @@ body.split-resizing * {
 #wet.reading-mode-transitioning:not(.reading-mode-dark) {
   filter: invert(0) hue-rotate(0deg) sepia(0) brightness(1) contrast(1);
 }
-/* Warm charcoal + soft parchment palette matching Zathura (#151514 bg / #d9d2c6 ink) */
+/* Warm charcoal + soft parchment night palette (#151514 bg / #d9d2c6 ink) */
 #tiles.reading-mode-dark:not([data-native-dark="true"]),
 #dry.reading-mode-dark:not([data-native-dark="true"]),
 #wet.reading-mode-dark:not([data-native-dark="true"]) {
