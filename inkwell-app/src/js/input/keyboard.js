@@ -84,10 +84,12 @@ export function attachKeyboardShortcuts() {
         e.preventDefault();
         return;
       }
-      for (const menuId of ['moreOptionsMenu', 'newDocMenu']) {
+      for (const [menuId, triggerId] of [['moreOptionsMenu', 'btnRailMore'], ['newDocMenu', 'btnNewDocMenu']]) {
         const menu = $(menuId);
         if (menu && !menu.classList.contains('hidden')) {
           menu.classList.add('hidden');
+          const trigger = $(triggerId);
+          if (trigger) trigger.setAttribute('aria-expanded', 'false');
           e.preventDefault();
           return;
         }
@@ -241,6 +243,9 @@ export function attachKeyboardShortcuts() {
 
   window.addEventListener('blur', () => {
     toolManager.cancelSpringKeys();
+    if (typeof window.cancelPendingTouchStroke === 'function') {
+      window.cancelPendingTouchStroke();
+    }
   });
 
   window.addEventListener('paste', async e => {

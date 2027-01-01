@@ -73,9 +73,10 @@ pub async fn commit_stroke(
         samples: pts,
     };
 
+    let target_layer = layer.unwrap_or(0);
     let stroke_hex = stroke.id_hex();
     doc.remove_stroke(stroke_id);
-    doc.push_stroke_to_layer(sheet, layer.unwrap_or(0), stroke.clone());
+    doc.push_stroke_to_layer(sheet, target_layer, stroke.clone());
     if let Some(sh) = doc.sheets.get_mut(sheet) {
         if let Some(z) = z_order {
             sh.stroke_z_orders.insert(stroke_hex, z);
@@ -85,7 +86,20 @@ pub async fn commit_stroke(
     }
 
     // Offload WAL append to background worker thread channel.
-    journal(&sess, &state.journal_alarm, WalEntry::Added { sheet, stroke }, seq);
+    // Use compact binary `Added` for ordinary Layer-0 strokes without custom
+    // z-order, and `AddedV2` when layer or z-order metadata must survive crashes.
+    let wal_entry = if target_layer == 0 && z_order.is_none() {
+        WalEntry::Added { sheet, stroke }
+    } else {
+        WalEntry::AddedV2 {
+            sheet,
+            stroke,
+            layer: target_layer,
+            z_order,
+            text_markup: None,
+        }
+    };
+    journal(&sess, &state.journal_alarm, wal_entry, seq);
 
     if !sess.is_dirty.swap(true, std::sync::atomic::Ordering::AcqRel) {
         persist_recovery_manifest(state.inner());
@@ -615,8 +629,28 @@ pub async fn set_sheet_layers(
             rebuilt.push(l);
         }
     }
+    let wal_layers: Vec<inkwell_core::doc::Layer> = rebuilt
+        .iter()
+        .map(|l| {
+            let mut meta = inkwell_core::doc::Layer::new(l.name.clone());
+            meta.visible = l.visible;
+            meta.locked = l.locked;
+            meta
+        })
+        .collect();
     target.layers = rebuilt;
-    sess.is_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    drop(doc_guard);
+
+    let seq = journal_seq(&sess, None);
+    journal(
+        &sess,
+        &state.journal_alarm,
+        WalEntry::SheetLayersSet { sheet, layers: wal_layers },
+        seq,
+    );
+    if !sess.is_dirty.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        persist_recovery_manifest(state.inner());
+    }
     Ok(())
 }
 

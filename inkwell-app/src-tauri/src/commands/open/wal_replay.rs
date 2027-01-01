@@ -38,6 +38,53 @@ pub(super) fn replay_entries(
                 doc.push_stroke(sheet, stroke);
                 replayed.strokes += 1;
             }
+            WalEntry::AddedV2 { sheet, stroke, layer, z_order, text_markup } => {
+                let stroke_hex = stroke.id_hex();
+                doc.remove_stroke(stroke.id);
+                doc.push_stroke_to_layer(sheet, layer, stroke);
+                if let Some(sh) = doc.sheets.get_mut(sheet) {
+                    if let Some(z) = z_order {
+                        sh.stroke_z_orders.insert(stroke_hex.clone(), z);
+                    } else {
+                        sh.stroke_z_orders.remove(&stroke_hex);
+                    }
+                    if let Some(tm) = text_markup {
+                        sh.stroke_markups.insert(stroke_hex, tm);
+                    }
+                }
+                replayed.strokes += 1;
+            }
+            WalEntry::SheetLayersSet { sheet, layers } => {
+                while doc.sheets.len() <= sheet {
+                    doc.sheets.push(inkwell_core::doc::Sheet::bounded(doc.sheets.len()));
+                }
+                let target = &mut doc.sheets[sheet];
+                let mut rebuilt = Vec::with_capacity(layers.len().max(1));
+                if layers.is_empty() {
+                    let mut l = target
+                        .layers
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| inkwell_core::doc::Layer::new("Ink"));
+                    l.name = "Ink".to_string();
+                    rebuilt.push(l);
+                } else {
+                    for (idx, meta) in layers.into_iter().enumerate() {
+                        let strokes = target
+                            .layers
+                            .get_mut(idx)
+                            .map(|old| std::mem::take(&mut old.strokes))
+                            .unwrap_or_default();
+                        let mut l = inkwell_core::doc::Layer::new(meta.name);
+                        l.visible = meta.visible;
+                        l.locked = meta.locked;
+                        l.strokes = strokes;
+                        rebuilt.push(l);
+                    }
+                }
+                target.layers = rebuilt;
+                replayed.any_applied = true;
+            }
             WalEntry::Removed(id) => {
                 doc.remove_stroke(id);
             }
@@ -85,6 +132,7 @@ pub(super) fn replay_entries(
                 }
                 if index < doc.sheets.len() && doc.sheets.len() > 1 {
                     doc.sheets.remove(index);
+                    doc.reindex_bounded_sheets();
                     if index < page_infos.len() {
                         page_infos.remove(index);
                         for (i, p) in page_infos.iter_mut().enumerate() {
@@ -110,7 +158,11 @@ pub(super) fn replay_entries(
                     dup_dims = Some((w, h));
                 }
                 let target = index + 1;
+                let src_template = doc.sheets.get(index).and_then(|s| s.template.clone());
                 doc.insert_sheet(target);
+                if let Some(sh) = doc.sheets.get_mut(target) {
+                    sh.template = src_template;
+                }
                 let clamped = target.min(page_infos.len());
                 let src_info = page_infos.get(index).cloned();
                 let (w, h) = dup_dims.unwrap_or_else(|| {
@@ -148,6 +200,7 @@ pub(super) fn replay_entries(
                 if from_index < doc.sheets.len() && to_index < doc.sheets.len() && from_index != to_index {
                     let sheet = doc.sheets.remove(from_index);
                     doc.sheets.insert(to_index, sheet);
+                    doc.reindex_bounded_sheets();
                     if from_index < page_infos.len() && to_index < page_infos.len() {
                         let p = page_infos.remove(from_index);
                         page_infos.insert(to_index, p);

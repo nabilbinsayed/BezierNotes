@@ -505,6 +505,7 @@ test('journal-sync: redo_duplicate_page calls duplicatePage and delete_layer jou
       shiftedImages: [],
     },
   }, fakeCtx);
+  await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(calls, [
     ['deleteStroke', 'dead_s'],
     ['journalImage', 'delete', 'dead_im'],

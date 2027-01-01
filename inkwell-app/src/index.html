@@ -143,6 +143,7 @@
 
       <button id="btnRailSettings" class="rail-btn" title="Settings & Calibration" aria-label="Settings drawer">
         <svg class="rail-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span id="badgeSettingsUpdate" class="rail-update-dot hidden" aria-hidden="true"></span>
       </button>
     </div>
   </aside>
@@ -525,6 +526,10 @@
         </button>
         <button id="btnHeaderExport" class="header-icon-btn" title="Export & Share PDF" aria-label="Export PDF">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+        </button>
+        <button id="btnHeaderUpdate" type="button" class="header-update-btn hidden" title="Update available" aria-label="Update available">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8 12 4-4 4 4"/><path d="M12 16V8"/></svg>
+          <span id="headerUpdateLabel">Update</span>
         </button>
         <span class="header-divider" aria-hidden="true"></span>
         <button id="btnHeaderSave" class="header-icon-btn save-state-btn" title="Save (Ctrl+S)" aria-label="Save PDF">
@@ -1071,8 +1076,16 @@
       </div>
       <div id="splitPaneDocMenu" class="split-pane-doc-menu hidden" role="menu" aria-label="Choose document for pane"></div>
 
-      <!-- 4. Bottom Floating Inking & Annotation Dock -->
-      <div id="floatingDock" class="floating-dock" aria-label="Annotation Dock">
+      <!-- 4. Floating Inking & Annotation Dock (Bottom / Top / Left / Right) -->
+      <div id="dockSnapPreview" class="dock-snap-preview hidden" aria-hidden="true"></div>
+      <div id="floatingDock" class="floating-dock" data-dock-position="bottom" aria-label="Annotation Dock">
+        <button id="btnDockDragHandle" type="button" class="dock-drag-handle" title="Drag anywhere (snaps to edges or center) · Double-click to cycle edges" aria-label="Move annotation toolbar">
+          <svg class="dock-grip-icon" viewBox="0 0 12 20" fill="currentColor" aria-hidden="true">
+            <circle cx="3.5" cy="4.5" r="1.35"/><circle cx="8.5" cy="4.5" r="1.35"/>
+            <circle cx="3.5" cy="10" r="1.35"/><circle cx="8.5" cy="10" r="1.35"/>
+            <circle cx="3.5" cy="15.5" r="1.35"/><circle cx="8.5" cy="15.5" r="1.35"/>
+          </svg>
+        </button>
         <button id="btnDockPan" class="dock-btn active" title="Hand &amp; Text Select (H / Hold Space)" aria-label="Hand and text select tool" aria-pressed="true">
           <svg class="dock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"/><path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v6"/><path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 0 1 2 2v4a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
           <span class="dock-shortcut">H</span>
@@ -2070,7 +2083,12 @@
         </button>
         <button type="button" class="settings-nav-item" data-tab="tabShortcuts">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>
-          <span>Shortcuts & About</span>
+          <span>Shortcuts</span>
+        </button>
+        <button type="button" class="settings-nav-item" data-tab="tabAbout">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          <span>About</span>
+          <span id="settingsNavUpdateDot" class="settings-nav-update-dot hidden" aria-hidden="true"></span>
         </button>
       </nav>
 
@@ -2287,6 +2305,23 @@
               </div>
             </div>
             <div class="settings-card">
+              <div class="setting-header-row">
+                <div class="toggle-text">
+                  <span class="setting-title">Annotation Toolbar Position</span>
+                  <span class="setting-desc">Dock the floating inking toolbar along the bottom, top, left, or right edge (or drag its grip handle)</span>
+                </div>
+              </div>
+              <div class="setting-select-wrap" style="margin-top: 10px;">
+                <select id="selectDockPosition" class="custom-select settings-select" aria-label="Annotation Toolbar Position">
+                  <option value="bottom" selected>Bottom (Default)</option>
+                  <option value="top">Top</option>
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                  <option value="free" hidden>Free (Floating)</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-card">
               <label class="setting-toggle-row" for="cRestoreSession">
                 <div class="toggle-text">
                   <span class="setting-title">Restore Previous Tabs on Startup</span>
@@ -2352,7 +2387,7 @@
           </div>
         </div>
 
-        <!-- Tab 5: Shortcuts & About -->
+        <!-- Tab 5: Shortcuts -->
         <div id="tabShortcuts" data-panel="tabShortcuts" class="settings-tab-panel hidden">
           <div class="settings-tab-heading" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <span>Keyboard Shortcuts</span>
@@ -2378,15 +2413,72 @@
               </tbody>
             </table>
           </div>
+        </div>
 
-          <div class="settings-card" style="margin-top: 14px;">
-            <div class="setting-toggle-row">
-              <div class="toggle-text">
-                <span class="setting-title">BezierNotes Desktop</span>
-                <span class="setting-desc">Version 0.5.0 · GPLv3 · Pure Rust Core + Tauri v2 Desktop Host</span>
+        <!-- Tab 6: About & Updates -->
+        <div id="tabAbout" data-panel="tabAbout" class="settings-tab-panel hidden">
+          <div class="settings-tab-heading">About BezierNotes</div>
+
+          <div class="settings-card about-hero-card">
+            <div class="about-hero-row">
+              <div class="about-brand-group">
+                <div class="about-logo-wrap" aria-hidden="true">
+                  <img class="brand-logo-light" src="assets/logo-light.svg" alt="" width="30" height="30">
+                  <img class="brand-logo-dark" src="assets/logo-dark.svg" alt="" width="30" height="30">
+                </div>
+                <div class="about-brand-copy">
+                  <div class="about-title-row">
+                    <span class="about-product-name">BezierNotes</span>
+                    <span id="aboutVersionBadge" class="about-version-badge">Desktop build</span>
+                  </div>
+                  <span class="setting-desc">PDF-native ink annotator — ink lives inside the PDF</span>
+                </div>
               </div>
-              <button id="btnSettingsShowOnboarding" type="button" class="btn-secondary" style="font-size: 12px; padding: 0 12px; min-height: 44px;">Product tour</button>
+              <button id="btnAboutCheckUpdates" type="button" class="btn-secondary">Check for Updates</button>
             </div>
+            <div id="aboutUpdateStatus" class="about-update-status" aria-live="polite"></div>
+          </div>
+
+          <div id="aboutUpdateBanner" class="settings-card about-update-banner hidden">
+            <div class="about-update-banner-row">
+              <div class="toggle-text">
+                <span id="aboutUpdateBannerTitle" class="setting-title">Update available</span>
+                <span class="setting-desc">Saves your open changes before downloading and restarting.</span>
+              </div>
+              <button id="btnAboutInstallUpdate" type="button" class="btn-primary">Restart to install</button>
+            </div>
+            <pre id="aboutUpdateNotes" class="about-update-notes hidden"></pre>
+          </div>
+
+          <div class="settings-card">
+            <div class="about-meta-list">
+              <div class="about-meta-row">
+                <span class="about-meta-label">Author</span>
+                <span class="about-meta-value">Nabil Bin Sayed</span>
+              </div>
+              <div class="about-meta-row">
+                <span class="about-meta-label">License</span>
+                <span class="about-meta-value">GPL-3.0-only (Free &amp; Open Source)</span>
+              </div>
+              <div class="about-meta-row">
+                <span class="about-meta-label">Engine</span>
+                <span class="about-meta-value">Pure Rust Core · Tauri v2 · PDFium</span>
+              </div>
+              <div class="about-meta-row">
+                <span class="about-meta-label">Website</span>
+                <button id="btnAboutWebsite" type="button" class="about-link-btn">beziernotes.site</button>
+              </div>
+              <div class="about-meta-row">
+                <span class="about-meta-label">Source &amp; Releases</span>
+                <button id="btnAboutRepo" type="button" class="about-link-btn">github.com/nabilbinsayed/BezierNotes</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="about-actions-row">
+            <button id="btnSettingsShowOnboarding" type="button" class="btn-secondary">Product tour</button>
+            <button id="btnAboutOpenLogs" type="button" class="btn-secondary">Open Logs Folder</button>
+            <button id="btnAboutCopyDiag" type="button" class="btn-secondary">Copy Diagnostics</button>
           </div>
         </div>
       </div>

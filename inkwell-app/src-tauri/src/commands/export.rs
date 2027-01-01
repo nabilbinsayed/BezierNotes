@@ -458,13 +458,7 @@ fn repack_base_with_qpdf(base: &[u8]) -> Option<Vec<u8>> {
     let in_tmp = create_private_temp_file(&scratch_dir, "compact-in", ".pdf", base).ok()?;
     let out_tmp = create_private_temp_path(&scratch_dir, "compact-out", ".pdf").ok()?;
     let qpdf_bin = super::save::resolve_qpdf_binary();
-    let mut cmd = std::process::Command::new(&qpdf_bin);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut cmd = super::silent_command(&qpdf_bin);
     let status = cmd
         .args(["--object-streams=generate", "--recompress-flate", "--compress-streams=y"])
         .arg(&in_tmp.0)
@@ -699,12 +693,9 @@ pub async fn print_pdf_system(
 
         #[cfg(target_os = "windows")]
         {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            std::process::Command::new("cmd")
+            super::silent_command("cmd")
                 .args(["/C", "start", ""])
                 .arg(&print_path)
-                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .map_err(|e| format!("Failed opening PDF for system printing: {e}"))?;
         }

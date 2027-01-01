@@ -75,10 +75,10 @@ export function findLinkAtPageCoord(sheetIndex, px, py) {
   return null;
 }
 
-export function findLinkAtWorld(wx, wy, viewport) {
+export function findLinkAtWorld(wx, wy, viewport, pane = undefined) {
   if (!viewport || !state.pageInfos || !state.pageInfos.length) return null;
-  const coord = viewport.worldToPage(wx, wy);
-  const pl = viewport.getPageLayout(coord.sheet);
+  const coord = viewport.worldToPage(wx, wy, pane);
+  const pl = viewport.getPageLayout(coord.sheet, pane);
   if (!pl) return null;
   const localPx = wx - pl.x;
   const localPy = wy - pl.y;

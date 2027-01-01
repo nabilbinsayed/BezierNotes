@@ -35,9 +35,14 @@ pub fn compact_oversized_opaque_png_data_url(data_url: &str) -> String {
     let Ok(raw_bytes) = base64::engine::general_purpose::STANDARD.decode(data_url[idx + 7..].trim()) else {
         return data_url.to_string();
     };
-    let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(&raw_bytes)).with_guessed_format() else {
+    let Ok(mut reader) = image::ImageReader::new(std::io::Cursor::new(&raw_bytes)).with_guessed_format() else {
         return data_url.to_string();
     };
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
     let Ok(dynamic_img) = reader.decode() else {
         return data_url.to_string();
     };

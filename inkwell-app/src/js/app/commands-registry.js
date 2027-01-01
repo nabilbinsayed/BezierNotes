@@ -100,7 +100,9 @@ export function registerCoreCommands() {
           if (savedTab) {
             savedTab.path = savedPath;
             savedTab.title = savedPath.split(/[\\/]/).pop() || savedTab.title;
-            savedTab.isDirty = false;
+            if ((savedTab.editSeq ?? 0) === editSeqAtSnapshot) {
+              savedTab.isDirty = false;
+            }
             toolbar.syncDocumentChrome();
           }
         }
@@ -146,6 +148,11 @@ export function registerCoreCommands() {
   async function saveBackgroundSplitTab(tab) {
     if (!tab || !tab.id || tab.inkLocked) return false;
     if (!tab.isDirty && tab.path) return false;
+    if (tab.externalChangePending) {
+      toast.showToast(`"${tab.title || 'Split document'}" changed on disk — switch to its pane to save or reload`, 'warning');
+      return false;
+    }
+    const tabEditSeqAtSnapshot = tab.editSeq ?? 0;
     try {
       const imagesToSave = prepareAllImagesForSave(tab.images || []);
       const savedPath = await ipc.savePdf(
@@ -162,7 +169,9 @@ export function registerCoreCommands() {
       if (savedPath) {
         tab.path = savedPath;
         tab.title = savedPath.split(/[\\/]/).pop() || tab.title;
-        tab.isDirty = false;
+        if ((tab.editSeq ?? 0) === tabEditSeqAtSnapshot) {
+          tab.isDirty = false;
+        }
         recordRecentFile(savedPath, tab.title);
         toolbar.syncDocumentChrome();
         return true;
@@ -759,6 +768,13 @@ export function registerCoreCommands() {
   });
 
   reg.register({
+    id: 'help.about',
+    title: 'About BezierNotes',
+    category: 'Help',
+    execute: () => toolbar.openSettingsModal('tabAbout'),
+  });
+
+  reg.register({
     id: 'help.checkUpdates',
     title: 'Check for Updates',
     category: 'Help',
@@ -944,6 +960,34 @@ export function registerCoreCommands() {
     category: 'View',
     shortcut: 'Ctrl+Shift+D',
     execute: () => cycleReadingMode(),
+  });
+
+  reg.register({
+    id: 'view.dockBottom',
+    title: 'Toolbar Position: Bottom',
+    category: 'View',
+    execute: () => toolbar.setDockPosition('bottom', { persist: true, announce: true }),
+  });
+
+  reg.register({
+    id: 'view.dockTop',
+    title: 'Toolbar Position: Top',
+    category: 'View',
+    execute: () => toolbar.setDockPosition('top', { persist: true, announce: true }),
+  });
+
+  reg.register({
+    id: 'view.dockLeft',
+    title: 'Toolbar Position: Left',
+    category: 'View',
+    execute: () => toolbar.setDockPosition('left', { persist: true, announce: true }),
+  });
+
+  reg.register({
+    id: 'view.dockRight',
+    title: 'Toolbar Position: Right',
+    category: 'View',
+    execute: () => toolbar.setDockPosition('right', { persist: true, announce: true }),
   });
 
   function applyLayoutMode(mode, { announce = true } = {}) {

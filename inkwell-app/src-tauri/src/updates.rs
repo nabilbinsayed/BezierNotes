@@ -16,9 +16,14 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::UpdaterExt;
 
 /// Whether this runtime packaging supports self-replacing in-app updates.
-/// On Linux, only AppImage bundles can be replaced in-place by `tauri-plugin-updater`;
-/// `.deb`, `.rpm`, AUR, and local builds are updated via the package manager.
+/// Store builds (`--features store`, e.g. Microsoft Store MSIX) let the Store
+/// manage updates. On Linux, only AppImage bundles can be replaced in-place by
+/// `tauri-plugin-updater`; `.deb`, `.rpm`, AUR, and local builds update via the
+/// package manager.
 fn supports_in_app_update() -> bool {
+    if cfg!(feature = "store") {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty())
@@ -26,6 +31,14 @@ fn supports_in_app_update() -> bool {
     #[cfg(not(target_os = "linux"))]
     {
         true
+    }
+}
+
+fn unsupported_update_message() -> &'static str {
+    if cfg!(feature = "store") {
+        "Updates are managed automatically by the Microsoft Store."
+    } else {
+        "In-app updates apply to AppImage installs. Update via your system package manager or GitHub Releases."
     }
 }
 
@@ -45,7 +58,11 @@ pub fn configured<R: Runtime>(app: &AppHandle<R>) -> bool {
 pub fn init<R: Runtime>(app: &AppHandle<R>) {
     if !configured(app) {
         if !supports_in_app_update() {
-            eprintln!("[inkwell] Auto-update skipped (non-AppImage Linux install); use package manager.");
+            if cfg!(feature = "store") {
+                eprintln!("[inkwell] Auto-update disabled (Microsoft Store build).");
+            } else {
+                eprintln!("[inkwell] Auto-update skipped (non-AppImage Linux install); use package manager.");
+            }
         } else {
             eprintln!("[inkwell] Auto-update not configured (no updater pubkey); update checks are off.");
         }
@@ -80,10 +97,7 @@ struct UpdateProgressPayload {
 pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
     let mut st = UpdateStatus { current: env!("CARGO_PKG_VERSION").into(), ..Default::default() };
     if !supports_in_app_update() {
-        st.unsupported_reason = Some(
-            "In-app updates apply to AppImage installs. Update via your system package manager or GitHub Releases."
-                .into(),
-        );
+        st.unsupported_reason = Some(unsupported_update_message().into());
         return Ok(st);
     }
     if !configured(&app) {
@@ -102,7 +116,7 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatus, String> {
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     if !supports_in_app_update() {
-        return Err("In-app updates apply to AppImage installs. Update via your package manager or GitHub Releases.".into());
+        return Err(unsupported_update_message().into());
     }
     if !configured(&app) {
         return Err("Updates are not configured in this build.".into());

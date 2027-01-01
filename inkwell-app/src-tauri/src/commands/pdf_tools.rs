@@ -1038,6 +1038,11 @@ pub async fn images_to_pdf_ordered_dialog(
     tauri::async_runtime::spawn_blocking(move || {
         let mut owned: Vec<(Vec<u8>, u16)> = Vec::with_capacity(items.len());
         for it in items {
+            let meta = std::fs::metadata(&it.path)
+                .map_err(|e| format!("Could not inspect image {}: {e}", it.path))?;
+            if meta.len() > MAX_DROPPED_IMAGE_BYTES {
+                return Err(format!("Image {} exceeds the 25 MB limit", it.path));
+            }
             let data = std::fs::read(&it.path)
                 .map_err(|e| format!("Could not read image {}: {e}", it.path))?;
             owned.push((data, it.rotate_deg));

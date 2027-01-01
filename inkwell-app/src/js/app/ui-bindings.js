@@ -320,6 +320,55 @@ export function bindAllUIEvents() {
     showOnboardingGuide();
   });
 
+  // Header update pill & Settings -> About controls
+  $('btnHeaderUpdate') && $('btnHeaderUpdate').addEventListener('click', () => {
+    toolbar.openSettingsModal('tabAbout');
+  });
+  $('btnAboutCheckUpdates') && $('btnAboutCheckUpdates').addEventListener('click', async () => {
+    const updates = await import('./updates.js');
+    await updates.checkForUpdates({ force: true });
+  });
+  $('btnAboutInstallUpdate') && $('btnAboutInstallUpdate').addEventListener('click', async () => {
+    const updates = await import('./updates.js');
+    await updates.installUpdate();
+  });
+  $('btnAboutWebsite') && $('btnAboutWebsite').addEventListener('click', () => {
+    ipc.openExternalUrl('https://beziernotes.site').catch(err => {
+      toast.showToast('Could not open website: ' + err, 'error');
+    });
+  });
+  $('btnAboutRepo') && $('btnAboutRepo').addEventListener('click', () => {
+    ipc.openExternalUrl('https://github.com/nabilbinsayed/BezierNotes').catch(err => {
+      toast.showToast('Could not open repository: ' + err, 'error');
+    });
+  });
+  $('btnAboutOpenLogs') && $('btnAboutOpenLogs').addEventListener('click', async () => {
+    try {
+      const dir = await ipc.openLogsFolder();
+      if (dir) toast.showToast(`Logs are in ${dir}`, 'info');
+    } catch (err) {
+      toast.showToast('Could not open the logs folder: ' + err, 'error');
+    }
+  });
+  $('btnAboutCopyDiag') && $('btnAboutCopyDiag').addEventListener('click', async () => {
+    try {
+      const info = await ipc.diagnosticInfo();
+      if (info && navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(info);
+        toast.showToast('Diagnostics copied to clipboard', 'success');
+      } else if (info) {
+        toast.showToast(info.trim(), 'info');
+      }
+    } catch (err) {
+      toast.showToast('Could not copy diagnostics: ' + err, 'error');
+    }
+  });
+  on('settingsModalOpened', async () => {
+    const updates = await import('./updates.js');
+    updates.syncUpdateUI();
+    updates.loadAppVersion();
+  });
+
   $('btnResetShortcuts') && $('btnResetShortcuts').addEventListener('click', () => {
     commandsModule.commands.resetKeybindings();
     renderShortcutsEditor();
@@ -408,6 +457,22 @@ export function bindAllUIEvents() {
   }
   window.addEventListener('bezier:themechange', syncThemeControls);
   syncThemeControls();
+
+  // Annotation Toolbar Position (Settings dropdown synced with drag-to-snap & Command Palette)
+  const selectDockPosition = $select('selectDockPosition');
+  const syncDockPositionControl = () => {
+    if (selectDockPosition) {
+      selectDockPosition.value = toolbar.getDockPosition();
+      selectDockPosition.dispatchEvent(new Event('input'));
+    }
+  };
+  if (selectDockPosition) {
+    selectDockPosition.addEventListener('change', () => {
+      toolbar.setDockPosition(selectDockPosition.value, { persist: true, announce: true });
+    });
+  }
+  on('dockPositionChanged', syncDockPositionControl);
+  syncDockPositionControl();
 
   // File Open triggers
   $('btnHeaderOpen') && $('btnHeaderOpen').addEventListener('click', openFileTrigger);

@@ -41,13 +41,35 @@ export function cancelPendingTouchStroke() {
   if (typeof penTool.onPenCancel === 'function') {
     penTool.onPenCancel();
   }
+  if (state.isErasing && typeof eraserTool.onEraserUp === 'function') {
+    eraserTool.onEraserUp();
+  }
+  if (typeof lassoTool.cancelLasso === 'function') {
+    lassoTool.cancelLasso();
+  } else {
+    state.lassoPath = null;
+    state.transformMode = null;
+  }
+  if (typeof laserTool.clearLaser === 'function') {
+    laserTool.clearLaser();
+  }
+  if (typeof toolManager.resetNativeBridge === 'function') {
+    toolManager.resetNativeBridge();
+  }
   state.isErasing = false;
-  state.lassoPath = null;
+  state.isStylusActive = false;
+  state.isSelectingText = false;
+  state.textSelectPending = null;
+  state.shapeAnchor = null;
   state.shapeStart = null;
   state.shapeEnd = null;
+  state._lastShapeWorldPt = null;
   _panState.isDown = false;
+  _panState.clickedLink = null;
   _activeGesturePane = null;
   _activeGesturePointerId = null;
+  _activeGestureTool = null;
+  _prevPenMove = null;
   compositor.clearWet();
 }
 window.cancelPendingTouchStroke = cancelPendingTouchStroke;
@@ -159,8 +181,9 @@ export function attachPointerHandlers(wetCanvas) {
   // redraw, so it belongs on display-aligned pointermove events only.
   function handleTextSelectDrag(ptWorld) {
     if (!getViewport()) return;
+    const activePane = _activeGesturePane || state.drawingPane || 'left';
     if (state.isSelectingText && state.textSelectAnchor) {
-      const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1]);
+      const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1], activePane);
       const anchor = state.textSelectAnchor;
       const targetSheet = pageCoord.sheet;
       textSelection.ensurePageTextData(targetSheet).then(() => {
@@ -172,7 +195,7 @@ export function attachPointerHandlers(wetCanvas) {
         }
       });
     } else if (state.textSelectPending && state.textSelectPending.isDown) {
-      const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1]);
+      const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1], activePane);
       state.textSelectPending.px = pageCoord.px;
       state.textSelectPending.py = pageCoord.py;
     }
@@ -291,6 +314,17 @@ export function attachPointerHandlers(wetCanvas) {
       }
     });
     stage.addEventListener('pointerdown', e => {
+      const tgt = e.target;
+      if (tgt instanceof Element && tgt.closest(
+        '#propPopover, #floatingDock, #zoomControl, #zoomMenuPopover, #splitPaneDocMenu, #textSelectionPopover, #lassoSelectionPopover, #inlineTextEditor, #canvasContextMenu, #docScrollbar, .canvas-edge-nav-btn, .floating-scroll-btn, .pane-nav-subcluster, .external-change-banner'
+      )) {
+        return;
+      }
+      // Respect Tablet Pane Lock so a stylus stroke locked to Pane A never
+      // switches the active tab/session to Pane B mid-stroke.
+      if (state.tabletPaneLock && getViewport() && getViewport().splitMode && isPenInput(e)) {
+        return;
+      }
       const pane = compositor.paneForEvent(e);
       ensureTabFocusedForPane(pane);
       state.drawingPane = pane;
@@ -350,13 +384,11 @@ export function attachPointerHandlers(wetCanvas) {
     const liveAction = typeof toolManager.getLiveNativeAction === 'function' ? toolManager.getLiveNativeAction() : null;
     const isTailEraser = !!(e && (e.buttons === 32 || e.button === 5));
     let effectiveTool = tool;
-    if (liveAction === 'none') {
-      effectiveTool = tool;
-    } else if (liveAction) {
+    if (liveAction && liveAction !== 'none') {
       effectiveTool = liveAction;
     } else if (isTailEraser) {
       effectiveTool = 'eraser';
-    } else if (isBarrelButton) {
+    } else if (isBarrelButton && liveAction !== 'none') {
       const btn1 = state.stylusButton1Action || 'eraser';
       if (btn1 !== 'none') effectiveTool = btn1;
     }
@@ -380,12 +412,12 @@ export function attachPointerHandlers(wetCanvas) {
     if (effectiveTool === 'pan') {
       state.spaceDidPan = false;
       const isRight = (pane === 'right' && getViewport() && getViewport().splitMode);
-      const hitLink = (e.button === 0) ? links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport()) : null;
+      const hitLink = (e.button === 0) ? links.findLinkAtWorld(ptWorld[0], ptWorld[1], getViewport(), pane) : null;
 
       // Smart Hand: clicking/dragging directly on PDF text selects text
       // (unless holding Space to force-pan, using touch, or clicking a link).
       if (!hitLink && e.button === 0 && !state.isSpacePressed && e.pointerType !== 'touch' && getViewport()) {
-        const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1]);
+        const pageCoord = getViewport().worldToPage(ptWorld[0], ptWorld[1], pane);
         const cachedData = state.pageTextData && state.pageTextData[pageCoord.sheet];
         if (cachedData) {
           const hit = textSelection.findCharAndOffsetAtPageCoord(
@@ -398,8 +430,10 @@ export function attachPointerHandlers(wetCanvas) {
             const now = Date.now();
             _activeGestureTool = 'textSelect';
             const prevAnchor = state.textSelectAnchor;
-            const isDouble = prevAnchor && (now - prevAnchor.time < 300) && (prevAnchor.sheet === pageCoord.sheet);
-            const isTriple = prevAnchor && (now - prevAnchor.time < 600) && prevAnchor.clickCount === 2;
+            const nearPrev = !!(prevAnchor && prevAnchor.sheet === pageCoord.sheet &&
+              Math.hypot(e.clientX - (prevAnchor.startX ?? e.clientX), e.clientY - (prevAnchor.startY ?? e.clientY)) < 12);
+            const isDouble = nearPrev && (now - prevAnchor.time < 300);
+            const isTriple = nearPrev && (now - prevAnchor.time < 600) && prevAnchor.clickCount === 2;
             if (isTriple) {
               state.textSelection = textSelection.expandSelectionToLine(pageCoord.sheet, hit.charIndex);
               state.textSelectAnchor = { sheet: pageCoord.sheet, charIndex: hit.charIndex, startX: e.clientX, startY: e.clientY, time: now, clickCount: 0 };
@@ -670,6 +704,10 @@ export function attachPointerHandlers(wetCanvas) {
     if (state.isErasing) {
       eraserTool.onEraserUp();
       _activeGestureTool = null;
+      if (e.pointerId === _activeGesturePointerId || _activeGesturePointerId == null) {
+        _activeGesturePane = null;
+        _activeGesturePointerId = null;
+      }
       try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
       return;
     }
@@ -756,26 +794,9 @@ export function attachPointerHandlers(wetCanvas) {
   });
 
   wetCanvas.addEventListener('pointercancel', e => {
-    _panState.isDown = false;
-    _activeGesturePane = null;
-    _activeGesturePointerId = null;
-    _activeGestureTool = null;
-    _prevPenMove = null;
-    if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
-    penTool.onPenCancel();
-    eraserTool.onEraserUp();
-    lassoTool.onLassoUp(e, getViewport());
-    laserTool.clearLaser();
+    cancelPendingTouchStroke();
     try { wetCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
   });
-
-  window.cancelPendingTouchStroke = () => {
-    _activeGesturePane = null;
-    _activeGesturePointerId = null;
-    if (state.cur) {
-      penTool.onPenCancel();
-    }
-  };
 
   window.addEventListener('pointermove', e => {
     state._lastPointerScreenPt = [e.clientX, e.clientY];
@@ -785,29 +806,30 @@ export function attachPointerHandlers(wetCanvas) {
     if (e.pointerType === 'pen') {
       state.isStylusActive = false;
     }
+    if (_activeGesturePointerId != null && e.pointerId !== _activeGesturePointerId) {
+      return;
+    }
     _prevPenMove = null;
     if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
     if (state.cur) {
       penTool.onPenUp(e, getViewport());
     }
+    if (state.isErasing && typeof eraserTool.onEraserUp === 'function') {
+      eraserTool.onEraserUp();
+    }
     if (_panState.isDown) {
       _panState.isDown = false;
     }
-    if (e.pointerId === _activeGesturePointerId) {
-      _activeGesturePane = null;
-      _activeGesturePointerId = null;
-    }
-  });
-
-  window.addEventListener('pointercancel', () => {
-    state.isStylusActive = false;
-    _prevPenMove = null;
-    if (typeof toolManager.resetNativeBridge === 'function') toolManager.resetNativeBridge();
-    if (state.cur) {
-      penTool.onPenCancel();
-    }
-    _panState.isDown = false;
     _activeGesturePane = null;
     _activeGesturePointerId = null;
+    _activeGestureTool = null;
+  });
+
+  window.addEventListener('pointercancel', e => {
+    if (_activeGesturePointerId != null && e.pointerId !== _activeGesturePointerId) {
+      if (e.pointerType === 'pen') state.isStylusActive = false;
+      return;
+    }
+    cancelPendingTouchStroke();
   });
 }

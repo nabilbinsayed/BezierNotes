@@ -1469,6 +1469,27 @@ impl PdfFile {
                     extract_embedded_files_names(&self.view, &self.index, ef_range, &mut visited, &mut existing_pairs, 0);
                 }
                 existing_pairs.push(format!("(inkwell.doc) {fs} 0 R").into_bytes());
+                // ISO 32000-1 §7.9.6: /Names arrays must be sorted lexicographically by key.
+                fn names_pair_key(pair: &[u8]) -> &[u8] {
+                    let s = pair.iter().position(|&c| !c.is_ascii_whitespace()).unwrap_or(0);
+                    if pair.get(s) == Some(&b'(') {
+                        let mut depth = 0usize;
+                        let mut esc = false;
+                        for (i, &c) in pair[s..].iter().enumerate() {
+                            if esc { esc = false; continue; }
+                            if c == b'\\' { esc = true; continue; }
+                            if c == b'(' { depth += 1; }
+                            else if c == b')' {
+                                depth -= 1;
+                                if depth == 0 {
+                                    return &pair[s + 1..s + i];
+                                }
+                            }
+                        }
+                    }
+                    &pair[s..]
+                }
+                existing_pairs.sort_by(|a, b| names_pair_key(a).cmp(names_pair_key(b)));
                 let mut nb = po::dict_without(&self.view, inner, &["/EmbeddedFiles"]);
                 nb.extend_from_slice(b"/EmbeddedFiles << /Names [");
                 for (idx, pair) in existing_pairs.iter().enumerate() {

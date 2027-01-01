@@ -26,6 +26,12 @@ export function initDrawers() {
   on('pageChanged', () => {
     if (state.activeDrawer === 'pdftools') renderPdfToolsDrawer();
   });
+  on('activePaneChanged', () => {
+    if (state.activeDrawer === 'pdftools') renderPdfToolsDrawer();
+  });
+  on('activePagesChanged', () => {
+    if (state.activeDrawer === 'pdftools') renderPdfToolsDrawer();
+  });
 }
 
 function bindRailButtons() {
@@ -53,16 +59,42 @@ function bindMoreMenu() {
   const btnMore = $('btnRailMore');
   const menu = $('moreOptionsMenu');
   if (btnMore && menu) {
+    // Portal #moreOptionsMenu to document.body so it escapes #navRail's
+    // z-index: 30 stacking context and never paints behind #welcomeDropzone
+    // or a left-docked floating toolbar.
+    if (menu.parentElement !== document.body) {
+      document.body.appendChild(menu);
+    }
+    const positionMenu = () => {
+      const r = btnMore.getBoundingClientRect();
+      const left = Math.round(r.right + 6);
+      menu.style.left = `${left}px`;
+      menu.style.top = '0px';
+      const menuH = menu.offsetHeight || 320;
+      const maxTop = Math.max(8, window.innerHeight - menuH - 12);
+      const top = Math.max(8, Math.min(maxTop, Math.round(r.top)));
+      menu.style.top = `${top}px`;
+    };
+    const closeMenu = () => {
+      menu.classList.add('hidden');
+      btnMore.setAttribute('aria-expanded', 'false');
+    };
     btnMore.addEventListener('click', e => {
       e.stopPropagation();
+      const opening = menu.classList.contains('hidden');
       menu.classList.toggle('hidden');
+      btnMore.setAttribute('aria-expanded', opening ? 'true' : 'false');
+      if (opening) positionMenu();
     });
 
     document.addEventListener('click', e => {
       const target = /** @type {HTMLElement | null} */ (e.target);
       if (!target?.closest('#moreOptionsMenu') && !target?.closest('#btnRailMore')) {
-        menu.classList.add('hidden');
+        closeMenu();
       }
+    });
+    window.addEventListener('resize', () => {
+      if (!menu.classList.contains('hidden')) positionMenu();
     });
   }
 }

@@ -24,8 +24,434 @@ export function setViewport(vp) {
   _viewport = vp;
 }
 
+export const DOCK_POSITIONS = /** @type {const} */ (['bottom', 'top', 'left', 'right']);
+const DOCK_POS_STORAGE_KEY = 'inkwell.dockPosition';
+const DOCK_FREE_STORAGE_KEY = 'inkwell.dockFreePos';
+const DOCK_SNAP_EDGE_PX = 56;
+const DOCK_SNAP_CENTER_PX = 18;
+const DOCK_STAGE_MARGIN_PX = 8;
+
+/** @typedef {'bottom' | 'top' | 'left' | 'right'} DockEdge */
+/** @typedef {DockEdge | 'free'} DockPosition */
+
+/**
+ * Given a pointer coordinate and the stage bounding box, return the nearest
+ * edge ('bottom' | 'top' | 'left' | 'right') using normalized distances so
+ * wide and tall viewports feel balanced.
+ * @param {number} clientX
+ * @param {number} clientY
+ * @param {{ left: number, top: number, width: number, height: number }} stageRect
+ * @returns {DockEdge}
+ */
+export function pickDockEdgeFromPoint(clientX, clientY, stageRect) {
+  if (!stageRect || !(stageRect.width > 0) || !(stageRect.height > 0)) return 'bottom';
+  const nx = Math.max(0, Math.min(1, (clientX - stageRect.left) / stageRect.width));
+  const ny = Math.max(0, Math.min(1, (clientY - stageRect.top) / stageRect.height));
+  const dists = [
+    { edge: /** @type {DockEdge} */ ('bottom'), d: 1 - ny },
+    { edge: /** @type {DockEdge} */ ('top'), d: ny },
+    { edge: /** @type {DockEdge} */ ('left'), d: nx },
+    { edge: /** @type {DockEdge} */ ('right'), d: 1 - nx },
+  ];
+  dists.sort((a, b) => a.d - b.d);
+  return dists[0].edge;
+}
+
+/**
+ * Resolve a free-drag drop point against magnetic edge snap zones and subtle
+ * horizontal/vertical center lines. Returns an edge snap target when close to
+ * one of the 4 ideal edges, or `{ mode: 'free', nx, ny }` otherwise.
+ * @param {number} clientX
+ * @param {number} clientY
+ * @param {{ left: number, top: number, width: number, height: number }} stageRect
+ * @param {{ edgePx?: number, centerPx?: number }} [opts]
+ * @returns {{ mode: 'edge', edge: DockEdge } | { mode: 'free', nx: number, ny: number }}
+ */
+export function resolveDockDrop(clientX, clientY, stageRect, opts = {}) {
+  if (!stageRect || !(stageRect.width > 0) || !(stageRect.height > 0)) {
+    return { mode: 'edge', edge: 'bottom' };
+  }
+  const edgePx = opts.edgePx ?? DOCK_SNAP_EDGE_PX;
+  const centerPx = opts.centerPx ?? DOCK_SNAP_CENTER_PX;
+  const rx = Math.max(0, Math.min(stageRect.width, clientX - stageRect.left));
+  const ry = Math.max(0, Math.min(stageRect.height, clientY - stageRect.top));
+
+  const edgeCandidates = /** @type {Array<{ edge: DockEdge, d: number }>} */ ([
+    { edge: 'bottom', d: stageRect.height - ry },
+    { edge: 'top', d: ry },
+    { edge: 'left', d: rx },
+    { edge: 'right', d: stageRect.width - rx },
+  ]).filter(c => c.d <= edgePx);
+  if (edgeCandidates.length > 0) {
+    edgeCandidates.sort((a, b) => a.d - b.d);
+    return { mode: 'edge', edge: edgeCandidates[0].edge };
+  }
+
+  let nx = rx / stageRect.width;
+  let ny = ry / stageRect.height;
+  if (Math.abs(rx - stageRect.width / 2) <= centerPx) nx = 0.5;
+  if (Math.abs(ry - stageRect.height / 2) <= centerPx) ny = 0.5;
+  return { mode: 'free', nx, ny };
+}
+
+/**
+ * Clamp a free-floating dock's top-left pixel position inside the stage bounds.
+ * @param {number} left
+ * @param {number} top
+ * @param {number} dockW
+ * @param {number} dockH
+ * @param {number} stageW
+ * @param {number} stageH
+ * @param {number} [margin]
+ * @returns {{ left: number, top: number }}
+ */
+export function clampDockCoords(left, top, dockW, dockH, stageW, stageH, margin = DOCK_STAGE_MARGIN_PX) {
+  const maxLeft = Math.max(margin, stageW - dockW - margin);
+  const maxTop = Math.max(margin, stageH - dockH - margin);
+  return {
+    left: Math.round(Math.max(margin, Math.min(maxLeft, left))),
+    top: Math.round(Math.max(margin, Math.min(maxTop, top))),
+  };
+}
+
+/** @returns {{ nx: number, ny: number } | null} */
+export function getDockFreePosition() {
+  try {
+    const raw = localStorage.getItem(DOCK_FREE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.nx === 'number' && Number.isFinite(parsed.nx) &&
+      typeof parsed.ny === 'number' && Number.isFinite(parsed.ny)
+    ) {
+      return {
+        nx: Math.max(0, Math.min(1, parsed.nx)),
+        ny: Math.max(0, Math.min(1, parsed.ny)),
+      };
+    }
+  } catch (_) {}
+  return null;
+}
+
+/** @returns {DockPosition} */
+export function getDockPosition() {
+  try {
+    const saved = localStorage.getItem(DOCK_POS_STORAGE_KEY);
+    if (saved === 'free' && getDockFreePosition()) return 'free';
+    if (saved && DOCK_POSITIONS.includes(/** @type {any} */ (saved))) {
+      return /** @type {DockEdge} */ (saved);
+    }
+  } catch (_) {}
+  return 'bottom';
+}
+
+function clearDockInlineCoords(dock) {
+  if (!dock || !dock.style) return;
+  dock.style.left = '';
+  dock.style.top = '';
+  dock.style.right = '';
+  dock.style.bottom = '';
+  dock.style.transform = '';
+}
+
+function clearPopoverInlineCoords() {
+  const pop = $('propPopover');
+  if (!pop || !pop.style) return;
+  pop.style.left = '';
+  pop.style.top = '';
+  pop.style.right = '';
+  pop.style.bottom = '';
+  pop.style.transform = '';
+}
+
+function applyFreeDockCoords(nx, ny) {
+  if (typeof document === 'undefined') return;
+  const dock = $('floatingDock');
+  const stageEl = $('stage');
+  if (!dock || !dock.style || !stageEl || typeof stageEl.getBoundingClientRect !== 'function') return;
+  const stageRect = stageEl.getBoundingClientRect();
+  if (!(stageRect.width > 0) || !(stageRect.height > 0)) return;
+  const dockW = dock.offsetWidth || 460;
+  const dockH = dock.offsetHeight || 54;
+  const clamped = clampDockCoords(
+    nx * stageRect.width - dockW / 2,
+    ny * stageRect.height - dockH / 2,
+    dockW,
+    dockH,
+    stageRect.width,
+    stageRect.height,
+  );
+  dock.style.left = `${clamped.left}px`;
+  dock.style.top = `${clamped.top}px`;
+  dock.style.right = 'auto';
+  dock.style.bottom = 'auto';
+  dock.style.transform = 'none';
+  positionPopoverForFreeDock();
+}
+
+function positionPopoverForFreeDock() {
+  if (typeof document === 'undefined' || getDockPosition() !== 'free') {
+    clearPopoverInlineCoords();
+    return;
+  }
+  const pop = $('propPopover');
+  const dock = $('floatingDock');
+  const stageEl = $('stage');
+  if (!pop || !pop.style || pop.classList.contains('hidden') || !dock || !stageEl) return;
+  if (typeof stageEl.getBoundingClientRect !== 'function' || typeof dock.getBoundingClientRect !== 'function') return;
+  const stageRect = stageEl.getBoundingClientRect();
+  const dockRect = dock.getBoundingClientRect();
+  if (!(stageRect.width > 0) || !(stageRect.height > 0)) return;
+  const popW = pop.offsetWidth || 312;
+  const popH = pop.offsetHeight || 260;
+  const dockCenterX = dockRect.left - stageRect.left + dockRect.width / 2;
+  const dockTop = dockRect.top - stageRect.top;
+  const dockBottom = dockRect.bottom - stageRect.top;
+  const left = Math.max(12, Math.min(stageRect.width - popW - 12, dockCenterX - popW / 2));
+  const spaceAbove = dockTop - 16;
+  const spaceBelow = stageRect.height - dockBottom - 16;
+  let top = spaceAbove >= popH || spaceAbove >= spaceBelow
+    ? dockTop - popH - 12
+    : dockBottom + 12;
+  top = Math.max(12, Math.min(stageRect.height - popH - 12, top));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.right = 'auto';
+  pop.style.bottom = 'auto';
+  pop.style.transform = 'none';
+}
+
+/**
+ * Apply and persist the floating annotation dock edge position.
+ * @param {string} pos
+ * @param {{ persist?: boolean, announce?: boolean }} [opts]
+ * @returns {DockEdge}
+ */
+export function setDockPosition(pos, { persist = true, announce = false } = {}) {
+  const normalized = DOCK_POSITIONS.includes(/** @type {any} */ (pos))
+    ? /** @type {DockEdge} */ (pos)
+    : 'bottom';
+  if (typeof document !== 'undefined') {
+    if (document.body) document.body.dataset.dockPosition = normalized;
+    const dock = $('floatingDock');
+    if (dock) {
+      dock.dataset.dockPosition = normalized;
+      clearDockInlineCoords(dock);
+    }
+    clearPopoverInlineCoords();
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(DOCK_POS_STORAGE_KEY, normalized);
+      localStorage.removeItem(DOCK_FREE_STORAGE_KEY);
+    } catch (_) {}
+  }
+  emit('dockPositionChanged', { position: normalized });
+  if (announce) {
+    const label = normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    emit('toast', { message: `Toolbar docked to ${label}`, type: 'info' });
+  }
+  return normalized;
+}
+
+/**
+ * Place and persist the floating annotation dock at a free normalized stage coordinate.
+ * @param {number} nx
+ * @param {number} ny
+ * @param {{ persist?: boolean, announce?: boolean }} [opts]
+ * @returns {{ nx: number, ny: number }}
+ */
+export function setDockFreePosition(nx, ny, { persist = true, announce = false } = {}) {
+  const clamped = {
+    nx: Math.max(0, Math.min(1, Number.isFinite(nx) ? nx : 0.5)),
+    ny: Math.max(0, Math.min(1, Number.isFinite(ny) ? ny : 0.85)),
+  };
+  if (persist) {
+    try {
+      localStorage.setItem(DOCK_POS_STORAGE_KEY, 'free');
+      localStorage.setItem(DOCK_FREE_STORAGE_KEY, JSON.stringify(clamped));
+    } catch (_) {}
+  }
+  if (typeof document !== 'undefined') {
+    if (document.body) document.body.dataset.dockPosition = 'free';
+    const dock = $('floatingDock');
+    if (dock) dock.dataset.dockPosition = 'free';
+    applyFreeDockCoords(clamped.nx, clamped.ny);
+  }
+  emit('dockPositionChanged', { position: 'free', ...clamped });
+  if (announce) {
+    emit('toast', { message: 'Toolbar set to floating — double-click grip to snap', type: 'info' });
+  }
+  return clamped;
+}
+
+export function cycleDockPosition() {
+  const order = /** @type {const} */ (['bottom', 'left', 'top', 'right']);
+  const cur = getDockPosition();
+  const idx = order.indexOf(/** @type {any} */ (cur));
+  const next = idx >= 0 ? order[(idx + 1) % order.length] : 'bottom';
+  return setDockPosition(next, { persist: true, announce: true });
+}
+
+function bindDockPositioning() {
+  const initialPos = getDockPosition();
+  if (initialPos === 'free') {
+    const coords = getDockFreePosition();
+    if (coords) setDockFreePosition(coords.nx, coords.ny, { persist: false, announce: false });
+    else setDockPosition('bottom', { persist: false, announce: false });
+  } else {
+    setDockPosition(initialPos, { persist: false, announce: false });
+  }
+
+  const handle = $('btnDockDragHandle');
+  const dock = $('floatingDock');
+  const preview = $('dockSnapPreview');
+  if (!handle || !dock) return;
+
+  window.addEventListener('resize', () => {
+    if (getDockPosition() === 'free') {
+      const coords = getDockFreePosition();
+      if (coords) applyFreeDockCoords(coords.nx, coords.ny);
+    }
+  });
+  on('toolSelected', () => {
+    if (getDockPosition() === 'free') requestAnimationFrame(positionPopoverForFreeDock);
+  });
+
+  handle.addEventListener('dblclick', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    cycleDockPosition();
+  });
+
+  handle.addEventListener('keydown', e => {
+    const map = {
+      ArrowUp: 'top',
+      ArrowDown: 'bottom',
+      ArrowLeft: 'left',
+      ArrowRight: 'right',
+    };
+    if (map[e.key]) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDockPosition(map[e.key], { persist: true, announce: true });
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleDockPosition();
+    }
+  });
+
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const prevPos = getDockPosition();
+    const prevFree = getDockFreePosition();
+    const stageEl = $('stage');
+    const initDockRect = dock.getBoundingClientRect();
+    let grabOffsetX = startX - initDockRect.left;
+    let grabOffsetY = startY - initDockRect.top;
+    let dragging = false;
+    /** @type {{ mode: 'edge', edge: DockEdge } | { mode: 'free', nx: number, ny: number }} */
+    let dropTarget = prevPos === 'free' && prevFree
+      ? { mode: 'free', nx: prevFree.nx, ny: prevFree.ny }
+      : { mode: 'edge', edge: /** @type {DockEdge} */ (prevPos === 'free' ? 'bottom' : prevPos) };
+
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+
+    const hidePreview = () => {
+      if (preview) preview.classList.add('hidden');
+    };
+    const showEdgePreview = edge => {
+      if (!preview) return;
+      preview.classList.remove('hidden', 'snap-bottom', 'snap-top', 'snap-left', 'snap-right');
+      preview.classList.add(`snap-${edge}`);
+    };
+
+    const onMove = ev => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 8) return;
+      const stageRect = stageEl
+        ? stageEl.getBoundingClientRect()
+        : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+      if (!dragging) {
+        dragging = true;
+        dock.classList.add('dock-dragging');
+        if (prevPos === 'left' || prevPos === 'right') {
+          // Switching from vertical to horizontal pill: anchor grab near the left handle.
+          grabOffsetX = 18;
+          grabOffsetY = 27;
+        } else {
+          grabOffsetX = Math.max(8, Math.min((initDockRect.width || 460) - 8, grabOffsetX));
+          grabOffsetY = Math.max(8, Math.min((initDockRect.height || 54) - 8, grabOffsetY));
+        }
+        clearPopoverInlineCoords();
+      }
+      const dockW = dock.offsetWidth || 460;
+      const dockH = dock.offsetHeight || 54;
+      const desiredLeft = ev.clientX - stageRect.left - grabOffsetX;
+      const desiredTop = ev.clientY - stageRect.top - grabOffsetY;
+      const clamped = clampDockCoords(desiredLeft, desiredTop, dockW, dockH, stageRect.width, stageRect.height);
+
+      dropTarget = resolveDockDrop(ev.clientX, ev.clientY, stageRect);
+      if (dropTarget.mode === 'edge') {
+        showEdgePreview(dropTarget.edge);
+        dock.style.left = `${clamped.left}px`;
+        dock.style.top = `${clamped.top}px`;
+      } else {
+        hidePreview();
+        // Snap gently toward horizontal/vertical stage center when close.
+        const snappedLeft = dropTarget.nx === 0.5 ? stageRect.width / 2 - dockW / 2 : clamped.left;
+        const snappedTop = dropTarget.ny === 0.5 ? stageRect.height / 2 - dockH / 2 : clamped.top;
+        const finalPos = clampDockCoords(snappedLeft, snappedTop, dockW, dockH, stageRect.width, stageRect.height);
+        dock.style.left = `${finalPos.left}px`;
+        dock.style.top = `${finalPos.top}px`;
+        dropTarget = {
+          mode: 'free',
+          nx: (finalPos.left + dockW / 2) / stageRect.width,
+          ny: (finalPos.top + dockH / 2) / stageRect.height,
+        };
+      }
+      dock.style.right = 'auto';
+      dock.style.bottom = 'auto';
+      dock.style.transform = 'none';
+    };
+
+    const cleanup = commit => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      dock.classList.remove('dock-dragging');
+      hidePreview();
+      try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (!dragging) return;
+      if (!commit) {
+        if (prevPos === 'free' && prevFree) setDockFreePosition(prevFree.nx, prevFree.ny, { persist: false, announce: false });
+        else setDockPosition(prevPos === 'free' ? 'bottom' : prevPos, { persist: false, announce: false });
+        return;
+      }
+      if (dropTarget.mode === 'edge') {
+        setDockPosition(dropTarget.edge, { persist: true, announce: dropTarget.edge !== prevPos });
+      } else {
+        setDockFreePosition(dropTarget.nx, dropTarget.ny, { persist: true, announce: prevPos !== 'free' });
+      }
+    };
+
+    const onUp = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+  });
+}
+
 export function initToolbar(viewport) {
   if (viewport) _viewport = viewport;
+  bindDockPositioning();
   bindDockButtons();
   bindPropertyControls();
   bindUndoRedoButtons();
@@ -607,6 +1033,7 @@ export function togglePropPopover() {
     pop.classList.toggle('hidden');
     if (!pop.classList.contains('hidden')) {
       syncColorUI();
+      positionPopoverForFreeDock();
     }
   }
 }
@@ -942,8 +1369,11 @@ function bindModals() {
   }
 }
 
-export function openSettingsModal() {
+export function openSettingsModal(initialTab = null) {
   $('settingsModal') && $('settingsModal').classList.remove('hidden');
+  if (typeof initialTab === 'string' && initialTab) {
+    switchSettingsTab(initialTab);
+  }
   emit('settingsModalOpened');
 }
 

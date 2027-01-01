@@ -1076,10 +1076,13 @@ export function handleSpringKeyDown(key) {
   const targetTool = SPRING_TOOL_MAP[lower];
   if (!targetTool) return;
 
+  const baseTool = (state.isSpacePressed && state.spaceToolBefore)
+    ? state.spaceToolBefore
+    : state.activeTool;
   state.springKey = lower;
   springKeyDownTime = performance.now();
-  state.springToolBefore = state.activeTool;
-  state.prevTool = state.activeTool;
+  state.springToolBefore = baseTool;
+  state.prevTool = baseTool;
   setTool(targetTool, { isUserSwitch: true });
 }
 

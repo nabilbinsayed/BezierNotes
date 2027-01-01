@@ -458,12 +458,58 @@ fn hash_bytes_fnv1a(bytes: &[u8]) -> u64 {
 fn parse_stroke_id(s: &str) -> u128 {
     let s_clean = s.trim_start_matches("0x");
     if s_clean.len() == 32 {
-        u128::from_str_radix(s_clean, 16).unwrap_or(0)
-    } else {
-        s.parse::<u128>().or_else(|_| u128::from_str_radix(s_clean, 16)).unwrap_or_else(|_| {
-            hash_bytes_fnv1a(s.as_bytes()) as u128
-        })
+        if let Ok(id) = u128::from_str_radix(s_clean, 16) {
+            return id;
+        }
     }
+    s.parse::<u128>()
+        .or_else(|_| u128::from_str_radix(s_clean, 16))
+        .unwrap_or_else(|_| hash_bytes_fnv1a(s.as_bytes()) as u128)
+}
+
+/// Normalize `open_pdf_bytes` scratch paths (`inkwell-<32hex>-<pid>-<nonce>-<name>`)
+/// back to their stable WAL anchor (`inkwell-<32hex>-<name>`) so crash recovery
+/// (`recovery.rs` + `open_pdf`) finds and replays the exact WAL written during the session.
+fn wal_anchor_for_path(doc_path: &Path) -> PathBuf {
+    let Some(name) = doc_path.file_name().and_then(|n| n.to_str()) else {
+        return doc_path.to_path_buf();
+    };
+    let Some(rest) = name.strip_prefix("inkwell-") else {
+        return doc_path.to_path_buf();
+    };
+    if rest.len() > 33 && rest.as_bytes()[32] == b'-' && rest[..32].bytes().all(|b| b.is_ascii_hexdigit()) {
+        let digest = &rest[..32];
+        let after_digest = &rest[33..];
+        let mut parts = after_digest.splitn(3, '-');
+        if let (Some(pid), Some(nonce), Some(clean)) = (parts.next(), parts.next(), parts.next()) {
+            if !pid.is_empty()
+                && !nonce.is_empty()
+                && !clean.is_empty()
+                && pid.bytes().all(|b| b.is_ascii_digit())
+                && nonce.bytes().all(|b| b.is_ascii_digit())
+            {
+                let anchor_name = format!("inkwell-{digest}-{clean}");
+                return match doc_path.parent() {
+                    Some(parent) => parent.join(anchor_name),
+                    None => PathBuf::from(anchor_name),
+                };
+            }
+        }
+    }
+    doc_path.to_path_buf()
+}
+
+/// Build a subprocess `Command` that never flashes a console window on Windows.
+pub(crate) fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 /// Derive a safe WAL path for `doc_path` that stays out of the synced folder.
@@ -471,7 +517,8 @@ fn parse_stroke_id(s: &str) -> u128 {
 /// On Windows: uses %TEMP% directly.
 /// On Unix/Linux: uses $XDG_STATE_HOME/inkwell/wal (or ~/.local/state/inkwell/wal) to persist across reboots.
 fn wal_path_for(doc_path: &Path) -> PathBuf {
-    let canonical = std::fs::canonicalize(doc_path).unwrap_or_else(|_| doc_path.to_path_buf());
+    let anchor = wal_anchor_for_path(doc_path);
+    let canonical = std::fs::canonicalize(&anchor).unwrap_or(anchor);
     let key_str = if cfg!(windows) {
         canonical.to_string_lossy().to_lowercase()
     } else {
@@ -895,4 +942,36 @@ static PDFIUM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 pub(super) fn pdfium_test_guard() -> std::sync::MutexGuard<'static, ()> {
     PDFIUM_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod command_helper_tests {
+    use super::*;
+
+    #[test]
+    fn parse_stroke_id_non_hex_32_char_falls_back_to_fnv_hash() {
+        let a = "not_hex_stroke_id_exactly_32char";
+        let b = "another_non_hex_id_exact_32chars";
+        assert_eq!(a.len(), 32);
+        assert_eq!(b.len(), 32);
+        assert_ne!(parse_stroke_id(a), 0);
+        assert_ne!(parse_stroke_id(b), 0);
+        assert_ne!(parse_stroke_id(a), parse_stroke_id(b));
+        assert_eq!(parse_stroke_id("0000000000000000000000000000002a"), 42);
+    }
+
+    #[test]
+    fn wal_anchor_normalizes_open_pdf_bytes_scratch_paths() {
+        let dir = Path::new("/tmp/beziernotes-scratch");
+        let scratch = dir.join("inkwell-0123456789abcdef0123456789abcdef-4219-7-lecture.pdf");
+        let anchor = dir.join("inkwell-0123456789abcdef0123456789abcdef-lecture.pdf");
+        assert_eq!(wal_anchor_for_path(&scratch), anchor);
+        assert_eq!(wal_path_for(&scratch), wal_path_for(&anchor));
+
+        // Blank notes & regular user files stay untouched.
+        let blank = dir.join("inkwell-blank-4219-123456-0-Untitled.pdf");
+        assert_eq!(wal_anchor_for_path(&blank), blank);
+        let regular = Path::new("/home/user/notes.pdf");
+        assert_eq!(wal_anchor_for_path(regular), regular);
+    }
 }

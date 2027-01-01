@@ -75,9 +75,10 @@ export function onShapeUp(e, viewport) {
   state.shapeEnd = null;
   state._lastShapeWorldPt = null;
 
-  const pageCoord = viewport.worldToPage(start[0], start[1]);
+  const pane = state.drawingPane || 'left';
+  const pageCoord = viewport.worldToPage(start[0], start[1], pane);
   const activeSheet = pageCoord.sheet;
-  const pl = viewport.getPageLayout(activeSheet);
+  const pl = viewport.getPageLayout(activeSheet, pane);
 
   const px0 = start[0] - pl.x;
   const py0 = start[1] - pl.y;

@@ -66,7 +66,7 @@ export function addLayer(sheet, name = '') {
   layers.push({ name: label, visible: true, locked: false });
   const newIdx = layers.length - 1;
   state.activeLayerIndex = newIdx;
-  state.isDirty = true;
+  notifyMutation('layers_meta', { sheet, layers });
   emit('layersChanged', { sheet, layers, activeLayerIndex: newIdx });
   return newIdx;
 }
@@ -77,7 +77,7 @@ export function renameLayer(sheet, idx, newName) {
   const trimmed = String(newName || '').trim();
   if (!trimmed) return false;
   layers[idx].name = trimmed;
-  state.isDirty = true;
+  notifyMutation('layers_meta', { sheet, layers });
   emit('layersChanged', { sheet, layers, activeLayerIndex: getActiveLayerIndex(sheet) });
   return true;
 }
@@ -86,7 +86,7 @@ export function toggleLayerVisibility(sheet, idx) {
   const layers = getLayersForSheet(sheet);
   if (idx < 0 || idx >= layers.length) return false;
   layers[idx].visible = !layers[idx].visible;
-  state.isDirty = true;
+  notifyMutation('layers_meta', { sheet, layers });
   emit('layersChanged', { sheet, layers, activeLayerIndex: getActiveLayerIndex(sheet) });
   return layers[idx].visible;
 }
@@ -95,7 +95,7 @@ export function toggleLayerLock(sheet, idx) {
   const layers = getLayersForSheet(sheet);
   if (idx < 0 || idx >= layers.length) return false;
   layers[idx].locked = !layers[idx].locked;
-  state.isDirty = true;
+  notifyMutation('layers_meta', { sheet, layers });
   emit('layersChanged', { sheet, layers, activeLayerIndex: getActiveLayerIndex(sheet) });
   return layers[idx].locked;
 }
@@ -128,7 +128,7 @@ export function reorderLayer(sheet, fromIdx, toIdx) {
     }
   }
   state.activeLayerIndex = mapLayer(state.activeLayerIndex || 0);
-  state.isDirty = true;
+  notifyMutation('layers_meta', { sheet, layers });
   emit('layersChanged', { sheet, layers, activeLayerIndex: state.activeLayerIndex });
   return true;
 }

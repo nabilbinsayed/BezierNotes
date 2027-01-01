@@ -451,6 +451,7 @@ function snapshotTransformedStroke(s) {
     points: s.points.map(p => ({ ...p })),
   };
   if (s.shape) snap.shape = JSON.parse(JSON.stringify(s.shape));
+  if (s.textMarkup) snap.textMarkup = JSON.parse(JSON.stringify(s.textMarkup));
   return snap;
 }
 
@@ -478,6 +479,8 @@ export function applyTransformSnapshot(tx, isUndo) {
       if (snap.rgb) s.rgb = snap.rgb;
       if (snap.base_width) s.base_width = snap.base_width;
       if (snap.shape) s.shape = JSON.parse(JSON.stringify(snap.shape));
+      if (snap.textMarkup) s.textMarkup = JSON.parse(JSON.stringify(snap.textMarkup));
+      else delete s.textMarkup;
       s._cachedPath2D = null;
       if (s.shape && window.Ink && typeof window.Ink.shapeBbox === 'function' && typeof window.Ink.shapeOf === 'function') {
         s.bbox = window.Ink.shapeBbox(window.Ink.shapeOf(s));

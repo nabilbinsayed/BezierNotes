@@ -203,6 +203,7 @@ function commitErasedStrokes() {
       f.id,
       f.gamma != null ? f.gamma : 1.0,
       f.layer ?? 0,
+      f.zOrder ?? f.z_order ?? null,
     )
       .then(serverId => { if (serverId) f.id = String(serverId); })
       .catch(err => {
@@ -225,12 +226,12 @@ export function eraseStrokesAt(ptWorld, pane, viewport) {
   const wx = ptWorld[0];
   const wy = ptWorld[1];
 
-  const pageCoord = viewport.worldToPage(wx, wy);
+  const pageCoord = viewport.worldToPage(wx, wy, pane);
   const activeSheet = pageCoord ? pageCoord.sheet : 0;
   const sheetStrokes = documentOps.getStrokesForSheet(activeSheet);
   if (!sheetStrokes || !sheetStrokes.length) return;
 
-  const pl = viewport.getPageLayout(activeSheet);
+  const pl = viewport.getPageLayout(activeSheet, pane);
   const pxLocal = wx - pl.x;
   const pyLocal = wy - pl.y;
 
@@ -482,7 +483,8 @@ export function splitStrokeByCircle(stroke, cx, cy, r) {
       if (stroke.gamma != null) record.gamma = stroke.gamma;
       if (stroke.zOrder != null) record.zOrder = stroke.zOrder;
       if (stroke.z_order != null) record.z_order = stroke.z_order;
-      if (stroke.textMarkup) record.textMarkup = stroke.textMarkup;
+      // Do not copy `stroke.textMarkup`: split fragments must render from their
+      // cut `points`, not the original full-length text-markup capsule rect.
       fragments.push(record);
     }
   }

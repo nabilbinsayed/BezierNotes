@@ -7,7 +7,7 @@
 import { selectionColor, selectionFill } from './theme-colors.js';
 import { buildShapeGeometry, LINEAR_SHAPE_KINDS } from '../core/shapes-model.js';
 
-export function getSelectionBounds(state, viewport) {
+export function getSelectionBounds(state, viewport, pane = undefined) {
   if (!state || !viewport) return null;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   let hasItems = false;
@@ -15,7 +15,7 @@ export function getSelectionBounds(state, viewport) {
   if (state.selectedStrokes && state.selectedStrokes.length) {
     for (const s of state.selectedStrokes) {
       if (s.deleted) continue;
-      const pl = viewport.getPageLayout(s.sheet || 0);
+      const pl = viewport.getPageLayout(s.sheet || 0, pane);
       // O(1) cached AABB (page-local) — the per-point scan below is only a
       // fallback for strokes that somehow never got a bbox computed.
       if (!s.bbox && typeof window !== 'undefined' && window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
@@ -48,7 +48,7 @@ export function getSelectionBounds(state, viewport) {
   if (state.selectedImages && state.selectedImages.length) {
     for (const img of state.selectedImages) {
       if (img.deleted) continue;
-      const pl = viewport.getPageLayout(img.sheet || 0);
+      const pl = viewport.getPageLayout(img.sheet || 0, pane);
       const wx0 = pl.x + img.x;
       const wy0 = pl.y + img.y;
       const wx1 = wx0 + img.width;
@@ -62,7 +62,7 @@ export function getSelectionBounds(state, viewport) {
   if (state.selectedTextObjects && state.selectedTextObjects.length) {
     for (const t of state.selectedTextObjects) {
       if (t.deleted) continue;
-      const pl = viewport.getPageLayout(t.sheet || 0);
+      const pl = viewport.getPageLayout(t.sheet || 0, pane);
       const wx0 = pl.x + t.x;
       const wy0 = pl.y + t.y;
       const wx1 = wx0 + (t.width || 120);
@@ -89,7 +89,7 @@ export function editableShapeVertices(state, viewport, pane = 'left') {
   if (hasOthers || active.length !== 1) return [];
   const s = active[0];
   if (!s.shape || !VERTEX_SHAPE_KINDS.includes(s.shape.kind) || !Array.isArray(s.points)) return [];
-  const pl = viewport.getPageLayout(s.sheet || 0);
+  const pl = viewport.getPageLayout(s.sheet || 0, pane);
   if (!pl) return [];
   return s.points.map((pt, vertexIndex) => {
     const [x, y] = viewport.worldToScreen(pl.x + pt.x, pl.y + pt.y, pane);
@@ -170,7 +170,7 @@ export function getSelectionHandleAt(screenX, screenY, state, viewport, pane = '
     }
   }
 
-  const bounds = getSelectionBounds(state, viewport);
+  const bounds = getSelectionBounds(state, viewport, pane);
   if (!bounds) return null;
   const pad = 6;
   const [sx0, sy0] = viewport.worldToScreen(bounds.x0 - pad, bounds.y0 - pad, pane);
@@ -264,7 +264,7 @@ export function drawSelectionOverlay(ctx, state, viewport, dpr, pane = 'left', c
   }
 
   // 2. Selection bounding box with 8 transform handles + rotation handle
-  const bounds = getSelectionBounds(state, viewport);
+  const bounds = getSelectionBounds(state, viewport, pane);
   if (bounds) {
     const pad = 6;
     const [sx0, sy0] = viewport.worldToScreen(bounds.x0 - pad, bounds.y0 - pad, pane);
@@ -530,7 +530,7 @@ export function drawPersistentTextSelectionHighlights(ctx, state, viewport, dpr,
     if (typeof clipPaneFn === 'function') clipPaneFn(ctx, pane);
     for (const r of sel.rects) {
       const sheetIdx = r.sheet !== undefined ? r.sheet : sel.sheet;
-      const pl = viewport.getPageLayout(sheetIdx);
+      const pl = viewport.getPageLayout(sheetIdx, pane);
       if (!pl) continue;
       const [sx0, sy0] = viewport.worldToScreen(pl.x + r.rect[0], pl.y + r.rect[1], pane);
       const [sx1, sy1] = viewport.worldToScreen(pl.x + r.rect[2], pl.y + r.rect[3], pane);
@@ -566,7 +566,7 @@ export function drawSearchHighlights(ctx, state, viewport, dpr, panes, clipPaneF
 
     for (let i = 0; i < state.searchResults.length; i++) {
       const res = state.searchResults[i];
-      const pl = viewport.getPageLayout(res.pageIndex || 0);
+      const pl = viewport.getPageLayout(res.pageIndex || 0, pane);
       if (!pl) continue;
       const [sx0, sy0] = viewport.worldToScreen(pl.x + res.rect[0], pl.y + res.rect[1], pane);
       const [sx1, sy1] = viewport.worldToScreen(pl.x + res.rect[2], pl.y + res.rect[3], pane);
@@ -602,7 +602,7 @@ export function drawMergeHighlights(ctx, state, viewport, dpr, panes, clipPaneFn
     ctx.lineWidth = 1.5;
     for (const s of state.strokes || []) {
       if (s.deleted || !hl.ids.has(String(s.id)) || !s.points || !s.points.length) continue;
-      const pl = viewport.getPageLayout(s.sheet || 0);
+      const pl = viewport.getPageLayout(s.sheet || 0, pane);
       if (!pl) continue;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const p of s.points) {
@@ -622,7 +622,7 @@ export function drawMergeHighlights(ctx, state, viewport, dpr, panes, clipPaneFn
 export function drawHoveredLinkOverlay(ctx, state, viewport, dpr, pane = 'left', clipPaneFn = null) {
   const link = state && state.hoveredLink;
   if (!ctx || !link || !viewport || !link.rect) return;
-  const pl = viewport.getPageLayout(link.sheet || 0);
+  const pl = viewport.getPageLayout(link.sheet || 0, pane);
   if (!pl) return;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);

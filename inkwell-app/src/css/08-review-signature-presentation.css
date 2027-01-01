@@ -549,9 +549,17 @@ body.presentation-mode .canvas-edge-nav-btn,
 body.presentation-mode .floating-scroll-btn,
 body.presentation-mode .text-selection-popover,
 body.presentation-mode .inline-text-overlay,
-body.presentation-mode .selection-toolbar,
 body.presentation-mode .canvas-context-menu,
-body.presentation-mode .welcome-dropzone {
+body.presentation-mode .welcome-dropzone,
+body.presentation-mode #propPopover,
+body.presentation-mode #zoomMenuPopover,
+body.presentation-mode #lassoSelectionPopover,
+body.presentation-mode #splitPaneDocMenu,
+body.presentation-mode #moreOptionsMenu,
+body.presentation-mode #newDocMenu,
+body.presentation-mode #dockSnapPreview,
+body.presentation-mode #formChip,
+body.presentation-mode .external-change-banner {
   display: none !important;
 }
 

@@ -242,8 +242,8 @@
  * 12. More Options Quick Context Menu
  * ========================================================================== */
 .more-options-menu {
-  position: absolute; top: 155px; left: 60px; width: 272px; background: var(--raised); border: 1px solid var(--line);
-  border-radius: var(--r-lg); padding: 5px; box-shadow: var(--shadow-float); z-index: 50; display: flex; flex-direction: column; gap: 0;
+  position: fixed; top: 155px; left: 60px; width: 272px; background: var(--raised); border: 1px solid var(--line);
+  border-radius: var(--r-lg); padding: 5px; box-shadow: var(--shadow-float); z-index: var(--z-popover, 200); display: flex; flex-direction: column; gap: 0;
   animation: popInMenu var(--dur-fast) var(--ease-out);
 }
 
@@ -784,6 +784,11 @@ body.welcome-mode .floating-dock,
 body.welcome-mode .zoom-control-dock,
 body.welcome-mode .floating-scroll-btn,
 body.welcome-mode .canvas-edge-nav-btn,
+body.welcome-mode #propPopover,
+body.welcome-mode #zoomMenuPopover,
+body.welcome-mode #textSelectionPopover,
+body.welcome-mode #lassoSelectionPopover,
+body.welcome-mode #dockSnapPreview,
 body.welcome-mode #pageNavCluster,
 body.welcome-mode #quickColorPresets,
 body.welcome-mode #btnHeaderUndo,

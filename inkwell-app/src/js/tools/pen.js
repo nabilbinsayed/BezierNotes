@@ -258,7 +258,7 @@ function wetLayerFor(wctx) {
 
 export function onPenDown(e, ptWorld, pane, viewport) {
   const isHighlighter = state.activeTool === 'highlighter';
-  const pageCoord = viewport.worldToPage(ptWorld[0], ptWorld[1]);
+  const pageCoord = viewport.worldToPage(ptWorld[0], ptWorld[1], pane);
   const activeSheet = pageCoord.sheet;
   const activeLayer = documentOps.getActiveLayerIndex(activeSheet);
   if (!documentOps.isLayerVisible(activeSheet, activeLayer)) {
@@ -371,13 +371,22 @@ export function onPenUp(e, viewport) {
     // Add to authoritative document state and record history transaction
     documentOps.addStroke(stroke, { recordHistory: true });
 
-    // Asynchronous WAL journal commit
-    ipc.commitStroke(stroke.sheet, stroke.kind, stroke.rgb, stroke.base_width, stroke.points, stroke.id, stroke.gamma, stroke.layer ?? 0)
-      .then(serverId => { if (serverId) stroke.id = String(serverId); })
-      .catch(err => {
-        console.warn('[inkwell/pen] commitStroke WAL error:', err);
-        warnDurability('Stroke may not persist: ' + err);
-      });
+    // Asynchronous WAL journal commit (parametric hold-to-snap shapes must
+    // use journalShapeMutation so their shape geometry survives reload/WAL).
+    if (stroke.shape) {
+      ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(stroke))
+        .catch(err => {
+          console.warn('[inkwell/pen] journalShapeMutation WAL error:', err);
+          warnDurability('Shape may not persist: ' + err);
+        });
+    } else {
+      ipc.commitStroke(stroke.sheet, stroke.kind, stroke.rgb, stroke.base_width, stroke.points, stroke.id, stroke.gamma, stroke.layer ?? 0)
+        .then(serverId => { if (serverId) stroke.id = String(serverId); })
+        .catch(err => {
+          console.warn('[inkwell/pen] commitStroke WAL error:', err);
+          warnDurability('Stroke may not persist: ' + err);
+        });
+    }
     compositor.clearWet();
     compositor.drawCommittedStroke(stroke);
   } else {
@@ -395,6 +404,7 @@ function snappedToShape(stroke, snapped) {
   return shapesModel.recognizedToShapeStroke({
     id: stroke.id,
     sheet: stroke.sheet || 0,
+    layer: stroke.layer ?? 0,
     rgb: stroke.rgb,
     width: stroke.base_width || 3.0,
     opacity: stroke.kind === 'highlighter' ? 0.42 : 1,
@@ -790,7 +800,7 @@ function drawActiveWetStroke(pane, viewport, rawEvent) {
   const renderPts = (predictedPts && predictedPts.length) ? rawPts.concat(predictedPts) : rawPts;
   wctx.beginPath();
   if (hasTracer) {
-    window.Ink.traceRibbonContour(wctx, renderPts, baseW);
+    window.Ink.traceRibbonContour(wctx, renderPts, baseW, isHighlighter);
   } else if (renderPts.length === 1) {
     wctx.arc(renderPts[0].x, renderPts[0].y, (renderPts[0].w || baseW) / 2, 0, Math.PI * 2);
   }

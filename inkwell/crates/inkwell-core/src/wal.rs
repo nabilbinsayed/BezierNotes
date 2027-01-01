@@ -44,6 +44,8 @@ const KIND_CANVAS_ADDED: u8 = 15;
 const KIND_CANVAS_REMOVED: u8 = 16;
 const KIND_CANVAS_INSERTED: u8 = 17;
 const KIND_PAGE_DUPLICATE: u8 = 18;
+const KIND_ADD_V2: u8 = 19;
+const KIND_SHEET_LAYERS: u8 = 20;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WalEntry {
@@ -128,6 +130,23 @@ pub enum WalEntry {
     /// ordinary `Added` / `ImageAdded` / `TextUpsert` records).
     PageDuplicated {
         index: usize,
+    },
+    /// Stroke commit carrying explicit layer index, z-order, and/or text markup
+    /// metadata so crash recovery preserves stacking & layer placement.
+    AddedV2 {
+        sheet: usize,
+        stroke: Stroke,
+        #[serde(default)]
+        layer: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        z_order: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_markup: Option<crate::doc::TextMarkupMeta>,
+    },
+    /// Per-sheet layer metadata (names, visibility, lock flags) persisted to WAL.
+    SheetLayersSet {
+        sheet: usize,
+        layers: Vec<crate::doc::Layer>,
     },
 }
 
@@ -266,7 +285,9 @@ impl Wal {
             | WalEntry::CanvasAdded
             | WalEntry::CanvasRemoved { .. }
             | WalEntry::CanvasInserted { .. }
-            | WalEntry::PageDuplicated { .. } => {
+            | WalEntry::PageDuplicated { .. }
+            | WalEntry::AddedV2 { .. }
+            | WalEntry::SheetLayersSet { .. } => {
                 let kind = match entry {
                     WalEntry::ImageAdded { .. } => KIND_IMAGE_ADD,
                     WalEntry::ImageRemoved { .. } => KIND_IMAGE_REMOVE,
@@ -279,6 +300,8 @@ impl Wal {
                     WalEntry::CanvasRemoved { .. } => KIND_CANVAS_REMOVED,
                     WalEntry::CanvasInserted { .. } => KIND_CANVAS_INSERTED,
                     WalEntry::PageDuplicated { .. } => KIND_PAGE_DUPLICATE,
+                    WalEntry::AddedV2 { .. } => KIND_ADD_V2,
+                    WalEntry::SheetLayersSet { .. } => KIND_SHEET_LAYERS,
                     _ => unreachable!(),
                 };
                 let json_bytes = serde_json::to_vec(entry)
@@ -392,9 +415,12 @@ impl Wal {
                 | KIND_CANVAS_ADDED
                 | KIND_CANVAS_REMOVED
                 | KIND_CANVAS_INSERTED
-                | KIND_PAGE_DUPLICATE => {
-                    if let Ok(entry) = serde_json::from_slice::<WalEntry>(payload) {
-                        out.push(entry);
+                | KIND_PAGE_DUPLICATE
+                | KIND_ADD_V2
+                | KIND_SHEET_LAYERS => {
+                    match serde_json::from_slice::<WalEntry>(payload) {
+                        Ok(entry) => out.push(entry),
+                        Err(_) => break,
                     }
                 }
                 _ => break,
@@ -780,5 +806,41 @@ mod tests {
         let id1 = map1.strokes.values().next().unwrap();
         let id2 = map2.strokes.values().next().unwrap();
         assert_ne!(id1, id2, "duplicating page 0 twice must produce distinct stroke IDs");
+    }
+
+    #[test]
+    fn added_v2_and_sheet_layers_roundtrip_in_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("layers_v2.wal");
+        let mut wal = Wal::open(&path).unwrap();
+        let mut s = crate::ink::Stroke::new(77, crate::ink::ToolKind::Pen, [0.1, 0.2, 0.3], crate::ink::Brush::default());
+        s.samples.push(crate::ink::Sample::new(12.0, 24.0, 0.7, 0.0));
+
+        let mut layer0 = crate::doc::Layer::new("Ink");
+        layer0.visible = true;
+        let mut layer1 = crate::doc::Layer::new("Annotations");
+        layer1.visible = false;
+        layer1.locked = true;
+
+        let e1 = WalEntry::SheetLayersSet {
+            sheet: 0,
+            layers: vec![layer0, layer1],
+        };
+        let e2 = WalEntry::AddedV2 {
+            sheet: 0,
+            stroke: s,
+            layer: 1,
+            z_order: Some(42),
+            text_markup: Some(crate::doc::TextMarkupMeta {
+                kind: crate::doc::TextMarkupKind::Highlight,
+                rect: [10.0, 20.0, 100.0, 34.0],
+            }),
+        };
+        wal.append(&e1).unwrap();
+        wal.append(&e2).unwrap();
+        drop(wal);
+
+        let replayed = Wal::replay(&path).unwrap();
+        assert_eq!(replayed, vec![e1, e2]);
     }
 }

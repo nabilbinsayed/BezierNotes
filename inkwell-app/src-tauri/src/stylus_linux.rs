@@ -1446,11 +1446,11 @@ pub fn spawn_stylus_worker(hub: Arc<StylusHub>, is_running: Arc<AtomicBool>) {
                                                 last_sent_tool = cur_tool;
                                                 last_sent_barrel = cur_barrel;
                                                 last_sent_time = now_inst;
-                                                tilt_changed = false;
                                             }
 
                                             state_changed = false;
                                             pos_changed = false;
+                                            tilt_changed = false;
                                         }
                                         _ => {}
                                     }

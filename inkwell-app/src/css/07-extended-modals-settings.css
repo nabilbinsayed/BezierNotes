@@ -1583,7 +1583,7 @@
     left: 56px;
     top: 0;
     bottom: 0;
-    z-index: 55;
+    z-index: 80;
     box-shadow: 12px 0 36px color-mix(in srgb, var(--shadow-color) 55%, transparent);
   }
 }
@@ -1637,10 +1637,13 @@
     display: none;
   }
   .zoom-control-dock {
-    bottom: 80px;
     right: 14px;
     padding: 3px 4px;
     gap: 2px;
+  }
+  body:not([data-dock-position]) .zoom-control-dock,
+  body[data-dock-position="bottom"] .zoom-control-dock {
+    bottom: 80px;
   }
   #btnZoomFit,
   #btnZoomSplit,
@@ -1729,4 +1732,202 @@
     min-width: 34px;
     min-height: 34px;
   }
+}
+
+/* ============================================================================
+ * Settings About Tab & Update Highlights
+ * ========================================================================== */
+.settings-nav-update-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.about-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.about-hero-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.about-brand-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.about-logo-wrap {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.about-logo-wrap .brand-logo-dark { display: none; }
+:root[data-theme="dark"] .about-logo-wrap .brand-logo-light { display: none; }
+:root[data-theme="dark"] .about-logo-wrap .brand-logo-dark { display: block; }
+
+.about-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.about-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.about-product-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+}
+
+.about-version-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(var(--accent-rgb), 0.14);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  color: var(--accent-ink);
+}
+
+.about-update-status {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.about-update-banner {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.about-update-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.about-update-notes {
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  max-height: 130px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: rgba(var(--fg-rgb), 0.04);
+  border: 1px solid var(--line);
+}
+
+.about-meta-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.about-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.about-meta-row:first-child {
+  padding-top: 2px;
+}
+
+.about-meta-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.about-meta-label {
+  color: var(--text-dim);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.about-meta-value {
+  color: var(--text-main);
+  font-weight: 500;
+  text-align: right;
+  word-break: break-word;
+}
+
+.about-link-btn {
+  background: none;
+  border: none;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  min-height: 36px;
+  color: var(--accent-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  border-radius: var(--r-sm);
+}
+
+.about-link-btn:hover {
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.about-link-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.about-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.about-actions-row .btn-secondary,
+.about-hero-row .btn-secondary,
+.about-update-banner .btn-primary {
+  font-size: 12px;
+  padding: 0 14px;
+  min-height: 44px;
 }

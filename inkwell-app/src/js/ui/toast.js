@@ -49,14 +49,16 @@ function armDismiss(toast, duration) {
 /**
  * @param {string} message
  * @param {'info'|'success'|'warning'|'error'} [type]
- * @param {{actions?: {label: string, onClick: Function}[], duration?: number}} [opts]
+ * @param {{actions?: {label: string, onClick: Function}[], duration?: number | null, persistent?: boolean}} [opts]
  *   actions render as 44 px buttons; clicking one runs it and dismisses the toast.
+ *   When `persistent` is true, the toast stays open until dismissed or an action is clicked.
  */
-export function showToast(message, type = 'info', { actions = [], duration = null } = {}) {
+export function showToast(message, type = 'info', { actions = [], duration = null, persistent = false } = {}) {
   const container = ensureContainer();
   const text = String(message == null ? '' : message);
   if (!text) return null;
 
+  const isPersistent = !!persistent;
   const effectiveDuration = duration || (actions.length ? 20000 : DEFAULT_DURATION);
 
   // Coalesce an identical toast that is still on screen instead of stacking
@@ -120,6 +122,9 @@ export function showToast(message, type = 'info', { actions = [], duration = nul
     toast.title = '';
   }
   toast.appendChild(life);
+  if (isPersistent) {
+    life.style.display = 'none';
+  }
   container.appendChild(toast);
 
   toast.addEventListener('click', () => dismissToast(toast));
@@ -131,7 +136,7 @@ export function showToast(message, type = 'info', { actions = [], duration = nul
   });
 
   requestAnimationFrame(() => toast.classList.add('show'));
-  // A toast that asks for a decision stays long enough to make it.
-  armDismiss(toast, effectiveDuration);
+  // A persistent toast stays visible until dismissed or an action is clicked.
+  if (!isPersistent) armDismiss(toast, effectiveDuration);
   return toast;
 }

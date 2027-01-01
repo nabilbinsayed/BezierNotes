@@ -364,20 +364,13 @@ fn image_payload_from_uri_list(uri_list: &str) -> Option<ClipboardPayload> {
 
 fn read_cmd_stdout_capped(program: &str, args: &[&str], max_bytes: usize) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
-    let mut cmd = Command::new(program);
+    let mut cmd = super::silent_command(program);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
 
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let mut buf = Vec::new();
@@ -685,20 +678,13 @@ fn write_clipboard_image_blocking(data_url: &str) -> bool {
 
 fn pipe_to_clipboard_cmd(program: &str, args: &[&str], bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
-    let mut cmd = Command::new(program);
+    let mut cmd = super::silent_command(program);
     cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
 
     let mut child = cmd
         .spawn()

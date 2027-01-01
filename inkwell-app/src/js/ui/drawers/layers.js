@@ -47,28 +47,36 @@ function layerContentSummary(sheet, idx) {
 }
 
 function journalSheetLayerObjects(sheet) {
+  const pending = [];
   for (const img of (state.images || [])) {
     if (img && !img.deleted && (img.sheet || 0) === sheet) {
-      ipc.journalImageMutation('upsert', img);
+      pending.push(
+        Promise.resolve(ipc.journalImageMutation('upsert', img)).catch(err => {
+          warnDurability('Layer image sync error: ' + err);
+        })
+      );
     }
   }
   for (const s of (state.strokes || [])) {
     if (s && !s.deleted && (s.sheet || 0) === sheet) {
-      ipc.commitStroke(
-        s.sheet ?? 0,
-        s.kind || s.tool || 'pen',
-        s.rgb,
-        s.base_width || s.baseWidth || 1.6,
-        s.points,
-        s.id,
-        s.gamma ?? null,
-        s.layer ?? 0,
-        s.zOrder ?? s.z_order ?? null,
-      ).catch(err => {
-        warnDurability('Layer stroke sync error: ' + err);
-      });
+      pending.push(
+        ipc.commitStroke(
+          s.sheet ?? 0,
+          s.kind || s.tool || 'pen',
+          s.rgb,
+          s.base_width || s.baseWidth || 1.6,
+          s.points,
+          s.id,
+          s.gamma ?? null,
+          s.layer ?? 0,
+          s.zOrder ?? s.z_order ?? null,
+        ).catch(err => {
+          warnDurability('Layer stroke sync error: ' + err);
+        })
+      );
     }
   }
+  return Promise.allSettled(pending);
 }
 
 export function renderLayers() {
@@ -151,9 +159,8 @@ export function renderLayers() {
     visBtn.className = 'layer-action-btn layer-vis-btn';
     visBtn.dataset.layerAction = 'toggle-vis';
     visBtn.dataset.layerIdx = String(idx);
-    visBtn.setAttribute('aria-pressed', String(!layer.visible));
     visBtn.title = visLabel;
-    visBtn.setAttribute('aria-label', visLabel);
+    visBtn.setAttribute('aria-label', `${visLabel} ${layerName}`);
     visBtn.innerHTML = layer.visible ? icon('eye', 15) : icon('eyeOff', 15);
 
     const lockBtn = document.createElement('button');
@@ -161,9 +168,8 @@ export function renderLayers() {
     lockBtn.className = 'layer-action-btn layer-lock-btn';
     lockBtn.dataset.layerAction = 'toggle-lock';
     lockBtn.dataset.layerIdx = String(idx);
-    lockBtn.setAttribute('aria-pressed', String(!!layer.locked));
     lockBtn.title = lockLabel;
-    lockBtn.setAttribute('aria-label', lockLabel);
+    lockBtn.setAttribute('aria-label', `${lockLabel} ${layerName}`);
     lockBtn.innerHTML = layer.locked ? icon('lock', 15) : icon('unlock', 15);
 
     const renameBtn = document.createElement('button');
@@ -206,13 +212,25 @@ export function renderLayers() {
         renderLayers();
       } else if (action === 'move-up') {
         if (documentOps.reorderLayer(sheet, idx, idx + 1)) {
-          journalSheetLayerObjects(sheet);
-          syncLayersToBackendAndCanvas(sheet);
+          compositor.invalidateDryPageCache(sheet);
+          compositor.scheduleRedrawAll();
+          renderLayers();
+          journalSheetLayerObjects(sheet).then(() => {
+            ipc.setSheetLayers(sheet, documentOps.getLayersForSheet(sheet)).catch(err => {
+              warnDurability('Layer sync error: ' + err);
+            });
+          });
         }
       } else if (action === 'move-down') {
         if (documentOps.reorderLayer(sheet, idx, idx - 1)) {
-          journalSheetLayerObjects(sheet);
-          syncLayersToBackendAndCanvas(sheet);
+          compositor.invalidateDryPageCache(sheet);
+          compositor.scheduleRedrawAll();
+          renderLayers();
+          journalSheetLayerObjects(sheet).then(() => {
+            ipc.setSheetLayers(sheet, documentOps.getLayersForSheet(sheet)).catch(err => {
+              warnDurability('Layer sync error: ' + err);
+            });
+          });
         }
       } else if (action === 'toggle-vis') {
         documentOps.toggleLayerVisibility(sheet, idx);
@@ -228,10 +246,10 @@ export function renderLayers() {
         const input = document.createElement('input');
         input.type = 'text';
         input.value = currentName;
-        input.className = 'layer-select-btn';
+        input.className = 'layer-rename-input';
         input.setAttribute('aria-label', 'Layer name');
         let finished = false;
-        const finish = commit => {
+        const finish = (commit, restoreFocus = false) => {
           if (finished) return;
           finished = true;
           if (commit && documentOps.renameLayer(sheet, idx, input.value)) {
@@ -239,19 +257,23 @@ export function renderLayers() {
           } else {
             renderLayers();
           }
+          if (restoreFocus) {
+            const nextBtn = listEl.querySelector(`.layer-row[data-layer-idx="${idx}"] .layer-select-btn`);
+            if (nextBtn instanceof HTMLElement) nextBtn.focus();
+          }
         };
         input.addEventListener('keydown', ev => {
           if (ev.key === 'Enter') {
             ev.stopPropagation();
             ev.preventDefault();
-            finish(true);
+            finish(true, true);
           } else if (ev.key === 'Escape') {
             ev.stopPropagation();
             ev.preventDefault();
-            finish(false);
+            finish(false, true);
           }
         });
-        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('blur', () => finish(true, false));
         selectBtn.replaceWith(input);
         input.focus();
         input.select();
@@ -296,6 +318,15 @@ export function bindLayerEvents() {
     if (state.activeDrawer === 'layers') renderLayers();
   });
   on('documentChanged', () => {
+    if (state.activeDrawer === 'layers') renderLayers();
+  });
+  on('pageChanged', () => {
+    if (state.activeDrawer === 'layers') renderLayers();
+  });
+  on('activePaneChanged', () => {
+    if (state.activeDrawer === 'layers') renderLayers();
+  });
+  on('activePagesChanged', () => {
     if (state.activeDrawer === 'layers') renderLayers();
   });
 }

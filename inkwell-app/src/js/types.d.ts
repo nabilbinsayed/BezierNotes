@@ -132,7 +132,7 @@ interface InkModule {
   getPath2D: (stroke: StrokeRecord) => Path2D | null;
   getChiselPath2D: (stroke: StrokeRecord) => Path2D | null;
   computeStrokeBbox: (pts: InkPoint[], baseWidth?: number) => number[] | null;
-  traceRibbonContour: (target: CanvasRenderingContext2D | Path2D | any, pts: InkPoint[], baseWidth?: number) => void;
+  traceRibbonContour: (target: CanvasRenderingContext2D | Path2D | any, pts: InkPoint[], baseWidth?: number, isHighlighter?: boolean) => void;
   isAxisAlignedRect: (pts: InkPoint[]) => number[] | null;
   smoothStrokePoints: (pts: InkPoint[], opts?: any) => InkPoint[];
   recognizeFreehandShape: (pts: InkPoint[], baseWidth?: number) => any;

@@ -4,34 +4,77 @@
  */
 
 import * as sessions from '../core/sessions.js';
+import * as shapesModel from '../core/shapes-model.js';
 
 function commitStrokeEntry(ipc, journaled, s, type) {
-  if (!s) return;
-  journaled(
-    ipc.commitStroke(
-      s.sheet ?? 0,
-      s.kind || s.tool || 'pen',
-      s.rgb,
-      s.base_width || s.baseWidth || 1.6,
-      s.points,
-      s.id,
-      s.gamma ?? null,
-      s.layer ?? 0,
-    ),
-    type,
+  if (!s) return null;
+  if (s.shape && typeof ipc.journalShapeMutation === 'function') {
+    const p = ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(s));
+    journaled(p, type);
+    return p;
+  }
+  const p = ipc.commitStroke(
+    s.sheet ?? 0,
+    s.kind || s.tool || 'pen',
+    s.rgb,
+    s.base_width || s.baseWidth || 1.6,
+    s.points,
+    s.id,
+    s.gamma ?? null,
+    s.layer ?? 0,
+    s.zOrder ?? s.z_order ?? null,
   );
+  journaled(p, type);
+  return p;
 }
 
 function journalBatchUpsert(ipc, journaled, { strokes = [], images = [], textObjects = [] }, type) {
-  for (const s of strokes) commitStrokeEntry(ipc, journaled, s, type);
-  for (const img of images) if (img) journaled(ipc.journalImageMutation('upsert', img), type);
-  for (const t of textObjects) if (t) journaled(ipc.journalTextMutation('upsert', t), type);
+  const pending = [];
+  for (const s of strokes) {
+    const p = commitStrokeEntry(ipc, journaled, s, type);
+    if (p) pending.push(p);
+  }
+  for (const img of images) {
+    if (img) {
+      const p = ipc.journalImageMutation('upsert', img);
+      journaled(p, type);
+      if (p) pending.push(p);
+    }
+  }
+  for (const t of textObjects) {
+    if (t) {
+      const p = ipc.journalTextMutation('upsert', t);
+      journaled(p, type);
+      if (p) pending.push(p);
+    }
+  }
+  return pending;
 }
 
 function journalBatchDelete(ipc, journaled, { strokes = [], images = [], textObjects = [] }, type) {
-  for (const s of strokes) if (s && s.id) journaled(ipc.deleteStroke(s.id), type);
-  for (const img of images) if (img) journaled(ipc.journalImageMutation('delete', img), type);
-  for (const t of textObjects) if (t) journaled(ipc.journalTextMutation('delete', t), type);
+  const pending = [];
+  for (const s of strokes) {
+    if (s && s.id) {
+      const p = ipc.deleteStroke(s.id);
+      journaled(p, type);
+      if (p) pending.push(p);
+    }
+  }
+  for (const img of images) {
+    if (img) {
+      const p = ipc.journalImageMutation('delete', img);
+      journaled(p, type);
+      if (p) pending.push(p);
+    }
+  }
+  for (const t of textObjects) {
+    if (t) {
+      const p = ipc.journalTextMutation('delete', t);
+      journaled(p, type);
+      if (p) pending.push(p);
+    }
+  }
+  return pending;
 }
 
 function syncPageStructureViews({ viewport, drawers, compositor, state, includeBookmarks = false, includeTiles = false }) {
@@ -198,9 +241,26 @@ export const JOURNAL_HANDLERS = {
         );
     ctx.journaled(
       Promise.resolve(dupPromise).then(res => {
-        // If duplicatePage returned a fresh id_map, sync the restored objects'
-        // IDs if the backend didn't already carry them; otherwise journal the batch.
-        if (!res || !res.id_map) {
+        if (res && res.id_map) {
+          const idMap = res.id_map;
+          for (const s of (data.clonedStrokes || [])) {
+            const srcKey = String(s._sourceId || s.id);
+            const mapped = s.shape
+              ? (idMap.shapes && idMap.shapes[srcKey])
+              : (idMap.strokes && idMap.strokes[srcKey]);
+            if (mapped) s.id = mapped;
+          }
+          for (const img of (data.clonedImages || [])) {
+            const srcKey = String(img._sourceId || img.id);
+            const mapped = idMap.images && idMap.images[srcKey];
+            if (mapped) img.id = mapped;
+          }
+          for (const t of (data.clonedTexts || [])) {
+            const srcKey = String(t._sourceId || t.id);
+            const mapped = idMap.texts && idMap.texts[srcKey];
+            if (mapped) t.id = mapped;
+          }
+        } else {
           journalBatchUpsert(ctx.ipc, ctx.journaled, {
             strokes: data.clonedStrokes || [],
             images: data.clonedImages || [],
@@ -226,33 +286,43 @@ export const JOURNAL_HANDLERS = {
   },
   redo_rotate_page: (data, ctx, type) => JOURNAL_HANDLERS.undo_rotate_page(data, ctx, type),
   delete_layer: (data, ctx, type) => {
-    journalBatchDelete(ctx.ipc, ctx.journaled, {
-      strokes: data.deletedStrokes || [],
-      images: data.deletedImages || [],
-      textObjects: [],
-    }, type);
-    journalBatchUpsert(ctx.ipc, ctx.journaled, {
-      strokes: data.shiftedStrokes || [],
-      images: data.shiftedImages || [],
-      textObjects: [],
-    }, type);
+    const ops = [
+      ...journalBatchDelete(ctx.ipc, ctx.journaled, {
+        strokes: data.deletedStrokes || [],
+        images: data.deletedImages || [],
+        textObjects: [],
+      }, type),
+      ...journalBatchUpsert(ctx.ipc, ctx.journaled, {
+        strokes: data.shiftedStrokes || [],
+        images: data.shiftedImages || [],
+        textObjects: [],
+      }, type),
+    ];
     if (typeof ctx.ipc.setSheetLayers === 'function' && ctx.state) {
       const sheet = data.sheet || 0;
       const layers = (ctx.state.sheetLayers && ctx.state.sheetLayers[sheet]) || [{ name: 'Ink', visible: true, locked: false }];
-      ctx.journaled(ctx.ipc.setSheetLayers(sheet, layers), type);
+      const setLayers = () => ctx.journaled(ctx.ipc.setSheetLayers(sheet, layers), type);
+      if (ops.length) Promise.allSettled(ops).then(setLayers);
+      else setLayers();
     }
   },
   undo_delete_layer: (data, ctx, type) => {
     const sheet = data.sheet || 0;
+    const upsertObjects = () => {
+      journalBatchUpsert(ctx.ipc, ctx.journaled, {
+        strokes: [...(data.deletedStrokes || []), ...(data.shiftedStrokes || [])],
+        images: [...(data.deletedImages || []), ...(data.shiftedImages || [])],
+        textObjects: [],
+      }, type);
+    };
     if (typeof ctx.ipc.setSheetLayers === 'function' && ctx.state) {
       const layers = (ctx.state.sheetLayers && ctx.state.sheetLayers[sheet]) || [{ name: 'Ink', visible: true, locked: false }];
-      ctx.journaled(ctx.ipc.setSheetLayers(sheet, layers), type);
+      const p = ctx.ipc.setSheetLayers(sheet, layers);
+      ctx.journaled(p, type);
+      Promise.resolve(p).then(upsertObjects, upsertObjects);
+    } else {
+      upsertObjects();
     }
-    journalBatchUpsert(ctx.ipc, ctx.journaled, {
-      strokes: [...(data.deletedStrokes || []), ...(data.shiftedStrokes || [])],
-      images: [...(data.deletedImages || []), ...(data.shiftedImages || [])],
-      textObjects: [],
-    }, type);
   },
   redo_delete_layer: (data, ctx, type) => JOURNAL_HANDLERS.delete_layer(data, ctx, type),
 };

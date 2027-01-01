@@ -421,9 +421,11 @@ window.addEventListener('DOMContentLoaded', async () => {
     const dockBtn = $('btnDockAddPreset');
     const penBtn = $('btnDockPen');
     const hiBtn = $('btnDockHighlighter');
+    const shapesBtn = $('btnDockShapes');
     const isToggleBtn = (dockBtn && dockBtn.contains(target))
       || (penBtn && penBtn.contains(target) && state.activeTool === 'pen')
-      || (hiBtn && hiBtn.contains(target) && state.activeTool === 'highlighter');
+      || (hiBtn && hiBtn.contains(target) && state.activeTool === 'highlighter')
+      || (shapesBtn && shapesBtn.contains(target) && ['rect', 'ellipse', 'line', 'ruler', 'shapes'].includes(state.activeTool));
     if (propPop && !propPop.classList.contains('hidden')) {
       if (!propPop.contains(target) && !isToggleBtn) {
         toolbar.hidePropPopover();

@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 [features]
 devtools = ["tauri/devtools"]
 qa-bridge = []
+store = []
 
 [dependencies]
 tauri = { version = "2", features = [] }

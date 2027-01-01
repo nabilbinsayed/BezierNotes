@@ -24,6 +24,197 @@
 .floating-dock:hover {
   opacity: 1 !important;
 }
+.floating-dock.dock-dragging {
+  opacity: 0.85 !important;
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--shadow-color) 45%, transparent);
+}
+
+.dock-drag-handle {
+  position: relative;
+  width: 24px;
+  height: 44px;
+  min-width: 24px;
+  min-height: 44px;
+  margin-inline-end: 4px;
+  border-radius: var(--r-md);
+  background: transparent;
+  border: none;
+  color: var(--text-faint, var(--text-dim));
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  touch-action: none;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.dock-drag-handle:hover {
+  background: var(--hover);
+  color: var(--text-main);
+}
+.dock-drag-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dock-drag-handle:active,
+.floating-dock.dock-dragging .dock-drag-handle {
+  cursor: grabbing;
+  background: var(--pressed);
+  color: var(--accent-ink);
+}
+.dock-grip-icon {
+  width: 10px;
+  height: 16px;
+  pointer-events: none;
+}
+
+/* Live edge snap indicator while dragging the annotation dock */
+.dock-snap-preview {
+  position: absolute;
+  z-index: 58;
+  pointer-events: none;
+  border-radius: var(--r-lg);
+  border: 2px dashed var(--accent);
+  background: rgba(var(--accent-rgb), 0.14);
+  transition: opacity 0.12s var(--ease-out), transform 0.14s var(--ease-out), top 0.14s var(--ease-out), bottom 0.14s var(--ease-out), left 0.14s var(--ease-out), right 0.14s var(--ease-out), width 0.14s var(--ease-out), height 0.14s var(--ease-out);
+}
+.dock-snap-preview.snap-bottom {
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 48px));
+  height: 54px;
+}
+.dock-snap-preview.snap-top {
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 48px));
+  height: 54px;
+}
+.dock-snap-preview.snap-left {
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 54px;
+  height: min(520px, calc(100% - 28px));
+}
+.dock-snap-preview.snap-right {
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 54px;
+  height: min(520px, calc(100% - 28px));
+}
+
+/* Free-floating dock position (placed anywhere inside stage, horizontal pill) */
+body[data-dock-position="free"] .floating-dock,
+.floating-dock.dock-dragging {
+  bottom: auto;
+  right: auto;
+  transform: none;
+  flex-direction: row;
+}
+.floating-dock.dock-dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+/* Dock edge positions: Top, Left, Right (Bottom is default) */
+body[data-dock-position="top"] .floating-dock {
+  top: 14px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  flex-direction: row;
+}
+/* Push top-anchored stage overlays below the top-docked toolbar so nothing collides */
+body[data-dock-position="top"] .pane-nav-subcluster,
+body[data-dock-position="top"] .external-change-banner,
+body[data-dock-position="top"] .form-chip {
+  top: 76px;
+}
+
+body[data-dock-position="left"] .floating-dock,
+body[data-dock-position="right"] .floating-dock {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+body[data-dock-position="left"] .floating-dock {
+  left: 14px;
+  right: auto;
+}
+body[data-dock-position="right"] .floating-dock {
+  right: 22px;
+  left: auto;
+}
+/* Shift bottom-right stage controls left so the right-middle dock stays centered without overlap */
+body[data-dock-position="right"] .zoom-control-dock,
+body[data-dock-position="right"] .floating-scroll-btn,
+body[data-dock-position="right"] .zoom-menu-popover {
+  right: 82px;
+}
+body[data-dock-position="left"] .dock-drag-handle,
+body[data-dock-position="right"] .dock-drag-handle {
+  width: 40px;
+  height: 22px;
+  min-width: 40px;
+  min-height: 22px;
+  margin-inline-end: 0;
+  margin-bottom: 3px;
+}
+body[data-dock-position="left"] .dock-btn,
+body[data-dock-position="right"] .dock-btn {
+  width: 40px;
+  height: 38px;
+  min-width: 40px;
+  min-height: 38px;
+}
+body[data-dock-position="left"] .dock-grip-icon,
+body[data-dock-position="right"] .dock-grip-icon {
+  transform: rotate(90deg);
+}
+body[data-dock-position="left"] .dock-divider,
+body[data-dock-position="right"] .dock-divider {
+  width: 20px;
+  height: 1px;
+  margin: 3px 0;
+}
+/* 2x2 compact quick-color grid keeps the vertical dock fitting cleanly on 720p screens */
+body[data-dock-position="left"] .quick-color-presets.dock-quick-colors,
+body[data-dock-position="right"] .quick-color-presets.dock-quick-colors {
+  display: grid;
+  grid-template-columns: repeat(2, 20px);
+  justify-items: center;
+  gap: 2px 0;
+  margin: 2px 0;
+}
+body[data-dock-position="left"] .dock-quick-colors .quick-color-chip,
+body[data-dock-position="right"] .dock-quick-colors .quick-color-chip {
+  width: 20px;
+  height: 22px;
+}
+body[data-dock-position="left"] .dock-quick-colors .quick-color-chip::before,
+body[data-dock-position="right"] .dock-quick-colors .quick-color-chip::before {
+  min-width: 22px;
+  min-height: 22px;
+}
+/* Clear edge page-nav buttons when docked on left or right */
+body[data-dock-position="left"] .canvas-edge-nav-btn.prev {
+  left: 68px;
+}
+body[data-dock-position="right"] .canvas-edge-nav-btn.next {
+  right: 80px;
+}
 
 .dock-btn {
   position: relative;
@@ -276,23 +467,6 @@
 
 .btn-custom-zoom-apply:active {
   transform: scale(0.97);
-}
-
-/* Out-of-bounds Warning Banner */
-.oob-banner {
-  position: absolute;
-  top: 20px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 22;
-  background: #b02a22;
-  color: #ffffff;
-  padding: 6px 14px;
-  border-radius: var(--r-lg);
-  font-size: 12px;
-  font-weight: 500;
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--shadow-color) 30%, transparent);
-  pointer-events: none;
 }
 
 /* ============================================================================
@@ -557,17 +731,54 @@
 }
 
 
+/* Anchor tool inspector popover beside the active dock edge */
+body[data-dock-position="top"] .tool-inspector-popover {
+  top: 76px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  animation: none;
+}
+body[data-dock-position="left"] .tool-inspector-popover {
+  left: 72px;
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  max-width: calc(100% - 88px);
+  transform: translateY(-50%);
+  animation: none;
+}
+body[data-dock-position="right"] .tool-inspector-popover {
+  right: 84px;
+  left: auto;
+  top: 50%;
+  bottom: auto;
+  max-width: calc(100% - 100px);
+  transform: translateY(-50%);
+  animation: none;
+}
+body[data-dock-position="free"] .tool-inspector-popover {
+  transform: none;
+  max-width: calc(100% - 24px);
+  animation: none;
+}
+
 /* When a narrow viewport or an open drawer narrows the stage, lift the zoom
- * cluster above the tool dock so the two never overlap. Avoid container-type
- * on .stage so it does not create a stacking context that traps popovers
- * beneath .top-header or .nav-drawer. */
+ * cluster above the tool dock so the two never overlap (only when docked at
+ * the bottom). Avoid container-type on .stage so it does not create a stacking
+ * context that traps popovers beneath .top-header or .nav-drawer. */
 @media (max-width: 1120px) {
-  .zoom-control-dock { bottom: 80px; }
-  .floating-scroll-btn { bottom: 132px; }
+  body:not([data-dock-position]) .zoom-control-dock,
+  body[data-dock-position="bottom"] .zoom-control-dock { bottom: 80px; }
+  body:not([data-dock-position]) .floating-scroll-btn,
+  body[data-dock-position="bottom"] .floating-scroll-btn { bottom: 132px; }
 }
 @media (max-width: 1420px) {
-  .nav-drawer:not(.hidden) ~ .main-content .zoom-control-dock { bottom: 80px; }
-  .nav-drawer:not(.hidden) ~ .main-content .floating-scroll-btn { bottom: 132px; }
+  body:not([data-dock-position]) .nav-drawer:not(.hidden) ~ .main-content .zoom-control-dock,
+  body[data-dock-position="bottom"] .nav-drawer:not(.hidden) ~ .main-content .zoom-control-dock { bottom: 80px; }
+  body:not([data-dock-position]) .nav-drawer:not(.hidden) ~ .main-content .floating-scroll-btn,
+  body[data-dock-position="bottom"] .nav-drawer:not(.hidden) ~ .main-content .floating-scroll-btn { bottom: 132px; }
 }
 
 /* Quick ink colours live with the ink tools in the dock. */

@@ -184,6 +184,35 @@ export function onLassoMove(e, ptWorld, screenPt, pane, viewport) {
   }
 }
 
+export function cancelLasso() {
+  const hadTransform = !!state.transformMode;
+  const hadLasso = !!state.lassoPath;
+  if (state.transformMode === 'vertex' && state.transformInitialVertexStroke) {
+    const orig = state.transformInitialVertexStroke;
+    const target = (state.selectedStrokes || []).find(s => s && String(s.id) === String(orig.id));
+    if (target) {
+      target.points = orig.points.map(p => ({ ...p }));
+      if (orig.shape) target.shape = JSON.parse(JSON.stringify(orig.shape));
+      target._cachedPath2D = null;
+    }
+  }
+  state.lassoPath = null;
+  state.transformMode = null;
+  state.transformHasMoved = false;
+  state.transformDuplicate = false;
+  state.transformInitialBounds = null;
+  state.transformInitialVertexStroke = null;
+  state.transformLastDx = 0;
+  state.transformLastDy = 0;
+  state.transformCurrentAngle = 0;
+  state.transformLastScaleX = 1.0;
+  state.transformLastScaleY = 1.0;
+  if (hadTransform || hadLasso) {
+    compositor.clearWet();
+    compositor.redrawAll();
+  }
+}
+
 export function onLassoUp(e, viewport) {
   if (state.transformMode) {
     const mode = state.transformMode;
@@ -1204,7 +1233,6 @@ function renderWetTransform(pane, viewport) {
   if (!ib) return;
 
   const mode = state.transformMode;
-  state.transformHasMoved = true;
   const dx = state.transformLastDx || 0;
   const dy = state.transformLastDy || 0;
   const currentAngle = state.transformCurrentAngle || 0;
@@ -1248,7 +1276,7 @@ function renderWetTransform(pane, viewport) {
 
   const allSheets = new Set([...strokesBySheet.keys(), ...imagesBySheet.keys(), ...textsBySheet.keys()]);
   for (const sheet of allSheets) {
-    const pl = viewport.getPageLayout(sheet);
+    const pl = viewport.getPageLayout(sheet, activePane);
     if (!pl) continue;
     const [psx, psy] = viewport.worldToScreen(pl.x, pl.y, activePane);
 
@@ -1308,9 +1336,10 @@ function renderWetTransform(pane, viewport) {
       }
       const isHighlighter = s.kind === 'highlighter';
       if (isHighlighter) {
+        const darkPaper = compositor.isSheetDarkPaper(sheet);
         wctx.save();
-        wctx.globalCompositeOperation = 'multiply';
-        wctx.globalAlpha = 0.42;
+        wctx.globalCompositeOperation = darkPaper ? 'source-over' : 'multiply';
+        wctx.globalAlpha = darkPaper ? 0.36 : 0.80;
       }
       wctx.fillStyle = s.cssColor || `rgb(${s.rgb.map(v => Math.round(v * 255)).join(',')})`;
       const p2d = (typeof s.getPath2D === 'function')

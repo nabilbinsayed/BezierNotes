@@ -39,9 +39,11 @@ let tileRenderError = null;
 let _cacheGeneration = 0;
 let _visibleEpoch = 1;
 let _lastVisibleSig = '';
+const _staleRetryCounts = new Map();
+const MAX_STALE_TILE_RETRIES = 2;
 let _tileQueue = [];
 let _lookaheadQueue = [];
-let _currentEpochInflight = 0;
+let _visibleInflight = 0;
 let _lookaheadInflight = 0;
 let _tileQueueReadyCb = null;
 let _lookaheadReadyCb = null;
@@ -295,8 +297,8 @@ export function isPageDetectedDark(docId, page) {
   return _pageDarkMap.get(key) === true;
 }
 
-function detectDarkPageFromBitmap(docId, page, bitmap) {
-  if (!bitmap || typeof document === 'undefined') return;
+function detectDarkPageFromBitmap(docId, page, bitmap, isFullPage = true) {
+  if (!isFullPage || !bitmap || typeof document === 'undefined') return;
   const key = `${docId || 'active'}:${page}`;
   if (_pageDarkMap.has(key)) return;
   try {
@@ -336,7 +338,7 @@ export function clearTileCache() {
   _cacheGeneration += 1;
   _visibleEpoch += 1;
   _lastVisibleSig = '';
-  _currentEpochInflight = 0;
+  _staleRetryCounts.clear();
   _pinnedTileKeys.clear();
   _pageDarkMap.clear();
   _tileQueue.length = 0;
@@ -463,7 +465,7 @@ function decodeBlobToImage(blob) {
   });
 }
 
-function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, docId = null, { isStageTile = false, priority = null, epoch = null } = {}) {
+function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, docId = null, { isStageTile = false, isFullPage = true, priority = null, epoch = null } = {}) {
   const key = tileCacheKey(docId, page, rect, px);
   if (cacheMap.has(key)) {
     const val = cacheMap.get(key);
@@ -506,8 +508,19 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
 
       const byteLen = bytesView ? bytesView.byteLength : 0;
       // Empty body signals that the Rust worker dropped a stale-epoch or
-      // preempted low-priority request; treat as a clean silent skip.
+      // preempted low-priority request. If this visible tile is still pinned
+      // on screen, retry up to MAX_STALE_TILE_RETRIES times (advancing the
+      // visible epoch so the retry outranks the backend's render_epoch) while
+      // preventing any unbounded IPC retry loop.
       if (byteLen === 0) {
+        if (isStageTile && priority !== 'low' && _pinnedTileKeys.has(key)) {
+          const prevRetries = _staleRetryCounts.get(key) || 0;
+          if (prevRetries < MAX_STALE_TILE_RETRIES) {
+            _staleRetryCounts.set(key, prevRetries + 1);
+            _visibleEpoch += 1;
+            return { key, page, data: null, retry: true };
+          }
+        }
         return null;
       }
 
@@ -562,9 +575,10 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
       }
       cacheMap.set(key, bitmap);
       if (isStageTile) {
+        _staleRetryCounts.delete(key);
         tileByteSizes.set(key, expectedBytes);
         tileCacheBytes += expectedBytes;
-        detectDarkPageFromBitmap(docId, page, bitmap);
+        detectDarkPageFromBitmap(docId, page, bitmap, isFullPage);
       }
       evictMapCache(cacheMap, maxEntries, isStageTile);
       tileRenderError = null;
@@ -585,8 +599,8 @@ function fetchCachedTileInto(page, rect, px, cacheMap, pendingMap, maxEntries, d
   return task;
 }
 
-export async function fetchTile(page, rect, px, docId = null, epoch = null) {
-  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX, docId, { isStageTile: true, epoch });
+export async function fetchTile(page, rect, px, docId = null, epoch = null, isFullPage = true) {
+  return fetchCachedTileInto(page, rect, px, tileCache, tilesPending, TILE_CACHE_MAX, docId, { isStageTile: true, isFullPage, epoch });
 }
 
 export async function fetchThumbnailTile(page, pw, ph, px, docId = null) {
@@ -734,6 +748,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
           docId,
           drewFallback: false,
           isPreview: true,
+          isFullPage: true,
           dist2,
         });
       }
@@ -745,6 +760,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
           docId,
           drewFallback: !!fallbackEntry,
           isPreview: false,
+          isFullPage: true,
           dist2,
         });
       }
@@ -807,6 +823,7 @@ export function redrawTilesForPage(ctx, pane, pi, pl, viewport, dpr, bounds, cli
         docId,
         drewFallback: !!(fallbackEntry || fullUnderlayEntry),
         isPreview: false,
+        isFullPage: false,
         dist2: dx * dx + dy * dy,
       });
     }
@@ -834,7 +851,7 @@ function pumpTileQueue() {
   const maxVisibleInflight = (scrollingNow && _tileQueue.length > 0 && _tileQueue[0] && _tileQueue[0].drewFallback && _tileQueue[0].px > 1280)
     ? 1
     : TILE_MAX_INFLIGHT;
-  while (_currentEpochInflight < maxVisibleInflight && _tileQueue.length > 0) {
+  while (_visibleInflight < maxVisibleInflight && _tileQueue.length > 0) {
     if ((zoomingNow || fastScrollingNow) && _tileQueue[0] && _tileQueue[0].drewFallback && _tileQueue[0].px > PREVIEW_PX) {
       // Drop throwaway mid-pinch / fast-flick LOD upgrades; settle timer triggers final crisp LOD.
       _tileQueue.shift();
@@ -844,17 +861,25 @@ function pumpTileQueue() {
     if (!next) break;
     const key = tileCacheKey(next.docId, next.sheet, next.rect, next.px);
     if (tileCache.has(key) || tilesPending.has(key)) continue;
-    const reqEpoch = _visibleEpoch;
-    _currentEpochInflight += 1;
-    const cb = _tileQueueReadyCb;
-    fetchTile(next.sheet, next.rect, next.px, next.docId, reqEpoch)
-      .then(result => {
+    // Avoid double-fetching when an identical lookahead request is already in flight:
+    // attach our ready callback to the existing lookahead promise instead.
+    if (lookaheadPending.has(key)) {
+      const cb = _tileQueueReadyCb;
+      lookaheadPending.get(key).then(result => {
         if (result && result.data && typeof cb === 'function') cb(result);
+        else if (_pinnedTileKeys.has(key) && !tileCache.has(key) && typeof cb === 'function') cb({ key, retry: true });
+      });
+      continue;
+    }
+    const reqEpoch = _visibleEpoch;
+    _visibleInflight += 1;
+    const cb = _tileQueueReadyCb;
+    fetchTile(next.sheet, next.rect, next.px, next.docId, reqEpoch, next.isFullPage !== false)
+      .then(result => {
+        if (result && (result.data || result.retry) && typeof cb === 'function') cb(result);
       })
       .finally(() => {
-        if (reqEpoch === _visibleEpoch) {
-          _currentEpochInflight = Math.max(0, _currentEpochInflight - 1);
-        }
+        _visibleInflight = Math.max(0, _visibleInflight - 1);
         pumpTileQueue();
       });
   }
@@ -867,7 +892,7 @@ function pumpTileQueue() {
   while (
     !zoomingNow &&
     _tileQueue.length === 0 &&
-    _currentEpochInflight === 0 &&
+    _visibleInflight === 0 &&
     _lookaheadInflight < LOOKAHEAD_MAX_INFLIGHT &&
     _lookaheadQueue.length > 0 &&
     tileCacheBytes < TILE_CACHE_MAX_BYTES &&
@@ -932,11 +957,27 @@ export function fetchMissingTiles(missing, onTileReady) {
     return (a.dist2 || 0) - (b.dist2 || 0);
   });
 
-  const sig = nextQueue.map(m => `${m.docId || ''}:${m.sheet}:${m.px}`).join('|');
+  // Build visible signature from non-preview targets (including full-res px so
+  // rapid zoom changes still cancel stale intermediate LODs), falling back to
+  // preview targets only when no full-res target is queued. That way finishing
+  // a 512px preview never bumps `_visibleEpoch` while its full-res companion
+  // for the same page is still rendering.
+  const sigParts = [];
+  const sigSeen = new Set();
+  const hasPrimary = nextQueue.some(m => !m.isPreview);
+  for (let i = 0; i < nextQueue.length; i++) {
+    const m = nextQueue[i];
+    if (hasPrimary && m.isPreview) continue;
+    const pk = `${m.docId || ''}:${m.sheet}:${m.px}`;
+    if (!sigSeen.has(pk)) {
+      sigSeen.add(pk);
+      sigParts.push(pk);
+    }
+  }
+  const sig = sigParts.join('|');
   if (sig && sig !== _lastVisibleSig) {
     _lastVisibleSig = sig;
     _visibleEpoch += 1;
-    _currentEpochInflight = 0;
   }
   _tileQueue = nextQueue;
   pumpTileQueue();

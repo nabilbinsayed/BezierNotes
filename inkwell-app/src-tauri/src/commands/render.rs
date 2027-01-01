@@ -604,14 +604,25 @@ fn strip_own_annotations(
     }
 }
 
+fn encode_rgb_as_fast_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+
+    let px_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| format!("PNG dimensions overflow: {width}x{height}"))?;
+    let mut out = Vec::with_capacity((px_count / 8).max(4096));
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub)
+        .write_image(rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("PNG tile encode failed: {e}"))?;
+    Ok(out)
+}
+
 /// Encode an opaque RGBA tile/page buffer as a fast lossless RGB PNG
 /// (`CompressionType::Fast`, `FilterType::Sub`). Runs outside the PDFium lock
 /// (~3-4 ms for a 1044x1368 page) and shrinks IPC transfers from 6-18 MB raw
 /// RGBA down to ~150-500 KB, allowing WebKitGTK to decode off the main thread.
 fn encode_rgba_as_fast_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    use image::ImageEncoder;
-
     let px_count = (width as usize)
         .checked_mul(height as usize)
         .ok_or_else(|| format!("PNG dimensions overflow: {width}x{height}"))?;
@@ -624,11 +635,33 @@ fn encode_rgba_as_fast_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u
         dst[1] = src[1];
         dst[2] = src[2];
     }
-    let mut out = Vec::with_capacity((px_count / 8).max(4096));
-    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub)
-        .write_image(&rgb, width, height, image::ExtendedColorType::Rgb8)
-        .map_err(|e| format!("PNG tile encode failed: {e}"))?;
-    Ok(out)
+    encode_rgb_as_fast_png(&rgb, width, height)
+}
+
+/// In-place RGBA->RGB compaction + fast PNG encode for owned buffers, avoiding
+/// a 28-38 MiB peak-RAM duplication on 3072px full-page renders.
+fn encode_owned_rgba_as_fast_png(mut rgba: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let px_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| format!("PNG dimensions overflow: {width}x{height}"))?;
+    let rgb_len = px_count
+        .checked_mul(3)
+        .ok_or_else(|| format!("PNG RGB size overflow: {width}x{height}"))?;
+    let rgba_len = px_count
+        .checked_mul(4)
+        .ok_or_else(|| format!("PNG RGBA size overflow: {width}x{height}"))?;
+    if rgba.len() < rgba_len {
+        return Err(format!("RGBA buffer too small: {} < {rgba_len}", rgba.len()));
+    }
+    for i in 0..px_count {
+        let s = i * 4;
+        let d = i * 3;
+        rgba[d] = rgba[s];
+        rgba[d + 1] = rgba[s + 1];
+        rgba[d + 2] = rgba[s + 2];
+    }
+    rgba.truncate(rgb_len);
+    encode_rgb_as_fast_png(&rgba, width, height)
 }
 
 type RenderedFullPage = (Arc<Vec<u8>>, u32, u32, i32, i32);
@@ -1109,8 +1142,10 @@ pub async fn render_tile(
                 return Ok(Vec::new());
             }
             if bw == out_w && bh == out_h {
-                let png = encode_rgba_as_fast_png(rgba.as_slice(), bw, bh)?;
-                drop(rgba); // Immediately return 6–38 MiB raw RGBA buffer to OS!
+                let png = match Arc::try_unwrap(rgba) {
+                    Ok(owned) => encode_owned_rgba_as_fast_png(owned, bw, bh)?,
+                    Err(shared) => encode_rgba_as_fast_png(shared.as_slice(), bw, bh)?,
+                };
                 let png_arc = Arc::new(png.clone());
                 if let Ok(mut cache_guard) = sess.page_bitmap_cache.lock() {
                     cache_guard.put_png_only(page, actual_tw, actual_th, bw, bh, png_arc);

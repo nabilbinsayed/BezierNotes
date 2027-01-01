@@ -37,8 +37,8 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
   _wctx = makeCtx(_wetCanvas);
 
   if (typeof tiles.setOnPageDarkDetected === 'function') {
-    tiles.setOnPageDarkDetected((_docId, page) => {
-      invalidateDryPageCache(page);
+    tiles.setOnPageDarkDetected((docId, page) => {
+      invalidateDryPageCache(page, docId);
       scheduleRedrawAll();
     });
   }
@@ -82,21 +82,35 @@ export function initCompositor({ tilesCanvas, highlightsCanvas = null, dryCanvas
       if (s.kind !== 'highlighter' && !s.shape) {
         const sheet = s.sheet || 0;
         const sLayer = s.layer || 0;
-        let hasAboveContent = false;
-        const imgs = state.images || [];
-        for (let i = 0; i < imgs.length; i++) {
-          const im = imgs[i];
-          if (im && !im.deleted && (im.sheet || 0) === sheet &&
-              ((im.layer || 0) > sLayer || Boolean(im.aboveInk || im.above_ink))) {
-            hasAboveContent = true;
-            break;
+        const sHasZ = typeof (s.zOrder ?? s.z_order) === 'number';
+        let hasAboveContent = sHasZ;
+        if (!hasAboveContent) {
+          const txts = state.textObjects || [];
+          for (let i = 0; i < txts.length; i++) {
+            const t = txts[i];
+            if (t && !t.deleted && (t.sheet || 0) === sheet && t.text) {
+              hasAboveContent = true;
+              break;
+            }
           }
         }
-        if (!hasAboveContent && documentOps.getLayersForSheet(sheet).length > 1) {
+        const imgs = state.images || [];
+        if (!hasAboveContent) {
+          for (let i = 0; i < imgs.length; i++) {
+            const im = imgs[i];
+            if (im && !im.deleted && (im.sheet || 0) === sheet &&
+                ((im.layer || 0) > sLayer || Boolean(im.aboveInk || im.above_ink) ||
+                 typeof (im.zOrder ?? im.z_order) === 'number')) {
+              hasAboveContent = true;
+              break;
+            }
+          }
+        }
+        if (!hasAboveContent) {
           const strokes = documentOps.getStrokesForSheet(sheet) || [];
           for (let i = 0; i < strokes.length; i++) {
             const other = strokes[i];
-            if (other && !other.deleted && (other.layer || 0) > sLayer) {
+            if (other && !other.deleted && ((other.layer || 0) > sLayer || typeof (other.zOrder ?? other.z_order) === 'number')) {
               hasAboveContent = true;
               break;
             }
@@ -378,6 +392,12 @@ export function resize() {
   }
   const w = Math.round(r.width * state.dpr);
   const h = Math.round(r.height * state.dpr);
+  const needResize = !_stageBuffersActive ||
+    (_tilesCanvas && (_tilesCanvas.width !== w || _tilesCanvas.height !== h)) ||
+    (_dryCanvas && (_dryCanvas.width !== w || _dryCanvas.height !== h)) ||
+    (_wetCanvas && (_wetCanvas.width !== w || _wetCanvas.height !== h));
+  if (!needResize) return;
+
   _tctx = sizeCanvas(_tilesCanvas, w, h);
   _dctx = sizeCanvas(_dryCanvas, w, h);
   _wctx = sizeCanvas(_wetCanvas, w, h);
@@ -390,7 +410,14 @@ export function resize() {
   }
   _stageBuffersActive = true;
 
-  scheduleRedrawTiles();
+  // Repaint #tiles synchronously alongside #dry: ResizeObserver runs after rAF
+  // and right before paint, so deferring redrawTiles() to the next rAF would
+  // leave #tiles blank (PDF vanished, only drawings visible) on every frame of
+  // drawer slide-out transitions or window resizes. Clear queued redraw flags
+  // so viewport.handleResize()'s rAF doesn't double-paint the same frame.
+  _needTilesFrame = false;
+  _needDryFrame = false;
+  redrawTiles();
   redrawAll();
 }
 
@@ -561,7 +588,7 @@ export function redrawTiles() {
     for (const pl of visiblePages) {
       sawAnyPage = true;
       const pi = model.pageInfos && model.pageInfos[pl.sheet];
-      if (!pi || !templates.isDarkPaper(pi.template)) allVisibleDarkTemplate = false;
+      if (!isSheetDarkPaper(pl.sheet, model.docId, pi)) allVisibleDarkTemplate = false;
       const [, sy0] = _viewport.worldToScreen(pl.x, pl.y, pane);
       const [, sy1] = _viewport.worldToScreen(pl.x, pl.y + pl.height, pane);
       if (sy1 < bounds.y - 24 || sy0 > bounds.y + bounds.height + 24) continue;
@@ -768,7 +795,8 @@ function paintStrokeIntoDryCache(stroke) {
   const sheet = stroke.sheet || 0;
   if (!documentOps.isLayerVisible(sheet, stroke.layer || 0)) return true;
   if (!_viewport) return false;
-  const pl = _viewport.getPageLayout(sheet);
+  const activePane = (_viewport.splitMode && state.drawingPane === 'right') ? 'right' : 'left';
+  const pl = _viewport.getPageLayout(sheet, activePane);
   if (!pl) return false;
 
   // Check if the stroke fits inside the page rectangle; if it spills into the
@@ -783,6 +811,7 @@ function paintStrokeIntoDryCache(stroke) {
   if (!fitsInPage) return true;
 
   const docId = state.activeSessionId || 'primary';
+  const darkPaper = isSheetDarkPaper(sheet, docId);
   const prefix = `${docId}:${sheet}:`;
   for (const [key, entry] of _dryPageCache) {
     if (!key.startsWith(prefix) || !entry || !entry.ctx) continue;
@@ -792,7 +821,7 @@ function paintStrokeIntoDryCache(stroke) {
     offCtx.scale(entry.scale, entry.scale);
     offCtx.globalCompositeOperation = 'source-over';
     offCtx.globalAlpha = 1.0;
-    window.Ink.drawStroke(offCtx, stroke);
+    window.Ink.drawStroke(offCtx, stroke, { darkPaper });
     offCtx.restore();
     entry.lastUsed = performance.now();
   }
@@ -820,9 +849,10 @@ function findCachedDryPageFallback(docId, sheet, pi) {
  * Invalidate the cached #dry page bitmap(s).
  * @param {number|null} sheet  specific page sheet, or null/undefined for all
  */
-export function invalidateDryPageCache(sheet = null) {
+export function invalidateDryPageCache(sheet = null, docId = null) {
   if (sheet === null || sheet === undefined) {
     _dryGlobalVersion++;
+    _drySheetVersions.clear();
     _boundsMemo.clear();
     _pinnedDryKeys.clear();
     for (const entry of _dryPageCache.values()) releaseDryEntry(entry);
@@ -832,12 +862,13 @@ export function invalidateDryPageCache(sheet = null) {
   const prev = _drySheetVersions.get(sheet) || 0;
   _drySheetVersions.set(sheet, prev + 1);
   for (const key of Array.from(_boundsMemo.keys())) {
-    if (key.endsWith(`:${sheet}`)) _boundsMemo.delete(key);
+    if (docId ? key === `${docId}:${sheet}` : key.endsWith(`:${sheet}`)) _boundsMemo.delete(key);
   }
+  const exactPrefix = docId ? `${docId}:${sheet}:` : null;
   const needle = `:${sheet}:`;
   const altPrefix = `${sheet}:`;
   for (const key of Array.from(_dryPageCache.keys())) {
-    if (!key.includes(needle) && !key.startsWith(altPrefix)) continue;
+    if (exactPrefix ? !key.startsWith(exactPrefix) : (!key.includes(needle) && !key.startsWith(altPrefix))) continue;
     releaseDryEntry(_dryPageCache.get(key));
     _dryPageCache.delete(key);
     _pinnedDryKeys.delete(key);
@@ -1306,8 +1337,8 @@ export function redrawAll() {
   const panes = visiblePanes();
   const hasGlobalOverlays = !!(
     state.textSelection ||
-    (state.searchMatches && state.searchMatches.length) ||
-    (state.mergeHighlights && state.mergeHighlights.length) ||
+    (state.searchQuery && state.searchResults && state.searchResults.length) ||
+    (state.mergeHighlight && Date.now() <= state.mergeHighlight.until) ||
     (state.selectedStrokes && state.selectedStrokes.length) ||
     (state.selectedImages && state.selectedImages.length) ||
     (state.selectedTextObjects && state.selectedTextObjects.length) ||
@@ -1493,9 +1524,11 @@ export function redrawAll() {
           }
           continue;
         }
-      } else if (wantCache) {
-        // Actively zooming (or > max cache scale): GPU-scale an existing cached
-        // bitmap for this page at 60/120 fps and schedule a crisp settled pass.
+      } else if (wantCache && !zoomSettled) {
+        // Actively zooming: GPU-scale an existing cached bitmap for this page
+        // at 60/120 fps and schedule a crisp settled pass. Once zoom settles
+        // above DRY_CACHE_MAX_SCALE (e.g. >150% on 2x HiDPI), fall through to
+        // crisp vector rendering instead of keeping an upscaled blurry bitmap.
         const fallback = findCachedDryPageFallback(model.docId, pl.sheet, pi);
         if (fallback) {
           if (fallback.cacheKey) visibleDryKeys.add(fallback.cacheKey);
@@ -1511,14 +1544,10 @@ export function redrawAll() {
             drawPageContent(_dctx, pl, pi, model, 'overflow', dryDrawOpts);
             _dctx.restore();
           }
-          if (!zoomSettled && renderScale <= DRY_CACHE_MAX_SCALE) {
-            scheduleDryZoomSettle();
-          }
+          scheduleDryZoomSettle();
           continue;
         }
-        if (!zoomSettled && renderScale <= DRY_CACHE_MAX_SCALE) {
-          scheduleDryZoomSettle();
-        }
+        scheduleDryZoomSettle();
       }
 
       _dctx.save();
@@ -1651,7 +1680,7 @@ export async function renderPageForPrint(sheetIndex, maxPx = 1600) {
   if (!pi.canvas && !pi.blank && !templates.hasCustomPaperColor(pi.template)) {
     try {
       const px = Math.min(2048, Math.max(outW, outH));
-      const tile = await tiles.fetchTile(sheetIndex, [0, 0, wPt, hPt], px);
+      const tile = await tiles.fetchTile(sheetIndex, [0, 0, wPt, hPt], px, state.activeSessionId || 'primary');
       if (tile && tile.data) {
         ctx.drawImage(tile.data, 0, 0, outW, outH);
       }

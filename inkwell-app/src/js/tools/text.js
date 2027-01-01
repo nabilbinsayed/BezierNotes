@@ -9,6 +9,7 @@ import * as ipc from '../core/ipc.js';
 import * as compositor from '../render/compositor.js';
 
 let _activeEditingObj = null;
+let _activeEditingOriginalStyle = null;
 let _isNewNote = false;
 let _activeEditingZoom = 1.0;
 
@@ -17,9 +18,9 @@ export function onTextToolClick(e, ptWorld, pane, viewport) {
     commitEditing();
     return;
   }
-  const pageCoord = viewport.worldToPage(ptWorld[0], ptWorld[1]);
+  const pageCoord = viewport.worldToPage(ptWorld[0], ptWorld[1], pane);
   const activeSheet = pageCoord.sheet;
-  const pl = viewport.getPageLayout(activeSheet);
+  const pl = viewport.getPageLayout(activeSheet, pane);
   const px = ptWorld[0] - pl.x;
   const py = ptWorld[1] - pl.y;
 
@@ -58,12 +59,18 @@ export function onTextToolClick(e, ptWorld, pane, viewport) {
 
 export function startEditing(textObj, viewport, pane = 'left', options = {}) {
   _activeEditingObj = textObj;
+  _activeEditingOriginalStyle = textObj ? {
+    fontSize: textObj.fontSize,
+    bold: textObj.bold,
+    italic: textObj.italic,
+    color: textObj.color,
+  } : null;
   if (options && options.isNew !== undefined) _isNewNote = !!options.isNew;
   const editor = $('inlineTextEditor');
   const textarea = /** @type {HTMLTextAreaElement | null} */ ($('inlineTextarea'));
   if (!editor || !textarea || !viewport) return;
 
-  const pl = viewport.getPageLayout(textObj.sheet || 0);
+  const pl = viewport.getPageLayout(textObj.sheet || 0, pane);
   const [sx, sy] = viewport.worldToScreen(pl.x + textObj.x, pl.y + textObj.y, pane);
   const z = (pane === 'right' && viewport.splitMode) ? (viewport.rightZoom || 1) : (viewport.zoom || 1);
   _activeEditingZoom = Math.max(0.25, z);
@@ -123,6 +130,7 @@ export function commitEditing() {
   }
 
   _activeEditingObj = null;
+  _activeEditingOriginalStyle = null;
   _isNewNote = false;
   compositor.redrawAll();
 }
@@ -130,7 +138,14 @@ export function commitEditing() {
 export function cancelEditing() {
   const editor = $('inlineTextEditor');
   if (editor) editor.classList.add('hidden');
+  if (_activeEditingObj && !_isNewNote && _activeEditingOriginalStyle) {
+    _activeEditingObj.fontSize = _activeEditingOriginalStyle.fontSize;
+    _activeEditingObj.bold = _activeEditingOriginalStyle.bold;
+    _activeEditingObj.italic = _activeEditingOriginalStyle.italic;
+    _activeEditingObj.color = _activeEditingOriginalStyle.color;
+  }
   _activeEditingObj = null;
+  _activeEditingOriginalStyle = null;
   _isNewNote = false;
 }
 

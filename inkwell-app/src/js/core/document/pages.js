@@ -211,6 +211,7 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
       const clone = {
         ...s,
         id: mappedId || ('stk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+        _sourceId: oldId,
         sheet: targetIndex,
         points: (s.points || []).map(p => ({ ...p })),
         _cachedPath2D: null,
@@ -227,10 +228,12 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
   const clonedImages = [];
   for (const img of state.images || []) {
     if (img.sheet === sourceIndex && !img.deleted) {
-      const mappedId = idMap && idMap.images && idMap.images[String(img.id)];
+      const oldId = String(img.id);
+      const mappedId = idMap && idMap.images && idMap.images[oldId];
       const clone = {
         ...img,
         id: mappedId || ('img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+        _sourceId: oldId,
         sheet: targetIndex,
       };
       if (clone.dataUrl) ensureImageElement(clone);
@@ -243,10 +246,12 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
   const clonedTexts = [];
   for (const t of state.textObjects || []) {
     if (t.sheet === sourceIndex && !t.deleted) {
-      const mappedId = idMap && idMap.texts && idMap.texts[String(t.id)];
+      const oldId = String(t.id);
+      const mappedId = idMap && idMap.texts && idMap.texts[oldId];
       const clone = {
         ...t,
         id: mappedId || ('txt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+        _sourceId: oldId,
         sheet: targetIndex,
       };
       clonedTexts.push(clone);
@@ -268,6 +273,7 @@ export function duplicatePageAtIndex(sourceIndex, newPageInfo, { recordHistory =
       clonedStrokes,
       clonedImages,
       clonedTexts,
+      clonedLayers,
     });
   }
   notifyMutation('duplicate_page', { sourceIndex, targetIndex, pageInfo });
@@ -283,6 +289,9 @@ export function deletePageAtIndex(pageIndex, { recordHistory = true } = {}) {
   const deletedImages = (state.images || []).filter(img => img.sheet === pageIndex && !img.deleted).map(img => ({ ...img }));
   const deletedTexts = (state.textObjects || []).filter(t => t.sheet === pageIndex && !t.deleted).map(t => ({ ...t }));
   const deletedBookmarks = (state.bookmarks || []).filter(bm => bm.page === pageIndex).map(bm => ({ ...bm }));
+  const deletedLayers = (state.sheetLayers && Array.isArray(state.sheetLayers[pageIndex]))
+    ? state.sheetLayers[pageIndex].map(l => ({ ...l }))
+    : null;
 
   state.pageInfos.splice(pageIndex, 1);
   state.pageInfos.forEach((pi, idx) => {
@@ -335,6 +344,7 @@ export function deletePageAtIndex(pageIndex, { recordHistory = true } = {}) {
       images: deletedImages,
       textObjects: deletedTexts,
       bookmarks: deletedBookmarks,
+      layers: deletedLayers,
     });
   }
   notifyMutation('delete_page', { pageIndex });
@@ -425,6 +435,19 @@ export function rotatePageAtIndex(pageIndex, clockwise = true, { recordHistory =
           p.x = oy;
           p.y = origW - ox;
         }
+      }
+      const sAny = /** @type {any} */ (s);
+      const tm = sAny.textMarkup || sAny.text_markup;
+      if (tm && Array.isArray(tm.rect) && tm.rect.length >= 4) {
+        const [rx0, ry0, rx1, ry1] = tm.rect;
+        const corners = [
+          [rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1],
+        ].map(([cx, cy]) => clockwise ? [origH - cy, cx] : [cy, origW - cx]);
+        const nx0 = Math.min(...corners.map(c => c[0]));
+        const ny0 = Math.min(...corners.map(c => c[1]));
+        const nx1 = Math.max(...corners.map(c => c[0]));
+        const ny1 = Math.max(...corners.map(c => c[1]));
+        tm.rect = [nx0, ny0, nx1, ny1];
       }
       if (window.Ink && typeof window.Ink.computeStrokeBbox === 'function') {
         s.bbox = window.Ink.computeStrokeBbox(s.points || [], s.base_width || 1.6);

@@ -917,6 +917,20 @@ body.welcome-mode #floatingDock.tour-preview-dock {
   border-color: rgba(var(--accent-rgb), 0.6);
 }
 
+.layer-rename-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent);
+  background: var(--sunken);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 500;
+  outline: none;
+}
+
 .layer-select-btn {
   flex: 1;
   min-width: 44px;

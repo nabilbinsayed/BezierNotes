@@ -7,6 +7,7 @@ import { state, emit, warnDurability } from './state.js';
 import * as documentOps from './document.js';
 import * as history from './history.js';
 import * as ipc from './ipc.js';
+import * as shapesModel from './shapes-model.js';
 
 /** @type {any} */
 let _clipboard = null;
@@ -216,6 +217,9 @@ function serializeImage(img) {
     height: img.height,
     dataUrl: url,
     data_url: url,
+    layer: typeof img.layer === 'number' ? img.layer : 0,
+    aboveInk: Boolean(img.aboveInk || img.above_ink),
+    above_ink: Boolean(img.aboveInk || img.above_ink),
     deleted: !!img.deleted,
   };
 }
@@ -344,19 +348,26 @@ export function pasteClipboard(activeSheet = 0, offset = 16, targetPagePt = null
     }
 
     documentOps.addStroke(clone, { recordHistory: false });
-    ipc.commitStroke(
-      clone.sheet || 0,
-      clone.kind || 'pen',
-      clone.rgb || [0.08, 0.09, 0.14],
-      clone.base_width || 1.6,
-      clone.points || [],
-      clone.id,
-      clone.gamma ?? null,
-      clone.layer ?? null,
-    ).catch(err => {
-      console.warn('[inkwell/clipboard] commitStroke error:', err);
-      warnDurability('Change journal unavailable — pasted stroke may not survive a crash');
-    });
+    if (clone.shape) {
+      ipc.journalShapeMutation('upsert', shapesModel.toBackendShape(clone)).catch(err => {
+        console.warn('[inkwell/clipboard] journalShapeMutation error:', err);
+        warnDurability('Change journal unavailable — pasted shape may not survive a crash');
+      });
+    } else {
+      ipc.commitStroke(
+        clone.sheet || 0,
+        clone.kind || 'pen',
+        clone.rgb || [0.08, 0.09, 0.14],
+        clone.base_width || 1.6,
+        clone.points || [],
+        clone.id,
+        clone.gamma ?? null,
+        clone.layer ?? null,
+      ).catch(err => {
+        console.warn('[inkwell/clipboard] commitStroke error:', err);
+        warnDurability('Change journal unavailable — pasted stroke may not survive a crash');
+      });
+    }
     newStrokes.push(clone);
   }
 
@@ -942,7 +953,7 @@ export function serializeSelectionToSvg() {
 
     const recorder = new SvgPathRecorder(minX, minY);
     if (window.Ink && typeof window.Ink.traceRibbonContour === 'function') {
-      window.Ink.traceRibbonContour(recorder, rawPts, baseW);
+      window.Ink.traceRibbonContour(recorder, rawPts, baseW, isHighlighter);
     } else {
       recorder.moveTo(rawPts[0].x, rawPts[0].y);
       for (let i = 1; i < rawPts.length; i++) {

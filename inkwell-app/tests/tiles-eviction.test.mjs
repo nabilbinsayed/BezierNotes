@@ -316,3 +316,46 @@ test('fast scroll defers heavy full-res tiles in favor of 512px previews and upg
   );
   assert.ok(missingSettled.some(m => m.px > tiles.PREVIEW_PX), 'settled frame must request full-res LOD');
 });
+
+test('stale-epoch empty drop for a still-pinned visible tile triggers onTileReady retry', async () => {
+  tiles.clearTileCache();
+  closedBitmaps.length = 0;
+
+  const docId = 'doc-retry';
+  const rect = [0, 0, 595, 842];
+  const px = 1024;
+  const key = `${docId}:0:${rect.join(',')}:${px}`;
+  tiles.setVisibleTileKeys(new Set([key]));
+
+  const origInvoke = globalThis.window.__TAURI__.core.invoke;
+  let calls = 0;
+  globalThis.window.__TAURI__.core.invoke = async (cmd) => {
+    if (cmd === 'render_tile') {
+      calls += 1;
+      // Simulate Rust RenderWorker dropping a stale-epoch request (empty body).
+      return new ArrayBuffer(0);
+    }
+    return origInvoke(cmd);
+  };
+
+  try {
+    let retrySignals = 0;
+    const kick = () => {
+      tiles.fetchMissingTiles(
+        [{ sheet: 0, rect, px, docId, drewFallback: false, isPreview: false, isFullPage: true, dist2: 0 }],
+        (result) => {
+          if (result && result.retry) {
+            retrySignals += 1;
+            kick();
+          }
+        },
+      );
+    };
+    kick();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(retrySignals, 2, 'stale-epoch retries must stop after MAX_STALE_TILE_RETRIES (no infinite loop)');
+    assert.equal(calls, 3, 'initial attempt + 2 bounded retries = 3 render_tile calls total');
+  } finally {
+    globalThis.window.__TAURI__.core.invoke = origInvoke;
+  }
+});

@@ -89,6 +89,10 @@ export function performUndo() {
     notifyMutation('undo_duplicate_page', tx);
   } else if (tx.type === 'delete_page') {
     insertPageAtIndex(tx.pageIndex, tx.pageInfo || { width_pt: 595.0, height_pt: 842.0 }, { recordHistory: false });
+    if (Array.isArray(tx.layers) && tx.layers.length) {
+      if (!state.sheetLayers || typeof state.sheetLayers !== 'object') state.sheetLayers = {};
+      state.sheetLayers[tx.pageIndex] = tx.layers.map(l => ({ ...l }));
+    }
     if (tx.strokes) {
       for (const s of tx.strokes) {
         s.sheet = tx.pageIndex;
@@ -210,6 +214,10 @@ export function performRedo() {
     notifyMutation('redo_insert_page', { pageIndex: tx.pageIndex, pageInfo: tx.pageInfo });
   } else if (tx.type === 'duplicate_page') {
     insertPageAtIndex(tx.targetIndex, tx.pageInfo, { recordHistory: false });
+    if (Array.isArray(tx.clonedLayers) && tx.clonedLayers.length) {
+      if (!state.sheetLayers || typeof state.sheetLayers !== 'object') state.sheetLayers = {};
+      state.sheetLayers[tx.targetIndex] = tx.clonedLayers.map(l => ({ ...l }));
+    }
     if (tx.clonedStrokes) {
       for (const s of tx.clonedStrokes) {
         s.sheet = tx.targetIndex;

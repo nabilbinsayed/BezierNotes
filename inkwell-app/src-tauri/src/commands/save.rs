@@ -400,7 +400,10 @@ pub(crate) fn resolve_qpdf_binary() -> PathBuf {
                 dir.join(bin_name),
                 dir.join("bin").join(bin_name),
                 dir.join("resources").join(bin_name),
+                dir.join("resources").join("bin").join(bin_name),
                 dir.join("..").join("Resources").join(bin_name),
+                dir.join("..").join("lib").join("BezierNotes").join("bin").join(bin_name),
+                dir.join("..").join("lib").join("beziernotes").join("bin").join(bin_name),
             ];
             for cand in candidates {
                 if cand.is_file() {
@@ -414,13 +417,7 @@ pub(crate) fn resolve_qpdf_binary() -> PathBuf {
 
 fn run_qpdf_encrypt(plain_pdf: &Path, out_tmp: &Path, arg_lines: &mut [u8]) -> Result<(), (bool, String)> {
     let qpdf_bin = resolve_qpdf_binary();
-    let mut cmd = std::process::Command::new(&qpdf_bin);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut cmd = super::silent_command(&qpdf_bin);
     let mut child = match cmd
         .arg("@-")
         .arg(plain_pdf)

@@ -10,6 +10,7 @@ import { state, $ } from '../core/state.js';
 import { toggleLatencyHud } from '../dev/hud.js';
 import { resolvePressure, resetPressureDynamics } from '../tools/tool-manager.js';
 import * as drawers from './drawers.js';
+import { openSettingsModal } from './toolbar.js';
 
 const LEGACY_KEY = 'beziernotes_first_run_done';
 const TOUR_KEY = 'beziernotes_tour_done';
@@ -60,7 +61,13 @@ const TOUR_STEPS = [
   {
     id: 'dock',
     target: () => $('floatingDock'),
-    placement: 'top',
+    placement: () => {
+      const pos = (typeof document !== 'undefined' && document.body && document.body.dataset.dockPosition) || 'bottom';
+      if (pos === 'top') return 'bottom';
+      if (pos === 'left') return 'right';
+      if (pos === 'right') return 'left';
+      return 'top';
+    },
     pad: 8,
     revealDock: true,
     showPressure: true,
@@ -80,7 +87,7 @@ const TOUR_STEPS = [
   },
   {
     id: 'save-sync',
-    target: () => (state.isWelcomeMode ? null : ($('btnSave') || $('btnRailExport'))),
+    target: () => (state.isWelcomeMode ? null : ($('btnHeaderSave') || $('btnHeaderExport'))),
     placement: 'bottom',
     pad: 8,
     title: 'How saving, syncing & sharing work',
@@ -120,7 +127,7 @@ const TOUR_STEPS = [
       label: 'Open settings',
       run: () => {
         closeOnboardingTour(true);
-        drawers.openDrawer('settings');
+        openSettingsModal();
       },
     },
   },
@@ -322,7 +329,7 @@ function positionTourElements() {
   let top = (vh - ch) * 0.5;
 
   if (hasVisibleTarget) {
-    const place = step.placement || 'bottom';
+    const place = (typeof step.placement === 'function' ? step.placement() : step.placement) || 'bottom';
     if (place === 'right') {
       left = sx + sw + gap;
       top = sy + sh * 0.5 - ch * 0.5;
