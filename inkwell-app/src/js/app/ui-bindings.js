@@ -433,21 +433,44 @@ export function bindAllUIEvents() {
     hideHomeView();
   });
 
-  // Theme (Settings dropdown + one-click rail toggle)
+  // Theme (Settings dropdown + optional Omarchy palette sync + one-click rail toggle)
   const selectTheme = $select('selectTheme');
   const btnRailTheme = $('btnRailTheme');
+  const omarchyThemeRow = $('omarchyThemeRow');
+  const cSyncOmarchyTheme = /** @type {HTMLInputElement | null} */ ($('cSyncOmarchyTheme'));
+  const omarchyThemeStatus = $('omarchyThemeStatus');
   const syncThemeControls = () => {
     const isDark = theme.resolvedTheme() === 'dark';
-    if (selectTheme) selectTheme.value = theme.getThemePreference();
+    const pref = theme.getThemePreference();
+    const sysInfo = theme.getSystemThemeInfo();
+    if (selectTheme) selectTheme.value = pref;
     if (btnRailTheme) {
       btnRailTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
       btnRailTheme.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
       btnRailTheme.title = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
     }
+    if (omarchyThemeRow) {
+      const hasOmarchy = sysInfo?.source === 'omarchy';
+      omarchyThemeRow.classList.toggle('hidden', !hasOmarchy);
+      if (hasOmarchy && omarchyThemeStatus) {
+        const themeName = sysInfo.name ? ` (${sysInfo.name})` : '';
+        omarchyThemeStatus.textContent = pref === 'system'
+          ? `Following active Omarchy theme${themeName} live`
+          : `Switch Theme to "Match system" to follow Omarchy${themeName}`;
+      }
+    }
+    if (cSyncOmarchyTheme) {
+      cSyncOmarchyTheme.checked = theme.getSyncOmarchyPalette();
+    }
   };
   if (selectTheme) {
     selectTheme.addEventListener('change', () => {
       theme.setThemePreference(/** @type {'system' | 'light' | 'dark'} */ (selectTheme.value));
+    });
+  }
+  if (cSyncOmarchyTheme) {
+    cSyncOmarchyTheme.addEventListener('change', () => {
+      theme.setSyncOmarchyPalette(cSyncOmarchyTheme.checked);
     });
   }
   if (btnRailTheme) {

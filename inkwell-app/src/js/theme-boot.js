@@ -2,8 +2,36 @@
 // the wrong theme. Classic script (loaded in <head>); ui/theme.js owns changes.
 (function () {
   var pref = 'system';
-  try { pref = localStorage.getItem('bezier.theme') || 'system'; } catch (_) { /* storage blocked: follow the OS */ }
-  var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  document.documentElement.setAttribute('data-stock', 'none');
+  var syncOmarchy = true;
+  try {
+    pref = localStorage.getItem('bezier.theme') || 'system';
+    syncOmarchy = localStorage.getItem('bezier.syncOmarchyTheme') !== '0';
+  } catch (_) { /* storage blocked: follow the OS */ }
+
+  var cached = null;
+  try {
+    var raw = localStorage.getItem('bezier.themeCache');
+    if (raw) cached = JSON.parse(raw);
+  } catch (_) {}
+
+  var dark = false;
+  if (pref === 'dark') dark = true;
+  else if (pref === 'light') dark = false;
+  else if (cached && (cached.mode === 'dark' || cached.mode === 'light')) dark = cached.mode === 'dark';
+  else dark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+  var root = document.documentElement;
+  root.setAttribute('data-theme', dark ? 'dark' : 'light');
+  root.setAttribute('data-stock', 'none');
+
+  if (pref === 'system' && syncOmarchy && cached && cached.vars && typeof cached.vars === 'object') {
+    var keys = Object.keys(cached.vars);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (typeof cached.vars[k] === 'string') {
+        root.style.setProperty(k, cached.vars[k]);
+      }
+    }
+    root.setAttribute('data-theme-source', 'omarchy');
+  }
 })();

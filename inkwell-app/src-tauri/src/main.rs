@@ -5,6 +5,7 @@
 mod commands;
 mod device;
 mod diagnostics;
+mod theme;
 mod updates;
 mod state;
 mod stylus_linux;
@@ -78,6 +79,7 @@ macro_rules! app_invoke_handler {
             diagnostics::log_frontend_error,
             diagnostics::open_logs_folder,
             diagnostics::diagnostic_info,
+            theme::get_system_theme,
             updates::check_for_update,
             updates::install_update,
             commands::pages::add_canvas_page,
@@ -199,6 +201,7 @@ fn main() {
         .setup(|app| {
             use tauri::Manager;
             updates::init(app.handle());
+            theme::start_theme_watcher(app.handle().clone());
             #[cfg(feature = "qa-bridge")]
             qa_bridge::start(app.handle().clone());
             let state = app.state::<AppState>();
@@ -258,6 +261,18 @@ fn main() {
         .on_window_event(|window, event| {
             use tauri::{Emitter, Manager};
             match event {
+                tauri::WindowEvent::ThemeChanged(native_theme) => {
+                    let mode = match native_theme {
+                        tauri::Theme::Light => "light",
+                        _ => "dark",
+                    };
+                    let mut info = theme::detect_system_theme();
+                    if info.source != "omarchy" {
+                        info.mode = mode.to_string();
+                        info.source = "os".to_string();
+                    }
+                    let _ = window.emit("system-theme-changed", info);
+                }
                 tauri::WindowEvent::Resized(size) => {
                     let app_state = window.state::<AppState>();
                     let maximized = window.is_maximized().unwrap_or(false);

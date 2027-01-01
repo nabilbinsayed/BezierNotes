@@ -938,3 +938,37 @@ export async function writeClipboardImage(dataUrl) {
   }
 }
 
+/**
+ * Fetch the active system theme (Omarchy palette + mode on Omarchy Linux,
+ * gsettings on other Linux desktops, or `{ source: 'none' }` on Windows/macOS).
+ * @returns {Promise<{ source: string, mode: string, name?: string | null, palette?: Record<string, string | null> | null } | null>}
+ */
+export async function getSystemTheme() {
+  if (!getInvoke()) return null;
+  try {
+    return await invokeTauri('get_system_theme');
+  } catch (err) {
+    console.warn('[inkwell/ipc] get_system_theme failed:', err);
+    return null;
+  }
+}
+
+/**
+ * Subscribe to live OS / Omarchy theme changes emitted by the backend.
+ * @param {(info: any) => void} handler
+ * @returns {Promise<(() => void) | null>}
+ */
+export async function listenSystemThemeChanged(handler) {
+  const t = /** @type {any} */ (window).__TAURI__;
+  const listenFn = t?.event?.listen;
+  if (typeof listenFn !== 'function') return null;
+  try {
+    return await listenFn('system-theme-changed', (event) => {
+      if (event && event.payload) handler(event.payload);
+    });
+  } catch (err) {
+    console.warn('[inkwell/ipc] listen system-theme-changed failed:', err);
+    return null;
+  }
+}
+
